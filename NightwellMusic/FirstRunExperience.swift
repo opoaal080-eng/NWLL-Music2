@@ -61,11 +61,6 @@ struct NightwellFirstLaunch: View {
                     }
                     .foregroundStyle(.white)
                     Spacer()
-                    if page < 3 {
-                        Button("Пропустить") { finish() }
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.65))
-                    }
                 }
                 .padding(.top, landscape ? 4 : 12)
                 .padding(.bottom, landscape ? 6 : 16)
