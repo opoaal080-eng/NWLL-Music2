@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import Security
 import UIKit
 
@@ -299,6 +300,51 @@ actor MusicAPI: LyricsService {
         }
     }
     func fetchLyrics(_ id: String) async throws -> Lyrics { try await request("/api/lyrics/" + id) }
+    // The same complete M4A endpoint used by offline playback, but held
+    // only in a temporary file. Never copy the track into memory.
+    func prepareWaveAudio(_ id: String, owner: String, quality: String) async -> WaveStartupAudio? {
+        guard WaveStartupAudio.permitsExport(quality: quality),
+              !id.isEmpty, id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
+              let url = URL(string: "api/offline-export/" + id + "?download=true&wait=true", relativeTo: origin)?.absoluteURL
+        else { return nil }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = .shared
+        config.httpShouldSetCookies = true
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 25
+        let transfer = URLSession(configuration: config)
+        defer { transfer.finishTasksAndInvalidate() }
+        var request = URLRequest(url: url)
+        if !deviceToken.isEmpty { request.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
+        var destination: URL?
+        do {
+            let (file, response) = try await transfer.download(for: request)
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  WaveStartupAudio.validSize(bytes) else { return nil }
+            let target = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nw-wave-" + UUID().uuidString + ".m4a")
+            try FileManager.default.moveItem(at: file, to: target)
+            destination = target
+            defer { if let destination { try? FileManager.default.removeItem(at: destination) } }
+            let asset = AVURLAsset(url: target)
+            let playable = try await asset.load(.isPlayable)
+            let duration = try await asset.load(.duration)
+            try Task.checkCancellation()
+            guard playable, duration.seconds.isFinite, duration.seconds > 0 else { return nil }
+            let result = WaveStartupAudio(id: id, origin: origin, owner: owner,
+                                          quality: quality, url: target, asset: asset)
+            destination = nil
+            return result
+        } catch {
+            if let destination { try? FileManager.default.removeItem(at: destination) }
+            return nil
+        }
+    }
+
     func export(_ id: String) async throws -> Data {
         let url = URL(string: "api/offline-export/" + id + "?download=true&wait=true", relativeTo: origin)!
         var request = URLRequest(url: url); request.timeoutInterval = 300

@@ -1715,7 +1715,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     func play(_ track: Track, in queue: [Track], wave: Bool = false,
-              seedArtists: [String] = []) {
+              seedArtists: [String] = [], waveAudio: WaveStartupAudio? = nil) {
         // Reuse the downloaded audio for tracks listed in favorites or playlists.
         let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard let selected = playbackSelection(track, downloaded: downloaded) else { return }
@@ -1732,7 +1732,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
             return remote
         }
-        NativePlayer.shared.prepare(["id": selected.id, "account": account?.id ?? "device", "wave": wave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [], typedQueue: localQueue)
+        NativePlayer.shared.prepare(["id": selected.id, "account": account?.id ?? "device", "wave": wave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [], typedQueue: localQueue, waveAudio: waveAudio)
         NativePlayer.shared.play()
         Task { await publishLiveSync(takeover: true) }
     }
@@ -1858,6 +1858,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var wavePreparationScope: WaveScope?
     private var wavePreparationID = UUID()
     private var waveWarmupTask: Task<Void, Never>?
+    private var preparedWaveAudio: WaveStartupAudio?
     private var waveWarmupID = UUID()
     private var waveStarterHistory: [String] = []
     private var waveRetryAt = Date.distantPast
@@ -1877,7 +1878,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         waveWarmupTask?.cancel()
         waveWarmupTask = nil
         waveRetryAt = .distantPast
-        if !keepPrepared { preparedWave = nil }
+        if !keepPrepared { preparedWave = nil; preparedWaveAudio = nil }
     }
 
     private func usableWave(_ value: PreparedWave, scope: WaveScope) -> [Track] {
@@ -1958,8 +1959,12 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var lastWarmedWaveAt = Date.distantPast
     private func warmPreparedWave(_ first: Track, scope: WaveScope) {
         guard hasNetworkPath, applicationIsActive, waveScope == scope else { return }
-        let key = scope.origin.absoluteString + "|" + scope.owner + "|" + first.id
-        guard key != lastWarmedWaveID || Date().timeIntervalSince(lastWarmedWaveAt) > 90 else { return }
+        let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
+        let key = scope.origin.absoluteString + "|" + scope.owner + "|" + first.id + "|" + quality
+        if let audio = preparedWaveAudio,
+           audio.matches(id: first.id, origin: scope.origin, owner: scope.owner, quality: quality) { return }
+        preparedWaveAudio = nil
+        guard key != lastWarmedWaveID || Date().timeIntervalSince(lastWarmedWaveAt) > 20 else { return }
         waveWarmupTask?.cancel()
         let ticket = UUID()
         waveWarmupID = ticket
@@ -1978,20 +1983,27 @@ struct NightwellAccountDevicesResponse: Decodable {
                   !self.clock.playing || NativePlayer.shared.snapshot(includeQueue: false)["audible"] as? Bool == true else { return }
             self.lastWarmedWaveID = key
             self.lastWarmedWaveAt = Date()
-            if let url = CoverImagePipeline.coverURL(for: first, origin: scope.origin) {
-                let art = Task(priority: .utility) {
+            let art = Task(priority: .utility) {
+                if let url = CoverImagePipeline.coverURL(for: first, origin: scope.origin) {
                     await CoverImagePipeline.shared.prefetch([url], maxPixel: 512)
                 }
-                defer { art.cancel() }
-                if !self.isDownloaded(first) {
+            }
+            defer { art.cancel() }
+            if !self.isDownloaded(first) {
+                // A server preload alone does not put audio on the phone.
+                // In automatic quality mode, retain a validated local M4A
+                // so the next selection needs no audio network round trip.
+                if let audio = await client.prepareWaveAudio(first.id, owner: scope.owner, quality: quality) {
+                    guard !Task.isCancelled, self.waveWarmupID == ticket, self.waveScope == scope,
+                          self.preparedWave.flatMap({ self.usableWave($0, scope: scope).first?.id }) == first.id
+                    else { return }
+                    self.preparedWaveAudio = audio
+                } else if !Task.isCancelled {
                     let _: OK? = try? await client.request("/api/preload", method: "POST",
                         body: ["ids": [first.id], "current_id": self.clock.id], timeout: 10)
                 }
-                _ = await art.value
-            } else if !self.isDownloaded(first) {
-                let _: OK? = try? await client.request("/api/preload", method: "POST",
-                    body: ["ids": [first.id], "current_id": self.clock.id], timeout: 10)
             }
+            _ = await art.value
         }
     }
 
@@ -2021,12 +2033,16 @@ struct NightwellAccountDevicesResponse: Decodable {
             error = ready?.message ?? "Нет подходящих треков. Измени настройки или попробуй позже."
             return
         }
+        let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
+        let warmAudio = preparedWaveAudio.flatMap {
+            $0.matches(id: first.id, origin: scope.origin, owner: scope.owner, quality: quality) ? $0 : nil
+        }
         cancelWavePreparation()
         waveStarterHistory.append(first.id)
         waveStarterHistory = Array(waveStarterHistory.suffix(16))
         lastWave = tracks
         saveSessionSnapshot()
-        play(first, in: tracks, wave: true)
+        play(first, in: tracks, wave: true, waveAudio: warmAudio)
         // Consuming a prepared wave immediately schedules a different one.
         // This task cannot start playback itself and never modifies the queue.
         prepareNextWaveIfNeeded()

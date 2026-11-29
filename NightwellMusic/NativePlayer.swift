@@ -85,6 +85,8 @@ final class NativePlayer {
     static let shared = NativePlayer()
     let player = AVPlayer()
     private var nextAsset: AVURLAsset?
+    private var pendingWaveAudio: WaveStartupAudio?
+    private var activeWaveAudio: WaveStartupAudio?
     private var nextAssetID: String?
     private var nextAssetWarmup: Task<Void, Never>?
     private var warmupGeneration = UUID()
@@ -806,7 +808,7 @@ final class NativePlayer {
     }
 
     func prepare(_ data: [String: Any], origin: URL, cookies: [HTTPCookie],
-                 typedQueue: [Track]? = nil) {
+                 typedQueue: [Track]? = nil, waveAudio: WaveStartupAudio? = nil) {
         guard let selected = data["id"] as? String else { return }
         let queue: [NativeTrack]
         if let typedQueue {
@@ -854,6 +856,7 @@ final class NativePlayer {
         waveActive = nextWave
         waveSeedArtists = Array((data["wave_seed_artists"] as? [String] ?? []).prefix(5))
         waveWaiting = false; waveRetryAt = .distantPast
+        pendingWaveAudio = waveAudio
         tracks = queue; queueRevision += 1; index = selectedIndex; wantsPlay = false
         queuedIDs = Set(data["queued_ids"] as? [String] ?? [])
             .intersection(queue.dropFirst(selectedIndex + 1).map { $0.id })
@@ -1060,7 +1063,14 @@ final class NativePlayer {
             wantsPlay = false; waitingForReady = false; requestedPosition = max(0, position); lastPosition = requestedPosition
             error = "Офлайн-файл не найден. Скачай трек заново."; endBackgroundHandoff(); publish(); return
         }
-        guard let url = saved ?? URL(string: streamPath(for: current), relativeTo: origin)?.absoluteURL else { return }
+        let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
+        let warm = (pendingWaveAudio ?? activeWaveAudio).flatMap {
+            $0.matches(id: current.id, origin: origin, owner: offlineAccount, quality: quality) ? $0 : nil
+        }
+        pendingWaveAudio = nil
+        let previousWaveAudio = activeWaveAudio
+        let cached = saved == nil ? warm : nil
+        guard let url = saved ?? cached?.url ?? URL(string: streamPath(for: current), relativeTo: origin)?.absoluteURL else { return }
         beginBackgroundHandoff()
         if waveActive && !recovering { waveSeen.append(current.id); waveSeen = Array(waveSeen.suffix(120)) }
         fadeInActive = appIsActive && fadeNextAutomatically && transitionSeconds > 0; fadeNextAutomatically = false
@@ -1071,13 +1081,13 @@ final class NativePlayer {
         if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
         if let stallObserver { NotificationCenter.default.removeObserver(stallObserver); self.stallObserver = nil }
         itemObservation = nil
-        let asset = nextAssetID == current.id && nextAsset?.url == NWZResourceLoader.assetURL(url)
-            ? nextAsset! : NWZResourceLoader.asset(url, cookies: cookies)
+        let asset = cached?.asset ?? (nextAssetID == current.id && nextAsset?.url == NWZResourceLoader.assetURL(url)
+            ? nextAsset! : NWZResourceLoader.asset(url, cookies: cookies))
         nextAsset = nil; nextAssetID = nil; verifiedNextAudio = nil
         let item = AVPlayerItem(asset: asset)
         // Give remote streams enough audio ahead to absorb network jitter.
         // Locally downloaded tracks do not need forward network buffering.
-        item.preferredForwardBufferDuration = saved == nil ? min(1.5, streamBufferSeconds) : 0
+        item.preferredForwardBufferDuration = (saved == nil && cached == nil) ? min(1.5, streamBufferSeconds) : 0
         // Respect AVPlayer's buffering decisions rather than forcing playback
         // immediately with too little media in the buffer.
         // Keep the old processing tap alive until the old AVPlayerItem
@@ -1089,7 +1099,11 @@ final class NativePlayer {
         liveMeterStartUptime = ProcessInfo.processInfo.systemUptime
         // Attach optional audio analysis only after audible playback starts.
         player.replaceCurrentItem(with: item)
-        if let previousItem { previousMeter.detach(from: previousItem) }
+        activeWaveAudio = cached
+        // Keep the retired file alive until its AVPlayerItem is detached.
+        withExtendedLifetime(previousWaveAudio) {
+            if let previousItem { previousMeter.detach(from: previousItem) }
+        }
         itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, self.itemGeneration == generation else { return }
@@ -1284,7 +1298,9 @@ final class NativePlayer {
         eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; enginePlayback.stop(); player.isMuted = false
         artwork = nil; artworkImage = nil; artworkTrackID = nil; artworkIdentity = nil; artworkResolution = 0
         tracks = []; queuedIDs.removeAll(); waitingForReady = false; requestedPosition = 0; lastPosition = 0; error = ""
-        queueRevision += 1; player.replaceCurrentItem(with: nil); publish()
+        queueRevision += 1; player.replaceCurrentItem(with: nil)
+        pendingWaveAudio = nil; activeWaveAudio = nil
+        publish()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
     func seek(_ seconds: Double) {

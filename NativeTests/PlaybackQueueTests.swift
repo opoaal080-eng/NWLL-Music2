@@ -3,6 +3,15 @@ import AVFoundation
 @testable import NightwellMusic
 
 @MainActor final class PlaybackQueueTests: XCTestCase {
+    func testWaveStartupCacheIsBoundedAndRespectsExplicitQuality() {
+        XCTAssertFalse(WaveStartupAudio.validSize(0))
+        XCTAssertTrue(WaveStartupAudio.validSize(4096))
+        XCTAssertFalse(WaveStartupAudio.validSize(WaveStartupAudio.byteLimit + 1))
+        XCTAssertTrue(WaveStartupAudio.permitsExport(quality: "auto"))
+        XCTAssertFalse(WaveStartupAudio.permitsExport(quality: "economy"))
+        XCTAssertFalse(WaveStartupAudio.permitsExport(quality: "high"))
+    }
+
     func testPreparedWaveNeverRepeatsCurrentOrPreviousStarter() {
         let tracks = ["current", "previous", "hidden", "next", "next", "later"].map {
             Track(id: $0, title: $0, artist: "Artist")
