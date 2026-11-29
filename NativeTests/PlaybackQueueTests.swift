@@ -3,6 +3,19 @@ import AVFoundation
 @testable import NightwellMusic
 
 @MainActor final class PlaybackQueueTests: XCTestCase {
+    func testPreparedWaveNeverRepeatsCurrentOrPreviousStarter() {
+        let tracks = ["current", "previous", "hidden", "next", "next", "later"].map {
+            Track(id: $0, title: $0, artist: "Artist")
+        }
+        let selected = WavePreparationPolicy.candidates(tracks, current: "current",
+            previousStarter: "previous", hidden: ["hidden"], blockedArtists: [])
+        XCTAssertEqual(selected.map(\.id), ["next", "later"])
+        let excluded = WavePreparationPolicy.exclusions(recent: (0..<250).map { "old-\($0)" },
+            queued: ["queued"], hidden: ["hidden"], starters: ["previous"], current: "current")
+        XCTAssertEqual(excluded.count, 200)
+        XCTAssertEqual(Array(excluded.prefix(3)), ["current", "previous", "queued"])
+    }
+
     private let origin = URL(string: "https://music.nightwell.fun/")!
     private func track(_ id: String) -> Track {
         Track(id: id, title: id, artist: "Artist")

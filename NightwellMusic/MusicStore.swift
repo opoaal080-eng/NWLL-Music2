@@ -503,6 +503,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         if artists.contains(normalized) { artists.removeAll { $0 == normalized } }
         else { artists.append(normalized) }
         UserDefaults.standard.set(Array(artists.suffix(150)), forKey: blockedArtistKey)
+        cancelWavePreparation()
+        prepareNextWaveIfNeeded()
         objectWillChange.send()
     }
     func isRecommendationHidden(_ track: Track) -> Bool { hiddenRecommendationIDs.contains(track.id) }
@@ -513,6 +515,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         else { ids.append(track.id) }
         objectWillChange.send()
         UserDefaults.standard.set(Array(ids.suffix(300)), forKey: key)
+        cancelWavePreparation()
+        prepareNextWaveIfNeeded()
     }
     // A liked track may originate in search, recommendations or a shared link,
     // and therefore not yet exist in the main catalogue.
@@ -767,6 +771,8 @@ struct NightwellAccountDevicesResponse: Decodable {
                 let wasOffline = self.connectionStatus == "Оффлайн" || self.connectionStatus == "Ограничен"
                 let changedAccount = self.account?.id != identity.user?.id
                 if changedAccount {
+                    self.cancelWavePreparation()
+                    self.waveStarterHistory.removeAll()
                     self.libraryRefresh.cancel()
                     self.catalog = []; self.likes = []; self.playlists = []; self.lastWave = []; self.results = []
                     self.searchTask?.cancel(); self.artistSearchTask?.cancel(); self.searchGeneration = UUID(); self.searchCache.removeAll(); self.artistResults = []; self.artistSearchCache.removeAll()
@@ -798,6 +804,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     }
                 }
                 self.markServerReachable()
+                self.prepareNextWaveIfNeeded()
                 if (wasOffline || changedAccount) && self.account != nil &&
                     Date().timeIntervalSince(self.lastConnectionRefresh) > 30 {
                     self.lastConnectionRefresh = Date()
@@ -910,6 +917,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             guard let self else { return }
             self.applicationIsActive = false
             BackgroundDownloads.shared.setForeground(false)
+            self.cancelWavePreparation(keepPrepared: true)
             self.connectionCheck?.cancel(); self.connectionCheck = nil
             self.connectionCheckGeneration = UUID()
             self.savePlayback(force: true)
@@ -923,6 +931,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             guard let self else { return }
             self.applicationIsActive = true
             BackgroundDownloads.shared.setForeground(true)
+            self.prepareNextWaveIfNeeded()
             self.checkConnection()
             self.clock.sync()
             // WidgetKit may have discarded a reload while the app was asleep.
@@ -1008,6 +1017,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             if let id = pendingSharedTrackID { pendingSharedTrackID = nil; await openSharedTrack(id) }
             restorePlayback()
             startLiveSync()
+            prepareNextWaveIfNeeded()
             // Cached library is already visible. Refresh from the server without holding up startup.
             if account != nil {
                 Task { [weak self] in
@@ -1320,6 +1330,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             return false
         }
         guard let user = response.user else { throw APIError(message: "Сервер не подтвердил вход") }
+        cancelWavePreparation()
+        waveStarterHistory.removeAll()
         sessionGeneration = UUID()
         starting = false
         snapshotSaveTask?.cancel()
@@ -1348,6 +1360,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         authPresented = false
         restorePlayback()
         startLiveSync()
+        prepareNextWaveIfNeeded()
         // Present the authenticated session immediately while the library refreshes.
         let generation = sessionGeneration
         Task { [weak self] in
@@ -1397,6 +1410,8 @@ struct NightwellAccountDevicesResponse: Decodable {
     func logout() async {
         do {
             let _: OK = try await api.request("/api/logout", method: "POST")
+            cancelWavePreparation()
+            waveStarterHistory.removeAll()
             NativePlayer.shared.stop(); preloadTask?.cancel(); preloadTask = nil; lastPreloadIDs = []; lastPreloadAt = .distantPast; searchTask?.cancel(); artistSearchTask?.cancel(); searchGeneration = UUID(); searchCache = [:]; artistResults = []; artistSearchCache = [:]
             sessionGeneration = UUID(); starting = false; snapshotSaveTask?.cancel(); libraryRefresh.cancel()
             connectionCheck?.cancel(); connectionCheck = nil; connectionCheckGeneration = UUID(); sessionReady = false
@@ -1823,60 +1838,198 @@ struct NightwellAccountDevicesResponse: Decodable {
         guard account?.id == id else { throw CancellationError() }
         guard !loading else { throw APIError(message: "Дождись завершения текущей подборки") }
         value.save(origin, id)
+        cancelWavePreparation()
         await wave()
     }
-    func wave() async {
-        guard !loading else { return }
-        guard account != nil else { authPresented = true; return }
-        let mixAccount = account?.id
-        let settings = WaveSettings.read(origin, mixAccount ?? "device")
-        loading = true; defer { loading = false }
-        do {
-            let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: mixAccount ?? "device"))
-            var ids = Array(Set(mixRecentIDs + Array(clock.queue.prefix(8)).map(\.id)))
-            ids.append(contentsOf: hidden.sorted().prefix(80))
-            if !clock.id.isEmpty { ids.removeAll { $0 == clock.id }; ids.append(clock.id) }
-            let excluded = Array(ids.suffix(200)), nonce = UUID().uuidString
-            let query = excluded.joined(separator: ",").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            var result: TrackResult = try await api.request("/api/wave?mix=" + nonce + settings.query + "&exclude=" + query)
-            if result.tracks.isEmpty, !clock.id.isEmpty {
-                let recent = Array(Set(Array(mixRecentIDs.suffix(4)) + [clock.id]))
-                result = try await api.request("/api/wave?mix=" + nonce + settings.query + "&exclude=" + recent.joined(separator: ","))
+    private struct WaveScope: Equatable {
+        let owner: String
+        let origin: URL
+        let session: UUID
+        let settings: WaveSettings
+    }
+    private struct PreparedWave {
+        let scope: WaveScope
+        let tracks: [Track]
+        let created: Date
+        let message: String?
+    }
+    private var preparedWave: PreparedWave?
+    private var wavePreparationTask: Task<PreparedWave?, Never>?
+    private var wavePreparationScope: WaveScope?
+    private var wavePreparationID = UUID()
+    private var waveWarmupTask: Task<Void, Never>?
+    private var waveWarmupID = UUID()
+    private var waveStarterHistory: [String] = []
+    private var waveRetryAt = Date.distantPast
+
+    private var waveScope: WaveScope? {
+        guard let owner = account?.id else { return nil }
+        return WaveScope(owner: owner, origin: origin, session: sessionGeneration,
+                         settings: WaveSettings.read(origin, owner))
+    }
+
+    private func cancelWavePreparation(keepPrepared: Bool = false) {
+        wavePreparationID = UUID()
+        wavePreparationTask?.cancel()
+        wavePreparationTask = nil
+        wavePreparationScope = nil
+        waveWarmupID = UUID()
+        waveWarmupTask?.cancel()
+        waveWarmupTask = nil
+        waveRetryAt = .distantPast
+        if !keepPrepared { preparedWave = nil }
+    }
+
+    private func usableWave(_ value: PreparedWave, scope: WaveScope) -> [Track] {
+        guard value.scope == scope, Date().timeIntervalSince(value.created) < 180 else { return [] }
+        let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
+        return WavePreparationPolicy.candidates(value.tracks, current: clock.id,
+            previousStarter: waveStarterHistory.last, hidden: hidden, blockedArtists: blockedArtists)
+    }
+
+    private func prepareNextWaveIfNeeded(force: Bool = false) {
+        guard let scope = waveScope, hasNetworkPath,
+              force || applicationIsActive else { return }
+        if let ready = preparedWave, !usableWave(ready, scope: scope).isEmpty {
+            if waveWarmupTask == nil, let first = usableWave(ready, scope: scope).first {
+                warmPreparedWave(first, scope: scope)
             }
-            guard account?.id == mixAccount else { return }
-            let recent = Set(mixRecentIDs.suffix(20))
-            let hiddenArtists = blockedArtists, currentID = clock.id
-            let candidates = result.tracks
-            // Ranking a large provider result must not block gestures or audio UI.
-            let fresh = await Task.detached(priority: .userInitiated) {
-                RecommendationOrder.arrange(candidates, recent: recent, hidden: hidden,
-                    hiddenArtists: hiddenArtists, current: currentID, identity: { $0.id },
-                    title: { $0.title }, artist: { $0.artist }, source: { $0.source })
-            }.value
-            guard account?.id == mixAccount, !Task.isCancelled else { return }
-            if let first = fresh.first {
-                lastWave = fresh
-                saveSessionSnapshot()
-                play(first, in: fresh, wave: true)
-                let server = origin
-                Task(priority: .utility) {
-                    let covers = fresh.prefix(4).compactMap { CoverImagePipeline.coverURL(for: $0, origin: server) }
-                    await CoverImagePipeline.shared.prefetch(covers)
+            return
+        }
+        if wavePreparationTask != nil, wavePreparationScope == scope { return }
+        if !force && Date() < waveRetryAt { return }
+        cancelWavePreparation()
+        let ticket = wavePreparationID
+        let client = api
+        let currentID = clock.id
+        let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
+        let artists = blockedArtists
+        let recent = Set(mixRecentIDs.suffix(20))
+        let starters = Array(waveStarterHistory.suffix(16))
+        let queued = Array(clock.queue.prefix(8)).map(\.id)
+        let excluded = WavePreparationPolicy.exclusions(recent: mixRecentIDs, queued: queued,
+            hidden: hidden, starters: starters, current: currentID)
+        let nonce = UUID().uuidString
+        wavePreparationScope = scope
+        wavePreparationTask = Task(priority: force ? .userInitiated : .utility) { [weak self] in
+            guard let self else { return nil }
+            var prepared: PreparedWave?
+            do {
+                func path(_ ids: [String]) -> String {
+                    let query = ids.joined(separator: ",").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                    return "/api/wave?mix=" + nonce + scope.settings.query + "&exclude=" + query
+                }
+                var result: TrackResult = try await client.request(path(excluded), timeout: 15)
+                try Task.checkCancellation()
+                if result.tracks.isEmpty && !excluded.isEmpty {
+                    let reduced = WavePreparationPolicy.exclusions(recent: Array(starters.suffix(4)),
+                        queued: [], hidden: hidden, starters: starters, current: currentID)
+                    result = try await client.request(path(reduced), timeout: 12)
+                }
+                let candidates = result.tracks
+                let fresh = await Task.detached(priority: .utility) {
+                    let arranged = RecommendationOrder.arrange(candidates,
+                        recent: recent.union(starters), hidden: hidden, hiddenArtists: artists,
+                        current: currentID, identity: { $0.id }, title: { $0.title },
+                        artist: { $0.artist }, source: { $0.source })
+                    return WavePreparationPolicy.candidates(arranged, current: currentID,
+                        previousStarter: starters.last, hidden: hidden, blockedArtists: artists)
+                }.value
+                prepared = PreparedWave(scope: scope, tracks: fresh, created: Date(), message: result.message)
+            } catch {
+                if !Task.isCancelled {
+                    prepared = PreparedWave(scope: scope, tracks: [], created: Date(), message: error.localizedDescription)
                 }
             }
-            else { error = result.message ?? "Нет подходящих треков. Измени настройки или попробуй позже." }
-        } catch {
-            let cooled = SkipFeedback.recentIDs(origin: origin, account: mixAccount ?? "device")
-            let cached = lastWave.filter { $0.id != clock.id && !hiddenRecommendationIDs.contains($0.id) && !cooled.contains($0.id) && !blockedArtists.contains(RecommendationOrder.key($0.artist)) }
-                .enumerated().sorted {
-                    let a = RecommendationOrder.sourcePriority($0.element.source)
-                    let b = RecommendationOrder.sourcePriority($1.element.source)
-                    return a == b ? $0.offset < $1.offset : a < b
-                }.map(\.element)
-            if let first = cached.first {
-                play(first, in: cached, wave: true)
-            } else { self.error = error.localizedDescription }
+            guard !Task.isCancelled, self.wavePreparationID == ticket, self.waveScope == scope else { return nil }
+            self.wavePreparationTask = nil
+            self.wavePreparationScope = nil
+            if let prepared, let first = self.usableWave(prepared, scope: scope).first {
+                self.preparedWave = prepared
+                self.warmPreparedWave(first, scope: scope)
+            } else {
+                self.waveRetryAt = Date().addingTimeInterval(20)
+            }
+            return prepared
         }
+    }
+
+    private var lastWarmedWaveID = ""
+    private var lastWarmedWaveAt = Date.distantPast
+    private func warmPreparedWave(_ first: Track, scope: WaveScope) {
+        guard hasNetworkPath, applicationIsActive, waveScope == scope else { return }
+        let key = scope.origin.absoluteString + "|" + scope.owner + "|" + first.id
+        guard key != lastWarmedWaveID || Date().timeIntervalSince(lastWarmedWaveAt) > 90 else { return }
+        waveWarmupTask?.cancel()
+        let ticket = UUID()
+        waveWarmupID = ticket
+        let client = api
+        waveWarmupTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer { if self.waveWarmupID == ticket { self.waveWarmupTask = nil } }
+            // Wait briefly for a just-started track so speculative audio
+            // does not compete with the current player's startup.
+            for _ in 0..<20 {
+                guard !Task.isCancelled, self.waveWarmupID == ticket, self.waveScope == scope else { return }
+                if !self.clock.playing || NativePlayer.shared.snapshot(includeQueue: false)["audible"] as? Bool == true { break }
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            }
+            guard !Task.isCancelled, self.waveWarmupID == ticket, self.waveScope == scope,
+                  !self.clock.playing || NativePlayer.shared.snapshot(includeQueue: false)["audible"] as? Bool == true else { return }
+            self.lastWarmedWaveID = key
+            self.lastWarmedWaveAt = Date()
+            if let url = CoverImagePipeline.coverURL(for: first, origin: scope.origin) {
+                let art = Task(priority: .utility) {
+                    await CoverImagePipeline.shared.prefetch([url], maxPixel: 512)
+                }
+                defer { art.cancel() }
+                if !self.isDownloaded(first) {
+                    let _: OK? = try? await client.request("/api/preload", method: "POST",
+                        body: ["ids": [first.id], "current_id": self.clock.id], timeout: 10)
+                }
+                _ = await art.value
+            } else if !self.isDownloaded(first) {
+                let _: OK? = try? await client.request("/api/preload", method: "POST",
+                    body: ["ids": [first.id], "current_id": self.clock.id], timeout: 10)
+            }
+        }
+    }
+
+    func wave() async {
+        guard !loading else { return }
+        guard let scope = waveScope else { authPresented = true; return }
+        loading = true
+        defer { loading = false }
+        var ready = preparedWave
+        if ready.map({ usableWave($0, scope: scope).isEmpty }) ?? true {
+            prepareNextWaveIfNeeded(force: true)
+            // Reuse the already-running startup request, never start a second
+            // identical request when the user taps while it is still pending.
+            if let task = wavePreparationTask { ready = await task.value }
+        }
+        guard !Task.isCancelled, waveScope == scope else { return }
+        var tracks = ready.map { usableWave($0, scope: scope) } ?? []
+        if tracks.isEmpty {
+            let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
+            // Preserve existing cached-wave fallback, but never replay the
+            // immediately previous starter or the currently playing track.
+            let cached = hasNetworkPath ? lastWave : offline
+            tracks = WavePreparationPolicy.candidates(cached, current: clock.id,
+                previousStarter: waveStarterHistory.last, hidden: hidden, blockedArtists: blockedArtists)
+        }
+        guard let first = tracks.first else {
+            error = ready?.message ?? "Нет подходящих треков. Измени настройки или попробуй позже."
+            return
+        }
+        cancelWavePreparation()
+        waveStarterHistory.append(first.id)
+        waveStarterHistory = Array(waveStarterHistory.suffix(16))
+        lastWave = tracks
+        saveSessionSnapshot()
+        play(first, in: tracks, wave: true)
+        // Consuming a prepared wave immediately schedules a different one.
+        // This task cannot start playback itself and never modifies the queue.
+        prepareNextWaveIfNeeded()
     }
     @Published private(set) var automaticFavoritesDownload = false
     private var lastAutoFavoritesCheck = Date.distantPast
@@ -2283,6 +2436,8 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
     func changeServer(_ value: String) async {
         guard let url = ServerAddress.validated(value) else { error = "Нужен HTTPS-адрес без пути и параметров"; return }
+        cancelWavePreparation()
+        waveStarterHistory.removeAll()
         NativePlayer.shared.stop(); preloadTask?.cancel(); preloadTask = nil; lastPreloadIDs = []; lastPreloadAt = .distantPast; leaveSearch(); catalog = []; results = []; artistResults = []; playlists = []; likes = []; account = nil; profileNickname = ""; profileAvatar = nil; searchCache = [:]; artistSearchCache = [:]
         sessionGeneration = UUID(); starting = false; snapshotSaveTask?.cancel(); libraryRefresh.cancel(); connectionCheck?.cancel(); connectionCheck = nil; connectionCheckGeneration = UUID(); sessionReady = false
         stopLiveSync()
