@@ -1722,7 +1722,8 @@ final class NativePlayer {
         let speed = custom ? trackSound.speed : 1
         player.defaultRate = Float(speed)
         if wantsPlay && player.rate != 0 && !enginePlayback.ready { player.rate = Float(speed) }
-        enginePlayback.setSpeed(speed, pitch: custom ? trackSound.pitch : 0)
+        do { try enginePlayback.setSpeed(speed, pitch: custom ? trackSound.pitch : 0) }
+        catch { fallbackFromEngine() }
         enginePlayback.set(custom ? trackSound.bands : eqBands,
                            until: custom ? Date.distantFuture.timeIntervalSince1970 : eqExpiry)
         updateFade()

@@ -28,6 +28,8 @@ final class NativeEQPlaybackTests: XCTestCase {
             try file.write(from: input)
         }
         try playback.load(fileURL, temporary: false, position: 0.25, playing: false)
+        XCTAssertTrue(playback.engine.outputConnectionPoints(for: playback.equalizer, outputBus: 0)
+            .contains { $0.node === playback.limiter })
         try playback.engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 1024)
         let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
         func renderSegment() throws -> Double {
@@ -84,6 +86,20 @@ final class NativeEQPlaybackTests: XCTestCase {
         playback.stop()
         XCTAssertFalse(playback.ready)
         XCTAssertEqual(playback.position, 0)
+    }
+
+    func testNeutralTimePitchUsesDirectEQGraphAfterCustomSettings() throws {
+        let playback = NativeEQPlayback()
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        defer { playback.stop() }
+        try playback.setSpeed(0.8, pitch: -2)
+        playback.connect(format: format)
+        XCTAssertFalse(playback.engine.outputConnectionPoints(for: playback.equalizer, outputBus: 0)
+            .contains { $0.node === playback.limiter })
+        try playback.setSpeed(1, pitch: 0)
+        playback.connect(format: format)
+        XCTAssertTrue(playback.engine.outputConnectionPoints(for: playback.equalizer, outputBus: 0)
+            .contains { $0.node === playback.limiter })
     }
 
     // Render the real AVAudioUnitEQ graph, not a duplicate filter implementation.

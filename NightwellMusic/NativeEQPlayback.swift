@@ -7,7 +7,13 @@ final class NativeEQPlayback {
     let engine = AVAudioEngine()
     let node = AVAudioPlayerNode()
     let equalizer = AVAudioUnitEQ(numberOfBands: 5)
-    let timePitch = AVAudioUnitTimePitch()
+    // A bypassed time-pitch unit can still introduce latency and retain
+    // audio across seeks. Keep the original EQ graph when no effect is used.
+    private lazy var timePitch = AVAudioUnitTimePitch()
+    private var pitchAttached = false
+    private var pitchConnected = false
+    private var speed: Float = 1
+    private var pitch: Float = 0
     let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect,
         componentSubType: kAudioUnitSubType_PeakLimiter,
@@ -39,7 +45,6 @@ final class NativeEQPlayback {
     init() {
         engine.attach(node)
         engine.attach(equalizer)
-        engine.attach(timePitch)
         engine.attach(limiter)
         AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0, 0)
         // Use the unit's normal look-ahead window. A 1 ms attack overreacts
@@ -52,10 +57,24 @@ final class NativeEQPlayback {
         expiry = until
         apply()
     }
-    func setSpeed(_ speed: Double, pitch: Double) {
-        timePitch.rate = Float(speed.isFinite ? min(2, max(0.5, speed)) : 1)
-        timePitch.pitch = Float(pitch.isFinite ? min(1200, max(-1200, pitch * 100)) : 0)
-        timePitch.bypass = abs(timePitch.rate - 1) < 0.001 && abs(timePitch.pitch) < 0.001
+    private var needsTimePitch: Bool { abs(speed - 1) >= 0.001 || abs(pitch) >= 0.001 }
+    func setSpeed(_ speed: Double, pitch: Double) throws {
+        let nextSpeed = Float(speed.isFinite ? min(2, max(0.5, speed)) : 1)
+        let nextPitch = Float(pitch.isFinite ? min(1200, max(-1200, pitch * 100)) : 0)
+        guard nextSpeed != self.speed || nextPitch != self.pitch else { return }
+        let wasPlaying = playing
+        let savedPosition = position
+        self.speed = nextSpeed; self.pitch = nextPitch
+        guard let file else { return }
+        if needsTimePitch != pitchConnected {
+            engine.stop()
+            node.stop()
+            connect(format: file.processingFormat)
+            try seek(savedPosition, playing: wasPlaying)
+        } else if pitchConnected {
+            timePitch.rate = nextSpeed
+            timePitch.pitch = nextPitch
+        }
     }
     func apply() {
         let bands = Date().timeIntervalSince1970 < expiry ? values : [0,0,0,0,0]
@@ -87,8 +106,21 @@ final class NativeEQPlayback {
     }
     func connect(format: AVAudioFormat) {
         engine.connect(node, to: equalizer, format: format)
-        engine.connect(equalizer, to: timePitch, format: format)
-        engine.connect(timePitch, to: limiter, format: format)
+        engine.disconnectNodeOutput(equalizer)
+        if pitchConnected { engine.disconnectNodeOutput(timePitch) }
+        if needsTimePitch {
+            if !pitchAttached { engine.attach(timePitch); pitchAttached = true }
+            timePitch.rate = speed
+            timePitch.pitch = pitch
+            timePitch.bypass = false
+            engine.connect(equalizer, to: timePitch, format: format)
+            engine.connect(timePitch, to: limiter, format: format)
+        } else {
+            // Neutral playback must be exactly the original graph.
+            if pitchAttached { engine.detach(timePitch); pitchAttached = false }
+            engine.connect(equalizer, to: limiter, format: format)
+        }
+        pitchConnected = needsTimePitch
         engine.connect(limiter, to: engine.mainMixerNode, format: format)
     }
     func seek(_ seconds: Double, playing: Bool) throws {
@@ -115,6 +147,7 @@ final class NativeEQPlayback {
         scheduled = UUID()
         let expected = scheduled
         node.stop()
+        if pitchConnected { timePitch.reset() }
         offset = Double(frame) / rate
         pausedPosition = playing ? nil : offset
         node.scheduleSegment(file, startingFrame: frame, frameCount: AVAudioFrameCount(remainingFrames), at: nil,
