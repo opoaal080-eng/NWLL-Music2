@@ -543,13 +543,17 @@ private struct MusicIdentityStories: View {
     @State private var period = 7
     @State private var page = 0
     @State private var animate = false
-    @State private var sharedImage: StoryImage?
+    @State private var sharedImages: StoryImages?
+    @State private var choosingCards = false
+    @State private var selectedCards: Set<Int> = []
+    @State private var pendingExport: [Int]?
     @State private var exporting = false
     @State private var exportFailed = false
 
-    private struct StoryImage: Identifiable {
-        let url: URL
-        var id: URL { url }
+    private struct StoryImages: Identifiable {
+        let id = UUID()
+        let directory: URL
+        let urls: [URL]
     }
 
     private struct StoryPage {
@@ -605,7 +609,9 @@ private struct MusicIdentityStories: View {
                 Button { changePage(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.disabled(page == 0)
                 Spacer()
                 Button {
-                    exportCurrentStory()
+                    selectedCards = [page]
+                    pendingExport = nil
+                    choosingCards = true
                 } label: {
                     if exporting { ProgressView() }
                     else { Label("Поделиться", systemImage: "square.and.arrow.up").font(.subheadline.weight(.semibold)) }
@@ -616,47 +622,131 @@ private struct MusicIdentityStories: View {
             Text("По истории прослушиваний этого устройства").font(.caption).foregroundStyle(.secondary)
         }.padding(22).nightwellFeatureBackdrop().preferredColorScheme(.dark)
         .onChange(of: period) { _ in page = 0 }
-        .sheet(item: $sharedImage) { image in
-            ShareSheet(items: [image.url])
+        .sheet(isPresented: $choosingCards, onDismiss: {
+            guard let selection = pendingExport else { return }
+            pendingExport = nil
+            exportStories(selection)
+        }) {
+            cardPicker
+                .nightwellFeatureSheet()
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $sharedImages) { images in
+            ShareSheet(items: images.urls.map { $0 as Any })
                 .onDisappear {
-                    // The activity controller has finished using the file.
-                    try? FileManager.default.removeItem(at: image.url)
+                    // Keep all exported images until the activity controller closes.
+                    try? FileManager.default.removeItem(at: images.directory)
                 }
         }
-        .alert("Не удалось создать изображение", isPresented: $exportFailed) {
+        .alert("Не удалось создать изображения", isPresented: $exportFailed) {
             Button("OK", role: .cancel) {}
-        } message: { Text("Попробуй поделиться карточкой ещё раз.") }
+        } message: { Text("Попробуй поделиться выбранными карточками ещё раз.") }
     }
     private func changePage(_ offset: Int) {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { page = min(3, max(0, page + offset)) }
     }
-    @MainActor private func exportCurrentStory() {
+    private var cardPicker: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Выбрать карточки").font(.title3.weight(.semibold))
+                    Spacer()
+                    Button { choosingCards = false } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(width: 38, height: 38)
+                            .nightwellLiquidGlass(19)
+                    }.buttonStyle(.plain).accessibilityLabel("Закрыть")
+                }
+                HStack {
+                    Text(period == 7 ? "Неделя" : period == 30 ? "Месяц" : "Год")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(selectedCards.count == pages.count ? "Снять выбор" : "Выбрать все") {
+                        selectedCards = selectedCards.count == pages.count ? [] : Set(pages.indices)
+                    }.font(.subheadline.weight(.semibold)).foregroundStyle(appearance.accent)
+                }
+                ForEach(Array(pages.enumerated()), id: \.offset) { index, item in
+                    cardPickerRow(index: index, item: item)
+                }
+                Button {
+                    pendingExport = selectedCards.sorted()
+                    choosingCards = false
+                } label: {
+                    Label("Поделиться · " + String(selectedCards.count), systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(NightwellFeatureButtonStyle(primary: true))
+                .disabled(selectedCards.isEmpty)
+                Text("Каждая карточка отправляется отдельным изображением.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }.padding(20)
+        }
+        .nightwellFeatureBackdrop()
+    }
+
+    private func cardPickerRow(index: Int, item: StoryPage) -> some View {
+        let selected = selectedCards.contains(index)
+        return Button {
+            if selected { selectedCards.remove(index) }
+            else { selectedCards.insert(index) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 19, weight: .medium))
+                    .frame(width: 38, height: 46)
+                    .foregroundStyle(appearance.progressTint)
+                    .nightwellFeatureCard(10, selected: selected)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title).font(.subheadline.weight(.semibold))
+                    Text(item.value).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected ? appearance.accent : Color.white.opacity(0.35))
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .nightwellFeatureCard(14, selected: selected)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @MainActor private func exportStories(_ selection: [Int]) {
         let items = pages
-        guard items.indices.contains(page), !exporting else { return }
+        let indices = Set(selection).filter { items.indices.contains($0) }.sorted()
+        guard !indices.isEmpty, !exporting else { return }
         exporting = true
         defer { exporting = false }
-        let item = items[page]
-        // Render the same card as the visible story, without controls or animation.
-        // 360 × 640 points at 3x gives an exact 1080 × 1920 PNG.
-        let card = story(item, animated: false)
-            .frame(width: 360, height: 640)
-            .background(Color.black)
-            .environment(\.nightwellAppearance, appearance)
-            .environment(\.colorScheme, .dark)
-            .environment(\.dynamicTypeSize, .large)
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = 3
-        renderer.proposedSize = ProposedViewSize(width: 360, height: 640)
-        guard let data = renderer.uiImage?.pngData() else {
-            exportFailed = true
-            return
-        }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Nightwell-Music-Identity-" + UUID().uuidString + ".png")
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Nightwell-Music-Identity-" + UUID().uuidString, isDirectory: true)
         do {
-            try data.write(to: url, options: .atomic)
-            sharedImage = StoryImage(url: url)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var urls: [URL] = []
+            for index in indices {
+                // Render each original story in display order at 1080 × 1920.
+                let card = story(items[index], animated: false)
+                    .frame(width: 360, height: 640)
+                    .background(Color.black)
+                    .environment(\.nightwellAppearance, appearance)
+                    .environment(\.colorScheme, .dark)
+                    .environment(\.dynamicTypeSize, .large)
+                let renderer = ImageRenderer(content: card)
+                renderer.scale = 3
+                renderer.proposedSize = ProposedViewSize(width: 360, height: 640)
+                guard let data = renderer.uiImage?.pngData() else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                let url = directory.appendingPathComponent("Nightwell-Music-Identity-" + String(index + 1) + ".png")
+                try data.write(to: url, options: .atomic)
+                urls.append(url)
+            }
+            sharedImages = StoryImages(directory: directory, urls: urls)
         } catch {
+            // Do not share a partial selection if any image could not be generated.
+            try? FileManager.default.removeItem(at: directory)
             exportFailed = true
         }
     }
