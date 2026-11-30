@@ -168,6 +168,19 @@ import AVFoundation
         XCTAssertTrue(MusicRecognitionMatch(title: " ", artist: "").searchQuery.isEmpty)
     }
 
+    func testTogetherRhythmDiversifiesAndExcludesExistingTracks() {
+        let tracks = [
+            Track(id: "a", title: "One", artist: "Artist"),
+            Track(id: "b", title: "Two", artist: "ARTIST"),
+            Track(id: "c", title: "Three", artist: "Other"),
+            Track(id: "local_x", title: "Local", artist: "Third"),
+            Track(id: "d", title: "Four", artist: "Third")
+        ]
+        XCTAssertEqual(TogetherRhythm.diverse(tracks, limit: 3).map(\.id), ["a", "c", "d"])
+        XCTAssertEqual(TogetherRhythm.diverse(tracks, excluding: ["a", "c"], limit: 2).map(\.id), ["b", "d"])
+        XCTAssertEqual(TogetherRhythm.seedArtists(Array(tracks.prefix(3))), ["Other", "ARTIST"])
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1
