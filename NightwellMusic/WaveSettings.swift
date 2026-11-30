@@ -25,6 +25,52 @@ struct WaveSettings: Codable, Equatable {
     func save(_ origin: URL, _ account: String) { UserDefaults.standard.set(dictionary, forKey: Self.key(origin, account)) }
 }
 
+// Named rhythm presets are local and isolated by server and account.
+struct WavePreset: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var name: String
+    var settings: WaveSettings
+}
+
+enum WavePresets {
+    static let limit = 8
+    static func key(_ origin: URL, _ account: String) -> String {
+        "nw-wave-presets-v1|" + origin.absoluteString + "|" + account
+    }
+    static func normalized(_ name: String) -> String {
+        String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+    }
+    static func adding(name: String, settings: WaveSettings, to presets: [WavePreset]) -> [WavePreset] {
+        let name = normalized(name)
+        guard !name.isEmpty else { return presets }
+        var result = presets
+        let validated = WaveSettings(settings.dictionary)
+        if let index = result.firstIndex(where: { $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) {
+            result[index].name = name
+            result[index].settings = validated
+        } else {
+            guard result.count < limit else { return presets }
+            result.append(WavePreset(name: name, settings: validated))
+        }
+        return result
+    }
+    static func read(_ origin: URL, _ account: String, defaults: UserDefaults = .standard) -> [WavePreset] {
+        guard let data = defaults.data(forKey: key(origin, account)),
+              let values = try? JSONDecoder().decode([WavePreset].self, from: data) else { return [] }
+        return Array(values.filter { !normalized($0.name).isEmpty }.prefix(limit)).map { value in
+            var preset = value
+            preset.name = normalized(value.name)
+            preset.settings = WaveSettings(value.settings.dictionary)
+            return preset
+        }
+    }
+    static func save(_ presets: [WavePreset], _ origin: URL, _ account: String, defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(Array(presets.prefix(limit))) {
+            defaults.set(data, forKey: key(origin, account))
+        }
+    }
+}
+
 // Local intent mapping uses only the filters already supported by the server.
 enum WaveScenario: String, CaseIterable, Identifiable {
     case morning, night, road, workout, study, rest
@@ -101,6 +147,10 @@ struct NativeWaveSettingsView: View {
     @State private var message = ""
     @State private var prompt = ""
     @State private var activeScenario: WaveScenario?
+    @State private var presets: [WavePreset] = []
+    @State private var presetName = ""
+    @State private var namingPreset = false
+    @State private var presetsExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -163,6 +213,53 @@ struct NativeWaveSettingsView: View {
                         Text("Например: спокойное на вечер, русская музыка, без слов. Запрос меняет фильтры ниже.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    DisclosureGroup(isExpanded: $presetsExpanded) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(presets) { preset in
+                                HStack(spacing: 8) {
+                                    Button {
+                                        draft = preset.settings
+                                        activeScenario = nil
+                                        prompt = ""
+                                        message = ""
+                                    } label: {
+                                        HStack {
+                                            Text(preset.name).lineLimit(1)
+                                            Spacer()
+                                            if draft == preset.settings {
+                                                Image(systemName: "checkmark").foregroundStyle(appearance.accent)
+                                            }
+                                        }.frame(minHeight: 40)
+                                    }.buttonStyle(.plain)
+                                    Menu {
+                                        Button("Удалить", role: .destructive) {
+                                            presets.removeAll { $0.id == preset.id }
+                                            savePresets()
+                                        }
+                                    } label: {
+                                        Image(systemName: "ellipsis").frame(width: 40, height: 40)
+                                            .accessibilityLabel("Действия: " + preset.name)
+                                    }
+                                }
+                            }
+                            Button {
+                                presetName = ""
+                                namingPreset = true
+                            } label: {
+                                Label("Сохранить текущие фильтры", systemImage: "plus")
+                                    .font(.subheadline)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .frame(minHeight: 44)
+                            }.buttonStyle(.plain)
+                            Text("До 8 наборов. Одинаковое название обновляет сохранённый набор.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.padding(.top, 6)
+                    } label: {
+                        Label("Мои настройки ритма", systemImage: "bookmark")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .tint(appearance.accent)
+                    .disabled(applying)
                     ForEach(0..<3, id: \.self) { section in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(WaveSettings.titles[section])
@@ -230,8 +327,40 @@ struct NativeWaveSettingsView: View {
         .padding(.bottom, 2)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.clear)
-        .onAppear { draft = WaveSettings.read(store.origin, store.account?.id ?? "device") }
-
+        .onAppear { reloadPresets() }
+        .onChange(of: store.account?.id) { _ in reloadPresets() }
+        .onChange(of: store.origin) { _ in reloadPresets() }
+        .alert("Сохранить настройки ритма", isPresented: $namingPreset) {
+            TextField("Название", text: $presetName)
+            Button("Отмена", role: .cancel) {}
+            Button("Сохранить") {
+                let updated = WavePresets.adding(name: presetName, settings: draft, to: presets)
+                if WavePresets.normalized(presetName).isEmpty {
+                    message = "Введи название набора."
+                } else if updated == presets && presets.count >= WavePresets.limit &&
+                            !presets.contains(where: { $0.name.compare(WavePresets.normalized(presetName), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) {
+                    message = "Удалить один набор перед добавлением нового."
+                } else {
+                    presets = updated
+                    savePresets()
+                    message = "Настройки сохранены."
+                }
+            }
+        } message: {
+            Text("Сохраняются выбранные характер, настроение и язык.")
+        }
+    }
+    private func reloadPresets() {
+        let account = store.account?.id ?? "device"
+        draft = WaveSettings.read(store.origin, account)
+        presets = WavePresets.read(store.origin, account)
+        activeScenario = nil
+        prompt = ""
+        message = ""
+        namingPreset = false
+    }
+    private func savePresets() {
+        WavePresets.save(presets, store.origin, store.account?.id ?? "device")
     }
     private func interpretPrompt() {
         guard let next = WaveTextIntent.parse(prompt, base: draft) else {

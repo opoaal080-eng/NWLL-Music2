@@ -13,6 +13,32 @@ import AVFoundation
         XCTAssertEqual(parsed?.language, "ru")
         XCTAssertNil(WaveTextIntent.parse("xyz", base: base))
     }
+    func testWavePresetsAreNamedBoundedAndAccountScoped() throws {
+        let suite = "nw-wave-preset-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = URL(string: "https://music.nightwell.fun/")!
+        let calm = WaveSettings(["mood": "calm", "language": "instrumental"])
+        let energetic = WaveSettings(["mood": "energetic"])
+        var values = WavePresets.adding(name: "  Учёба  ", settings: calm, to: [])
+        XCTAssertEqual(values.first?.name, "Учёба")
+        XCTAssertEqual(values.first?.settings, calm)
+        let id = values.first?.id
+        values = WavePresets.adding(name: "учёба", settings: energetic, to: values)
+        XCTAssertEqual(values.count, 1)
+        XCTAssertEqual(values.first?.id, id)
+        XCTAssertEqual(values.first?.settings, energetic)
+        XCTAssertEqual(WavePresets.adding(name: " ", settings: calm, to: values), values)
+        for i in 0..<12 {
+            values = WavePresets.adding(name: "Preset " + String(i), settings: calm, to: values)
+        }
+        XCTAssertEqual(values.count, WavePresets.limit)
+        WavePresets.save(values, url, "A", defaults: defaults)
+        XCTAssertEqual(WavePresets.read(url, "A", defaults: defaults), values)
+        XCTAssertTrue(WavePresets.read(url, "B", defaults: defaults).isEmpty)
+        XCTAssertTrue(WavePresets.read(URL(string: "https://example.com/")!, "A", defaults: defaults).isEmpty)
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1
