@@ -2331,6 +2331,39 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
         } catch { self.error = error.localizedDescription }
     }
+    // Bulk copy confirms the destination's actual contents, without changing the source.
+    func addCollectionTracks(_ tracks: [Track], to target: Playlist) async -> Int? {
+        guard let owner = account?.id else { authPresented = true; return nil }
+        let server = origin, client = api, generation = sessionGeneration
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
+        let path = "/api/playlists/" + target.id + "/tracks"
+        let wanted = Set(tracks.map(\.id))
+        guard !wanted.isEmpty else { return 0 }
+        do {
+            let before: TrackResult = try await client.request(path, timeout: 15)
+            guard current(), !Task.isCancelled else { return nil }
+            var known = Set(before.tracks.map(\.id))
+            for track in tracks where known.insert(track.id).inserted {
+                guard current(), !Task.isCancelled else { return nil }
+                do {
+                    let _: OK = try await client.request(path + "/" + track.id, method: "POST")
+                } catch {
+                    // Verify any completed writes, including requests whose response was lost.
+                    break
+                }
+            }
+            guard current(), !Task.isCancelled else { return nil }
+            let after: TrackResult = try await client.request(path, timeout: 15)
+            guard current() else { return nil }
+            persistPlaylistTracks(after.tracks, playlist: target.id)
+            objectWillChange.send()
+            return Set(after.tracks.map(\.id)).intersection(wanted).count
+        } catch {
+            if current() { self.error = "Не удалось подтвердить добавление треков. Проверь плейлист и подключение." }
+            return nil
+        }
+    }
+
     func findReplacement(for track: Track) async -> [Track] {
         let server = origin, owner = account?.id, client = api
         var candidates = catalog + offline + results

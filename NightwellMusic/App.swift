@@ -2027,12 +2027,28 @@ enum CollectionTrackFilter {
     }
 }
 
+enum CollectionSelection {
+    static func tracks(_ collection: [Track], ids: Set<String>) -> [Track] {
+        var seen = Set<String>()
+        return collection.filter { ids.contains($0.id) && seen.insert($0.id).inserted }
+    }
+    static func toggleVisible(_ ids: Set<String>, visible: [Track]) -> Set<String> {
+        let visibleIDs = Set(visible.map(\.id))
+        return visibleIDs.isSubset(of: ids) ? ids.subtracting(visibleIDs) : ids.union(visibleIDs)
+    }
+}
+
 private struct CollectionTrackSearch: View {
     @EnvironmentObject private var store: MusicStore
     let tracks: [Track]
     var playlist: Playlist? = nil
     @State private var query = ""
     @State private var expanded = false
+    @State private var selecting = false
+    @State private var selected = Set<String>()
+    @State private var copying = false
+    @State private var operation = UUID()
+    @State private var selectionMessage = ""
     @FocusState private var focused: Bool
     private var scope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") + "|" + (playlist?.id ?? "") }
 
@@ -2065,6 +2081,9 @@ private struct CollectionTrackSearch: View {
                         }.buttonStyle(.plain)
                     }
                     Menu {
+                        Button("Выбрать треки", systemImage: "checkmark.circle") {
+                            selecting = true; selected = []; selectionMessage = ""
+                        }
                         Button("Перемешать все", systemImage: "shuffle") {
                             let queue = tracks.shuffled()
                             if let first = queue.first { store.play(first, in: queue) }
@@ -2090,14 +2109,100 @@ private struct CollectionTrackSearch: View {
                 Text("Найдено: " + String(results.count))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if results.isEmpty && !tracks.isEmpty {
+            if selecting {
+                selectionControls(visible: results)
+                if !selectionMessage.isEmpty {
+                    Text(selectionMessage).font(.caption).foregroundStyle(.secondary)
+                }
+                LazyVStack(spacing: 5) {
+                    ForEach(results) { track in
+                        Button {
+                            if selected.contains(track.id) { selected.remove(track.id) }
+                            else { selected.insert(track.id) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: selected.contains(track.id) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                Cover(track: track, origin: store.origin, pixelWidth: 112)
+                                    .frame(width: 44, height: 44)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(track.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                    Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                            }.frame(minHeight: 52).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                         .accessibilityAddTraits(selected.contains(track.id) ? .isSelected : [])
+                         .disabled(copying)
+                    }
+                }
+            } else if results.isEmpty && !tracks.isEmpty {
                 Text("Ничего не найдено").font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 90)
             } else {
                 TrackList(tracks: results, playlist: playlist, embedded: true, playbackQueue: tracks)
             }
         }
-        .onChange(of: scope) { _ in query = ""; expanded = false; focused = false }
+        .onChange(of: scope) { _ in
+            query = ""; expanded = false; focused = false
+            selecting = false; selected = []; copying = false
+            operation = UUID(); selectionMessage = ""
+        }
+    }
+
+    private func selectionControls(visible: [Track]) -> some View {
+        let chosen = CollectionSelection.tracks(tracks, ids: selected)
+        let allVisible = !visible.isEmpty && Set(visible.map(\.id)).isSubset(of: selected)
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("Выбрано: " + String(chosen.count)).font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("Готово") { selecting = false; selected = []; selectionMessage = "" }
+                    .disabled(copying)
+            }
+            HStack {
+                Button(allVisible ? "Снять выбор" : "Выбрать видимые") {
+                    selected = CollectionSelection.toggleVisible(selected, visible: visible)
+                }.disabled(visible.isEmpty || copying)
+                Spacer()
+                Menu {
+                    Button("Слушать выбранное", systemImage: "play.fill") {
+                        if let first = chosen.first { store.play(first, in: chosen) }
+                    }
+                    Button("Перемешать", systemImage: "shuffle") {
+                        let queue = chosen.shuffled()
+                        if let first = queue.first { store.play(first, in: queue) }
+                    }
+                    Button("Скачать выбранное", systemImage: "arrow.down.to.line") {
+                        Task { await store.download(chosen) }
+                    }.disabled(chosen.allSatisfy { store.isDownloaded($0) })
+                    Menu("Добавить в плейлист") {
+                        ForEach(store.playlists.filter { $0.id != playlist?.id }) { target in
+                            Button(target.name) { copy(chosen, to: target) }
+                        }
+                    }.disabled(store.account == nil || !store.playlists.contains(where: { $0.id != playlist?.id }))
+                } label: {
+                    if copying { ProgressView() }
+                    else { Label("Действия", systemImage: "ellipsis.circle") }
+                }.disabled(chosen.isEmpty || copying)
+            }.font(.subheadline)
+        }.padding(12)
+         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
+    }
+
+    private func copy(_ tracks: [Track], to target: Playlist) {
+        guard !copying else { return }
+        let token = UUID()
+        operation = token; copying = true; selectionMessage = ""
+        Task {
+            let result = await store.addCollectionTracks(tracks, to: target)
+            guard operation == token else { return }
+            copying = false
+            if let result {
+                selectionMessage = "Подтверждено в плейлисте: " + String(result) + " из " + String(tracks.count)
+            }
+        }
     }
 }
 

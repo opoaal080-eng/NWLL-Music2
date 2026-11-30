@@ -96,6 +96,16 @@ import AVFoundation
         XCTAssertEqual(PlaylistOrganization.copyName("Mix", existing: ["Mix (копия)", "mix (копия 2)"]), "Mix (копия 3)")
     }
 
+    func testCollectionSelectionKeepsOriginalOrderAndHiddenSelections() {
+        let tracks = ["a", "b", "c", "a"].map { Track(id: $0, title: $0, artist: "Artist") }
+        let selected: Set<String> = ["c", "a"]
+        XCTAssertEqual(CollectionSelection.tracks(tracks, ids: selected).map(\.id), ["a", "c"])
+        let visible = Array(tracks.prefix(2))
+        XCTAssertEqual(CollectionSelection.toggleVisible(selected, visible: visible), ["a", "b", "c"])
+        XCTAssertEqual(CollectionSelection.toggleVisible(["a", "b", "c"], visible: visible), ["c"])
+        XCTAssertTrue(CollectionSelection.tracks(tracks, ids: ["missing"]).isEmpty)
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1
