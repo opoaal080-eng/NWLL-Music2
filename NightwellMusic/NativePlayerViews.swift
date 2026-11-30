@@ -742,6 +742,7 @@ struct FullPlayer: View {
     @State private var smartRepeatTrack: String?
     @State private var showSmartRepeat = false
     @State private var showSleepTimer = false
+    @State private var showLyricSearch = false
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var seeking = false
@@ -849,13 +850,22 @@ struct FullPlayer: View {
     private var playerPlaybackUpdates: some View {
         playerWithSheets
             .onChange(of: clock.displayCurrent?.id) { _ in refreshNativeMenu() }
-            .onChange(of: clock.id) { _ in showSmartRepeat = false; smartRepeatTrack = nil }
+            .onChange(of: clock.id) { _ in
+                showSmartRepeat = false; smartRepeatTrack = nil; showLyricSearch = false
+            }
             .onChange(of: store.likes) { _ in refreshNativeMenu() }
     }
 
     private var playerWithSheets: some View {
         playerLifecycle
         .sheet(item: $feature) { PremiumFeatureView(kind: $0).environmentObject(store) }
+        .sheet(isPresented: $showLyricSearch) {
+            LyricSearchSheet(track: clock.current, lyrics: store.lyrics.value) { trackID, position in
+                guard clock.id == trackID else { return }
+                NativePlayer.shared.seek(position)
+            }
+            .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showSleepTimer) {
             PlaybackSleepTimerView()
                 .presentationDetents([.medium, .large])
@@ -1037,9 +1047,25 @@ struct FullPlayer: View {
     @ViewBuilder private var artworkInteraction: some View {
                 GeometryReader { box in
                     if showLyrics {
-                        SharedLyricsPanel(model: store.lyrics, clock: clock)
-                            .id(clock.id)
-                            .background { GeometryReader { proxy in Color.clear.preference(key: PlayerLyricsFramePreference.self, value: proxy.frame(in: .global)) } }
+                        VStack(spacing: 4) {
+                            HStack {
+                                Spacer()
+                                Button {
+                                    showLyricSearch = true
+                                } label: {
+                                    Label("Найти строку", systemImage: "magnifyingglass")
+                                        .font(.caption.weight(.medium))
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 36)
+                                        .background(.white.opacity(0.08), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(LyricSearch.entries(store.lyrics.value).isEmpty)
+                            }.padding(.horizontal, 8)
+                            SharedLyricsPanel(model: store.lyrics, clock: clock)
+                                .id(clock.id)
+                        }
+                        .background { GeometryReader { proxy in Color.clear.preference(key: PlayerLyricsFramePreference.self, value: proxy.frame(in: .global)) } }
 
                     } else {
                         let inlineVisible = inlineLyricVisible
@@ -1372,6 +1398,89 @@ struct FullPlayer: View {
         .accessibilityLabel("Действия с треком")
     }
 }
+// Preserve repeated lyric occurrences and their original timestamps.
+enum LyricSearch {
+    struct Entry: Identifiable, Equatable {
+        let id: Int
+        let text: String
+        let time: Double?
+    }
+    static func entries(_ lyrics: Lyrics?) -> [Entry] {
+        guard let lyrics else { return [] }
+        if lyrics.synced == true, let lines = lyrics.lines, !lines.isEmpty {
+            return lines.enumerated().compactMap { index, line in
+                let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { return nil }
+                let time = line.time.isFinite && line.time >= 0 ? line.time : nil
+                return Entry(id: index, text: text, time: time)
+            }
+        }
+        return (lyrics.plain ?? "").components(separatedBy: .newlines).enumerated().compactMap { index, value in
+            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : Entry(id: index, text: text, time: nil)
+        }
+    }
+    static func matching(_ entries: [Entry], query: String) -> [Entry] {
+        let words = query.split(whereSeparator: { $0.isWhitespace })
+        return entries.filter { entry in
+            words.allSatisfy { word in
+                entry.text.range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+        }
+    }
+}
+
+private struct LyricSearchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let track: Track?
+    let lyrics: Lyrics?
+    let seek: (String, Double) -> Void
+    @State private var query = ""
+    var body: some View {
+        let entries = LyricSearch.entries(lyrics)
+        let matches = LyricSearch.matching(entries, query: query)
+        NavigationStack {
+            List {
+                if let track {
+                    Section {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(track.title).font(.headline)
+                            Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section("Строки: " + String(matches.count)) {
+                    if matches.isEmpty {
+                        Text("Ничего не найдено").foregroundStyle(.secondary)
+                    }
+                    ForEach(matches) { line in
+                        if let time = line.time, let track {
+                            Button {
+                                seek(track.id, time)
+                                dismiss()
+                            } label: {
+                                HStack(alignment: .top, spacing: 12) {
+                                    Text(line.text).frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(formatTime(time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    Image(systemName: "play.fill").font(.caption)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        } else {
+                            Text(line.text).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                Text("Нажми на строку с таймкодом, чтобы перейти к этому моменту. В обычных текстах перемотка недоступна.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .navigationTitle("Поиск по тексту")
+            .searchable(text: $query, prompt: "Слово или фраза")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+            .preferredColorScheme(.dark)
+        }
+    }
+}
+
 private struct PlaybackSleepTimerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nightwellAppearance) private var appearance

@@ -142,6 +142,25 @@ import AVFoundation
         XCTAssertFalse(player.removeUpcomingTracks(ids: ["A", "past"]))
     }
 
+    func testLyricSearchPreservesRepeatedLinesAndSupportsPlainText() {
+        let timed = Lyrics(lines: [
+            Lyrics.Line(time: 5, text: "Hello world"),
+            Lyrics.Line(time: 10, text: "Other line"),
+            Lyrics.Line(time: 30, text: "HELLO world"),
+            Lyrics.Line(time: 40, text: " ")
+        ], synced: true)
+        let entries = LyricSearch.entries(timed)
+        XCTAssertEqual(entries.count, 3)
+        let found = LyricSearch.matching(entries, query: "hello WORLD")
+        XCTAssertEqual(found.map(\.id), [0, 2])
+        XCTAssertEqual(found.compactMap(\.time), [5, 30])
+        XCTAssertTrue(LyricSearch.matching(entries, query: "missing").isEmpty)
+        let plain = LyricSearch.entries(Lyrics(plain: "Первая\n\nВторая", synced: false))
+        XCTAssertEqual(plain.map(\.text), ["Первая", "Вторая"])
+        XCTAssertTrue(plain.allSatisfy { $0.time == nil })
+        XCTAssertTrue(LyricSearch.entries(nil).isEmpty)
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1
