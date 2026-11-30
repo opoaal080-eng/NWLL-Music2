@@ -8,6 +8,7 @@ struct LibraryOverview: View {
     @ObservedObject private var premium = PremiumFeatureState.shared
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showListeningLibrary = false
 
     let favorites: [Track]
     let scrollPosition: Binding<String?>
@@ -66,6 +67,10 @@ struct LibraryOverview: View {
                     libraryTile("Умные плейлисты", icon: "waveform.path",
                                 detail: (premium.allowed || !premium.entitlementVerified) ? "Для тебя" : "Premium", compact: compact, action: openSmartPlaylists)
                         .id("library-smart")
+                    libraryTile("История", icon: "clock.arrow.circlepath",
+                                detail: "Недавнее и на повторе", compact: compact,
+                                action: { showListeningLibrary = true })
+                        .id("library-listening-history")
                 }
                 .scrollTargetLayout()
 
@@ -78,6 +83,9 @@ struct LibraryOverview: View {
         .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
         .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
         .scrollDismissesKeyboard(.interactively)
+        }
+        .sheet(isPresented: $showListeningLibrary) {
+            ListeningLibraryView().environmentObject(store)
         }
     }
 
@@ -182,5 +190,116 @@ struct NightwellFavoriteHeartArtwork: View {
             .frame(width: width, height: height)
             .rotationEffect(.degrees(-8))
             .shadow(color: .purple.opacity(0.18), radius: 16, y: 8)
+    }
+}
+
+
+/// The daily history is already collected locally, including offline listening.
+private struct ListeningLibraryView: View {
+    @EnvironmentObject private var store: MusicStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.nightwellAppearance) private var appearance
+    @State private var history: [MusicIdentityEntry] = []
+    @State private var mode = 0
+    @State private var query = ""
+
+    private var scope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") }
+    private var online: Bool { store.account != nil && store.connectionStatus == "Онлайн" }
+    private var entries: [MusicIdentityEntry] {
+        let values = mode == 0 ? ListeningLibrary.latest(history) :
+            ListeningLibrary.ranked(history, days: mode == 1 ? 7 : 30)
+        return Array(values.filter { ListeningLibrary.matches($0, query: query) }.prefix(mode == 0 ? 150 : 50))
+    }
+
+    var body: some View {
+        let downloaded = Dictionary(store.offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let known = Dictionary((store.favoriteTrackDetails + store.catalog + store.clock.queue).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let rows = entries
+        let tracks = rows.compactMap { ListeningLibrary.track($0, known: known, downloaded: downloaded, online: online) }
+        let queue = uniqueTracks(tracks)
+        NavigationStack {
+            List {
+                Picker("Подборка", selection: $mode) {
+                    Text("Недавнее").tag(0)
+                    Text("7 дней").tag(1)
+                    Text("30 дней").tag(2)
+                }.pickerStyle(.segmented)
+                if !queue.isEmpty {
+                    Section {
+                        Button {
+                            if let first = queue.first { store.play(first, in: queue); dismiss() }
+                        } label: {
+                            Label(mode == 0 ? "Слушать историю" : "Слушать на повторе", systemImage: "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Button {
+                            let shuffled = queue.shuffled()
+                            if let first = shuffled.first { store.play(first, in: shuffled); dismiss() }
+                        } label: {
+                            Label("Перемешать", systemImage: "shuffle").font(.subheadline)
+                        }
+                    }
+                }
+                if rows.isEmpty {
+                    Section {
+                        Text(query.isEmpty ? "Пока нет прослушиваний за этот период." : "Ничего не найдено.")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Section(mode == 0 ? "Недавние прослушивания" : "На повторе") {
+                        ForEach(rows) { item in
+                            let track = ListeningLibrary.track(item, known: known, downloaded: downloaded, online: online)
+                            HStack(spacing: 10) {
+                                Button {
+                                    if let track { store.play(track, in: queue); dismiss() }
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                            Text(item.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            Text(mode == 0 ? item.day.formatted(date: .abbreviated, time: .omitted) :
+                                                String(Int(item.seconds / 60)) + " мин · " + String(item.plays) + " просл.")
+                                                .font(.caption2).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if downloaded[item.trackID] != nil {
+                                            Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(appearance.accent)
+                                        }
+                                        Image(systemName: track == nil ? "wifi.slash" : "play.fill").font(.caption)
+                                    }.contentShape(Rectangle())
+                                }.buttonStyle(.plain).disabled(track == nil)
+                                if let track {
+                                    Menu {
+                                        Button("Играть следующим") { store.enqueue(track, next: true) }
+                                        Button("Добавить в очередь") { store.enqueue(track) }
+                                    } label: {
+                                        Image(systemName: "ellipsis").frame(width: 40, height: 40)
+                                            .accessibilityLabel("Действия: " + item.title)
+                                    }
+                                }
+                            }.padding(.vertical, 3)
+                        }
+                    }
+                }
+                Text("История этого устройства, включая офлайн. Без интернета доступны только скачанные треки. Старые записи сгруппированы по дням.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .navigationTitle("История")
+            .searchable(text: $query, prompt: "Трек или исполнитель")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+            .task(id: scope) {
+                history = MusicIdentityHistory.shared.snapshot(origin: store.origin, owner: store.account?.id ?? "device")
+                query = ""
+            }
+            .refreshable {
+                history = MusicIdentityHistory.shared.snapshot(origin: store.origin, owner: store.account?.id ?? "device")
+            }
+            .preferredColorScheme(.dark)
+        }
+    }
+
+    private func uniqueTracks(_ values: [Track]) -> [Track] {
+        var ids = Set<String>()
+        return values.filter { ids.insert($0.id).inserted }
     }
 }

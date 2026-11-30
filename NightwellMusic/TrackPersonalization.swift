@@ -74,6 +74,58 @@ struct MusicIdentityEntry: Codable, Identifiable {
     var artist: String
     var seconds: Double
     var plays: Int
+    // Optional for compatibility with existing daily listening records.
+    var lastPlayed: Date? = nil
+    var playbackTrack: Track? = nil
+}
+
+enum ListeningLibrary {
+    static func latest(_ entries: [MusicIdentityEntry]) -> [MusicIdentityEntry] {
+        entries.sorted {
+            let a = $0.lastPlayed ?? $0.day
+            let b = $1.lastPlayed ?? $1.day
+            return a == b ? $0.id < $1.id : a > b
+        }
+    }
+
+    static func ranked(_ entries: [MusicIdentityEntry], days: Int?, now: Date = Date(),
+                       calendar: Calendar = .current) -> [MusicIdentityEntry] {
+        let start = days.flatMap { calendar.date(byAdding: .day, value: 1 - max(1, $0), to: calendar.startOfDay(for: now)) }
+        let eligible = entries.filter { entry in
+            entry.seconds.isFinite && entry.seconds > 0 &&
+            entry.day <= now && (start.map { entry.day >= $0 } ?? true)
+        }
+        let groups = Dictionary(grouping: latest(eligible), by: \.trackID)
+        return groups.values.compactMap { group -> MusicIdentityEntry? in
+            guard var item = group.first else { return nil }
+            item.seconds = group.reduce(0) { $0 + $1.seconds }
+            item.plays = group.reduce(0) { $0 + $1.plays }
+            return item
+        }.sorted {
+            if $0.seconds != $1.seconds { return $0.seconds > $1.seconds }
+            if $0.plays != $1.plays { return $0.plays > $1.plays }
+            return $0.trackID < $1.trackID
+        }
+    }
+
+    static func matches(_ item: MusicIdentityEntry, query: String) -> Bool {
+        let terms = query.split(whereSeparator: { $0.isWhitespace })
+        let text = item.title + " " + item.artist
+        return terms.allSatisfy {
+            text.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+
+    static func track(_ item: MusicIdentityEntry, known: [String: Track], downloaded: [String: Track], online: Bool) -> Track? {
+        if let local = downloaded[item.trackID] { return local }
+        guard online, !item.trackID.hasPrefix("local_") else { return nil }
+        var result = known[item.trackID] ?? item.playbackTrack ??
+            Track(id: item.trackID, title: item.title, artist: item.artist)
+        result._offline = nil
+        result._offline_account = nil
+        result._offline_lyrics = nil
+        return result
+    }
 }
 final class MusicIdentityHistory {
     static let shared = MusicIdentityHistory()
@@ -100,6 +152,14 @@ final class MusicIdentityHistory {
         var item = entries[id] ?? MusicIdentityEntry(id: id, day: day, trackID: track.id,
             title: track.title, artist: track.artist, seconds: 0, plays: 0)
         item.seconds += seconds
+        if session != lastSession || item.playbackTrack == nil {
+            var metadata = track
+            metadata._offline_lyrics = nil
+            metadata._offline = nil
+            metadata._offline_account = nil
+            item.playbackTrack = metadata
+        }
+        item.lastPlayed = Date()
         if session != lastSession { item.plays += 1; lastSession = session }
         entries[id] = item; dirty = true
         if Date().timeIntervalSince(lastWrite) >= 15 { flush() }

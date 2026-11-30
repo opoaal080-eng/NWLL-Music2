@@ -39,6 +39,33 @@ import AVFoundation
         XCTAssertTrue(WavePresets.read(URL(string: "https://example.com/")!, "A", defaults: defaults).isEmpty)
     }
 
+    func testListeningLibraryRanksHistoryAndFiltersOfflinePlayback() throws {
+        let now = Date()
+        let today = Calendar.current.startOfDay(for: now)
+        let yesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: today))
+        let old = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -20, to: today))
+        let a = MusicIdentityEntry(id: "1", day: today, trackID: "a", title: "Ночь", artist: "Artist", seconds: 60, plays: 1)
+        let b = MusicIdentityEntry(id: "2", day: yesterday, trackID: "a", title: "Ночь", artist: "Artist", seconds: 120, plays: 2)
+        let c = MusicIdentityEntry(id: "3", day: today, trackID: "b", title: "Other", artist: "Singer", seconds: 150, plays: 1)
+        let d = MusicIdentityEntry(id: "4", day: old, trackID: "c", title: "Old", artist: "Artist", seconds: 400, plays: 3)
+        let rows = [a, b, c, d]
+        let week = ListeningLibrary.ranked(rows, days: 7, now: now)
+        XCTAssertEqual(week.map(\.trackID), ["a", "b"])
+        XCTAssertEqual(week.first?.seconds, 180)
+        XCTAssertEqual(week.first?.plays, 3)
+        XCTAssertEqual(ListeningLibrary.ranked(rows, days: 30, now: now).first?.trackID, "c")
+        XCTAssertTrue(ListeningLibrary.matches(a, query: "ночь artist"))
+        XCTAssertFalse(ListeningLibrary.matches(a, query: "other"))
+        XCTAssertNil(ListeningLibrary.track(a, known: [:], downloaded: [:], online: false))
+        XCTAssertEqual(ListeningLibrary.track(a, known: [:], downloaded: [:], online: true)?.id, "a")
+        let downloaded = Track(id: "a", title: "Ночь", artist: "Artist", _offline: true)
+        XCTAssertEqual(ListeningLibrary.track(a, known: [:], downloaded: ["a": downloaded], online: false), downloaded)
+        let legacy = try JSONEncoder().encode(a)
+        let decoded = try JSONDecoder().decode(MusicIdentityEntry.self, from: legacy)
+        XCTAssertNil(decoded.lastPlayed)
+        XCTAssertNil(decoded.playbackTrack)
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1
