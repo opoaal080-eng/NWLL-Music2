@@ -85,7 +85,7 @@ struct LibraryOverview: View {
         .scrollDismissesKeyboard(.interactively)
         }
         .sheet(isPresented: $showListeningLibrary) {
-            ListeningLibraryView().environmentObject(store)
+            ListeningLibraryView().environmentObject(store).nightwellFeatureSheet()
         }
     }
 
@@ -218,14 +218,12 @@ private struct ListeningLibraryView: View {
         let tracks = rows.compactMap { ListeningLibrary.track($0, known: known, downloaded: downloaded, online: online) }
         let queue = uniqueTracks(tracks)
         NavigationStack {
-            List {
-                Picker("Подборка", selection: $mode) {
-                    Text("Недавнее").tag(0)
-                    Text("7 дней").tag(1)
-                    Text("30 дней").tag(2)
-                }.pickerStyle(.segmented)
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                NightwellFeatureSegments(selection: $mode, options: [("Недавнее", 0), ("7 дней", 1), ("30 дней", 2)])
+                NightwellFeatureSearchField(text: $query, placeholder: "Трек или исполнитель")
                 if !queue.isEmpty {
-                    Section {
+                    NightwellFeatureSection {
                         Button {
                             if let first = queue.first { store.play(first, in: queue); dismiss() }
                         } label: {
@@ -241,12 +239,12 @@ private struct ListeningLibraryView: View {
                     }
                 }
                 if rows.isEmpty {
-                    Section {
+                    NightwellFeatureSection {
                         Text(query.isEmpty ? "Пока нет прослушиваний за этот период." : "Ничего не найдено.")
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    Section(mode == 0 ? "Недавние прослушивания" : "На повторе") {
+                    NightwellFeatureSection(mode == 0 ? "Недавние прослушивания" : "На повторе") {
                         ForEach(rows) { item in
                             let track = ListeningLibrary.track(item, known: known, downloaded: downloaded, online: online)
                             HStack(spacing: 10) {
@@ -254,6 +252,11 @@ private struct ListeningLibraryView: View {
                                     if let track { store.play(track, in: queue); dismiss() }
                                 } label: {
                                     HStack {
+                                        if let track {
+                                            Cover(track: track, origin: store.origin, pixelWidth: 100)
+                                                .frame(width: 44, height: 44)
+                                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                                        }
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
                                             Text(item.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -283,9 +286,13 @@ private struct ListeningLibraryView: View {
                 }
                 Text("История этого устройства, включая офлайн. Без интернета доступны только скачанные треки. Старые записи сгруппированы по дням.")
                     .font(.caption).foregroundStyle(.secondary)
+                }.padding(.horizontal, 20).padding(.vertical, 16)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .nightwellFeatureBackdrop()
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .navigationTitle("История")
-            .searchable(text: $query, prompt: "Трек или исполнитель")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
             .task(id: scope) {
                 history = MusicIdentityHistory.shared.snapshot(origin: store.origin, owner: store.account?.id ?? "device")

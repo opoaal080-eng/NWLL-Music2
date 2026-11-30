@@ -362,12 +362,12 @@ struct NightwellTogetherSheet: View {
                 Image(systemName: icon).frame(width: 24)
                 Text(title)
                 Spacer(minLength: 4)
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView().tint(appearance.accent) }
             }
             .font(.system(size: 15, weight: .semibold))
             .padding(16)
             .foregroundStyle(.white)
-            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+            .nightwellFeatureCard(16)
         }
         .buttonStyle(.plain)
         .disabled(busy)
@@ -396,7 +396,7 @@ struct NightwellTogetherSheet: View {
                             .textFieldStyle(.plain)
                             .font(.system(size: 15))
                             .padding(16)
-                            .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+                            .nightwellFeatureCard(16)
                         action("Присоединиться", icon: "person.2.fill", busy: session.busy) {
                             await session.join(inviteInput, store: store)
                         }
@@ -419,9 +419,9 @@ struct NightwellTogetherSheet: View {
                                 Label("Пригласить по ссылке", systemImage: "square.and.arrow.up")
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(16)
-                                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                                    .nightwellFeatureCard(16)
                             }
-                            .tint(.white)
+                            .tint(appearance.accent)
                             action("Скопировать приглашение", icon: "doc.on.doc") {
                                 UIPasteboard.general.url = url
                             }
@@ -435,7 +435,7 @@ struct NightwellTogetherSheet: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(16)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                            .nightwellFeatureCard(16)
                         }
                         HStack(spacing: 12) {
                             Button {
@@ -459,7 +459,7 @@ struct NightwellTogetherSheet: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 19))
-                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                        .nightwellFeatureCard(16)
 
                         DisclosureGroup(isExpanded: $tasteExpanded) {
                             VStack(alignment: .leading, spacing: 10) {
@@ -476,7 +476,7 @@ struct NightwellTogetherSheet: View {
                                         else { tasteSelected.insert(track.id) }
                                     } label: {
                                         HStack {
-                                            Image(systemName: tasteSelected.contains(track.id) ? "checkmark.circle.fill" : "circle")
+                                            Image(systemName: tasteSelected.contains(track.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(tasteSelected.contains(track.id) ? appearance.accent : Color.white.opacity(0.45))
                                             VStack(alignment: .leading, spacing: 3) {
                                                 Text(track.title).lineLimit(1)
                                                 Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -498,8 +498,8 @@ struct NightwellTogetherSheet: View {
                             }.padding(.top, 12)
                         } label: {
                             Label("Совместный ритм", systemImage: "waveform.path")
-                                .font(.headline)
-                        }.padding(16).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                                .font(.headline).foregroundStyle(appearance.accent)
+                        }.padding(16).nightwellFeatureCard(16)
                         .onChange(of: session.code) { _ in
                             tasteCandidates = []; tasteSelected = []; tasteExpanded = false
                         }
@@ -521,7 +521,7 @@ struct NightwellTogetherSheet: View {
                                         Spacer(minLength: 0)
                                     }
                                     .padding(12)
-                                    .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 12))
+                                    .nightwellFeatureCard(12)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -539,12 +539,8 @@ struct NightwellTogetherSheet: View {
                 }
                 .padding(20)
             }
-            .background {
-                NightwellThemedBackground {
-                    LinearGradient(colors: [Color(white: 0.13), Color(white: 0.03), .black],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                }.ignoresSafeArea()
-            }
+            .nightwellFeatureBackdrop()
+            .toolbarBackground(.hidden, for: .navigationBar)
             .navigationTitle("Слушать вместе")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

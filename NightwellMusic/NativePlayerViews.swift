@@ -791,6 +791,7 @@ struct FullPlayer: View {
         }
         .sheet(isPresented: $showQueue) {
             PlaybackQueue(clock: clock)
+                .nightwellFeatureSheet()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(.clear)
@@ -865,15 +866,17 @@ struct FullPlayer: View {
                 guard clock.id == trackID else { return }
                 NativePlayer.shared.seek(position)
             }
+            .nightwellFeatureSheet()
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showSleepTimer) {
             PlaybackSleepTimerView()
+                .nightwellFeatureSheet()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $personalTool) { selection in
-            TrackPersonalizationView(track: selection.track, tool: selection.tool).environmentObject(store)
+            TrackPersonalizationView(track: selection.track, tool: selection.tool).environmentObject(store).nightwellFeatureSheet()
         }
         .sheet(item: $presentedClip) { clip in
             NightwellClipScreen(clipURL: clip.url, title: clip.trackTitle, origin: store.origin)
@@ -1048,24 +1051,8 @@ struct FullPlayer: View {
     @ViewBuilder private var artworkInteraction: some View {
                 GeometryReader { box in
                     if showLyrics {
-                        VStack(spacing: 4) {
-                            HStack {
-                                Spacer()
-                                Button {
-                                    showLyricSearch = true
-                                } label: {
-                                    Label("Найти строку", systemImage: "magnifyingglass")
-                                        .font(.caption.weight(.medium))
-                                        .padding(.horizontal, 12)
-                                        .frame(minHeight: 36)
-                                        .background(.white.opacity(0.08), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(LyricSearch.entries(store.lyrics.value).isEmpty)
-                            }.padding(.horizontal, 8)
-                            SharedLyricsPanel(model: store.lyrics, clock: clock)
-                                .id(clock.id)
-                        }
+                        SharedLyricsPanel(model: store.lyrics, clock: clock)
+                            .id(clock.id)
                         .background { GeometryReader { proxy in Color.clear.preference(key: PlayerLyricsFramePreference.self, value: proxy.frame(in: .global)) } }
 
                     } else {
@@ -1256,7 +1243,7 @@ struct FullPlayer: View {
             if clock.smartRepeatCount > 0 {
                 Text(String(clock.smartRepeatCount)).font(.system(size: 9, weight: .bold, design: .rounded))
                     .padding(.horizontal, 3).padding(.vertical, 1)
-                    .background(.white, in: Capsule()).foregroundStyle(.black)
+                    .background(appearance.progressTint, in: Capsule()).foregroundStyle(.black)
                     .offset(x: -1, y: 1)
                     .allowsHitTesting(false)
             }
@@ -1284,12 +1271,21 @@ struct FullPlayer: View {
                 }
                 showSmartRepeat = false
             } cancel: { showSmartRepeat = false }
+            .nightwellLiveFeatureTheme()
         }
     }
 
     @ViewBuilder private func playerQuickActions(compact: Bool) -> some View {
                 HStack {
                     Button { withAnimation { showLyrics.toggle() } } label: { Image(systemName: "text.bubble").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Текст песни")
+                    if showLyrics {
+                        Button { showLyricSearch = true } label: {
+                            Image(systemName: "magnifyingglass")
+                                .frame(maxWidth: .infinity, minHeight: compact ? 38 : 50)
+                        }
+                        .accessibilityLabel("Найти строку")
+                        .disabled(LyricSearch.entries(store.lyrics.value).isEmpty)
+                    }
                     Button { showQueue = true } label: { Image(systemName: "list.bullet").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Очередь")
                     Button { feature = .sound } label: { Image(systemName: "slider.vertical.3").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }
                         .accessibilityLabel("Эквалайзер")
@@ -1433,6 +1429,7 @@ enum LyricSearch {
 
 private struct LyricSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.nightwellAppearance) private var appearance
     let track: Track?
     let lyrics: Lyrics?
     let seek: (String, Double) -> Void
@@ -1441,16 +1438,18 @@ private struct LyricSearchSheet: View {
         let entries = LyricSearch.entries(lyrics)
         let matches = LyricSearch.matching(entries, query: query)
         NavigationStack {
-            List {
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                NightwellFeatureSearchField(text: $query, placeholder: "Слово или фраза")
                 if let track {
-                    Section {
+                    NightwellFeatureSection {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(track.title).font(.headline)
                             Text(track.artist).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
-                Section("Строки: " + String(matches.count)) {
+                NightwellFeatureSection("Строки: " + String(matches.count)) {
                     if matches.isEmpty {
                         Text("Ничего не найдено").foregroundStyle(.secondary)
                     }
@@ -1463,7 +1462,7 @@ private struct LyricSearchSheet: View {
                                 HStack(alignment: .top, spacing: 12) {
                                     Text(line.text).frame(maxWidth: .infinity, alignment: .leading)
                                     Text(formatTime(time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                    Image(systemName: "play.fill").font(.caption)
+                                    Image(systemName: "play.fill").font(.caption).foregroundStyle(appearance.progressTint)
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
                         } else {
@@ -1473,9 +1472,13 @@ private struct LyricSearchSheet: View {
                 }
                 Text("Нажми на строку с таймкодом, чтобы перейти к этому моменту. В обычных текстах перемотка недоступна.")
                     .font(.caption).foregroundStyle(.secondary)
+                }.padding(.horizontal, 20).padding(.vertical, 16)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .nightwellFeatureBackdrop()
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .navigationTitle("Поиск по тексту")
-            .searchable(text: $query, prompt: "Слово или фраза")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
             .preferredColorScheme(.dark)
         }
@@ -1489,9 +1492,10 @@ private struct PlaybackSleepTimerView: View {
     @State private var revision = 0
 
     var body: some View {
-        VStack(spacing: 18) {
+        ScrollView(showsIndicators: false) {
+        VStack(spacing: 14) {
             HStack {
-                Label("Таймер сна", systemImage: "moon.zzz").font(.headline)
+                Label("Таймер сна", systemImage: "moon.zzz").font(.title3.weight(.semibold))
                 Spacer()
                 Button("Готово") { dismiss() }
             }
@@ -1500,18 +1504,20 @@ private struct PlaybackSleepTimerView: View {
                 VStack(spacing: 6) {
                     Text(remaining > 0 ? formatTime(Double(remaining)) : "Выключен")
                         .font(.system(size: 36, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
+                        .monospacedDigit().foregroundStyle(appearance.progressTint)
                     Text(remaining > 0 ? "До автоматической паузы" : "Музыка остановится через выбранное время")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.id(revision)
+            .frame(maxWidth: .infinity).padding(14).nightwellFeatureCard(20)
             HStack(spacing: 8) {
                 ForEach([15, 30, 45, 60], id: \.self) { value in
                     Button { minutes = value } label: {
                         Text(String(value) + " мин")
                             .font(.subheadline.weight(.medium))
                             .frame(maxWidth: .infinity, minHeight: 40)
-                            .background(.white.opacity(minutes == value ? 0.18 : 0.06), in: Capsule())
+                            .foregroundStyle(minutes == value ? appearance.accent : Color.white)
+                            .nightwellFeatureCard(20, selected: minutes == value)
                     }.buttonStyle(.plain)
                 }
             }
@@ -1522,14 +1528,15 @@ private struct PlaybackSleepTimerView: View {
             } label: {
                 Text("Запустить таймер").font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
-            }.buttonStyle(.borderedProminent).tint(appearance.accent)
+            }.buttonStyle(NightwellFeatureButtonStyle(primary: true))
             Button("Выключить таймер", role: .destructive) {
                 NativePlayer.shared.cancelSleepTimer()
                 revision += 1
             }
         }
         .padding(22)
-        .frame(maxHeight: .infinity, alignment: .top)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .nightwellFeatureBackdrop()
         .preferredColorScheme(.dark)
     }
 }
@@ -1743,7 +1750,7 @@ struct PlaybackQueue: View {
             .padding(.top, compact ? 18 : 30)
             .padding(.bottom, compact ? 12 : 18)
         }
-        .tint(.white)
+        .tint(appearance.accent)
         .foregroundStyle(nightwellText)
         }
         .alert("Сохранить очередь", isPresented: $saveQueuePrompt) {

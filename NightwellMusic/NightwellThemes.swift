@@ -196,3 +196,121 @@ struct NightwellThemePreview: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
+
+
+// Read the persisted appearance at presentation boundaries. Changes propagate
+// to an already open window without replacing its identity or local state.
+private struct NightwellLiveFeatureTheme: ViewModifier {
+    @AppStorage(NightwellAppearance.storageKey) private var themeID = NightwellAppearance.standard.rawValue
+    func body(content: Content) -> some View {
+        let appearance = NightwellAppearance(rawValue: themeID) ?? .standard
+        content.environment(\.nightwellAppearance, appearance)
+            .tint(appearance.accent).preferredColorScheme(.dark)
+    }
+}
+private struct NightwellFeatureBackdrop: ViewModifier {
+    func body(content: Content) -> some View {
+        content.foregroundStyle(Color.white)
+            .background {
+                NightwellThemedBackground {
+                    LinearGradient(colors: [Color(white: 0.13), Color(white: 0.045), .black],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }.ignoresSafeArea()
+            }
+    }
+}
+private struct NightwellFeatureCard: ViewModifier {
+    @Environment(\.nightwellAppearance) private var appearance
+    let radius: CGFloat
+    let selected: Bool
+    func body(content: Content) -> some View {
+        content.background {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(selected ? appearance.accent.opacity(0.13) : Color.white.opacity(0.055))
+        }.overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(appearance.accent.opacity(0.58), lineWidth: 0.8)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+struct NightwellFeatureButtonStyle: ButtonStyle {
+    @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.isEnabled) private var enabled
+    var primary = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, 12)
+            .foregroundStyle(primary ? Color.black : Color.white)
+            .background { Capsule().fill(primary ? appearance.accent : Color.white.opacity(0.08)) }
+            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.40)
+    }
+}
+struct NightwellFeatureSection<Content: View>: View {
+    private let title: String?
+    private let content: Content
+    init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title { Text(title).font(.headline).frame(maxWidth: .infinity, alignment: .leading) }
+            VStack(alignment: .leading, spacing: 12) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14).nightwellFeatureCard(18)
+        }
+    }
+}
+struct NightwellFeatureSearchField: View {
+    @Environment(\.nightwellAppearance) private var appearance
+    @Binding var text: String
+    let placeholder: String
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(appearance.accent)
+            TextField(placeholder, text: $text).font(.subheadline)
+                .autocorrectionDisabled().submitLabel(.search).accessibilityLabel(placeholder)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(width: 32, height: 36)
+                }.buttonStyle(.plain).accessibilityLabel("Очистить поиск")
+            }
+        }.padding(.horizontal, 14).frame(minHeight: 46).nightwellFeatureCard(23)
+    }
+}
+struct NightwellFeatureSegments<Value: Hashable>: View {
+    @Environment(\.nightwellAppearance) private var appearance
+    @Binding var selection: Value
+    let options: [(String, Value)]
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(options.indices, id: \.self) { i in
+                let option = options[i]
+                let selected = selection == option.1
+                Button { selection = option.1 } label: {
+                    Text(option.0).font(.subheadline.weight(selected ? .semibold : .medium))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .foregroundStyle(selected ? appearance.accent : Color.white.opacity(0.75))
+                        .nightwellFeatureCard(18, selected: selected)
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.padding(4).nightwellFeatureCard(22)
+    }
+}
+extension View {
+    func nightwellLiveFeatureTheme() -> some View { modifier(NightwellLiveFeatureTheme()) }
+    func nightwellFeatureBackdrop() -> some View { modifier(NightwellFeatureBackdrop()) }
+    func nightwellFeatureCard(_ radius: CGFloat = 18, selected: Bool = false) -> some View {
+        modifier(NightwellFeatureCard(radius: radius, selected: selected))
+    }
+    func nightwellFeatureSheet() -> some View {
+        nightwellLiveFeatureTheme().presentationBackground(.clear)
+            .presentationCornerRadius(30).presentationDragIndicator(.visible)
+    }
+}

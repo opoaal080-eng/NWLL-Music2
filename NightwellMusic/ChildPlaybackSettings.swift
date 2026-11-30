@@ -24,6 +24,7 @@ struct ChildPlaybackPolicy: Codable, Equatable {
 
 struct ChildPlaybackSettings: View {
     @EnvironmentObject private var store: MusicStore
+    @Environment(\.nightwellAppearance) private var appearance
     @State private var policy = ChildPlaybackPolicy.read()
     @State private var selected = Set<String>()
     @State private var unlocked = false
@@ -41,7 +42,7 @@ struct ChildPlaybackSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Детский режим", systemImage: "lock.shield").font(.headline)
+            Label("Детский режим", systemImage: "lock.shield").font(.headline).foregroundStyle(appearance.accent)
             Text(policy.enabled ? "Включён: только одобренные треки" : "Выключен")
                 .font(.subheadline.weight(.semibold))
             Text("Возрастной маркировки в каталоге пока нет. Поэтому режим разрешает только вручную выбранные записи. Это локальное ограничение воспроизведения, не полноценный родительский контроль.")
@@ -52,7 +53,7 @@ struct ChildPlaybackSettings: View {
                 } label: {
                     Label("Изменить настройки", systemImage: "lock.open")
                         .frame(maxWidth: .infinity, minHeight: 44)
-                }.buttonStyle(.bordered).disabled(busy)
+                }.buttonStyle(NightwellFeatureButtonStyle()).disabled(busy)
             } else {
                 if policy.enabled {
                     Button("Выключить детский режим", role: .destructive) {
@@ -60,7 +61,7 @@ struct ChildPlaybackSettings: View {
                     }.buttonStyle(.bordered)
                 }
                 Text("Одобрено: " + String(selected.count)).font(.subheadline)
-                TextField("Найти трек для одобрения", text: $query).textFieldStyle(.roundedBorder)
+                NightwellFeatureSearchField(text: $query, placeholder: "Найти трек для одобрения")
                 let matching = CollectionTrackFilter.matching(candidates, query: query)
                 ForEach(Array(matching.prefix(60))) { track in
                     Button {
@@ -68,7 +69,7 @@ struct ChildPlaybackSettings: View {
                         else { selected.insert(track.id) }
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: selected.contains(track.id) ? "checkmark.circle.fill" : "circle")
+                            Image(systemName: selected.contains(track.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(selected.contains(track.id) ? appearance.accent : Color.white.opacity(0.45))
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(track.title).lineLimit(1)
                                 Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -83,13 +84,13 @@ struct ChildPlaybackSettings: View {
                 Button(policy.enabled ? "Сохранить список" : "Включить детский режим") {
                     apply(ChildPlaybackPolicy(enabled: true, server: store.origin.absoluteString,
                                               owner: owner, approved: selected))
-                }.buttonStyle(.borderedProminent).disabled(selected.isEmpty)
+                }.buttonStyle(NightwellFeatureButtonStyle(primary: true)).disabled(selected.isEmpty)
                 Button("Закрыть настройки") { unlocked = false; selected = []; query = "" }
             }
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
             Text("Режим действует на этом iPhone и привязан к текущему аккаунту и серверу. Он не скрывает весь контент интерфейса и не защищает другие приложения, браузеры или устройства. Не сообщай ребёнку код устройства.")
                 .font(.caption).foregroundStyle(.secondary)
-        }.padding(16).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 24))
+        }.padding(16).nightwellFeatureCard(24)
         .onChange(of: scope) { _ in unlocked = false; selected = []; query = "" }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { unlocked = false; selected = []; query = "" }

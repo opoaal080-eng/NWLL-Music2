@@ -57,7 +57,7 @@ struct SmartRepeatPopover: View {
                     .multilineTextAlignment(.center)
                     .frame(width: 76)
                     .padding(.vertical, 4)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
+                    .nightwellFeatureCard(13, selected: editing)
                     .accessibilityLabel("Количество воспроизведений")
                     .onChange(of: countText) { value in
                         let cleaned = String(value.filter { $0.isASCII && $0.isNumber }.prefix(2))
@@ -72,18 +72,18 @@ struct SmartRepeatPopover: View {
                 Text(count == 1 ? "Без повтора" : "Готово")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity).padding(.vertical, 10)
-                    .background(.white, in: Capsule()).foregroundStyle(.black)
+                    .background(appearance.accent, in: Capsule()).foregroundStyle(.black)
             }.buttonStyle(.plain).disabled(!valid).opacity(valid ? 1 : 0.4)
         }
         .padding(16).frame(width: 258)
-        .foregroundStyle(.white).preferredColorScheme(.dark)
+        .nightwellFeatureBackdrop().foregroundStyle(.white).preferredColorScheme(.dark)
         .presentationCompactAdaptation(.popover)
     }
     private func counterButton(_ icon: String, disabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 19, weight: .medium))
                 .frame(width: 44, height: 44)
-                .background(.white.opacity(0.10), in: Circle())
+                .nightwellLiquidGlass(22)
         }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.35 : 1)
         .accessibilityLabel(icon == "plus" ? "Увеличить" : "Уменьшить")
     }
@@ -154,9 +154,7 @@ struct TrackPersonalizationView: View {
             }.scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(.white)
-        .background {
-            NightwellThemedBackground { Color(white: 0.075) }.ignoresSafeArea()
-        }
+        .nightwellFeatureBackdrop()
         .tint(appearance.accent)
         .preferredColorScheme(.dark)
         .presentationDetents(tool == .sound ? [.large] : [.medium, .large])
@@ -230,7 +228,7 @@ struct TrackPersonalizationView: View {
             sound.speed = speed; sound.pitch = pitch
         } label: {
             Text(title).font(.caption.weight(.medium)).frame(maxWidth: .infinity).padding(.vertical, 10)
-                .background(.white.opacity(selected ? 0.20 : 0.06), in: Capsule())
+                .nightwellFeatureCard(20, selected: selected)
         }.buttonStyle(.plain)
     }
 
@@ -338,7 +336,7 @@ struct TrackPersonalizationView: View {
     private func primary(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
-                .padding(.vertical, 13).background(.white, in: Capsule()).foregroundStyle(.black)
+                .padding(.vertical, 13).background(appearance.accent, in: Capsule()).foregroundStyle(.black)
         }.buttonStyle(.plain)
     }
     private func saveSound() {
@@ -351,6 +349,7 @@ struct TrackPersonalizationView: View {
 }
 
 struct MusicIdentityView: View {
+    @Environment(\.nightwellAppearance) private var appearance
     @EnvironmentObject private var store: MusicStore
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var premium = PremiumFeatureState.shared
@@ -385,20 +384,16 @@ struct MusicIdentityView: View {
     }
     var body: some View {
         NavigationStack {
-            List {
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                 if store.account != nil || showAccountHistory {
-                    Picker("Источник", selection: $showAccountHistory) {
-                        Text("На устройстве").tag(false)
-                        Text("Аккаунт").tag(true)
-                    }.pickerStyle(.segmented)
+                    NightwellFeatureSegments(selection: $showAccountHistory, options: [("На устройстве", false), ("Аккаунт", true)])
                 }
                 if showAccountHistory {
                     accountSections
                 } else {
-                Picker("Период", selection: $period) {
-                    Text("Всё время").tag(0); Text("Месяц").tag(1); Text("Год").tag(2)
-                }.pickerStyle(.segmented)
-                Section {
+                NightwellFeatureSegments(selection: $period, options: [("Всё время", 0), ("Месяц", 1), ("Год", 2)])
+                NightwellFeatureSection {
                     Button { showStories = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "sparkles.rectangle.stack").font(.title2)
@@ -411,29 +406,29 @@ struct MusicIdentityView: View {
                         }.padding(.vertical, 8)
                     }.buttonStyle(.plain)
                 }
-                Section("Твоя музыка") {
+                NightwellFeatureSection("Твоя музыка") {
                     LabeledContent("Время", value: String(format: "%.1f ч", seconds / 3600))
                     LabeledContent("Прослушивания", value: String(selected.reduce(0) { $0 + $1.plays }))
                     LabeledContent("Разные треки", value: String(Set(selected.map(\.trackID)).count))
                 }
-                Section("Активность за последние 7 дней") {
+                NightwellFeatureSection("Активность за последние 7 дней") {
                     ForEach(0..<7, id: \.self) { day in
                         let date = Calendar.current.date(byAdding: .day, value: day - 6, to: Calendar.current.startOfDay(for: Date())) ?? Date()
                         let amount = selected.filter { Calendar.current.isDate($0.day, inSameDayAs: date) }.reduce(0) { $0 + $1.seconds }
                         HStack {
                             Text(date.formatted(.dateTime.weekday(.abbreviated))).frame(width: 42, alignment: .leading)
-                            ProgressView(value: min(1, amount / 3600))
+                            ProgressView(value: min(1, amount / 3600)).tint(appearance.progressTint)
                             Text(String(Int(amount / 60)) + " мин").font(.caption)
                         }
                     }
                 }
-                Section("Любимые исполнители") {
+                NightwellFeatureSection("Любимые исполнители") {
                     ForEach(Array(artists.prefix(10)), id: \.0) { item in
                         LabeledContent(item.0, value: String(Int(item.1 / 60)) + " мин")
                     }
                     if artists.isEmpty { Text("Пока нет данных") }
                 }
-                Section("Любимые треки") {
+                NightwellFeatureSection("Любимые треки") {
                     ForEach(Array(Dictionary(grouping: selected, by: \.trackID).values
                         .compactMap { group -> MusicIdentityEntry? in
                             guard var item = group.first else { return nil }
@@ -447,15 +442,19 @@ struct MusicIdentityView: View {
                         }
                     }
                 }
-                Section("Достижения") {
+                NightwellFeatureSection("Достижения") {
                     Label("Первый час", systemImage: seconds >= 3600 ? "checkmark.seal.fill" : "lock")
                     Label("100 треков", systemImage: Set(selected.map(\.trackID)).count >= 100 ? "checkmark.seal.fill" : "lock")
                 }
                 Text("История этого устройства, включая офлайн. Не суммируется с историей аккаунта.").font(.caption).foregroundStyle(.secondary)
                 }
+                }.padding(.horizontal, 20).padding(.vertical, 16)
             }
+            .nightwellFeatureBackdrop()
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(isPresented: $showStories) {
-                MusicIdentityStories(history: history)
+                MusicIdentityStories(history: history).nightwellLiveFeatureTheme()
             }
             .navigationTitle("Music Identity")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
@@ -483,21 +482,21 @@ struct MusicIdentityView: View {
 
     @ViewBuilder private var accountSections: some View {
         if let statistics = visibleAccountHistory {
-            Section("Последние 90 дней · аккаунт") {
+            NightwellFeatureSection("Последние 90 дней · аккаунт") {
                 LabeledContent("Время", value: String(format: "%.1f ч", statistics.seconds / 3600))
                 LabeledContent("Сессии", value: String(statistics.sessions))
             }
-            Section("По месяцам") {
+            NightwellFeatureSection("По месяцам") {
                 ForEach(statistics.months.indices, id: \.self) { i in
                     LabeledContent(statistics.months[i].month, value: String(format: "%.0f мин", statistics.months[i].seconds / 60))
                 }
             }
-            Section("Любимые исполнители") {
+            NightwellFeatureSection("Любимые исполнители") {
                 ForEach(statistics.artists.indices, id: \.self) { i in
                     LabeledContent(statistics.artists[i].artist, value: String(format: "%.0f мин", statistics.artists[i].seconds / 60))
                 }
             }
-            Section("Любимые треки") {
+            NightwellFeatureSection("Любимые треки") {
                 ForEach(statistics.tracks.indices, id: \.self) { i in
                     LabeledContent(statistics.tracks[i].title, value: String(format: "%.0f мин", statistics.tracks[i].seconds / 60))
                 }
@@ -537,6 +536,7 @@ struct MusicIdentityView: View {
 
 private struct MusicIdentityStories: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.nightwellAppearance) private var appearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let history: [MusicIdentityEntry]
     @State private var period = 7
@@ -572,12 +572,10 @@ private struct MusicIdentityStories: View {
                 Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title2) }
                     .accessibilityLabel("Закрыть")
             }
-            Picker("Период", selection: $period) {
-                Text("Неделя").tag(7); Text("Месяц").tag(30); Text("Год").tag(365)
-            }.pickerStyle(.segmented)
+            NightwellFeatureSegments(selection: $period, options: [("Неделя", 7), ("Месяц", 30), ("Год", 365)])
             HStack(spacing: 5) {
                 ForEach(0..<4, id: \.self) { i in
-                    Capsule().fill(.white.opacity(i <= page ? 1 : 0.24)).frame(height: 3)
+                    Capsule().fill(i <= page ? appearance.progressTint : Color.white.opacity(0.24)).frame(height: 3)
                 }
             }
             TabView(selection: $page) {
@@ -594,7 +592,7 @@ private struct MusicIdentityStories: View {
                 Button { changePage(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }.disabled(page == 3)
             }
             Text("По истории прослушиваний этого устройства").font(.caption).foregroundStyle(.secondary)
-        }.padding(22).foregroundStyle(.white).background(.black).preferredColorScheme(.dark)
+        }.padding(22).nightwellFeatureBackdrop().preferredColorScheme(.dark)
         .onChange(of: period) { _ in page = 0 }
     }
     private func changePage(_ offset: Int) {
@@ -611,8 +609,18 @@ private struct MusicIdentityStories: View {
             Spacer()
             Text("NIGHTWELL MUSIC").font(.caption.weight(.bold)).tracking(3).padding(.bottom, 26)
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-        .clipShape(RoundedRectangle(cornerRadius: 32))
+        .background {
+            if appearance == .vice {
+                NightwellViceBackdrop().overlay {
+                    LinearGradient(colors: [colors.first?.opacity(0.20) ?? .clear, .black.opacity(0.30)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+            } else {
+                LinearGradient(colors: [Color(white: 0.22), Color(white: 0.065), .black],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 32)).nightwellThemeChrome(32)
         .onAppear {
             if !reduceMotion { withAnimation(.easeInOut(duration: 2).repeatForever(autoreverses: true)) { animate = true } }
         }

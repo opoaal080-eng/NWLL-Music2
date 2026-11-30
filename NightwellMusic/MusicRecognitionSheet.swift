@@ -107,17 +107,18 @@ struct MusicRecognitionSheet: View {
     let openSearch: (String) -> Void
 
     var body: some View {
-        VStack(spacing: 20) {
+        ScrollView(showsIndicators: false) {
+        VStack(spacing: 14) {
             HStack {
-                Text("Распознать музыку").font(.headline)
+                Text("Распознать музыку").font(.title3.weight(.semibold))
                 Spacer()
                 Button("Готово") { dismiss() }
             }
             ZStack {
-                Circle().fill(.white.opacity(0.06)).frame(width: 120, height: 120)
-                Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1).frame(width: 120, height: 120)
+                Circle().fill(appearance.accent.opacity(0.10)).frame(width: 112, height: 112)
+                Circle().strokeBorder(appearance.progressTint.opacity(0.30), lineWidth: 1).frame(width: 112, height: 112)
                 if model.listening {
-                    ProgressView().scaleEffect(1.7)
+                    ProgressView().tint(appearance.progressTint).scaleEffect(1.7)
                 } else {
                     Image(systemName: model.match == nil ? "waveform" : "checkmark")
                         .font(.system(size: 40, weight: .medium))
@@ -136,7 +137,7 @@ struct MusicRecognitionSheet: View {
                 } label: {
                     Label("Найти в Nightwell Music", systemImage: "magnifyingglass")
                         .frame(maxWidth: .infinity, minHeight: 44)
-                }.buttonStyle(.borderedProminent).tint(appearance.accent)
+                }.buttonStyle(NightwellFeatureButtonStyle(primary: true))
             } else {
                 Text(model.message.isEmpty ? "Услышь песню рядом и найди её в Nightwell Music." : model.message)
                     .font(.subheadline)
@@ -158,12 +159,13 @@ struct MusicRecognitionSheet: View {
                 Label(model.listening ? "Остановить" : (model.match == nil ? "Распознать" : "Распознать другую песню"),
                       systemImage: model.listening ? "stop.fill" : "mic.fill")
                     .frame(maxWidth: .infinity, minHeight: 44)
-            }.buttonStyle(.bordered)
+            }.buttonStyle(NightwellFeatureButtonStyle(primary: model.match == nil && !model.listening))
             Text("Powered by Shazam. Нужен интернет. При распознавании текущая музыка ставится на паузу. Микрофон включается только по нажатию.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Spacer(minLength: 0)
         }
         .padding(22)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .nightwellFeatureBackdrop()
         .preferredColorScheme(.dark)
         .onDisappear { model.cancel() }
         .onChange(of: scenePhase) { _, phase in

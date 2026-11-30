@@ -215,6 +215,7 @@ struct NightwellSearchScreen: View {
                 store.scheduleSearch()
             }
             .environmentObject(store)
+            .nightwellFeatureSheet()
             .presentationDetents([.medium, .large])
         }
     }

@@ -174,7 +174,7 @@ struct NightwellPlaylistTrackSheet: View {
         }
         .tint(appearance.accent)
         .sheet(item: $trackTool) { tool in
-            TrackPersonalizationView(track: track, playlist: playlist, tool: tool).environmentObject(store)
+            TrackPersonalizationView(track: track, playlist: playlist, tool: tool).environmentObject(store).nightwellFeatureSheet()
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)

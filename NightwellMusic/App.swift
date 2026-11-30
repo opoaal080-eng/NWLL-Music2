@@ -696,7 +696,7 @@ struct NativeRoot: View {
         }
         .sheet(item: $feature) { kind in
             Group {
-                if kind == .statistics { MusicIdentityView() }
+                if kind == .statistics { MusicIdentityView().nightwellFeatureSheet() }
                 else { PremiumFeatureView(kind: kind) }
             }
             .environmentObject(store)
@@ -864,6 +864,7 @@ struct NativeRoot: View {
             }
             .sheet(isPresented: $profileStatisticsPresented) {
                 MusicIdentityView().environmentObject(store)
+                    .nightwellFeatureSheet()
                     .nightwellEdgeBack { profileStatisticsPresented = false }
             }
             .fullScreenCover(isPresented: $profileAccessPresented) {
@@ -893,6 +894,7 @@ struct NativeRoot: View {
         }
         .sheet(isPresented: $togetherPresented) {
             NightwellTogetherSheet(session: togetherSession, store: store)
+                .nightwellFeatureSheet()
                 .nightwellEdgeBack { togetherPresented = false }
         }
     }
@@ -2040,6 +2042,7 @@ enum CollectionSelection {
 
 private struct CollectionTrackSearch: View {
     @EnvironmentObject private var store: MusicStore
+    @Environment(\.nightwellAppearance) private var appearance
     let tracks: [Track]
     var playlist: Playlist? = nil
     @State private var query = ""
@@ -2103,7 +2106,7 @@ private struct CollectionTrackSearch: View {
                     }.accessibilityLabel("Варианты воспроизведения")
                 }
                 .padding(.horizontal, 10)
-                .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+                .nightwellFeatureCard(18, selected: expanded)
             }
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text("Найдено: " + String(results.count))
@@ -2123,6 +2126,7 @@ private struct CollectionTrackSearch: View {
                             HStack(spacing: 12) {
                                 Image(systemName: selected.contains(track.id) ? "checkmark.circle.fill" : "circle")
                                     .font(.title3)
+                                    .foregroundStyle(selected.contains(track.id) ? appearance.accent : Color.white.opacity(0.45))
                                 Cover(track: track, origin: store.origin, pixelWidth: 112)
                                     .frame(width: 44, height: 44)
                                     .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -2188,7 +2192,7 @@ private struct CollectionTrackSearch: View {
                 }.disabled(chosen.isEmpty || copying)
             }.font(.subheadline)
         }.padding(12)
-         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
+         .nightwellFeatureCard(18)
     }
 
     private func copy(_ tracks: [Track], to target: Playlist) {
@@ -2391,7 +2395,7 @@ struct NativeTrackRow: View {
             }
         }
         .sheet(item: $trackTool) { tool in
-            TrackPersonalizationView(track: track, tool: tool).environmentObject(store)
+            TrackPersonalizationView(track: track, tool: tool).environmentObject(store).nightwellFeatureSheet()
         }
         .sheet(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession)

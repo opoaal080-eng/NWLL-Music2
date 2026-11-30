@@ -198,7 +198,7 @@ struct NativeWaveSettingsView: View {
                                         .font(.subheadline.weight(.medium))
                                         .frame(maxWidth: .infinity, minHeight: 40)
                                         .foregroundStyle(activeScenario == scenario ? appearance.accent : .white)
-                                        .background(.white.opacity(activeScenario == scenario ? 0.14 : 0.06), in: Capsule())
+                                        .nightwellFeatureCard(20, selected: activeScenario == scenario)
                                 }.buttonStyle(.plain)
                             }
                         }
@@ -209,7 +209,7 @@ struct NativeWaveSettingsView: View {
                                 .accessibilityLabel("Текстовый запрос для подборки")
                             Button { interpretPrompt() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
                                 .buttonStyle(.plain).disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }.padding(12).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                        }.padding(12).nightwellFeatureCard(16)
                         Text("Например: спокойное на вечер, русская музыка, без слов. Запрос меняет фильтры ниже.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -279,9 +279,8 @@ struct NativeWaveSettingsView: View {
                                                 .lineLimit(1)
                                         }
                                         .frame(maxWidth: .infinity, minHeight: 40)
-                                        .foregroundStyle(selected ? pumpkin : .white.opacity(0.92))
-                                        .background(Color(white: 0.10).opacity(0.65), in: Capsule())
-                                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(selected ? pumpkin.opacity(0.9) : Color.white.opacity(0.20), lineWidth: 1.2))
+                                        .foregroundStyle(selected ? appearance.accent : Color.white.opacity(0.92))
+                                        .nightwellFeatureCard(22, selected: selected)
                                     }
                                     .buttonStyle(.plain)
 
