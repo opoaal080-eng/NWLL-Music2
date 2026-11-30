@@ -7,6 +7,7 @@ final class NativeEQPlayback {
     let engine = AVAudioEngine()
     let node = AVAudioPlayerNode()
     let equalizer = AVAudioUnitEQ(numberOfBands: 5)
+    let timePitch = AVAudioUnitTimePitch()
     let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect,
         componentSubType: kAudioUnitSubType_PeakLimiter,
@@ -38,6 +39,7 @@ final class NativeEQPlayback {
     init() {
         engine.attach(node)
         engine.attach(equalizer)
+        engine.attach(timePitch)
         engine.attach(limiter)
         AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0, 0)
         // Use the unit's normal look-ahead window. A 1 ms attack overreacts
@@ -49,6 +51,10 @@ final class NativeEQPlayback {
         self.values = values.count == 5 ? values.map { $0.isFinite ? min(6, max(-6, $0)) : 0 } : [0,0,0,0,0]
         expiry = until
         apply()
+    }
+    func setSpeed(_ speed: Double, pitch: Double) {
+        timePitch.rate = Float(speed.isFinite ? min(2, max(0.5, speed)) : 1)
+        timePitch.pitch = Float(pitch.isFinite ? min(1200, max(-1200, pitch * 100)) : 0)
     }
     func apply() {
         let bands = Date().timeIntervalSince1970 < expiry ? values : [0,0,0,0,0]
@@ -80,7 +86,8 @@ final class NativeEQPlayback {
     }
     func connect(format: AVAudioFormat) {
         engine.connect(node, to: equalizer, format: format)
-        engine.connect(equalizer, to: limiter, format: format)
+        engine.connect(equalizer, to: timePitch, format: format)
+        engine.connect(timePitch, to: limiter, format: format)
         engine.connect(limiter, to: engine.mainMixerNode, format: format)
     }
     func seek(_ seconds: Double, playing: Bool) throws {

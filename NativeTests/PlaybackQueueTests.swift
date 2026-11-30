@@ -3,6 +3,19 @@ import AVFoundation
 @testable import NightwellMusic
 
 @MainActor final class PlaybackQueueTests: XCTestCase {
+    func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
+        var sound = TrackSoundProfile()
+        sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1
+        XCTAssertEqual(sound.safe.speed, 2)
+        XCTAssertEqual(sound.safe.pitch, -12)
+        XCTAssertEqual(sound.safe.volume, 0)
+        let a = Track(id: "a", title: "Song", artist: "Artist", duration: 180)
+        let b = Track(id: "b", title: "Song", artist: "Artist", duration: 181)
+        let c = Track(id: "c", title: "Song", artist: "Other", duration: 180)
+        XCTAssertGreaterThan(TrackPersonalization.replacementScore(a, b), 0)
+        XCTAssertEqual(TrackPersonalization.replacementScore(a, c), 0)
+        XCTAssertFalse(TrackMoment(name: "Invalid", start: 5, end: 4).valid)
+    }
     func testWaveStartupCacheIsBoundedAndRespectsExplicitQuality() {
         XCTAssertFalse(WaveStartupAudio.validSize(0))
         XCTAssertTrue(WaveStartupAudio.validSize(4096))

@@ -921,6 +921,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             self.connectionCheck?.cancel(); self.connectionCheck = nil
             self.connectionCheckGeneration = UUID()
             self.savePlayback(force: true)
+            MusicIdentityHistory.shared.flush()
             // Final sync before the home screen becomes visible. The
             // publisher will reload the WidgetKit timeline after POST succeeds.
             NWWidgetServerPublisher.shared.update(
@@ -1221,7 +1222,13 @@ struct NightwellAccountDevicesResponse: Decodable {
                 }
             }
         }
-        if state["audible"] as? Bool == true, clock.current?._offline != true { listeningSeconds += elapsed }
+        if state["audible"] as? Bool == true {
+            if clock.current?._offline != true { listeningSeconds += elapsed }
+            if let track = clock.current {
+                MusicIdentityHistory.shared.record(track: track, seconds: elapsed, session: listeningSession,
+                    origin: origin, owner: account?.id ?? "device")
+            }
+        }
         if Date().timeIntervalSince(lastReport) >= 15 || previousPlaying && !clock.playing { reportListening() }
         if previousPlaying && !clock.playing { savePlayback(force: true) } else { savePlayback() }
         if liveIsOwner && !liveBusy && hasNetworkPath &&
@@ -2266,6 +2273,42 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
         } catch { self.error = error.localizedDescription }
     }
+    func findReplacement(for track: Track) async -> [Track] {
+        let server = origin, owner = account?.id, client = api
+        var candidates = catalog + offline + results
+        var components = URLComponents()
+        components.path = "/api/tracks"
+        components.queryItems = [URLQueryItem(name: "q", value: track.artist + " " + track.title)]
+        if owner != nil, let path = components.string,
+           let response: TrackResult = try? await client.request(path, timeout: 12) {
+            candidates.append(contentsOf: response.tracks)
+        }
+        guard !Task.isCancelled, origin == server, account?.id == owner else { return [] }
+        return await Task.detached(priority: .utility) {
+            var seen = Set<String>()
+            return candidates.filter { seen.insert($0.id).inserted }
+                .map { ($0, TrackPersonalization.replacementScore(track, $0)) }
+                .filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(12).map { $0.0 }
+        }.value
+    }
+
+    // Add and verify the replacement before removing an old favorite.
+    // Never automatically mutate a user's playlists based on a similarity score.
+    func replaceFavorite(_ original: Track, with replacement: Track) async -> Bool {
+        guard account != nil, likes.contains(original.id), original.id != replacement.id else { return false }
+        let owner = account?.id, server = origin
+        if !likes.contains(replacement.id) { await like(replacement) }
+        guard account?.id == owner, origin == server, likes.contains(replacement.id) else { return false }
+        if likes.contains(original.id) { await like(original) }
+        guard account?.id == owner, origin == server, !likes.contains(original.id), likes.contains(replacement.id) else { return false }
+        let scope = owner ?? "device"
+        let settings = TrackPersonalization.sound(origin: server, owner: scope, id: original.id)
+        if !TrackPersonalization.sound(origin: server, owner: scope, id: replacement.id).enabled {
+            TrackPersonalization.save(settings, origin: server, owner: scope, id: replacement.id)
+        }
+        return true
+    }
+
     func share(kind: String, playlist: String = "", title: String = "", tracks: [Track] = []) async -> String? {
         // Prefer an actual hosted collection link if the current server supports it.
         // Older Nightwell servers do not expose /api/shares at all: fall back to

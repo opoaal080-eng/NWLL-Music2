@@ -738,6 +738,7 @@ struct FullPlayer: View {
     @State private var clipSearchNotice = false
     @State private var feature: PremiumFeatureView.Kind?
     @State private var showQueue = false
+    @State private var personalTrack: Track?
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var seeking = false
@@ -851,6 +852,9 @@ struct FullPlayer: View {
     private var playerWithSheets: some View {
         playerLifecycle
         .sheet(item: $feature) { PremiumFeatureView(kind: $0).environmentObject(store) }
+        .sheet(item: $personalTrack) { track in
+            TrackPersonalizationView(track: track).environmentObject(store)
+        }
         .sheet(item: $presentedClip) { clip in
             NightwellClipScreen(clipURL: clip.url, title: clip.trackTitle, origin: store.origin)
         }
@@ -1200,6 +1204,9 @@ struct FullPlayer: View {
                                     ? (appearance == .vice ? NightwellAppearance.cyan : .white)
                                     : .secondary)
                         }
+                        .contextMenu {
+                            Button("Умный повтор", systemImage: "repeat") { personalTrack = clock.current }
+                        }
                     }.font(.system(size: compact ? 17 : 20))
                 }
     }
@@ -1238,6 +1245,7 @@ struct FullPlayer: View {
         NightwellPlayerNativeMenu(
             snapshot: nativeMenuSnapshot,
             onEqualizer: { feature = .sound },
+            onTrackTools: { personalTrack = $0 },
             onSeededRhythm: { track in
                 Task { await store.rhythm(around: track) }
             },

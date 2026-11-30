@@ -6,6 +6,7 @@ import UIKit
 struct NightwellPlayerNativeMenu: UIViewRepresentable {
     let snapshot: NightwellPlayerActionSnapshot?
     let onEqualizer: () -> Void
+    let onTrackTools: (Track) -> Void
     let onSeededRhythm: (Track) -> Void
     let onLyrics: () -> Void
     let onClip: (URL?, Track) -> Void
@@ -33,6 +34,7 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
     func updateUIView(_ button: UIButton, context: Context) {
         let coordinator = context.coordinator
         coordinator.onEqualizer = onEqualizer
+        coordinator.onTrackTools = onTrackTools
         coordinator.onSeededRhythm = onSeededRhythm
         coordinator.onLyrics = onLyrics
         coordinator.onClip = onClip
@@ -51,6 +53,7 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
     final class Coordinator {
         var snapshot: NightwellPlayerActionSnapshot?
         var onEqualizer: (() -> Void)?
+        var onTrackTools: ((Track) -> Void)?
         var onSeededRhythm: ((Track) -> Void)?
         var onLyrics: (() -> Void)?
         var onClip: ((URL?, Track) -> Void)?
@@ -94,6 +97,9 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
                 })
             }
             if let track = snapshot?.track {
+                actions.append(UIAction(title: "Настройки этого трека", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
+                    self?.onTrackTools?(track)
+                })
                 actions.append(UIAction(title: "Играть следующим",
                                         image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward")) { [weak self] _ in
                     self?.onEnqueue?(track, true)

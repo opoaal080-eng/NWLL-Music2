@@ -362,7 +362,15 @@ final class NativePlayer {
     private var audioMeter = LocalAudioMeter()
     private let enginePlayback = NativeEQPlayback()
     private var eqDownload: EnvelopeDownload?
-    private var eqRequested = false
+    private var premiumEQRequested = false
+    private var trackSound = TrackSoundProfile()
+    private var eqRequested: Bool { premiumEQRequested || trackSound.needsEngine }
+    private var repeatTrackID: String?
+    private var repeatsRemaining = 0
+    private var activeMoment: TrackMoment?
+    private var momentTrackID: String?
+    private var loopMoment = false
+    private var personalTrackID: String?
     private var eqGeneration = UUID()
     private var eqAttempted = false
     private var eqBands = [Double](repeating: 0, count: 5)
@@ -708,6 +716,7 @@ final class NativePlayer {
                 self.directForwardTrackID = nil
                 self.startupTimeout?.cancel(); self.startupTimeout = nil
             }
+            if self.checkMomentBoundary() { return }
             self.updateLoudnessLeveling()
             self.refreshIndependentMeter(); self.refillWave(); self.publish()
         }
@@ -800,6 +809,7 @@ final class NativePlayer {
                         self.directForwardTrackID = nil
                     }
                 }
+                if self.checkMomentBoundary() { return }
                 self.updateFade(); self.refillWave(); self.refreshIndependentMeter(); self.publish()
             }
         }
@@ -1032,6 +1042,15 @@ final class NativePlayer {
         stallCheck?.cancel(); stallCheck = nil
         itemGeneration = UUID(); let generation = itemGeneration
         guard let current, let origin else { return }
+        if personalTrackID != current.id || !recovering {
+            if personalTrackID != current.id {
+                repeatTrackID = nil; repeatsRemaining = 0
+                activeMoment = nil; momentTrackID = nil
+            }
+            personalTrackID = current.id
+            trackSound = TrackPersonalization.sound(origin: origin, owner: offlineAccount, id: current.id)
+            applyTrackSound()
+        }
         // Missing artwork is represented by nil, not a branded image.
         // Keep genuine artwork during a retry of the same recording only.
         if systemArtwork == nil {
@@ -1085,6 +1104,7 @@ final class NativePlayer {
             ? nextAsset! : NWZResourceLoader.asset(url, cookies: cookies))
         nextAsset = nil; nextAssetID = nil; verifiedNextAudio = nil
         let item = AVPlayerItem(asset: asset)
+        item.audioTimePitchAlgorithm = .timeDomain
         // Give remote streams enough audio ahead to absorb network jitter.
         // Locally downloaded tracks do not need forward network buffering.
         item.preferredForwardBufferDuration = (saved == nil && cached == nil) ? min(1.5, streamBufferSeconds) : 0
@@ -1300,6 +1320,9 @@ final class NativePlayer {
         tracks = []; queuedIDs.removeAll(); waitingForReady = false; requestedPosition = 0; lastPosition = 0; error = ""
         queueRevision += 1; player.replaceCurrentItem(with: nil)
         pendingWaveAudio = nil; activeWaveAudio = nil
+        repeatTrackID = nil; repeatsRemaining = 0
+        activeMoment = nil; momentTrackID = nil; personalTrackID = nil
+        trackSound = TrackSoundProfile(); applyTrackSound()
         publish()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -1365,7 +1388,7 @@ final class NativePlayer {
             if enginePlayback.ready { enginePlayback.volume = player.volume; player.isMuted = true }
             else { player.isMuted = false }
         }
-        let leveledVolume = baseVolume * Float(loudnessGain)
+        let leveledVolume = baseVolume * Float(loudnessGain) * Float(trackSound.enabled ? trackSound.volume : 1)
         // Foreground animations may pause in the background. Never depend on
         // a periodic timer to lift a new track from zero volume.
         guard appIsActive else {
@@ -1465,6 +1488,7 @@ final class NativePlayer {
 
     func modes(repeatMode: Int, shuffle: Bool) {
         self.repeatMode = max(0, min(2, repeatMode))
+        repeatTrackID = nil; repeatsRemaining = 0
         // Preserve smart mode when playback is restored from an older
         // boolean-only state or handed off from a different device.
         let saved = UserDefaults.standard.integer(forKey: "nw-shuffle-mode")
@@ -1565,6 +1589,10 @@ final class NativePlayer {
         // A second callback from AVPlayer or the EQ engine must not start
         // another transition while the first is already in progress.
         guard wantsPlay, !ended, !tracks.isEmpty else { return }
+        if momentTrackID == current?.id, let value = activeMoment {
+            if loopMoment { seek(value.start); return }
+            activeMoment = nil; momentTrackID = nil; pause(); return
+        }
         ended = true
         if pendingNextIndex != nil {
             // A manual Next may already be preparing. Its completion
@@ -1575,7 +1603,10 @@ final class NativePlayer {
         // even if repeat-one was previously enabled.
         let resumeFollowing = resumeOriginalQueueAfterSong
         resumeOriginalQueueAfterSong = false
-        if repeatMode == 2 && !resumeFollowing {
+        if repeatTrackID == current?.id && repeatsRemaining > 0 && !resumeFollowing {
+            repeatsRemaining -= 1
+            restartSmoothly()
+        } else if repeatMode == 2 && !resumeFollowing {
             restartSmoothly()
         } else if waveActive && index + 1 >= tracks.count {
             waveWaiting = true
@@ -1676,17 +1707,64 @@ final class NativePlayer {
     }
     func setPremiumSound(_ values: [Double], until: Double) {
         eqBands = values; eqExpiry = until
-        eqRequested = Date().timeIntervalSince1970 < until
-        enginePlayback.set(values, until: until)
+        premiumEQRequested = Date().timeIntervalSince1970 < until
+        applyTrackSound()
         // The tap only measures aura. EQ is applied once in the audible engine.
         audioMeter.equalizer.set([0,0,0,0,0], until: 0)
         if eqRequested { prepareEqualizerPlayback() }
         else { eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; eqAttempted = false }
     }
+    private func applyTrackSound() {
+        let custom = trackSound.enabled
+        let speed = custom ? trackSound.speed : 1
+        player.defaultRate = Float(speed)
+        if wantsPlay && player.rate != 0 && !enginePlayback.ready { player.rate = Float(speed) }
+        enginePlayback.setSpeed(speed, pitch: custom ? trackSound.pitch : 0)
+        enginePlayback.set(custom ? trackSound.bands : eqBands,
+                           until: custom ? Date.distantFuture.timeIntervalSince1970 : eqExpiry)
+        updateFade()
+    }
+
+    func setTrackSound(_ profile: TrackSoundProfile, trackID: String) {
+        guard current?.id == trackID else { return }
+        trackSound = profile.safe
+        applyTrackSound()
+        if eqRequested { prepareEqualizerPlayback() }
+        else { eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; eqAttempted = false }
+        publish()
+    }
+
+    func setSmartRepeat(trackID: String, total: Int) {
+        guard current?.id == trackID else { return }
+        repeatMode = 0
+        repeatTrackID = total > 1 ? trackID : nil
+        repeatsRemaining = max(0, min(99, total) - 1)
+        publish()
+    }
+
+    func playMoment(_ value: TrackMoment, trackID: String, loop: Bool) {
+        guard current?.id == trackID, value.valid else { return }
+        activeMoment = value; momentTrackID = trackID; loopMoment = loop
+        seek(value.start)
+        play()
+    }
+    func clearMoment(trackID: String) {
+        guard momentTrackID == trackID else { return }
+        activeMoment = nil; momentTrackID = nil
+        publish()
+    }
+    private func checkMomentBoundary() -> Bool {
+        guard wantsPlay, !waitingForReady, momentTrackID == current?.id,
+              let value = activeMoment, playbackPosition >= value.end else { return false }
+        if loopMoment { seek(value.start) }
+        else { activeMoment = nil; momentTrackID = nil; pause() }
+        return true
+    }
+
     var premiumSoundAvailable: Bool { enginePlayback.ready }
     private func prepareEqualizerPlayback() {
         guard eqRequested, !eqAttempted, let current, let origin else { return }
-        let local = OfflineStore.audio(origin: origin, account: current.offlineAccount.isEmpty ? offlineAccount : current.offlineAccount, id: current.id)
+        let local = OfflineStore.audio(origin: origin, account: current.offlineAccount.isEmpty ? offlineAccount : current.offlineAccount, id: current.id) ?? activeWaveAudio?.url
         // Downloading a full remote file for EQ in parallel with the first
         // HLS request can delay startup on both the device and our server.
         // The player remains the initial audible source.
@@ -1742,7 +1820,7 @@ final class NativePlayer {
             // Muting it before loading the file caused a short silence at the
             // moment the downloaded EQ file became available.
             try enginePlayback.load(file, temporary: temporary, position: position.isFinite ? position : lastPosition, playing: wantsPlay)
-            enginePlayback.set(eqBands, until: eqExpiry)
+            applyTrackSound()
             player.isMuted = true
             player.pause()
             waitingForReady = false

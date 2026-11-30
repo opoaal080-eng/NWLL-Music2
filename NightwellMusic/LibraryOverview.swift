@@ -8,6 +8,7 @@ struct LibraryOverview: View {
     @ObservedObject private var premium = PremiumFeatureState.shared
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showMusicIdentity = false
 
     let favorites: [Track]
     let scrollPosition: Binding<String?>
@@ -66,6 +67,10 @@ struct LibraryOverview: View {
                     libraryTile("Умные плейлисты", icon: "waveform.path",
                                 detail: (premium.allowed || !premium.entitlementVerified) ? "Для тебя" : "Premium", compact: compact, action: openSmartPlaylists)
                         .id("library-smart")
+                    libraryTile("Music Identity", icon: "chart.bar.xaxis",
+                                detail: "Статистика", compact: compact,
+                                action: { showMusicIdentity = true })
+                        .id("library-identity")
                 }
                 .scrollTargetLayout()
             }
@@ -77,6 +82,9 @@ struct LibraryOverview: View {
         .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
         .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
         .scrollDismissesKeyboard(.interactively)
+        }
+        .sheet(isPresented: $showMusicIdentity) {
+            MusicIdentityView().environmentObject(store)
         }
     }
 
