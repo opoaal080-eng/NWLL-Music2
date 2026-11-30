@@ -353,8 +353,26 @@ struct TrackPersonalizationView: View {
 struct MusicIdentityView: View {
     @EnvironmentObject private var store: MusicStore
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var premium = PremiumFeatureState.shared
     @State private var period = 0
     @State private var history: [MusicIdentityEntry] = []
+    @State private var showAccountHistory = false
+    @State private var accountHistory: PremiumStatistics?
+    @State private var historyOwner: String?
+    @State private var historyOrigin: URL?
+    @State private var loadingAccount = false
+    @State private var accountError = ""
+    private var scope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") }
+    private var accountAllowed: Bool {
+        premium.hasVerifiedPremium(for: store.account?.id)
+    }
+    private var visibleAccountHistory: PremiumStatistics? {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--native-smoke-statistics") { return accountHistory }
+        #endif
+        guard accountAllowed, historyOwner == store.account?.id, historyOrigin == store.origin else { return nil }
+        return accountHistory
+    }
     private var selected: [MusicIdentityEntry] {
         guard period != 0 else { return history }
         let date = Calendar.current.date(byAdding: period == 1 ? .month : .year, value: -1, to: Date()) ?? .distantPast
@@ -367,6 +385,15 @@ struct MusicIdentityView: View {
     var body: some View {
         NavigationStack {
             List {
+                if store.account != nil || showAccountHistory {
+                    Picker("Источник", selection: $showAccountHistory) {
+                        Text("На устройстве").tag(false)
+                        Text("Аккаунт").tag(true)
+                    }.pickerStyle(.segmented)
+                }
+                if showAccountHistory {
+                    accountSections
+                } else {
                 Picker("Период", selection: $period) {
                     Text("Всё время").tag(0); Text("Месяц").tag(1); Text("Год").tag(2)
                 }.pickerStyle(.segmented)
@@ -410,12 +437,82 @@ struct MusicIdentityView: View {
                     Label("Первый час", systemImage: seconds >= 3600 ? "checkmark.seal.fill" : "lock")
                     Label("100 треков", systemImage: Set(selected.map(\.trackID)).count >= 100 ? "checkmark.seal.fill" : "lock")
                 }
-                Text("Статистика собирается на этом устройстве с момента установки обновления, включая офлайн.").font(.caption).foregroundStyle(.secondary)
+                Text("История этого устройства, включая офлайн. Не суммируется с историей аккаунта.").font(.caption).foregroundStyle(.secondary)
+                }
             }
             .navigationTitle("Music Identity")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
             .preferredColorScheme(.dark)
-            .onAppear { history = MusicIdentityHistory.shared.snapshot(origin: store.origin, owner: store.account?.id ?? "device") }
+            .task(id: scope) {
+                history = MusicIdentityHistory.shared.snapshot(origin: store.origin, owner: store.account?.id ?? "device")
+                accountHistory = nil; historyOwner = nil; historyOrigin = nil; accountError = ""; loadingAccount = false
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("--native-smoke-statistics") {
+                    showAccountHistory = true
+                    accountHistory = PremiumStatistics(seconds: 247740, sessions: 8034,
+                        months: [.init(month: "2026-10", seconds: 247740)],
+                        artists: [.init(artist: "Три дня дождя", seconds: 31140)], tracks: [])
+                    return
+                }
+                #endif
+                if store.account == nil { showAccountHistory = false }
+                else if showAccountHistory { await loadAccountHistory() }
+            }
+            .onChange(of: showAccountHistory) { value in
+                if value && accountHistory == nil { Task { await loadAccountHistory() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var accountSections: some View {
+        if let statistics = visibleAccountHistory {
+            Section("Последние 90 дней · аккаунт") {
+                LabeledContent("Время", value: String(format: "%.1f ч", statistics.seconds / 3600))
+                LabeledContent("Сессии", value: String(statistics.sessions))
+            }
+            Section("По месяцам") {
+                ForEach(statistics.months.indices, id: \.self) { i in
+                    LabeledContent(statistics.months[i].month, value: String(format: "%.0f мин", statistics.months[i].seconds / 60))
+                }
+            }
+            Section("Любимые исполнители") {
+                ForEach(statistics.artists.indices, id: \.self) { i in
+                    LabeledContent(statistics.artists[i].artist, value: String(format: "%.0f мин", statistics.artists[i].seconds / 60))
+                }
+            }
+            Section("Любимые треки") {
+                ForEach(statistics.tracks.indices, id: \.self) { i in
+                    LabeledContent(statistics.tracks[i].title, value: String(format: "%.0f мин", statistics.tracks[i].seconds / 60))
+                }
+            }
+            Text("Серверная история за 90 дней. Месяцы считаются по UTC.").font(.caption).foregroundStyle(.secondary)
+        } else if loadingAccount {
+            ProgressView("Загружаем историю аккаунта…")
+        } else if !accountError.isEmpty {
+            Text(accountError).foregroundStyle(.secondary)
+        } else {
+            Text("История аккаунта доступна с Premium. Статистика устройства доступна бесплатно.").foregroundStyle(.secondary)
+        }
+        Button("Обновить") { Task { await loadAccountHistory() } }.disabled(loadingAccount)
+    }
+
+    private func loadAccountHistory() async {
+        guard !loadingAccount, let owner = store.account?.id else { return }
+        let origin = store.origin
+        loadingAccount = true; accountError = ""
+        defer { if owner == store.account?.id && origin == store.origin { loadingAccount = false } }
+        if !accountAllowed { await premium.refresh(store) }
+        guard !Task.isCancelled, owner == store.account?.id, origin == store.origin else { return }
+        guard accountAllowed else {
+            accountError = "История аккаунта доступна с подтверждённым Premium."
+            return
+        }
+        do {
+            let response: PremiumStatistics = try await store.api.request("api/premium/statistics")
+            guard !Task.isCancelled, owner == store.account?.id, origin == store.origin, accountAllowed else { return }
+            accountHistory = response; historyOwner = owner; historyOrigin = origin
+        } catch {
+            if owner == store.account?.id && origin == store.origin { accountError = "Не удалось загрузить историю. Повторите попытку." }
         }
     }
 }

@@ -692,9 +692,12 @@ struct NativeRoot: View {
             .environmentObject(store)
         }
         .sheet(item: $feature) { kind in
-            PremiumFeatureView(kind: kind)
-                .environmentObject(store)
-                .nightwellEdgeBack { feature = nil }
+            Group {
+                if kind == .statistics { MusicIdentityView() }
+                else { PremiumFeatureView(kind: kind) }
+            }
+            .environmentObject(store)
+            .nightwellEdgeBack { feature = nil }
         }
         .sheet(isPresented: $dailyPlaylistsPresented) {
             DailyPublicPlaylistsScreen(store: store, togetherSession: togetherSession)
@@ -744,16 +747,13 @@ struct NativeRoot: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        if favoritePremium.hasVerifiedPremium(for: store.account?.id) {
+                        Group {
                             Button {
-                                // Validate again at tap time in case Premium has expired
-                                // while the profile remained on screen.
-                                guard favoritePremium.hasVerifiedPremium(for: store.account?.id) else { return }
                                 profileStatisticsPresented = true
                             } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "chart.bar")
-                                    Text("Статистика")
+                                    Text("Music Identity")
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                 }
@@ -860,7 +860,7 @@ struct NativeRoot: View {
                     .nightwellEdgeBack { profilePremiumPresented = false }
             }
             .sheet(isPresented: $profileStatisticsPresented) {
-                PremiumFeatureView(kind: .statistics).environmentObject(store)
+                MusicIdentityView().environmentObject(store)
                     .nightwellEdgeBack { profileStatisticsPresented = false }
             }
             .fullScreenCover(isPresented: $profileAccessPresented) {

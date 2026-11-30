@@ -8,7 +8,6 @@ struct LibraryOverview: View {
     @ObservedObject private var premium = PremiumFeatureState.shared
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var showMusicIdentity = false
 
     let favorites: [Track]
     let scrollPosition: Binding<String?>
@@ -69,19 +68,7 @@ struct LibraryOverview: View {
                         .id("library-smart")
                 }
                 .scrollTargetLayout()
-                Button { showMusicIdentity = true } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "chart.bar.xaxis").font(.title2)
-                            .frame(width: 44, height: 44)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Music Identity").font(.subheadline.weight(.semibold))
-                            Text("Твоя музыкальная статистика").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    .padding(12).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 18))
-                }.buttonStyle(.plain).id("library-identity")
+
             }
             .scrollTargetLayout()
             .padding(.horizontal, 20)
@@ -91,9 +78,6 @@ struct LibraryOverview: View {
         .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
         .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
         .scrollDismissesKeyboard(.interactively)
-        }
-        .sheet(isPresented: $showMusicIdentity) {
-            MusicIdentityView().environmentObject(store)
         }
     }
 

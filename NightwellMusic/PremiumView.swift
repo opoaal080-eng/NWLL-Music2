@@ -152,7 +152,7 @@ struct PremiumView: View {
                             featureHint("slider.horizontal.3", "Эквалайзер", "Откройте три точки в большом плеере.")
                             featureHint("paintpalette", "Реакция фона", "Откройте раздел «Кастомизация» в настройках приложения.")
                             featureHint("music.note.list", "Умные плейлисты", "Откройте раздел «Плейлисты» и выберите «Умные плейлисты»." )
-                            featureHint("chart.bar", "Статистика", "Откройте «Моя статистика» в меню приложения.")
+                            featureHint("chart.bar", "Music Identity", "История аккаунта за 90 дней в профиле.")
                         }
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
@@ -219,7 +219,7 @@ struct PremiumView: View {
                 handle.frame(maxWidth: .infinity)
                 Text("Nightwell Premium").font(.title2.bold())
                 Text("Выберите тариф и оформите подписку на странице оплаты.").font(.headline)
-                Text("Музыку можно слушать бесплатно. Premium открывает скачивания, эквалайзер с пресетами, оформление, умные плейлисты и статистику.")
+                Text("Музыку можно слушать бесплатно. Premium открывает скачивания, эквалайзер с пресетами, оформление, умные плейлисты и историю аккаунта в Music Identity.")
                 Text(message).accessibilityIdentifier("premium-status")
                 DisclosureGroup("Условия Premium") {
                     Text(PremiumTerms.text).textSelection(.enabled).padding(.top, 10)
