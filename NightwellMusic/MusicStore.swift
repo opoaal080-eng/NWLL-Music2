@@ -706,7 +706,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         else { return }
         guard lastConnectivityOnline != online || lastConnectivityRevision != offlineRevision else { return }
         lastConnectivityOnline = online; lastConnectivityRevision = offlineRevision
-        NativePlayer.shared.updateConnectivity(online: online, downloaded: offline.map(\.dictionary))
+        NativePlayer.shared.updateConnectivity(online: online, downloaded: offline.map(\.dictionary), favoriteIDs: likes)
     }
 
     private func markServerReachable() {

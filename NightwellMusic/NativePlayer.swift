@@ -18,6 +18,30 @@ struct NativeTrack {
     var offlineLyrics: [String: Any]? = nil
 }
 
+enum OfflineRhythmRanker {
+    static func rank(_ tracks: [NativeTrack], history: [MusicIdentityEntry], favorites: Set<String>,
+                     skipped: Set<String>, hidden: Set<String>, blocked: Set<String>, now: Date = Date()) -> [NativeTrack] {
+        let recent = history.filter { now.timeIntervalSince($0.day) < 30 * 86400 }
+        var affinity: [String: Double] = [:]
+        var lastHeard: [String: Date] = [:]
+        for item in recent {
+            affinity[RecommendationOrder.key(item.artist), default: 0] += max(0, item.seconds) / 60
+            lastHeard[item.trackID] = max(lastHeard[item.trackID] ?? .distantPast, item.day)
+        }
+        func score(_ track: NativeTrack) -> Double {
+            let age = now.timeIntervalSince(lastHeard[track.id] ?? .distantPast) / 86400
+            return min(12, affinity[RecommendationOrder.key(track.artist)] ?? 0)
+                + (favorites.contains(track.id) ? 5 : 0)
+                + min(6, max(0, age))
+                - (skipped.contains(track.id) ? 30 : 0)
+        }
+        return tracks.enumerated().filter {
+            !hidden.contains($0.element.id) && !blocked.contains(RecommendationOrder.key($0.element.artist))
+        }.map { ($0.offset, $0.element, score($0.element)) }
+            .sorted { $0.2 == $1.2 ? $0.0 < $1.0 : $0.2 > $1.2 }.map { $0.1 }
+    }
+}
+
 /// Persistent cover cache for the iOS lock screen and Dynamic Island.
 /// A successfully loaded original image stays available after app suspension.
 /// Never store the generated NW placeholder or alter album artwork pixels.
@@ -415,6 +439,7 @@ final class NativePlayer {
     // A decoder failure is not the same as the user pressing Pause.
     private var playbackRequested = false
     private var offlineCandidates: [NativeTrack] = []
+    private var offlineFavoriteIDs: Set<String> = []
     private var offlineSwitchWork: DispatchWorkItem?
     private var resumeOriginalQueueAfterSong = false
     private let offlineSwitchDelay: TimeInterval = 12
@@ -423,7 +448,8 @@ final class NativePlayer {
 
     // Called by MusicStore's existing NWPathMonitor / verified API checks.
     // A network path alone is not treated as proof that the server recovered.
-    func updateConnectivity(online: Bool, downloaded: [[String: Any]]) {
+    func updateConnectivity(online: Bool, downloaded: [[String: Any]], favoriteIDs: Set<String> = []) {
+        offlineFavoriteIDs = favoriteIDs
         offlineCandidates = downloaded.compactMap { nativeTrack(from: $0) }
             .filter { $0.offline }
         let changed = connectionOnline != online
@@ -474,9 +500,18 @@ final class NativePlayer {
                 following.append(local)
             }
         }
-        // Fill out the offline selection from all other verified downloads.
-        for local in verified {
-            if selected.insert(local.id).inserted { following.append(local) }
+        // Rank remaining verified downloads without a network request.
+        // Never reorder the explicitly queued, locally available songs.
+        if let origin = origin {
+            let history = MusicIdentityHistory.shared.snapshot(origin: origin, owner: offlineAccount)
+            let hidden = Set(UserDefaults.standard.stringArray(forKey: "nw-hidden-recommendations|" + origin.absoluteString + "|" + offlineAccount) ?? [])
+            let blocked = Set(UserDefaults.standard.stringArray(forKey: "nw-hidden-artists|" + origin.absoluteString + "|" + offlineAccount) ?? [])
+            let skipped = SkipFeedback.recentIDs(origin: origin, account: offlineAccount)
+            let ranked = OfflineRhythmRanker.rank(verified, history: history, favorites: offlineFavoriteIDs,
+                skipped: Set(skipped), hidden: hidden, blocked: blocked)
+            for local in ranked where selected.insert(local.id).inserted { following.append(local) }
+        } else {
+            for local in verified where selected.insert(local.id).inserted { following.append(local) }
         }
         guard currentLocal != nil || !following.isEmpty else { return }
 

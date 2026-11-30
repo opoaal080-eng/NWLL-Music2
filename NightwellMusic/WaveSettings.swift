@@ -25,6 +25,72 @@ struct WaveSettings: Codable, Equatable {
     func save(_ origin: URL, _ account: String) { UserDefaults.standard.set(dictionary, forKey: Self.key(origin, account)) }
 }
 
+// Local intent mapping uses only the filters already supported by the server.
+enum WaveScenario: String, CaseIterable, Identifiable {
+    case morning, night, road, workout, study, rest
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .morning: return "Утро"
+        case .night: return "Ночь"
+        case .road: return "В дороге"
+        case .workout: return "Тренировка"
+        case .study: return "Учёба"
+        case .rest: return "Отдых"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .morning: return "sunrise"
+        case .night: return "moon.stars"
+        case .road: return "car"
+        case .workout: return "figure.run"
+        case .study: return "book"
+        case .rest: return "cup.and.saucer"
+        }
+    }
+    func applying(to base: WaveSettings) -> WaveSettings {
+        var next = base
+        next.mood = [.morning, .road, .workout].contains(self) ? "energetic" : "calm"
+        if self == .study { next.language = "instrumental" }
+        return next
+    }
+    static func suggested(hour: Int) -> Self {
+        switch hour {
+        case 5..<11: return .morning
+        case 11..<17: return .study
+        case 17..<22: return .rest
+        default: return .night
+        }
+    }
+}
+
+enum WaveTextIntent {
+    static func parse(_ text: String, base: WaveSettings) -> WaveSettings? {
+        let input = text.lowercased().replacingOccurrences(of: "ё", with: "е")
+        func has(_ terms: [String]) -> Bool { terms.contains { input.contains($0) } }
+        var result = base
+        var recognized = false
+        if has(["трениров", "спорт", "бег", "бодр", "энерг", "дорог", "поездк", "workout", "energetic", "drive"]) {
+            result.mood = "energetic"; recognized = true
+        }
+        if has(["ноч", "вечер", "спокой", "расслаб", "отдых", "сон", "чил", "calm", "relax", "night"]) {
+            result.mood = "calm"; recognized = true
+        }
+        if has(["весел", "радост", "happy"]) { result.mood = "happy"; recognized = true }
+        if has(["без груст", "не груст", "без печал"]) { result.mood = "happy"; recognized = true }
+        else if has(["груст", "печал", "sad"]) { result.mood = "sad"; recognized = true }
+        if has(["учеб", "работ", "концентрац", "без слов", "инструмент", "focus", "instrumental"]) {
+            result.language = "instrumental"; result.mood = "calm"; recognized = true
+        }
+        if has(["русск", "на русском", "russian"]) { result.language = "ru"; recognized = true }
+        if has(["иностран", "англий", "зарубеж", "foreign", "english"]) { result.language = "foreign"; recognized = true }
+        if has(["новое", "новую", "открыт", "discover"]) { result.character = "discover"; recognized = true }
+        if has(["избран", "любим", "favorites"]) { result.character = "favorites"; recognized = true }
+        return recognized ? result : nil
+    }
+}
+
 struct WaveOptionsResponse: Decodable { let version: Int }
 struct NativeWaveSettingsView: View {
     @Environment(\.nightwellAppearance) private var appearance
@@ -33,11 +99,13 @@ struct NativeWaveSettingsView: View {
     @State private var draft = WaveSettings()
     @State private var applying = false
     @State private var message = ""
+    @State private var prompt = ""
+    @State private var activeScenario: WaveScenario?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 8) {
-                Button("Сбросить") { draft = WaveSettings() }
+                Button("Сбросить") { draft = WaveSettings(); activeScenario = nil; prompt = ""; message = "" }
                     .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(appearance.accent)
                     .frame(width: 109, height: 42)
@@ -65,6 +133,36 @@ struct NativeWaveSettingsView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Под настроение и занятие").font(.headline)
+                        let suggestion = WaveScenario.suggested(hour: Calendar.current.component(.hour, from: Date()))
+                        Text("Сейчас можно попробовать: " + suggestion.title).font(.caption).foregroundStyle(.secondary)
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            ForEach(WaveScenario.allCases) { scenario in
+                                Button {
+                                    draft = scenario.applying(to: draft)
+                                    activeScenario = scenario
+                                    message = ""
+                                } label: {
+                                    Label(scenario.title, systemImage: scenario.icon)
+                                        .font(.subheadline.weight(.medium))
+                                        .frame(maxWidth: .infinity, minHeight: 40)
+                                        .foregroundStyle(activeScenario == scenario ? appearance.accent : .white)
+                                        .background(.white.opacity(activeScenario == scenario ? 0.14 : 0.06), in: Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            TextField("Что хочешь послушать?", text: $prompt)
+                                .font(.subheadline).submitLabel(.search)
+                                .onSubmit { interpretPrompt() }
+                                .accessibilityLabel("Текстовый запрос для подборки")
+                            Button { interpretPrompt() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                                .buttonStyle(.plain).disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }.padding(12).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                        Text("Например: спокойное на вечер, русская музыка, без слов. Запрос меняет фильтры ниже.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     ForEach(0..<3, id: \.self) { section in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(WaveSettings.titles[section])
@@ -75,6 +173,7 @@ struct NativeWaveSettingsView: View {
                                     let selected = draft[section] == WaveSettings.values[section][option]
                                     Button {
                                         draft[section] = WaveSettings.values[section][option]
+                                        activeScenario = nil
                                     } label: {
                                         HStack(spacing: 8) {
                                             if selected { Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)) }
@@ -133,5 +232,13 @@ struct NativeWaveSettingsView: View {
         .background(Color.clear)
         .onAppear { draft = WaveSettings.read(store.origin, store.account?.id ?? "device") }
 
+    }
+    private func interpretPrompt() {
+        guard let next = WaveTextIntent.parse(prompt, base: draft) else {
+            message = "Не удалось подобрать фильтры. Укажи настроение, занятие или язык."
+            return
+        }
+        draft = next; activeScenario = nil
+        message = "Фильтры подобраны. Проверь их и нажми «Готово»."
     }
 }

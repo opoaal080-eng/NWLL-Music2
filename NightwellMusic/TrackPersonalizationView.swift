@@ -362,6 +362,7 @@ struct MusicIdentityView: View {
     @State private var historyOrigin: URL?
     @State private var loadingAccount = false
     @State private var accountError = ""
+    @State private var showStories = false
     private var scope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") }
     private var accountAllowed: Bool {
         premium.hasVerifiedPremium(for: store.account?.id)
@@ -397,6 +398,19 @@ struct MusicIdentityView: View {
                 Picker("Период", selection: $period) {
                     Text("Всё время").tag(0); Text("Месяц").tag(1); Text("Год").tag(2)
                 }.pickerStyle(.segmented)
+                Section {
+                    Button { showStories = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "sparkles.rectangle.stack").font(.title2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Music Identity Stories").font(.headline)
+                                Text("Твои музыкальные итоги").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }.padding(.vertical, 8)
+                    }.buttonStyle(.plain)
+                }
                 Section("Твоя музыка") {
                     LabeledContent("Время", value: String(format: "%.1f ч", seconds / 3600))
                     LabeledContent("Прослушивания", value: String(selected.reduce(0) { $0 + $1.plays }))
@@ -439,6 +453,9 @@ struct MusicIdentityView: View {
                 }
                 Text("История этого устройства, включая офлайн. Не суммируется с историей аккаунта.").font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            .fullScreenCover(isPresented: $showStories) {
+                MusicIdentityStories(history: history)
             }
             .navigationTitle("Music Identity")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
@@ -513,6 +530,91 @@ struct MusicIdentityView: View {
             accountHistory = response; historyOwner = owner; historyOrigin = origin
         } catch {
             if owner == store.account?.id && origin == store.origin { accountError = "Не удалось загрузить историю. Повторите попытку." }
+        }
+    }
+}
+
+
+private struct MusicIdentityStories: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let history: [MusicIdentityEntry]
+    @State private var period = 7
+    @State private var page = 0
+    @State private var animate = false
+    private var entries: [MusicIdentityEntry] {
+        let today = Calendar.current.startOfDay(for: Date())
+        let since = Calendar.current.date(byAdding: .day, value: 1 - period, to: today) ?? today
+        return history.filter { $0.day >= since }
+    }
+    private var label: String { period == 7 ? "Неделя" : period == 30 ? "Месяц" : "Год" }
+    private var total: Double { entries.reduce(0) { $0 + max(0, $1.seconds) } }
+    private var topArtist: String {
+        Dictionary(grouping: entries, by: \.artist).max { a, b in
+            a.value.reduce(0) { $0 + $1.seconds } < b.value.reduce(0) { $0 + $1.seconds }
+        }?.key ?? "Пока нет данных"
+    }
+    private var topTrack: String {
+        Dictionary(grouping: entries, by: \.trackID).values.max { a, b in
+            a.reduce(0) { $0 + $1.seconds } < b.reduce(0) { $0 + $1.seconds }
+        }?.first?.title ?? "Пока нет данных"
+    }
+    private var shareText: String {
+        "Nightwell Music · Music Identity · " + label + "\n" +
+        String(format: "%.1f ч", total / 3600) + " музыки\n" +
+        "Любимый исполнитель: " + topArtist + "\n" + "Любимый трек: " + topTrack
+    }
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack {
+                Text("Music Identity").font(.headline)
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title2) }
+                    .accessibilityLabel("Закрыть")
+            }
+            Picker("Период", selection: $period) {
+                Text("Неделя").tag(7); Text("Месяц").tag(30); Text("Год").tag(365)
+            }.pickerStyle(.segmented)
+            HStack(spacing: 5) {
+                ForEach(0..<4, id: \.self) { i in
+                    Capsule().fill(.white.opacity(i <= page ? 1 : 0.24)).frame(height: 3)
+                }
+            }
+            TabView(selection: $page) {
+                story("Время с музыкой", value: String(format: "%.1f ч", total / 3600), icon: "waveform", colors: [.purple, .black]).tag(0)
+                story("Твой исполнитель", value: topArtist, icon: "person.crop.circle", colors: [.blue, .black]).tag(1)
+                story("Твой трек", value: topTrack, icon: "music.note", colors: [.pink, .black]).tag(2)
+                story("Твой музыкальный мир", value: String(Set(entries.map(\.trackID)).count) + " треков", icon: "sparkles", colors: [.indigo, .black]).tag(3)
+            }.tabViewStyle(.page(indexDisplayMode: .never))
+            HStack {
+                Button { changePage(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.disabled(page == 0)
+                Spacer()
+                ShareLink(item: shareText) { Label("Поделиться", systemImage: "square.and.arrow.up").font(.subheadline.weight(.semibold)) }
+                Spacer()
+                Button { changePage(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }.disabled(page == 3)
+            }
+            Text("По истории прослушиваний этого устройства").font(.caption).foregroundStyle(.secondary)
+        }.padding(22).foregroundStyle(.white).background(.black).preferredColorScheme(.dark)
+        .onChange(of: period) { _ in page = 0 }
+    }
+    private func changePage(_ offset: Int) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { page = min(3, max(0, page + offset)) }
+    }
+    private func story(_ title: String, value: String, icon: String, colors: [Color]) -> some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: icon).font(.system(size: 82, weight: .light))
+                .scaleEffect(animate && !reduceMotion ? 1.08 : 1)
+            Text(title).font(.headline).foregroundStyle(.white.opacity(0.75))
+            Text(value).font(.system(size: 42, weight: .bold, design: .rounded))
+                .multilineTextAlignment(.center).minimumScaleFactor(0.45).lineLimit(4)
+            Spacer()
+            Text("NIGHTWELL MUSIC").font(.caption.weight(.bold)).tracking(3).padding(.bottom, 26)
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+        .clipShape(RoundedRectangle(cornerRadius: 32))
+        .onAppear {
+            if !reduceMotion { withAnimation(.easeInOut(duration: 2).repeatForever(autoreverses: true)) { animate = true } }
         }
     }
 }

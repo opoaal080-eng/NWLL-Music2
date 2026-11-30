@@ -3,6 +3,16 @@ import AVFoundation
 @testable import NightwellMusic
 
 @MainActor final class PlaybackQueueTests: XCTestCase {
+    func testWaveScenarioAndPromptUseExistingValidatedFilters() {
+        let base = WaveSettings()
+        XCTAssertEqual(WaveScenario.study.applying(to: base).language, "instrumental")
+        XCTAssertEqual(WaveScenario.workout.applying(to: base).mood, "energetic")
+        XCTAssertEqual(WaveScenario.suggested(hour: 23), .night)
+        let parsed = WaveTextIntent.parse("спокойное на вечер на русском", base: base)
+        XCTAssertEqual(parsed?.mood, "calm")
+        XCTAssertEqual(parsed?.language, "ru")
+        XCTAssertNil(WaveTextIntent.parse("xyz", base: base))
+    }
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1
