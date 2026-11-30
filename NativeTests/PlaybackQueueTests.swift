@@ -181,6 +181,16 @@ import AVFoundation
         XCTAssertEqual(TogetherRhythm.seedArtists(Array(tracks.prefix(3))), ["Other", "ARTIST"])
     }
 
+    func testChildPlaybackPolicyFailsClosedForOtherAccountsAndUnknownTracks() {
+        let url = URL(string: "https://music.example.com")!
+        let enabled = ChildPlaybackPolicy(enabled: true, server: url.absoluteString, owner: "parent", approved: ["a"])
+        XCTAssertTrue(enabled.allows(id: "a", origin: url, owner: "parent"))
+        XCTAssertFalse(enabled.allows(id: "b", origin: url, owner: "parent"))
+        XCTAssertFalse(enabled.allows(id: "a", origin: url, owner: "another"))
+        XCTAssertFalse(enabled.allows(id: "a", origin: nil, owner: "parent"))
+        XCTAssertTrue(ChildPlaybackPolicy().allows(id: "b", origin: nil, owner: "another"))
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1

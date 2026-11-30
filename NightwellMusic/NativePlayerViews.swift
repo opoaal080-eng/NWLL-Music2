@@ -560,7 +560,8 @@ private struct NightwellAudioRoutePicker: UIViewRepresentable {
 private struct NightwellAudioOutputControl: View {
     @State private var output = Self.currentOutput()
     private static func currentOutput() -> String {
-        AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName ?? "iPhone"
+        let names = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName)
+        return names.isEmpty ? "iPhone" : names.joined(separator: " + ")
     }
     var body: some View {
         HStack(spacing: 5) {
@@ -2046,11 +2047,13 @@ struct NativeSettings: View {
     @AppStorage(NightwellAppearance.storageKey) private var themeID = NightwellAppearance.standard.rawValue
     @AppStorage(NavigationLayout.storageKey) private var navigationLayout = NavigationLayout.belowPlayer
     @State private var playbackDiagnostics = "Нет данных о запуске"
+    @State private var childModePresented = false
 
     private enum SettingsPage: String, CaseIterable {
         case themes = "Темы"
         case customization = "Кастомизация"
         case playback = "Воспроизведение"
+        case child = "Детский режим"
         case about = "О приложении"
 
         var icon: String {
@@ -2058,6 +2061,7 @@ struct NativeSettings: View {
             case .themes: return "paintpalette"
             case .customization: return "slider.horizontal.3"
             case .playback: return "waveform"
+            case .child: return "lock.shield"
             case .about: return "info.circle"
             }
         }
@@ -2066,6 +2070,7 @@ struct NativeSettings: View {
             case .themes: return "Стандартная и Vice Nights"
             case .customization: return "Вкладки, обложки, очередь, текст и фон"
             case .playback: return "Звук, буфер, громкость и офлайн"
+            case .child: return "Только одобренные песни на этом iPhone"
             case .about: return "Версия и сведения о сборке"
             }
         }
@@ -2271,6 +2276,18 @@ struct NativeSettings: View {
         case .playback:
                 VStack(alignment: .leading, spacing: 12) {
                     Label("Воспроизведение", systemImage: "waveform").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.white)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Колонки и устройства", systemImage: "hifispeaker.2")
+                            .font(.subheadline.weight(.semibold))
+                        NightwellAudioOutputControl()
+                        Text("Выбери AirPlay-колонку в меню вывода. Bluetooth-колонки сначала подключаются в настройках iPhone.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        } label: { Label("Настройки приложения", systemImage: "gearshape").font(.caption) }
+                        Text("Поддерживаются системные аудиомаршруты. Голосовые команды Яндекс Станции и прямое управление Chromecast не реализованы.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.padding(12).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16))
                     Toggle("Играть текущий трек до готовности следующего", isOn: $keepCurrentUntilNextReady)
                         .onChange(of: keepCurrentUntilNextReady) { enabled in
                             NativePlayer.shared.setKeepCurrentUntilNextReady(enabled)
@@ -2326,6 +2343,8 @@ struct NativeSettings: View {
                             }
                         }
                 }.padding(16).frame(maxWidth: .infinity, minHeight: 166, alignment: .leading).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        case .child:
+            ChildPlaybackSettings().environmentObject(store)
         case .about:
             VStack(alignment: .leading, spacing: 12) {
                 Label("О приложении", systemImage: "info.circle")

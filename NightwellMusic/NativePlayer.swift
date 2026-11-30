@@ -246,6 +246,7 @@ final class NativePlayer {
         pendingManualSelection = manual
         pendingForwardButton = forwardButton
         let track = tracks[destination]
+        guard childAllows(track.id) else { return }
         let saved = OfflineStore.audio(origin: origin,
             account: track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount,
             id: track.id)
@@ -524,7 +525,7 @@ final class NativePlayer {
         var seen = Set<String>()
         // MusicStore has already verified the files off the main thread.
         // Avoid scanning every audio file again during a UI queue handoff.
-        for track in offlineCandidates where seen.insert(track.id).inserted {
+        for track in offlineCandidates where childAllows(track.id) && seen.insert(track.id).inserted {
             verified.append(track)
         }
         let byID = Dictionary(uniqueKeysWithValues: verified.map { ($0.id, $0) })
@@ -896,13 +897,22 @@ final class NativePlayer {
     func prepare(_ data: [String: Any], origin: URL, cookies: [HTTPCookie],
                  typedQueue: [Track]? = nil, waveAudio: WaveStartupAudio? = nil) {
         guard let selected = data["id"] as? String else { return }
-        let queue: [NativeTrack]
+        let policy = ChildPlaybackPolicy.read()
+        let owner = data["account"] as? String ?? ""
+        guard policy.allows(id: selected, origin: origin, owner: owner) else {
+            stop()
+            error = "Трек не одобрен для детского режима."
+            publish()
+            return
+        }
+        let incoming: [NativeTrack]
         if let typedQueue {
-            queue = typedQueue.prefix(1000).compactMap { nativeTrack(from: $0) }
+            incoming = typedQueue.prefix(1000).compactMap { nativeTrack(from: $0) }
         } else {
             guard let raw = data["queue"] as? [[String: Any]] else { return }
-            queue = raw.prefix(1000).compactMap { nativeTrack(from: $0) }
+            incoming = raw.prefix(1000).compactMap { nativeTrack(from: $0) }
         }
+        let queue = incoming.filter { policy.allows(id: $0.id, origin: origin, owner: owner) }
         cancelPendingNext()
         invalidateNextAudioWarmup()
         directForwardTrackID = nil
@@ -937,7 +947,7 @@ final class NativePlayer {
             self.cookies.removeAll(where: { $0.name == "nw_device_token" })
             self.cookies.append(tokenCookie)
         }
-        let nextWave = data["wave"] as? Bool ?? false
+        let nextWave = !policy.enabled && (data["wave"] as? Bool ?? false)
         if !waveActive || !nextWave || previousOrigin != origin { waveSeen = [] }
         waveTask?.cancel(); waveTask = nil; waveGeneration = UUID()
         waveSettings = WaveSettings(data["wave_preferences"] as? [String: Any] ?? [:])
@@ -1120,6 +1130,12 @@ final class NativePlayer {
         stallCheck?.cancel(); stallCheck = nil
         itemGeneration = UUID(); let generation = itemGeneration
         guard let current, let origin else { return }
+        guard childAllows(current.id) else {
+            stop()
+            error = "Трек не одобрен для детского режима."
+            publish()
+            return
+        }
         let personalScope = origin.absoluteString + "|" + offlineAccount
         if personalTrackID != current.id || personalTrackScope != personalScope || !recovering {
             if personalTrackID != current.id || personalTrackScope != personalScope {
@@ -1308,9 +1324,19 @@ final class NativePlayer {
         publish()
     }
 
+    private func childAllows(_ id: String) -> Bool {
+        ChildPlaybackPolicy.read().allows(id: id, origin: origin, owner: offlineAccount)
+    }
+
     func play() {
         if checkSleepTimer() { return }
-        guard current != nil else { return }
+        guard let current else { return }
+        guard childAllows(current.id) else {
+            pause()
+            error = "Трек не одобрен для детского режима."
+            publish()
+            return
+        }
         playbackRequested = true
         if enginePlayback.ready {
             do {
@@ -1538,6 +1564,7 @@ final class NativePlayer {
     @discardableResult
     func enqueue(_ item: [String: Any], next: Bool = false) -> Bool {
         guard pendingNextIndex == nil, !waveWaiting, let track = nativeTrack(from: item),
+              childAllows(track.id),
               let edit = PlaybackQueueInsertion.inserting(track, into: tracks,
                 currentIndex: index, queuedIDs: queuedIDs, next: next, id: { $0.id }) else { return false }
         applyQueueEdit(edit)
@@ -1733,7 +1760,7 @@ final class NativePlayer {
         }
     }
     private func refillWave(force: Bool = false) {
-        guard waveActive, wantsPlay, waveTask == nil, let origin, current != nil,
+        guard !ChildPlaybackPolicy.read().enabled, waveActive, wantsPlay, waveTask == nil, let origin, current != nil,
               Date() >= waveRetryAt, force || tracks.count - index - 1 <= 16 else {
             // A rejected/throttled request must not permanently disable Next.
             if waveWaiting && waveTask == nil {
