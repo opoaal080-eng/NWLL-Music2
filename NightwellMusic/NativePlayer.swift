@@ -30,15 +30,24 @@ enum OfflineRhythmRanker {
         }
         func score(_ track: NativeTrack) -> Double {
             let age = now.timeIntervalSince(lastHeard[track.id] ?? .distantPast) / 86400
-            return min(12, affinity[RecommendationOrder.key(track.artist)] ?? 0)
-                + (favorites.contains(track.id) ? 5 : 0)
-                + min(6, max(0, age))
-                - (skipped.contains(track.id) ? 30 : 0)
+            let artistScore: Double = min(12.0, affinity[RecommendationOrder.key(track.artist)] ?? 0.0)
+            let favoriteScore: Double = favorites.contains(track.id) ? 5.0 : 0.0
+            let freshness: Double = min(6.0, max(0.0, age))
+            let penalty: Double = skipped.contains(track.id) ? 30.0 : 0.0
+            return artistScore + favoriteScore + freshness - penalty
         }
-        return tracks.enumerated().filter {
-            !hidden.contains($0.element.id) && !blocked.contains(RecommendationOrder.key($0.element.artist))
-        }.map { ($0.offset, $0.element, score($0.element)) }
-            .sorted { $0.2 == $1.2 ? $0.0 < $1.0 : $0.2 > $1.2 }.map { $0.1 }
+        var ranked: [(offset: Int, track: NativeTrack, score: Double)] = []
+        ranked.reserveCapacity(tracks.count)
+        for (offset, track) in tracks.enumerated() {
+            if hidden.contains(track.id) { continue }
+            if blocked.contains(RecommendationOrder.key(track.artist)) { continue }
+            ranked.append((offset: offset, track: track, score: score(track)))
+        }
+        ranked.sort { left, right in
+            if left.score == right.score { return left.offset < right.offset }
+            return left.score > right.score
+        }
+        return ranked.map { $0.track }
     }
 }
 
