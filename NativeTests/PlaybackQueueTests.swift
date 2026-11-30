@@ -66,6 +66,18 @@ import AVFoundation
         XCTAssertNil(decoded.playbackTrack)
     }
 
+    func testCollectionFilterPreservesOrderAndMatchesTrackMetadata() {
+        let a = Track(id: "a", title: "Ночь", artist: "Artist", album: "Album One")
+        let b = Track(id: "b", title: "Other", artist: "Artist")
+        let c = Track(id: "c", title: "Ночь", artist: "Другой")
+        let tracks = [c, a, b]
+        XCTAssertEqual(CollectionTrackFilter.matching(tracks, query: " "), tracks)
+        XCTAssertEqual(CollectionTrackFilter.matching(tracks, query: "НОЧЬ").map(\.id), ["c", "a"])
+        XCTAssertEqual(CollectionTrackFilter.matching(tracks, query: "ночь artist").map(\.id), ["a"])
+        XCTAssertEqual(CollectionTrackFilter.matching(tracks, query: "album one").map(\.id), ["a"])
+        XCTAssertTrue(CollectionTrackFilter.matching(tracks, query: "missing").isEmpty)
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1

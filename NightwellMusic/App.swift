@@ -1707,7 +1707,7 @@ struct NativeRoot: View {
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.65))
                     }
-                    TrackList(tracks: tracks, embedded: true)
+                    CollectionTrackSearch(tracks: tracks)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
@@ -1885,7 +1885,7 @@ struct NativeRoot: View {
                         .padding(14)
                         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
                     }
-                    TrackList(tracks: store.offline, embedded: true)
+                    CollectionTrackSearch(tracks: store.offline)
                 }
                 .padding(.horizontal, 20)
             }
@@ -1920,12 +1920,102 @@ struct NativeRoot: View {
     }
 }
 
+// Collection search is purely local: no catalogue requests or changes to saved order.
+enum CollectionTrackFilter {
+    static func matches(_ track: Track, query: String) -> Bool {
+        let terms = query.split(whereSeparator: { $0.isWhitespace })
+        let text = [track.title, track.artist, track.album ?? ""].joined(separator: " ")
+        return terms.allSatisfy {
+            text.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+    static func matching(_ tracks: [Track], query: String) -> [Track] {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return tracks }
+        return tracks.filter { matches($0, query: query) }
+    }
+}
+
+private struct CollectionTrackSearch: View {
+    @EnvironmentObject private var store: MusicStore
+    let tracks: [Track]
+    var playlist: Playlist? = nil
+    @State private var query = ""
+    @State private var expanded = false
+    @FocusState private var focused: Bool
+    private var scope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") + "|" + (playlist?.id ?? "") }
+
+    var body: some View {
+        let results = CollectionTrackFilter.matching(tracks, query: query)
+        VStack(alignment: .leading, spacing: 10) {
+            if !tracks.isEmpty {
+                HStack(spacing: 8) {
+                    if expanded {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Трек, исполнитель или альбом", text: $query)
+                            .focused($focused)
+                            .submitLabel(.search)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("Поиск по трекам")
+                        Button {
+                            query = ""; focused = false; expanded = false
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(width: 32, height: 36)
+                        }.buttonStyle(.plain).accessibilityLabel("Закрыть поиск")
+                    } else {
+                        Button {
+                            expanded = true; focused = true
+                        } label: {
+                            Label("Найти трек", systemImage: "magnifyingglass")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(minHeight: 40)
+                        }.buttonStyle(.plain)
+                    }
+                    Menu {
+                        Button("Перемешать все", systemImage: "shuffle") {
+                            let queue = tracks.shuffled()
+                            if let first = queue.first { store.play(first, in: queue) }
+                        }
+                        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !results.isEmpty {
+                            Button("Слушать найденное", systemImage: "play.fill") {
+                                if let first = results.first { store.play(first, in: results) }
+                            }
+                            Button("Перемешать найденное", systemImage: "shuffle") {
+                                let queue = results.shuffled()
+                                if let first = queue.first { store.play(first, in: queue) }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "shuffle").frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
+                    }.accessibilityLabel("Варианты воспроизведения")
+                }
+                .padding(.horizontal, 10)
+                .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+            }
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Найдено: " + String(results.count))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if results.isEmpty && !tracks.isEmpty {
+                Text("Ничего не найдено").font(.subheadline).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 90)
+            } else {
+                TrackList(tracks: results, playlist: playlist, embedded: true, playbackQueue: tracks)
+            }
+        }
+        .onChange(of: scope) { _ in query = ""; expanded = false; focused = false }
+    }
+}
+
 struct TrackList: View {
     @EnvironmentObject var store: MusicStore
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     let tracks: [Track]
     var playlist: Playlist? = nil
     var embedded = false
+    var playbackQueue: [Track]? = nil
 
     private var rows: some View {
         LazyVStack(spacing: 6) {
@@ -1937,7 +2027,7 @@ struct TrackList: View {
                     .padding(.top, 30)
             }
             ForEach(tracks) { track in
-                NativeTrackRow(track: track, queue: tracks, status: store.clock.status, playlist: playlist)
+                NativeTrackRow(track: track, queue: playbackQueue ?? tracks, status: store.clock.status, playlist: playlist)
                     .id(track.id)
             }
         }
@@ -2974,7 +3064,7 @@ struct PlaylistScreen: View {
                         .foregroundStyle(.white.opacity(0.60))
                         .frame(maxWidth: .infinity, minHeight: 130)
                     } else {
-                        TrackList(tracks: tracks, playlist: previewTracks == nil ? playlist : nil, embedded: true)
+                        CollectionTrackSearch(tracks: tracks, playlist: previewTracks == nil ? playlist : nil)
                             .frame(maxWidth: .infinity)
                     }
                 }
