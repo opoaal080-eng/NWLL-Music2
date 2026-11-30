@@ -1287,15 +1287,16 @@ struct FullPlayer: View {
                         .disabled(LyricSearch.entries(store.lyrics.value).isEmpty)
                     }
                     Button { showQueue = true } label: { Image(systemName: "list.bullet").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Очередь")
-                    Button { feature = .sound } label: { Image(systemName: "slider.vertical.3").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }
-                        .accessibilityLabel("Эквалайзер")
-                        .contextMenu {
-                            if let track = clock.current {
-                                Button("Звук этого трека", systemImage: "slider.horizontal.3") {
-                                    personalTool = TrackToolSelection(track: track, tool: .sound)
-                                }
-                            }
-                        }
+                    Button {
+                        guard let track = clock.displayCurrent ?? clock.current else { return }
+                        personalTool = TrackToolSelection(track: track, tool: .sound)
+                    } label: {
+                        Image(systemName: "slider.vertical.3")
+                            .frame(maxWidth: .infinity, minHeight: compact ? 38 : 50)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Звук трека")
+                    .disabled(clock.displayCurrent == nil && clock.current == nil)
                 }
                 .font(.system(size: compact ? 17 : 20))
                 .foregroundStyle(appearance == .vice
