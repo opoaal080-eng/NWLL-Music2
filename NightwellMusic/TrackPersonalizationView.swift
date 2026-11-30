@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum TrackTool: String, Identifiable {
     case sound, moments, replacement
@@ -542,12 +543,26 @@ private struct MusicIdentityStories: View {
     @State private var period = 7
     @State private var page = 0
     @State private var animate = false
+    @State private var sharedImage: StoryImage?
+    @State private var exporting = false
+    @State private var exportFailed = false
+
+    private struct StoryImage: Identifiable {
+        let url: URL
+        var id: URL { url }
+    }
+
+    private struct StoryPage {
+        let title: String
+        let value: String
+        let icon: String
+        let colors: [Color]
+    }
     private var entries: [MusicIdentityEntry] {
         let today = Calendar.current.startOfDay(for: Date())
         let since = Calendar.current.date(byAdding: .day, value: 1 - period, to: today) ?? today
         return history.filter { $0.day >= since }
     }
-    private var label: String { period == 7 ? "Неделя" : period == 30 ? "Месяц" : "Год" }
     private var total: Double { entries.reduce(0) { $0 + max(0, $1.seconds) } }
     private var topArtist: String {
         Dictionary(grouping: entries, by: \.artist).max { a, b in
@@ -559,10 +574,13 @@ private struct MusicIdentityStories: View {
             a.reduce(0) { $0 + $1.seconds } < b.reduce(0) { $0 + $1.seconds }
         }?.first?.title ?? "Пока нет данных"
     }
-    private var shareText: String {
-        "Nightwell Music · Music Identity · " + label + "\n" +
-        String(format: "%.1f ч", total / 3600) + " музыки\n" +
-        "Любимый исполнитель: " + topArtist + "\n" + "Любимый трек: " + topTrack
+    private var pages: [StoryPage] {
+        [
+            StoryPage(title: "Время с музыкой", value: String(format: "%.1f ч", total / 3600), icon: "waveform", colors: [.purple, .black]),
+            StoryPage(title: "Твой исполнитель", value: topArtist, icon: "person.crop.circle", colors: [.blue, .black]),
+            StoryPage(title: "Твой трек", value: topTrack, icon: "music.note", colors: [.pink, .black]),
+            StoryPage(title: "Твой музыкальный мир", value: String(Set(entries.map(\.trackID)).count) + " треков", icon: "sparkles", colors: [.indigo, .black])
+        ]
     }
     var body: some View {
         VStack(spacing: 18) {
@@ -579,32 +597,77 @@ private struct MusicIdentityStories: View {
                 }
             }
             TabView(selection: $page) {
-                story("Время с музыкой", value: String(format: "%.1f ч", total / 3600), icon: "waveform", colors: [.purple, .black]).tag(0)
-                story("Твой исполнитель", value: topArtist, icon: "person.crop.circle", colors: [.blue, .black]).tag(1)
-                story("Твой трек", value: topTrack, icon: "music.note", colors: [.pink, .black]).tag(2)
-                story("Твой музыкальный мир", value: String(Set(entries.map(\.trackID)).count) + " треков", icon: "sparkles", colors: [.indigo, .black]).tag(3)
+                ForEach(Array(pages.enumerated()), id: \.offset) { index, item in
+                    story(item, animated: true).tag(index)
+                }
             }.tabViewStyle(.page(indexDisplayMode: .never))
             HStack {
                 Button { changePage(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.disabled(page == 0)
                 Spacer()
-                ShareLink(item: shareText) { Label("Поделиться", systemImage: "square.and.arrow.up").font(.subheadline.weight(.semibold)) }
+                Button {
+                    exportCurrentStory()
+                } label: {
+                    if exporting { ProgressView() }
+                    else { Label("Поделиться", systemImage: "square.and.arrow.up").font(.subheadline.weight(.semibold)) }
+                }.disabled(exporting)
                 Spacer()
                 Button { changePage(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }.disabled(page == 3)
             }
             Text("По истории прослушиваний этого устройства").font(.caption).foregroundStyle(.secondary)
         }.padding(22).nightwellFeatureBackdrop().preferredColorScheme(.dark)
         .onChange(of: period) { _ in page = 0 }
+        .sheet(item: $sharedImage) { image in
+            ShareSheet(items: [image.url])
+                .onDisappear {
+                    // The activity controller has finished using the file.
+                    try? FileManager.default.removeItem(at: image.url)
+                }
+        }
+        .alert("Не удалось создать изображение", isPresented: $exportFailed) {
+            Button("OK", role: .cancel) {}
+        } message: { Text("Попробуй поделиться карточкой ещё раз.") }
     }
     private func changePage(_ offset: Int) {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { page = min(3, max(0, page + offset)) }
     }
-    private func story(_ title: String, value: String, icon: String, colors: [Color]) -> some View {
+    @MainActor private func exportCurrentStory() {
+        let items = pages
+        guard items.indices.contains(page), !exporting else { return }
+        exporting = true
+        defer { exporting = false }
+        let item = items[page]
+        // Render the same card as the visible story, without controls or animation.
+        // 360 × 640 points at 3x gives an exact 1080 × 1920 PNG.
+        let card = story(item, animated: false)
+            .frame(width: 360, height: 640)
+            .background(Color.black)
+            .environment(\.nightwellAppearance, appearance)
+            .environment(\.colorScheme, .dark)
+            .environment(\.dynamicTypeSize, .large)
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 3
+        renderer.proposedSize = ProposedViewSize(width: 360, height: 640)
+        guard let data = renderer.uiImage?.pngData() else {
+            exportFailed = true
+            return
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Nightwell-Music-Identity-" + UUID().uuidString + ".png")
+        do {
+            try data.write(to: url, options: .atomic)
+            sharedImage = StoryImage(url: url)
+        } catch {
+            exportFailed = true
+        }
+    }
+
+    private func story(_ item: StoryPage, animated: Bool) -> some View {
         VStack(spacing: 16) {
             Spacer()
-            Image(systemName: icon).font(.system(size: 82, weight: .light))
-                .scaleEffect(animate && !reduceMotion ? 1.08 : 1)
-            Text(title).font(.headline).foregroundStyle(.white.opacity(0.75))
-            Text(value).font(.system(size: 42, weight: .bold, design: .rounded))
+            Image(systemName: item.icon).font(.system(size: 82, weight: .light))
+                .scaleEffect(animated && animate && !reduceMotion ? 1.08 : 1)
+            Text(item.title).font(.headline).foregroundStyle(.white.opacity(0.75))
+            Text(item.value).font(.system(size: 42, weight: .bold, design: .rounded))
                 .multilineTextAlignment(.center).minimumScaleFactor(0.45).lineLimit(4)
             Spacer()
             Text("NIGHTWELL MUSIC").font(.caption.weight(.bold)).tracking(3).padding(.bottom, 26)
@@ -612,7 +675,7 @@ private struct MusicIdentityStories: View {
         .background {
             if appearance == .vice {
                 NightwellViceBackdrop().overlay {
-                    LinearGradient(colors: [colors.first?.opacity(0.20) ?? .clear, .black.opacity(0.30)],
+                    LinearGradient(colors: [item.colors.first?.opacity(0.20) ?? .clear, .black.opacity(0.30)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
             } else {
@@ -622,7 +685,7 @@ private struct MusicIdentityStories: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 32)).nightwellThemeChrome(32)
         .onAppear {
-            if !reduceMotion { withAnimation(.easeInOut(duration: 2).repeatForever(autoreverses: true)) { animate = true } }
+            if animated && !reduceMotion { withAnimation(.easeInOut(duration: 2).repeatForever(autoreverses: true)) { animate = true } }
         }
     }
 }
