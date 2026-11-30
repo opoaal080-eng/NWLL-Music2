@@ -105,6 +105,17 @@ enum LockScreenArtworkCache {
 // Manually publish playback state: the local EQ engine and the streaming
 // AVPlayer can each be the audible source, but share one remote command center.
 // All state changes and AVPlayer commands run on the main thread.
+enum PlaybackSleepTimer {
+    static func deadline(minutes: Int, now: Date = Date()) -> Date? {
+        guard (1...180).contains(minutes) else { return nil }
+        return now.addingTimeInterval(Double(minutes) * 60)
+    }
+    static func remaining(_ deadline: Date?, now: Date = Date()) -> Int {
+        guard let deadline else { return 0 }
+        return Int(max(0, min(10800, ceil(deadline.timeIntervalSince(now)))))
+    }
+}
+
 final class NativePlayer {
     static let shared = NativePlayer()
     let player = AVPlayer()
@@ -401,6 +412,32 @@ final class NativePlayer {
     private var eqBands = [Double](repeating: 0, count: 5)
     private var eqExpiry = 0.0
     private var engineTimer: Timer?
+    private(set) var sleepDeadline: Date?
+    private var sleepTimer: Timer?
+
+    func setSleepTimer(minutes: Int) {
+        guard let deadline = PlaybackSleepTimer.deadline(minutes: minutes) else { return }
+        cancelSleepTimer()
+        sleepDeadline = deadline
+        let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+            _ = self?.checkSleepTimer()
+        }
+        sleepTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func cancelSleepTimer() {
+        sleepTimer?.invalidate()
+        sleepTimer = nil
+        sleepDeadline = nil
+    }
+
+    @discardableResult private func checkSleepTimer() -> Bool {
+        guard let deadline = sleepDeadline, deadline <= Date() else { return false }
+        cancelSleepTimer()
+        pause()
+        return true
+    }
     private(set) var premiumSoundStatus = "Запустите трек и выберите пресет."
     // Keep the last real playhead when AVPlayer/AVAudioPlayerNode stop advancing on pause.
     private var playbackPosition: Double {
@@ -743,6 +780,7 @@ final class NativePlayer {
             // The EQ source has its own clock. Publishing both clocks made the
             // complete playback/UI pipeline run twice for the same audio source.
             guard let self, !self.enginePlayback.ready else { return }
+            if self.checkSleepTimer() { return }
             if self.wantsPlay && !self.waitingForReady && self.player.currentItem?.status == .readyToPlay {
                 let position = self.playbackPosition
                 if position.isFinite && position >= 0 { self.lastPosition = position }
@@ -760,6 +798,7 @@ final class NativePlayer {
             object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.appIsActive = true
+                if self.checkSleepTimer() { return }
                 self.endBackgroundHandoff()
                 if self.callInterruptionEnded { self.attemptCallResume() }
                 self.refreshIndependentMeter()
@@ -835,6 +874,7 @@ final class NativePlayer {
         enginePlayback.onEnd = { [weak self] in self?.finishTrack() }
         engineTimer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             guard let self else { return }
+            if self.checkSleepTimer() { return }
             self.enginePlayback.apply()
             if self.enginePlayback.ready {
                 if self.wantsPlay && self.enginePlayback.playing {
@@ -875,7 +915,9 @@ final class NativePlayer {
         onlineQueueBeforeOutage = nil
         resumeOriginalQueueAfterSong = false
         playbackRequested = false
-        self.offlineAccount = data["account"] as? String ?? ""
+        let nextAccount = data["account"] as? String ?? ""
+        if self.offlineAccount != nextAccount || self.origin != origin { cancelSleepTimer() }
+        self.offlineAccount = nextAccount
         let previousOrigin = self.origin
         self.origin = origin
         self.cookies = cookies.filter { cookie in
@@ -1267,6 +1309,7 @@ final class NativePlayer {
     }
 
     func play() {
+        if checkSleepTimer() { return }
         guard current != nil else { return }
         playbackRequested = true
         if enginePlayback.ready {
@@ -1338,6 +1381,7 @@ final class NativePlayer {
         }
     }
     func stop() {
+        cancelSleepTimer()
         offlineSwitchWork?.cancel(); offlineSwitchWork = nil
         onlineQueueBeforeOutage = nil
         resumeOriginalQueueAfterSong = false
@@ -1624,6 +1668,7 @@ final class NativePlayer {
         seekCurrentItem(to: 0)
     }
     private func finishTrack() {
+        if checkSleepTimer() { return }
         // A second callback from AVPlayer or the EQ engine must not start
         // another transition while the first is already in progress.
         guard wantsPlay, !ended, !tracks.isEmpty else { return }

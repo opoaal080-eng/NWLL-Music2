@@ -741,6 +741,7 @@ struct FullPlayer: View {
     @State private var personalTool: TrackToolSelection?
     @State private var smartRepeatTrack: String?
     @State private var showSmartRepeat = false
+    @State private var showSleepTimer = false
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var seeking = false
@@ -855,6 +856,11 @@ struct FullPlayer: View {
     private var playerWithSheets: some View {
         playerLifecycle
         .sheet(item: $feature) { PremiumFeatureView(kind: $0).environmentObject(store) }
+        .sheet(isPresented: $showSleepTimer) {
+            PlaybackSleepTimerView()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .sheet(item: $personalTool) { selection in
             TrackPersonalizationView(track: selection.track, tool: selection.tool).environmentObject(store)
         }
@@ -1296,6 +1302,7 @@ struct FullPlayer: View {
         NightwellPlayerNativeMenu(
             snapshot: nativeMenuSnapshot,
             onEqualizer: { feature = .sound },
+            onSleepTimer: { showSleepTimer = true },
             onTrackTools: { track, tool in personalTool = TrackToolSelection(track: track, tool: tool) },
             onSeededRhythm: { track in
                 Task { await store.rhythm(around: track) }
@@ -1365,6 +1372,58 @@ struct FullPlayer: View {
         .accessibilityLabel("Действия с треком")
     }
 }
+private struct PlaybackSleepTimerView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.nightwellAppearance) private var appearance
+    @State private var minutes = 30
+    @State private var revision = 0
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack {
+                Label("Таймер сна", systemImage: "moon.zzz").font(.headline)
+                Spacer()
+                Button("Готово") { dismiss() }
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = PlaybackSleepTimer.remaining(NativePlayer.shared.sleepDeadline, now: context.date)
+                VStack(spacing: 6) {
+                    Text(remaining > 0 ? formatTime(Double(remaining)) : "Выключен")
+                        .font(.system(size: 36, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                    Text(remaining > 0 ? "До автоматической паузы" : "Музыка остановится через выбранное время")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }.id(revision)
+            HStack(spacing: 8) {
+                ForEach([15, 30, 45, 60], id: \.self) { value in
+                    Button { minutes = value } label: {
+                        Text(String(value) + " мин")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(.white.opacity(minutes == value ? 0.18 : 0.06), in: Capsule())
+                    }.buttonStyle(.plain)
+                }
+            }
+            Stepper("Время: " + String(minutes) + " мин", value: $minutes, in: 1...180)
+            Button {
+                NativePlayer.shared.setSleepTimer(minutes: minutes)
+                revision += 1
+            } label: {
+                Text("Запустить таймер").font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.borderedProminent).tint(appearance.accent)
+            Button("Выключить таймер", role: .destructive) {
+                NativePlayer.shared.cancelSleepTimer()
+                revision += 1
+            }
+        }
+        .padding(22)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .preferredColorScheme(.dark)
+    }
+}
+
 func formatTime(_ seconds: Double) -> String { let value = seconds.isFinite ? max(0, Int(seconds)) : 0; return String(format: "%d:%02d", value / 60, value % 60) }
 
 struct PlaybackQueue: View {

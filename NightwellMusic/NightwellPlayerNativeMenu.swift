@@ -6,6 +6,7 @@ import UIKit
 struct NightwellPlayerNativeMenu: UIViewRepresentable {
     let snapshot: NightwellPlayerActionSnapshot?
     let onEqualizer: () -> Void
+    let onSleepTimer: () -> Void
     let onTrackTools: (Track, TrackTool) -> Void
     let onSeededRhythm: (Track) -> Void
     let onLyrics: () -> Void
@@ -34,6 +35,7 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
     func updateUIView(_ button: UIButton, context: Context) {
         let coordinator = context.coordinator
         coordinator.onEqualizer = onEqualizer
+        coordinator.onSleepTimer = onSleepTimer
         coordinator.onTrackTools = onTrackTools
         coordinator.onSeededRhythm = onSeededRhythm
         coordinator.onLyrics = onLyrics
@@ -53,6 +55,7 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
     final class Coordinator {
         var snapshot: NightwellPlayerActionSnapshot?
         var onEqualizer: (() -> Void)?
+        var onSleepTimer: (() -> Void)?
         var onTrackTools: ((Track, TrackTool) -> Void)?
         var onSeededRhythm: ((Track) -> Void)?
         var onLyrics: (() -> Void)?
@@ -79,6 +82,9 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
                 UIAction(title: "Эквалайзер",
                          image: UIImage(systemName: "slider.vertical.3")) { [weak self] _ in
                     self?.onEqualizer?()
+                },
+                UIAction(title: "Таймер сна", image: UIImage(systemName: "moon.zzz")) { [weak self] _ in
+                    self?.onSleepTimer?()
                 },
                 UIAction(title: snapshot?.lyricsVisible == true ? "Обложка" : "Текст песни",
                          image: UIImage(systemName: "text.alignleft")) { [weak self] _ in

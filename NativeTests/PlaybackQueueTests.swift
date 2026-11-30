@@ -106,6 +106,23 @@ import AVFoundation
         XCTAssertTrue(CollectionSelection.tracks(tracks, ids: ["missing"]).isEmpty)
     }
 
+    func testSleepTimerBoundsAndCountdown() throws {
+        let now = Date(timeIntervalSince1970: 1000)
+        XCTAssertNil(PlaybackSleepTimer.deadline(minutes: 0, now: now))
+        XCTAssertNil(PlaybackSleepTimer.deadline(minutes: 181, now: now))
+        let deadline = try XCTUnwrap(PlaybackSleepTimer.deadline(minutes: 15, now: now))
+        XCTAssertEqual(PlaybackSleepTimer.remaining(deadline, now: now), 900)
+        XCTAssertEqual(PlaybackSleepTimer.remaining(deadline, now: now.addingTimeInterval(899.5)), 1)
+        XCTAssertEqual(PlaybackSleepTimer.remaining(deadline, now: deadline), 0)
+        XCTAssertEqual(PlaybackSleepTimer.remaining(nil, now: now), 0)
+        let player = NativePlayer.shared
+        defer { player.cancelSleepTimer() }
+        player.setSleepTimer(minutes: 30)
+        XCTAssertNotNil(player.sleepDeadline)
+        player.cancelSleepTimer()
+        XCTAssertNil(player.sleepDeadline)
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1
