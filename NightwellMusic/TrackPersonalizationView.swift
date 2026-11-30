@@ -4,6 +4,7 @@ struct TrackPersonalizationView: View {
     @EnvironmentObject private var store: MusicStore
     @Environment(\.dismiss) private var dismiss
     let track: Track
+    var playlist: Playlist? = nil
     @State private var sound = TrackSoundProfile()
     @State private var total = 3
     @State private var moments: [TrackMoment] = []
@@ -15,6 +16,13 @@ struct TrackPersonalizationView: View {
     @State private var busy = false
     @State private var notice = ""
     @State private var replacement: Track?
+    @State private var replacingPlaylist = false
+    private func startIfNeeded() {
+        guard !isCurrent else { return }
+        let queue = store.clock.queue.contains(where: { $0.id == track.id }) ? store.clock.queue :
+            (store.favoriteDisplayTracks.contains(where: { $0.id == track.id }) ? store.favoriteDisplayTracks : [track])
+        store.play(track, in: queue)
+    }
     private var owner: String { store.account?.id ?? "device" }
     private var duration: Double {
         let value = track.duration ?? 0
@@ -58,7 +66,7 @@ struct TrackPersonalizationView: View {
                 Section("Smart Repeat") {
                     Stepper("Всего воспроизведений: \(total)", value: $total, in: 1...99)
                     Button("Применить умный повтор") {
-                        if !isCurrent { store.play(track, in: [track]) }
+                        startIfNeeded()
                         NativePlayer.shared.setSmartRepeat(trackID: track.id, total: total)
                         notice = "Повтор настроен для текущего трека"
                     }
@@ -83,7 +91,7 @@ struct TrackPersonalizationView: View {
                     ForEach(moments) { moment in
                         VStack(alignment: .leading, spacing: 8) {
                             Button {
-                                if !isCurrent { store.play(track, in: [track]) }
+                                startIfNeeded()
                                 NativePlayer.shared.playMoment(moment, trackID: track.id, loop: loop)
                             } label: {
                                 Label(moment.name + " · " + formatTime(moment.start) + "–" + formatTime(moment.end), systemImage: "play.circle")
@@ -112,11 +120,14 @@ struct TrackPersonalizationView: View {
                             Text(candidate.artist + " · " + (candidate.source ?? "Каталог")).font(.caption)
                             Button("Послушать") { store.play(candidate, in: [candidate]) }.buttonStyle(.borderless)
                             if store.likes.contains(track.id) {
-                                Button("Заменить в избранном") { replacement = candidate }.buttonStyle(.borderless)
+                                Button("Заменить в избранном") { replacingPlaylist = false; replacement = candidate }.buttonStyle(.borderless)
+                            }
+                            if let playlist {
+                                Button("Заменить в «" + playlist.name + "»") { replacingPlaylist = true; replacement = candidate }.buttonStyle(.borderless)
                             }
                         }
                     }
-                    Text("Замена только после подтверждения. Плейлисты и скачанные файлы не удаляются.").font(.caption).foregroundStyle(.secondary)
+                    Text("Замена только после подтверждения. Скачанные файлы и остальные плейлисты не изменяются.").font(.caption).foregroundStyle(.secondary)
                 }
                 if !notice.isEmpty { Section { Text(notice).font(.caption) } }
             }
@@ -124,13 +135,16 @@ struct TrackPersonalizationView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Готово") { dismiss() } } }
             .preferredColorScheme(.dark)
-            .confirmationDialog("Заменить запись в избранном?", isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }), titleVisibility: .visible) {
+            .confirmationDialog(replacingPlaylist ? "Заменить запись в плейлисте?" : "Заменить запись в избранном?", isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }), titleVisibility: .visible) {
                 Button("Заменить") {
                     guard let next = replacement else { return }
                     replacement = nil
                     Task {
-                        let ok = await store.replaceFavorite(track, with: next)
-                        notice = ok ? "Запись заменена в избранном" : "Замена не подтверждена сервером"
+                        let ok: Bool
+                        if replacingPlaylist, let playlist {
+                            ok = await store.replacePlaylistTrack(track, with: next, playlist: playlist)
+                        } else { ok = await store.replaceFavorite(track, with: next) }
+                        notice = ok ? "Запись заменена" : "Замена не подтверждена сервером"
                     }
                 }
                 Button("Отмена", role: .cancel) { replacement = nil }
@@ -193,6 +207,20 @@ struct MusicIdentityView: View {
                         LabeledContent(item.0, value: String(Int(item.1 / 60)) + " мин")
                     }
                     if artists.isEmpty { Text("Пока нет данных") }
+                }
+                Section("Любимые треки") {
+                    ForEach(Array(Dictionary(grouping: selected, by: \.trackID).values
+                        .compactMap { group -> MusicIdentityEntry? in
+                            guard var item = group.first else { return nil }
+                            item.seconds = group.reduce(0) { $0 + $1.seconds }
+                            return item
+                        }.sorted { $0.seconds > $1.seconds }.prefix(10))) { entry in
+                        VStack(alignment: .leading) {
+                            Text(entry.title)
+                            Text(entry.artist + " · " + String(Int(entry.seconds / 60)) + " мин")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 Section("Достижения") {
                     Label("Первый час", systemImage: seconds >= 3600 ? "checkmark.seal.fill" : "lock")

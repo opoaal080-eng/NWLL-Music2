@@ -55,6 +55,7 @@ final class NativeEQPlayback {
     func setSpeed(_ speed: Double, pitch: Double) {
         timePitch.rate = Float(speed.isFinite ? min(2, max(0.5, speed)) : 1)
         timePitch.pitch = Float(pitch.isFinite ? min(1200, max(-1200, pitch * 100)) : 0)
+        timePitch.bypass = abs(timePitch.rate - 1) < 0.001 && abs(timePitch.pitch) < 0.001
     }
     func apply() {
         let bands = Date().timeIntervalSince1970 < expiry ? values : [0,0,0,0,0]

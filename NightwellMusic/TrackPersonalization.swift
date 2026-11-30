@@ -111,6 +111,9 @@ final class MusicIdentityHistory {
     func flush() {
         guard dirty, !scope.isEmpty else { return }
         let retained = Array(entries.values.sorted { $0.day > $1.day }.prefix(12000))
+        if entries.count > retained.count {
+            entries = Dictionary(retained.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
         if let data = try? JSONEncoder().encode(retained) {
             UserDefaults.standard.set(data, forKey: scope)
             dirty = false; lastWrite = Date()

@@ -371,6 +371,7 @@ final class NativePlayer {
     private var momentTrackID: String?
     private var loopMoment = false
     private var personalTrackID: String?
+    private var personalTrackScope = ""
     private var eqGeneration = UUID()
     private var eqAttempted = false
     private var eqBands = [Double](repeating: 0, count: 5)
@@ -1042,12 +1043,14 @@ final class NativePlayer {
         stallCheck?.cancel(); stallCheck = nil
         itemGeneration = UUID(); let generation = itemGeneration
         guard let current, let origin else { return }
-        if personalTrackID != current.id || !recovering {
-            if personalTrackID != current.id {
+        let personalScope = origin.absoluteString + "|" + offlineAccount
+        if personalTrackID != current.id || personalTrackScope != personalScope || !recovering {
+            if personalTrackID != current.id || personalTrackScope != personalScope {
                 repeatTrackID = nil; repeatsRemaining = 0
                 activeMoment = nil; momentTrackID = nil
             }
             personalTrackID = current.id
+            personalTrackScope = personalScope
             trackSound = TrackPersonalization.sound(origin: origin, owner: offlineAccount, id: current.id)
             applyTrackSound()
         }

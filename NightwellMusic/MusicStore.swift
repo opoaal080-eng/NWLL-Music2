@@ -2309,6 +2309,31 @@ struct NightwellAccountDevicesResponse: Decodable {
         return true
     }
 
+    func replacePlaylistTrack(_ original: Track, with replacement: Track, playlist: Playlist) async -> Bool {
+        guard let owner = account?.id, original.id != replacement.id else { return false }
+        let server = origin, client = api, generation = sessionGeneration
+        let path = "/api/playlists/" + playlist.id + "/tracks"
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
+        do {
+            let before: TrackResult = try await client.request(path, timeout: 10)
+            guard current(), before.tracks.contains(where: { $0.id == original.id }) else { return false }
+            if !before.tracks.contains(where: { $0.id == replacement.id }) {
+                let _: OK = try await client.request(path + "/" + replacement.id, method: "POST")
+            }
+            guard current() else { return false }
+            let added: TrackResult = try await client.request(path, timeout: 10)
+            guard current(), added.tracks.contains(where: { $0.id == replacement.id }) else { return false }
+            let _: OK = try await client.request(path + "/" + original.id, method: "DELETE")
+            guard current() else { return false }
+            let after: TrackResult = try await client.request(path, timeout: 10)
+            guard current(), after.tracks.contains(where: { $0.id == replacement.id }),
+                  !after.tracks.contains(where: { $0.id == original.id }) else { return false }
+            persistPlaylistTracks(after.tracks, playlist: playlist.id)
+            objectWillChange.send()
+            return true
+        } catch { return false }
+    }
+
     func share(kind: String, playlist: String = "", title: String = "", tracks: [Track] = []) async -> String? {
         // Prefer an actual hosted collection link if the current server supports it.
         // Older Nightwell servers do not expose /api/shares at all: fall back to

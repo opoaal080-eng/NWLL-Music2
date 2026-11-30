@@ -15,6 +15,7 @@ struct NightwellPlaylistTrackSheet: View {
 
     @State private var choosingPlaylist = false
     @State private var choosingArtist = false
+    @State private var showPersonalization = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,6 +52,9 @@ struct NightwellPlaylistTrackSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
                     actionGroup {
+                        row("Настройки и замена трека", "slider.horizontal.3") {
+                            showPersonalization = true
+                        }
                         row("Играть следующим", "text.line.first.and.arrowtriangle.forward") {
                             enqueue(next: true)
                         }
@@ -166,6 +170,9 @@ struct NightwellPlaylistTrackSheet: View {
             .ignoresSafeArea()
         }
         .tint(appearance.accent)
+        .sheet(isPresented: $showPersonalization) {
+            TrackPersonalizationView(track: track, playlist: playlist).environmentObject(store)
+        }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
         .presentationCornerRadius(30)
