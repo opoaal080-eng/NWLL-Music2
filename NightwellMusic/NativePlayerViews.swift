@@ -737,7 +737,6 @@ struct FullPlayer: View {
     @State private var availableClipTrackID = ""
     @State private var presentedClip: NightwellPresentedClip?
     @State private var clipSearchNotice = false
-    @State private var feature: PremiumFeatureView.Kind?
     @State private var showQueue = false
     @State private var personalTool: TrackToolSelection?
     @State private var smartRepeatTrack: String?
@@ -860,7 +859,6 @@ struct FullPlayer: View {
 
     private var playerWithSheets: some View {
         playerLifecycle
-        .sheet(item: $feature) { PremiumFeatureView(kind: $0).environmentObject(store) }
         .sheet(isPresented: $showLyricSearch) {
             LyricSearchSheet(track: clock.current, lyrics: store.lyrics.value) { trackID, position in
                 guard clock.id == trackID else { return }
@@ -1325,7 +1323,6 @@ struct FullPlayer: View {
     private var tools: some View {
         NightwellPlayerNativeMenu(
             snapshot: nativeMenuSnapshot,
-            onEqualizer: { feature = .sound },
             onSleepTimer: { showSleepTimer = true },
             onTrackTools: { track, tool in personalTool = TrackToolSelection(track: track, tool: tool) },
             onSeededRhythm: { track in
@@ -2056,6 +2053,7 @@ struct NativeSettings: View {
     @AppStorage(NavigationLayout.storageKey) private var navigationLayout = NavigationLayout.belowPlayer
     @State private var playbackDiagnostics = "Нет данных о запуске"
     @State private var childModePresented = false
+    @State private var generalEqualizerPresented = false
 
     private enum SettingsPage: String, CaseIterable {
         case themes = "Темы"
@@ -2284,6 +2282,27 @@ struct NativeSettings: View {
         case .playback:
                 VStack(alignment: .leading, spacing: 12) {
                     Label("Воспроизведение", systemImage: "waveform").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.white)
+                    Button {
+                        generalEqualizerPresented = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "slider.vertical.3")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(appearance.accent)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Общий эквалайзер").font(.subheadline.weight(.semibold))
+                                Text("Настройки звука для всех треков")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                        .nightwellFeatureCard(16)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Колонки и устройства", systemImage: "hifispeaker.2")
                             .font(.subheadline.weight(.semibold))
@@ -2444,6 +2463,11 @@ struct NativeSettings: View {
         .font(.system(size: 17))
         .padding(20)
         .tint(appearance.accent)
+        .sheet(isPresented: $generalEqualizerPresented) {
+            PremiumFeatureView(kind: .sound)
+                .environmentObject(store)
+                .nightwellLiveFeatureTheme()
+        }
         .nightwellEdgeBack {
             if activePage != nil {
                 withAnimation(.easeInOut(duration: 0.22)) { activePage = nil }

@@ -5,7 +5,6 @@ import UIKit
 /// progress tick or from a blocking SwiftUI sheet presentation.
 struct NightwellPlayerNativeMenu: UIViewRepresentable {
     let snapshot: NightwellPlayerActionSnapshot?
-    let onEqualizer: () -> Void
     let onSleepTimer: () -> Void
     let onTrackTools: (Track, TrackTool) -> Void
     let onSeededRhythm: (Track) -> Void
@@ -34,7 +33,6 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
 
     func updateUIView(_ button: UIButton, context: Context) {
         let coordinator = context.coordinator
-        coordinator.onEqualizer = onEqualizer
         coordinator.onSleepTimer = onSleepTimer
         coordinator.onTrackTools = onTrackTools
         coordinator.onSeededRhythm = onSeededRhythm
@@ -54,7 +52,6 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
 
     final class Coordinator {
         var snapshot: NightwellPlayerActionSnapshot?
-        var onEqualizer: (() -> Void)?
         var onSleepTimer: (() -> Void)?
         var onTrackTools: ((Track, TrackTool) -> Void)?
         var onSeededRhythm: ((Track) -> Void)?
@@ -79,10 +76,6 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
             ])
             var actions: [UIMenuElement] = [
                 quality,
-                UIAction(title: "Эквалайзер",
-                         image: UIImage(systemName: "slider.vertical.3")) { [weak self] _ in
-                    self?.onEqualizer?()
-                },
                 UIAction(title: "Таймер сна", image: UIImage(systemName: "moon.zzz")) { [weak self] _ in
                     self?.onSleepTimer?()
                 },
