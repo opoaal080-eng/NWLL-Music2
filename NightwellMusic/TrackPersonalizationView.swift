@@ -1,12 +1,102 @@
 import SwiftUI
 
+enum TrackTool: String, Identifiable {
+    case sound, moments, replacement
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .sound: return "Звук трека"
+        case .moments: return "Моменты"
+        case .replacement: return "Найти замену"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .sound: return "slider.vertical.3"
+        case .moments: return "bookmark"
+        case .replacement: return "arrow.triangle.2.circlepath"
+        }
+    }
+}
+
+struct TrackToolSelection: Identifiable {
+    let track: Track
+    let tool: TrackTool
+    var id: String { track.id + "|" + tool.rawValue }
+}
+
+/// Anchored to the repeat icon, not a full-height track settings sheet.
+struct SmartRepeatPopover: View {
+    @Environment(\.nightwellAppearance) private var appearance
+    @State private var countText: String
+    @FocusState private var editing: Bool
+    let apply: (Int) -> Void
+    let cancel: () -> Void
+    init(initial: Int, apply: @escaping (Int) -> Void, cancel: @escaping () -> Void) {
+        _countText = State(initialValue: String(min(99, max(1, initial))))
+        self.apply = apply; self.cancel = cancel
+    }
+    private var count: Int { min(99, max(1, Int(countText) ?? 1)) }
+    private var valid: Bool { (Int(countText).map { (1...99).contains($0) }) ?? false }
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("Умный повтор").font(.headline)
+                Spacer()
+                Button(action: cancel) {
+                    Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
+                }.buttonStyle(.plain).accessibilityLabel("Закрыть")
+            }
+            Text("Сколько раз сыграть трек?").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 16) {
+                counterButton("minus", disabled: count <= 1) { countText = String(count - 1) }
+                TextField("3", text: $countText)
+                    .keyboardType(.numberPad)
+                    .focused($editing)
+                    .font(.system(size: 36, weight: .semibold, design: .rounded).monospacedDigit())
+                    .multilineTextAlignment(.center)
+                    .frame(width: 76)
+                    .padding(.vertical, 4)
+                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
+                    .accessibilityLabel("Количество воспроизведений")
+                    .onChange(of: countText) { value in
+                        let cleaned = String(value.filter { $0.isASCII && $0.isNumber }.prefix(2))
+                        if cleaned != value { countText = cleaned }
+                    }
+                counterButton("plus", disabled: count >= 99) { countText = String(count + 1) }
+            }
+            Button {
+                editing = false
+                apply(count)
+            } label: {
+                Text(count == 1 ? "Без повтора" : "Готово")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                    .background(.white, in: Capsule()).foregroundStyle(.black)
+            }.buttonStyle(.plain).disabled(!valid).opacity(valid ? 1 : 0.4)
+        }
+        .padding(16).frame(width: 258)
+        .foregroundStyle(.white).preferredColorScheme(.dark)
+        .presentationCompactAdaptation(.popover)
+    }
+    private func counterButton(_ icon: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 19, weight: .medium))
+                .frame(width: 44, height: 44)
+                .background(.white.opacity(0.10), in: Circle())
+        }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.35 : 1)
+        .accessibilityLabel(icon == "plus" ? "Увеличить" : "Уменьшить")
+    }
+}
+
 struct TrackPersonalizationView: View {
     @EnvironmentObject private var store: MusicStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.nightwellAppearance) private var appearance
     let track: Track
     var playlist: Playlist? = nil
+    let tool: TrackTool
     @State private var sound = TrackSoundProfile()
-    @State private var total = 3
     @State private var moments: [TrackMoment] = []
     @State private var start = 0.0
     @State private var end = 15.0
@@ -17,149 +107,243 @@ struct TrackPersonalizationView: View {
     @State private var notice = ""
     @State private var replacement: Track?
     @State private var replacingPlaylist = false
+    private var owner: String { store.account?.id ?? "device" }
+    private var isCurrent: Bool { store.clock.id == track.id }
+    private var duration: Double {
+        let value = track.duration ?? 0
+        let live = isCurrent ? store.clock.duration : 0
+        return max(1, min(604800, max(value.isFinite ? value : 0, live.isFinite ? live : 0)))
+    }
     private func startIfNeeded() {
         guard !isCurrent else { return }
         let queue = store.clock.queue.contains(where: { $0.id == track.id }) ? store.clock.queue :
             (store.favoriteDisplayTracks.contains(where: { $0.id == track.id }) ? store.favoriteDisplayTracks : [track])
         store.play(track, in: queue)
     }
-    private var owner: String { store.account?.id ?? "device" }
-    private var duration: Double {
-        let value = track.duration ?? 0
-        let live = store.clock.id == track.id ? store.clock.duration : 0
-        return max(1, value.isFinite ? value : 0, live.isFinite ? live : 0)
-    }
-    private var isCurrent: Bool { store.clock.id == track.id }
-
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text(track.title).font(.headline)
-                    Text(track.artist).foregroundStyle(.secondary)
-                }
-                Section("Sound Customization") {
-                    Toggle("Индивидуальная настройка", isOn: $sound.enabled)
-                    if sound.enabled {
-                        ForEach(0..<5, id: \.self) { i in
-                            VStack(alignment: .leading) {
-                                Text(["60 Гц", "250 Гц", "1 кГц", "4 кГц", "12 кГц"][i] + " · " + String(format: "%+.1f дБ", sound.bands[i]))
-                                Slider(value: $sound.bands[i], in: -6...6, step: 0.5)
-                            }
+        VStack(spacing: 0) {
+            HStack {
+                Text(tool.title).font(.title2.bold())
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                        .frame(width: 34, height: 34)
+                        .background(.white.opacity(0.10), in: Circle())
+                }.buttonStyle(.plain).accessibilityLabel("Закрыть")
+            }.padding(.horizontal, 22).padding(.top, 24).padding(.bottom, 16)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 12) {
+                        Cover(track: track, origin: store.origin, pixelWidth: 200)
+                            .frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 11))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        Text("Скорость " + String(format: "%.2f×", sound.speed))
-                        Slider(value: $sound.speed, in: 0.5...2, step: 0.05)
-                        HStack {
-                            Button("Slowed") { sound.speed = 0.8; sound.pitch = -2 }.buttonStyle(.borderless)
-                            Spacer()
-                            Button("Speed Up") { sound.speed = 1.25; sound.pitch = 2 }.buttonStyle(.borderless)
-                        }
-                        Text("Тон " + String(format: "%+.0f", sound.pitch) + " полутонов")
-                        Slider(value: $sound.pitch, in: -12...12, step: 1)
-                        Text("Громкость " + String(Int(sound.volume * 100)) + "%")
-                        Slider(value: $sound.volume, in: 0...1)
+                        Spacer(minLength: 0)
                     }
-                    Button("Сохранить параметры") { saveSound() }
-                    Button("Сбросить параметры") { sound = TrackSoundProfile(); saveSound() }
-                    Text("Эквалайзер и тон применяются через аудиодвижок после подготовки файла. Скорость и громкость доступны сразу.").font(.caption).foregroundStyle(.secondary)
-                }
-                Section("Smart Repeat") {
-                    Stepper("Всего воспроизведений: \(total)", value: $total, in: 1...99)
-                    Button("Применить умный повтор") {
-                        startIfNeeded()
-                        NativePlayer.shared.setSmartRepeat(trackID: track.id, total: total)
-                        notice = "Повтор настроен для текущего трека"
+                    switch tool {
+                    case .sound: soundPanel
+                    case .moments: momentPanel
+                    case .replacement: replacementPanel
                     }
-                    Button("Отключить умный повтор") {
-                        NativePlayer.shared.setSmartRepeat(trackID: track.id, total: 1)
-                    }.disabled(!isCurrent)
-                }
-                Section("Moment") {
-                    Text("Начало: " + formatTime(start))
-                    Slider(value: $start, in: 0...max(0.1, duration - 1), step: 0.1)
-                        .onChange(of: start) { value in end = min(duration, max(end, value + 1)) }
-                    Text("Конец: " + formatTime(end))
-                    Slider(value: $end, in: 1...max(1.1, duration), step: 0.1)
-                        .onChange(of: end) { value in start = max(0, min(start, value - 1)) }
-                    TextField("Название момента", text: $name)
-                    Toggle("Зацикливать фрагмент", isOn: $loop)
-                    Button("Сохранить момент") {
-                        let value = TrackMoment(name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Момент " + formatTime(start) : name, start: start, end: end)
-                        guard value.valid else { return }
-                        moments.insert(value, at: 0); moments = Array(moments.prefix(50)); saveMoments(); name = ""
-                    }.disabled(end - start < 1 || duration <= 1)
-                    ForEach(moments) { moment in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Button {
-                                startIfNeeded()
-                                NativePlayer.shared.playMoment(moment, trackID: track.id, loop: loop)
-                            } label: {
-                                Label(moment.name + " · " + formatTime(moment.start) + "–" + formatTime(moment.end), systemImage: "play.circle")
-                            }
-                            Button("Удалить момент", role: .destructive) {
-                                moments.removeAll { $0.id == moment.id }; saveMoments()
-                            }.font(.caption)
-                        }
+                    if !notice.isEmpty {
+                        Text(notice).font(.caption).foregroundStyle(.secondary)
                     }
-                    Button("Воспроизводить трек целиком") {
-                        NativePlayer.shared.clearMoment(trackID: track.id)
-                    }.disabled(!isCurrent)
+                }.padding(.horizontal, 22).padding(.bottom, 28)
+            }.scrollDismissesKeyboard(.interactively)
+        }
+        .foregroundStyle(.white)
+        .background {
+            NightwellThemedBackground { Color(white: 0.075) }.ignoresSafeArea()
+        }
+        .tint(appearance.accent)
+        .preferredColorScheme(.dark)
+        .presentationDetents(tool == .sound ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(30)
+        .confirmationDialog(replacingPlaylist ? "Заменить запись в плейлисте?" : "Заменить запись в избранном?", isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }), titleVisibility: .visible) {
+            Button("Заменить") {
+                guard let next = replacement else { return }
+                replacement = nil
+                let inPlaylist = replacingPlaylist
+                Task {
+                    let ok: Bool
+                    if inPlaylist, let playlist {
+                        ok = await store.replacePlaylistTrack(track, with: next, playlist: playlist)
+                    } else { ok = await store.replaceFavorite(track, with: next) }
+                    notice = ok ? "Запись заменена" : "Замена не подтверждена сервером"
                 }
-                Section("Smart Replace") {
-                    Button(busy ? "Ищем…" : "Найти другую запись") {
-                        busy = true; notice = ""
-                        Task {
-                            candidates = await store.findReplacement(for: track)
-                            busy = false
-                            if candidates.isEmpty { notice = "Подходящих записей пока нет." }
-                        }
-                    }.disabled(busy)
-                    ForEach(candidates) { candidate in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(candidate.title).font(.headline)
-                            Text(candidate.artist + " · " + (candidate.source ?? "Каталог")).font(.caption)
-                            Button("Послушать") { store.play(candidate, in: [candidate]) }.buttonStyle(.borderless)
-                            if store.likes.contains(track.id) {
-                                Button("Заменить в избранном") { replacingPlaylist = false; replacement = candidate }.buttonStyle(.borderless)
-                            }
-                            if let playlist {
-                                Button("Заменить в «" + playlist.name + "»") { replacingPlaylist = true; replacement = candidate }.buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                    Text("Замена только после подтверждения. Скачанные файлы и остальные плейлисты не изменяются.").font(.caption).foregroundStyle(.secondary)
-                }
-                if !notice.isEmpty { Section { Text(notice).font(.caption) } }
             }
-            .navigationTitle("Настройки трека")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Готово") { dismiss() } } }
-            .preferredColorScheme(.dark)
-            .confirmationDialog(replacingPlaylist ? "Заменить запись в плейлисте?" : "Заменить запись в избранном?", isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }), titleVisibility: .visible) {
-                Button("Заменить") {
-                    guard let next = replacement else { return }
-                    replacement = nil
-                    Task {
-                        let ok: Bool
-                        if replacingPlaylist, let playlist {
-                            ok = await store.replacePlaylistTrack(track, with: next, playlist: playlist)
-                        } else { ok = await store.replaceFavorite(track, with: next) }
-                        notice = ok ? "Запись заменена" : "Замена не подтверждена сервером"
+            Button("Отмена", role: .cancel) { replacement = nil }
+        }
+        .onAppear {
+            sound = TrackPersonalization.sound(origin: store.origin, owner: owner, id: track.id)
+            moments = TrackPersonalization.moments(origin: store.origin, owner: owner, id: track.id)
+            end = min(15, duration)
+        }
+        .task {
+            if tool == .replacement { await searchReplacement() }
+        }
+    }
+
+    private var soundPanel: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Toggle("Индивидуальный звук", isOn: $sound.enabled).font(.subheadline.weight(.medium))
+            if sound.enabled {
+                HStack(spacing: 8) {
+                    preset("Оригинал", speed: 1, pitch: 0)
+                    preset("Slowed", speed: 0.8, pitch: -2)
+                    preset("Speed Up", speed: 1.25, pitch: 2)
+                }
+                VStack(alignment: .leading, spacing: 13) {
+                    parameter("Скорость", String(format: "%.2f×", sound.speed), value: $sound.speed, range: 0.5...2, step: 0.05)
+                    parameter("Тональность", String(format: "%+.0f", sound.pitch) + " пт", value: $sound.pitch, range: -12...12, step: 1)
+                    parameter("Громкость", String(Int(sound.volume * 100)) + "%", value: $sound.volume, range: 0...1, step: 0.01)
+                }
+                Divider().overlay(.white.opacity(0.08))
+                Text("Эквалайзер").font(.subheadline.weight(.semibold))
+                ForEach(0..<5, id: \.self) { i in
+                    HStack(spacing: 12) {
+                        Text(["60", "250", "1k", "4k", "12k"][i]).font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary).frame(width: 30, alignment: .leading)
+                        Slider(value: $sound.bands[i], in: -6...6, step: 0.5)
+                        Text(String(format: "%+.1f", sound.bands[i])).font(.caption.monospacedDigit())
+                            .frame(width: 40, alignment: .trailing)
                     }
                 }
-                Button("Отмена", role: .cancel) { replacement = nil }
             }
-            .onAppear {
-                sound = TrackPersonalization.sound(origin: store.origin, owner: owner, id: track.id)
-                moments = TrackPersonalization.moments(origin: store.origin, owner: owner, id: track.id)
-                end = min(15, duration)
+            primary("Сохранить") { saveSound(); dismiss() }
+            Button("Сбросить настройки") { sound = TrackSoundProfile(); saveSound() }
+                .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        }
+    }
+    private func parameter(_ title: String, _ detail: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double) -> some View {
+        VStack(spacing: 4) {
+            HStack { Text(title); Spacer(); Text(detail).monospacedDigit().foregroundStyle(.secondary) }.font(.subheadline)
+            Slider(value: value, in: range, step: step)
+        }
+    }
+    private func preset(_ title: String, speed: Double, pitch: Double) -> some View {
+        let selected = abs(sound.speed - speed) < 0.001 && abs(sound.pitch - pitch) < 0.001
+        return Button {
+            sound.speed = speed; sound.pitch = pitch
+        } label: {
+            Text(title).font(.caption.weight(.medium)).frame(maxWidth: .infinity).padding(.vertical, 10)
+                .background(.white.opacity(selected ? 0.20 : 0.06), in: Capsule())
+        }.buttonStyle(.plain)
+    }
+
+    private var momentPanel: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(spacing: 8) {
+                parameter("Начало", formatTime(start), value: $start, range: 0...max(0.1, duration - 1), step: 0.1)
+                    .onChange(of: start) { value in end = min(duration, max(end, value + 1)) }
+                parameter("Конец", formatTime(end), value: $end, range: 1...max(1.1, duration), step: 0.1)
+                    .onChange(of: end) { value in start = max(0, min(start, value - 1)) }
+                HStack {
+                    Text("Фрагмент").foregroundStyle(.secondary)
+                    Spacer()
+                    Text(formatTime(max(0, end - start))).monospacedDigit()
+                }.font(.caption)
+            }.padding(14).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18))
+            TextField("Название момента (необязательно)", text: $name)
+                .font(.subheadline).padding(12)
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+            Toggle("Зацикливать", isOn: $loop).font(.subheadline)
+            primary("Сохранить момент") {
+                let value = TrackMoment(name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Момент " + formatTime(start) : name, start: start, end: end)
+                guard value.valid else { return }
+                moments.insert(value, at: 0); moments = Array(moments.prefix(50)); saveMoments(); name = ""
+            }.disabled(end - start < 1 || duration <= 1)
+            if !moments.isEmpty {
+                Text("Сохранённые").font(.headline)
+                ForEach(moments) { moment in
+                    HStack(spacing: 12) {
+                        Button {
+                            startIfNeeded()
+                            NativePlayer.shared.playMoment(moment, trackID: track.id, loop: loop)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "play.circle").font(.title2)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(moment.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                                    Text(formatTime(moment.start) + " – " + formatTime(moment.end)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                        }.buttonStyle(.plain)
+                        Button(role: .destructive) {
+                            moments.removeAll { $0.id == moment.id }; saveMoments()
+                        } label: { Image(systemName: "trash").foregroundStyle(.secondary) }
+                            .buttonStyle(.plain).accessibilityLabel("Удалить " + moment.name)
+                    }.padding(.vertical, 5)
+                }
+            }
+            if isCurrent {
+                Button("Играть трек целиком") {
+                    NativePlayer.shared.clearMoment(trackID: track.id); dismiss()
+                }.font(.subheadline).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var replacementPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if busy {
+                HStack { ProgressView(); Text("Ищем другую запись…").font(.subheadline).foregroundStyle(.secondary) }
+                    .frame(maxWidth: .infinity).padding(.vertical, 18)
+            }
+            ForEach(candidates) { candidate in
+                HStack(spacing: 10) {
+                    Cover(track: candidate, origin: store.origin, pixelWidth: 120)
+                        .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 9))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(candidate.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                        Text(candidate.artist + " · " + (candidate.source ?? "Каталог")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button { store.play(candidate, in: [candidate]) } label: {
+                        Image(systemName: "play.circle").font(.title2)
+                    }.buttonStyle(.plain).accessibilityLabel("Послушать")
+                    if store.likes.contains(track.id) || playlist != nil {
+                        Menu {
+                            if store.likes.contains(track.id) {
+                                Button("В избранном") { replacingPlaylist = false; replacement = candidate }
+                            }
+                            if let playlist {
+                                Button("В «" + playlist.name + "»") { replacingPlaylist = true; replacement = candidate }
+                            }
+                        } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.body).frame(width: 34, height: 44) }
+                        .accessibilityLabel("Заменить")
+                    }
+                }.padding(.vertical, 5)
+            }
+            if !busy {
+                Button("Повторить поиск") { Task { await searchReplacement() } }
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+    private func searchReplacement() async {
+        guard !busy else { return }
+        busy = true; notice = ""
+        let found = await store.findReplacement(for: track)
+        busy = false
+        guard !Task.isCancelled else { return }
+        candidates = found
+        if found.isEmpty { notice = "Подходящих записей пока нет." }
+    }
+    private func primary(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
+                .padding(.vertical, 13).background(.white, in: Capsule()).foregroundStyle(.black)
+        }.buttonStyle(.plain)
     }
     private func saveSound() {
         TrackPersonalization.save(sound, origin: store.origin, owner: owner, id: track.id)
         NativePlayer.shared.setTrackSound(sound, trackID: track.id)
-        notice = "Параметры сохранены"
     }
     private func saveMoments() {
         TrackPersonalization.save(moments, origin: store.origin, owner: owner, id: track.id)

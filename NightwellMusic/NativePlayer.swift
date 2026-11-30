@@ -1407,7 +1407,7 @@ final class NativePlayer {
         let known = duration.isFinite && duration > 0.2
         let span = known ? min(transitionSeconds, duration / 4) : transitionSeconds
         if fadeInActive && position >= span { fadeInActive = false }
-        let hasNext = repeatMode != 0 || waveActive || index + 1 < tracks.count || (shuffle && tracks.count > 1)
+        let hasNext = (repeatTrackID == current?.id && repeatsRemaining > 0) || repeatMode != 0 || waveActive || index + 1 < tracks.count || (shuffle && tracks.count > 1)
         let entry = fadeInActive ? max(0, min(1, position / span)) : 1
         let exit = known && hasNext && pendingNextIndex == nil ? max(0, min(1, (duration - position) / span)) : 1
         player.volume = leveledVolume * Float(min(entry, exit))
@@ -1609,7 +1609,11 @@ final class NativePlayer {
         if repeatTrackID == current?.id && repeatsRemaining > 0 && !resumeFollowing {
             repeatsRemaining -= 1
             restartSmoothly()
-        } else if repeatMode == 2 && !resumeFollowing {
+            publish()
+            return
+        }
+        repeatTrackID = nil; repeatsRemaining = 0
+        if repeatMode == 2 && !resumeFollowing {
             restartSmoothly()
         } else if waveActive && index + 1 >= tracks.count {
             waveWaiting = true
@@ -2205,7 +2209,7 @@ final class NativePlayer {
             "duration": duration.isFinite ? max(0, duration) : (current?.duration ?? 0),
             "playing": wantsPlay, "audible": audible, "preparing": preparing,
             "bufferFraction": preview != nil ? 0.0 : bufferFraction,
-            "nextPreparing": pendingNextIndex != nil || waveWaiting, "account": offlineAccount, "ended": ended, "repeat": repeatMode, "shuffle": shuffle, "shuffleMode": shuffleStyle,
+            "nextPreparing": pendingNextIndex != nil || waveWaiting, "account": offlineAccount, "ended": ended, "repeat": repeatMode, "smartRepeatCount": repeatTrackID == current?.id && repeatTrackID != nil ? repeatsRemaining + 1 : 0, "shuffle": shuffle, "shuffleMode": shuffleStyle,
             "volume": baseVolume, "smoothTransitions": true, "transitionSeconds": transitionSeconds, "queueRevision": queueRevision, "queueIds": includeQueue ? tracks.map { $0.id } : [], "error": error,
             "wave": waveActive, "waveSupported": true,
             "offlineQueueActive": onlineQueueBeforeOutage != nil,

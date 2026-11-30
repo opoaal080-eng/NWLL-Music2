@@ -738,7 +738,9 @@ struct FullPlayer: View {
     @State private var clipSearchNotice = false
     @State private var feature: PremiumFeatureView.Kind?
     @State private var showQueue = false
-    @State private var personalTrack: Track?
+    @State private var personalTool: TrackToolSelection?
+    @State private var smartRepeatTrack: String?
+    @State private var showSmartRepeat = false
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var seeking = false
@@ -846,14 +848,15 @@ struct FullPlayer: View {
     private var playerPlaybackUpdates: some View {
         playerWithSheets
             .onChange(of: clock.displayCurrent?.id) { _ in refreshNativeMenu() }
+            .onChange(of: clock.id) { _ in showSmartRepeat = false; smartRepeatTrack = nil }
             .onChange(of: store.likes) { _ in refreshNativeMenu() }
     }
 
     private var playerWithSheets: some View {
         playerLifecycle
         .sheet(item: $feature) { PremiumFeatureView(kind: $0).environmentObject(store) }
-        .sheet(item: $personalTrack) { track in
-            TrackPersonalizationView(track: track).environmentObject(store)
+        .sheet(item: $personalTool) { selection in
+            TrackPersonalizationView(track: selection.track, tool: selection.tool).environmentObject(store)
         }
         .sheet(item: $presentedClip) { clip in
             NightwellClipScreen(clipURL: clip.url, title: clip.trackTitle, origin: store.origin)
@@ -1195,27 +1198,75 @@ struct FullPlayer: View {
                                 .foregroundStyle(appearance == .vice
                                                  ? NightwellAppearance.cyan.opacity(0.92) : .white)
                         }; Spacer()
-                        Button {
-                            repeatMode = (repeatMode + 1) % 3
-                            NativePlayer.shared.modes(repeatMode: repeatMode, shuffle: shuffleMode != 0)
-                        } label: {
-                            Image(systemName: repeatMode == 2 ? "repeat.1" : "repeat")
-                                .foregroundStyle(repeatMode > 0
-                                    ? (appearance == .vice ? NightwellAppearance.cyan : .white)
-                                    : .secondary)
-                        }
-                        .contextMenu {
-                            Button("Умный повтор", systemImage: "repeat") { personalTrack = clock.current }
-                        }
+                        repeatControl
                     }.font(.system(size: compact ? 17 : 20))
                 }
+    }
+
+    private func cycleRepeat() {
+        let next = clock.smartRepeatCount > 0 ? 0 : (clock.repeatMode + 1) % 3
+        repeatMode = next
+        NativePlayer.shared.modes(repeatMode: next, shuffle: shuffleMode != 0)
+    }
+    private func openSmartRepeat() {
+        guard !clock.id.isEmpty else { return }
+        smartRepeatTrack = clock.id
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        showSmartRepeat = true
+    }
+    private var repeatControl: some View {
+        ZStack(alignment: .topTrailing) {
+            Image(systemName: clock.repeatMode == 2 ? "repeat.1" : "repeat")
+                .foregroundStyle(clock.repeatMode > 0 || clock.smartRepeatCount > 0
+                    ? (appearance == .vice ? NightwellAppearance.cyan : .white) : .secondary)
+                .frame(width: 44, height: 44)
+            if clock.smartRepeatCount > 0 {
+                Text(String(clock.smartRepeatCount)).font(.system(size: 9, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 3).padding(.vertical, 1)
+                    .background(.white, in: Capsule()).foregroundStyle(.black)
+                    .offset(x: -1, y: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(LongPressGesture(minimumDuration: 0.38, maximumDistance: 12)
+            .exclusively(before: TapGesture()).onEnded { value in
+                switch value {
+                case .first(true): openSmartRepeat()
+                case .second: cycleRepeat()
+                default: break
+                }
+            })
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Повтор")
+        .accessibilityValue(clock.smartRepeatCount > 0 ? "Осталось " + String(clock.smartRepeatCount) : (clock.repeatMode == 0 ? "Выключен" : clock.repeatMode == 2 ? "Один трек" : "Очередь"))
+        .accessibilityHint("Удерживайте для умного повтора")
+        .accessibilityAction { cycleRepeat() }
+        .accessibilityAction(named: Text("Умный повтор")) { openSmartRepeat() }
+        .popover(isPresented: $showSmartRepeat, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            SmartRepeatPopover(initial: clock.smartRepeatCount > 0 ? clock.smartRepeatCount : 3) { count in
+                if let id = smartRepeatTrack, id == clock.id {
+                    NativePlayer.shared.setSmartRepeat(trackID: id, total: count)
+                    repeatMode = 0
+                }
+                showSmartRepeat = false
+            } cancel: { showSmartRepeat = false }
+        }
     }
 
     @ViewBuilder private func playerQuickActions(compact: Bool) -> some View {
                 HStack {
                     Button { withAnimation { showLyrics.toggle() } } label: { Image(systemName: "text.bubble").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Текст песни")
                     Button { showQueue = true } label: { Image(systemName: "list.bullet").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Очередь")
-                    Button { feature = .sound } label: { Image(systemName: "slider.vertical.3").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Эквалайзер")
+                    Button { feature = .sound } label: { Image(systemName: "slider.vertical.3").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }
+                        .accessibilityLabel("Эквалайзер")
+                        .contextMenu {
+                            if let track = clock.current {
+                                Button("Звук этого трека", systemImage: "slider.horizontal.3") {
+                                    personalTool = TrackToolSelection(track: track, tool: .sound)
+                                }
+                            }
+                        }
                 }
                 .font(.system(size: compact ? 17 : 20))
                 .foregroundStyle(appearance == .vice
@@ -1245,7 +1296,7 @@ struct FullPlayer: View {
         NightwellPlayerNativeMenu(
             snapshot: nativeMenuSnapshot,
             onEqualizer: { feature = .sound },
-            onTrackTools: { personalTrack = $0 },
+            onTrackTools: { track, tool in personalTool = TrackToolSelection(track: track, tool: tool) },
             onSeededRhythm: { track in
                 Task { await store.rhythm(around: track) }
             },

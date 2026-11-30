@@ -67,12 +67,21 @@ struct LibraryOverview: View {
                     libraryTile("Умные плейлисты", icon: "waveform.path",
                                 detail: (premium.allowed || !premium.entitlementVerified) ? "Для тебя" : "Premium", compact: compact, action: openSmartPlaylists)
                         .id("library-smart")
-                    libraryTile("Music Identity", icon: "chart.bar.xaxis",
-                                detail: "Статистика", compact: compact,
-                                action: { showMusicIdentity = true })
-                        .id("library-identity")
                 }
                 .scrollTargetLayout()
+                Button { showMusicIdentity = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "chart.bar.xaxis").font(.title2)
+                            .frame(width: 44, height: 44)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Music Identity").font(.subheadline.weight(.semibold))
+                            Text("Твоя музыкальная статистика").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    .padding(12).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 18))
+                }.buttonStyle(.plain).id("library-identity")
             }
             .scrollTargetLayout()
             .padding(.horizontal, 20)

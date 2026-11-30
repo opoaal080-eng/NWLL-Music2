@@ -1976,7 +1976,7 @@ struct NativeTrackRow: View {
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var showPlaylistTrackActions = false
-    @State private var showTrackPersonalization = false
+    @State private var trackTool: TrackTool?
     var body: some View {
         HStack(spacing: 0) {
             // One large hit target so tapping the thumbnail, title, artist,
@@ -2022,8 +2022,10 @@ struct NativeTrackRow: View {
                 } else {
             Menu {
                 QueueTrackActions(track: track)
-                Button("Настройки и замена трека", systemImage: "slider.horizontal.3") {
-                    showTrackPersonalization = true
+                Menu("Этот трек", systemImage: "music.note") {
+                    Button(TrackTool.sound.title, systemImage: TrackTool.sound.symbol) { trackTool = .sound }
+                    Button(TrackTool.moments.title, systemImage: TrackTool.moments.symbol) { trackTool = .moments }
+                    Button(TrackTool.replacement.title, systemImage: TrackTool.replacement.symbol) { trackTool = .replacement }
                 }
                 if togetherSession.joined {
                     Button("Добавить в совместное прослушивание", systemImage: "person.2.wave.2") {
@@ -2101,8 +2103,8 @@ struct NativeTrackRow: View {
                 Button(name) { selectedArtist = ArtistSelection(name: name) }
             }
         }
-        .sheet(isPresented: $showTrackPersonalization) {
-            TrackPersonalizationView(track: track).environmentObject(store)
+        .sheet(item: $trackTool) { tool in
+            TrackPersonalizationView(track: track, tool: tool).environmentObject(store)
         }
         .sheet(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession)

@@ -46,6 +46,12 @@ import Network
     @Published var preparing = false {
         didSet { if preparing != oldValue { invalidatePresentation() } }
     }
+    private(set) var repeatMode = 0 {
+        didSet { if repeatMode != oldValue { invalidatePresentation() } }
+    }
+    private(set) var smartRepeatCount = 0 {
+        didSet { if smartRepeatCount != oldValue { invalidatePresentation() } }
+    }
     @Published var bufferFraction = 0.0
     @Published var id = "" {
         didSet { if id != oldValue { invalidatePresentation() } }
@@ -124,6 +130,10 @@ import Network
         let nextDisplayPosition = rawDisplayPosition.isFinite
             ? min(displayDuration, max(0, rawDisplayPosition)) : 0
         if abs(displayPosition - nextDisplayPosition) > 0.04 || displayChanged { displayPosition = nextDisplayPosition }
+        let nextRepeat = value["repeat"] as? Int ?? 0
+        let nextSmartRepeat = value["smartRepeatCount"] as? Int ?? 0
+        if repeatMode != nextRepeat { repeatMode = nextRepeat }
+        if smartRepeatCount != nextSmartRepeat { smartRepeatCount = nextSmartRepeat }
         let nextPreparing = value["preparing"] as? Bool ?? false
         let rawBuffered = value["bufferFraction"] as? Double ?? 0
         let nextBuffered = rawBuffered.isFinite ? min(1, max(0, rawBuffered)) : 0

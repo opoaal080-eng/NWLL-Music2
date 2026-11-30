@@ -15,7 +15,7 @@ struct NightwellPlaylistTrackSheet: View {
 
     @State private var choosingPlaylist = false
     @State private var choosingArtist = false
-    @State private var showPersonalization = false
+    @State private var trackTool: TrackTool?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,9 +52,12 @@ struct NightwellPlaylistTrackSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
                     actionGroup {
-                        row("Настройки и замена трека", "slider.horizontal.3") {
-                            showPersonalization = true
-                        }
+                        Menu {
+                            Button(TrackTool.sound.title, systemImage: TrackTool.sound.symbol) { trackTool = .sound }
+                            Button(TrackTool.moments.title, systemImage: TrackTool.moments.symbol) { trackTool = .moments }
+                            Button(TrackTool.replacement.title, systemImage: TrackTool.replacement.symbol) { trackTool = .replacement }
+                        } label: { actionLabel("Этот трек", "music.note") }
+                        .buttonStyle(.plain)
                         row("Играть следующим", "text.line.first.and.arrowtriangle.forward") {
                             enqueue(next: true)
                         }
@@ -170,8 +173,8 @@ struct NightwellPlaylistTrackSheet: View {
             .ignoresSafeArea()
         }
         .tint(appearance.accent)
-        .sheet(isPresented: $showPersonalization) {
-            TrackPersonalizationView(track: track, playlist: playlist).environmentObject(store)
+        .sheet(item: $trackTool) { tool in
+            TrackPersonalizationView(track: track, playlist: playlist, tool: tool).environmentObject(store)
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)

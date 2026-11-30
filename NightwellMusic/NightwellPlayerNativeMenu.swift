@@ -6,7 +6,7 @@ import UIKit
 struct NightwellPlayerNativeMenu: UIViewRepresentable {
     let snapshot: NightwellPlayerActionSnapshot?
     let onEqualizer: () -> Void
-    let onTrackTools: (Track) -> Void
+    let onTrackTools: (Track, TrackTool) -> Void
     let onSeededRhythm: (Track) -> Void
     let onLyrics: () -> Void
     let onClip: (URL?, Track) -> Void
@@ -53,7 +53,7 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
     final class Coordinator {
         var snapshot: NightwellPlayerActionSnapshot?
         var onEqualizer: (() -> Void)?
-        var onTrackTools: ((Track) -> Void)?
+        var onTrackTools: ((Track, TrackTool) -> Void)?
         var onSeededRhythm: ((Track) -> Void)?
         var onLyrics: (() -> Void)?
         var onClip: ((URL?, Track) -> Void)?
@@ -97,9 +97,16 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
                 })
             }
             if let track = snapshot?.track {
-                actions.append(UIAction(title: "Настройки этого трека", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
-                    self?.onTrackTools?(track)
-                })
+                let sound = UIAction(title: "Звук трека", image: UIImage(systemName: TrackTool.sound.symbol)) { [weak self] _ in
+                    self?.onTrackTools?(track, .sound)
+                }
+                let moments = UIAction(title: "Моменты", image: UIImage(systemName: TrackTool.moments.symbol)) { [weak self] _ in
+                    self?.onTrackTools?(track, .moments)
+                }
+                let replacement = UIAction(title: "Найти замену", image: UIImage(systemName: TrackTool.replacement.symbol)) { [weak self] _ in
+                    self?.onTrackTools?(track, .replacement)
+                }
+                actions.append(UIMenu(title: "Этот трек", image: UIImage(systemName: "music.note"), children: [sound, moments, replacement]))
                 actions.append(UIAction(title: "Играть следующим",
                                         image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward")) { [weak self] _ in
                     self?.onEnqueue?(track, true)
