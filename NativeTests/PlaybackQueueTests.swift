@@ -123,6 +123,25 @@ import AVFoundation
         XCTAssertNil(player.sleepDeadline)
     }
 
+    func testQueueRemovalPreservesDecoderAndCurrentTrack() {
+        let player = NativePlayer.shared
+        defer { player.stop() }
+        player.prepare(["id": "A", "queue": ["past", "A", "B", "C"].map { track($0).dictionary }],
+                       origin: origin, cookies: [])
+        XCTAssertTrue(player.enqueue(track("X").dictionary))
+        let decoder = player.player.currentItem
+        let before = player.snapshot()
+        XCTAssertTrue(player.removeUpcomingTracks(ids: ["A", "past", "X", "C"]))
+        let after = player.snapshot()
+        XCTAssertEqual(after["queueIds"] as? [String], ["past", "A", "B"])
+        XCTAssertEqual(after["queuedIds"] as? [String], [])
+        XCTAssertEqual(after["id"] as? String, "A")
+        XCTAssertEqual(after["position"] as? Double, before["position"] as? Double)
+        XCTAssertEqual(after["playing"] as? Bool, before["playing"] as? Bool)
+        XCTAssertTrue(player.player.currentItem === decoder)
+        XCTAssertFalse(player.removeUpcomingTracks(ids: ["A", "past"]))
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1

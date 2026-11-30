@@ -1433,6 +1433,16 @@ struct PlaybackQueue: View {
     let clock: PlaybackClock
     @ObservedObject private var presentation: PlaybackPresentation
     @AppStorage("nw-depth-queue") private var depthQueue = true
+    @State private var editingQueue = false
+    @State private var saveQueuePrompt = false
+    @State private var queuePlaylistName = ""
+    @State private var queueSaving = false
+    @State private var queueMessage = ""
+    @State private var clearQueuePrompt = false
+    private var upcoming: [Track] {
+        guard currentIndex >= 0 else { return [] }
+        return Array(clock.queue.dropFirst(currentIndex + 1))
+    }
 
     init(clock: PlaybackClock) {
         self.clock = clock
@@ -1480,6 +1490,21 @@ struct PlaybackQueue: View {
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().strokeBorder(.white.opacity(0.16)))
                         .accessibilityLabel("В очереди \(clock.queue.count) треков")
+                    Menu {
+                        Button(editingQueue ? "Готово" : "Редактировать очередь",
+                               systemImage: editingQueue ? "checkmark" : "list.bullet") {
+                            editingQueue.toggle()
+                        }
+                        Button("Сохранить в плейлист", systemImage: "plus.square.on.square") {
+                            queuePlaylistName = ""; saveQueuePrompt = true
+                        }.disabled(currentIndex < 0 || queueSaving || store.account == nil)
+                        Button("Удалить все следующие треки", systemImage: "trash", role: .destructive) {
+                            clearQueuePrompt = true
+                        }.disabled(upcoming.isEmpty || clock.offlineQueueActive)
+                    } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium))
+                            .frame(width: 38, height: 44)
+                    }.accessibilityLabel("Действия с очередью")
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 18, weight: .medium))
@@ -1493,7 +1518,7 @@ struct PlaybackQueue: View {
                 ScrollViewReader { reader in
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: compact ? 4 : 10) {
-                            if depthQueue {
+                            if depthQueue && !editingQueue {
                                 if !clock.queue.isEmpty {
                                     NightwellQueueDeck(
                                         queue: clock.queue,
@@ -1541,7 +1566,16 @@ struct PlaybackQueue: View {
                                                     status: clock.status, playlist: nil,
                                                     onPlay: { NativePlayer.shared.playQueueTrackNow(trackID: track.id) }
                                                 )
-                                                if index > currentIndex + 1 && currentIndex >= 0 {
+                                                if editingQueue && index > currentIndex && currentIndex >= 0 {
+                                                    Button {
+                                                        queueMessage = store.removeUpcomingTracks([track.id]) ? "" : "Дождись переключения трека."
+                                                    } label: {
+                                                        Image(systemName: "minus.circle.fill")
+                                                            .foregroundStyle(.red)
+                                                            .frame(width: 42, height: 42)
+                                                    }.buttonStyle(.plain)
+                                                     .accessibilityLabel("Убрать из очереди " + track.title)
+                                                } else if index > currentIndex + 1 && currentIndex >= 0 {
                                                     Button {
                                                         NativePlayer.shared.playNextFromQueue(at: index)
                                                     } label: {
@@ -1569,7 +1603,7 @@ struct PlaybackQueue: View {
                         .padding(.bottom, compact ? 4 : 18)
                     }
                     .onAppear {
-                        if !depthQueue && currentIndex >= 0 {
+                        if (!depthQueue || editingQueue) && currentIndex >= 0 {
                             reader.scrollTo(currentIndex, anchor: .top)
                         }
                     }
@@ -1578,7 +1612,11 @@ struct PlaybackQueue: View {
                 // Keep the compact instructions below the scrolling queue,
                 // within the sheet's safe area. They must not be clipped
                 // by the scroll viewport on the medium detent.
-                if compact && depthQueue && !clock.queue.isEmpty {
+                if !queueMessage.isEmpty {
+                    Text(queueMessage).font(.caption).foregroundStyle(.secondary)
+                }
+                if queueSaving { ProgressView("Сохраняем очередь…").font(.caption) }
+                if compact && depthQueue && !editingQueue && !clock.queue.isEmpty {
                     Text("Тап: играть · удержание: следующим\nСвайп: листать очередь")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.62))
@@ -1598,6 +1636,28 @@ struct PlaybackQueue: View {
         .tint(.white)
         .foregroundStyle(nightwellText)
         }
+        .alert("Сохранить очередь", isPresented: $saveQueuePrompt) {
+            TextField("Название плейлиста", text: $queuePlaylistName)
+            Button("Отмена", role: .cancel) {}
+            Button("Сохранить") {
+                let name = queuePlaylistName
+                guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      currentIndex >= 0 else { return }
+                let tracks = Array(clock.queue.dropFirst(currentIndex))
+                queueSaving = true; queueMessage = ""
+                Task {
+                    let success = await store.saveQueueAsPlaylist(tracks, name: name)
+                    queueSaving = false
+                    queueMessage = success ? "Очередь сохранена" : "Не удалось полностью подтвердить сохранение"
+                }
+            }
+        } message: { Text("Сохраняются текущий и следующие треки. История не включается.") }
+        .confirmationDialog("Удалить следующие треки?", isPresented: $clearQueuePrompt, titleVisibility: .visible) {
+            Button("Удалить", role: .destructive) {
+                if !store.removeUpcomingTracks(Set(upcoming.map(\.id))) { queueMessage = "Дождись переключения трека." }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Текущий трек продолжит играть. В режиме «Твой ритм» рекомендации могут снова пополнить очередь.") }
     }
 }
 

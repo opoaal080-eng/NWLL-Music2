@@ -1506,6 +1506,24 @@ final class NativePlayer {
         publish()
     }
 
+    @discardableResult
+    func removeUpcomingTracks(ids: Set<String>) -> Bool {
+        guard pendingNextIndex == nil, !waveWaiting,
+              let edit = PlaybackQueueInsertion.removing(ids: ids, from: tracks,
+                  currentIndex: index, queuedIDs: queuedIDs, id: { $0.id }) else { return false }
+        let removed = Set(tracks.dropFirst(index + 1).map(\.id)).intersection(ids)
+        if waveActive { waveSeen.append(contentsOf: removed.filter { !waveSeen.contains($0) }.sorted()) }
+        if let saved = onlineQueueBeforeOutage,
+           let savedEdit = PlaybackQueueInsertion.removing(ids: removed, from: saved.tracks,
+               currentIndex: saved.index, queuedIDs: saved.queuedIDs, id: { $0.id }) {
+            onlineQueueBeforeOutage = OnlineQueueBeforeOutage(tracks: savedEdit.tracks,
+                index: savedEdit.index, queuedIDs: savedEdit.queuedIDs, waveActive: saved.waveActive)
+        }
+        invalidateNextAudioWarmup()
+        applyQueueEdit(edit)
+        return true
+    }
+
     func playNextFromQueue(at source: Int) {
         guard tracks.indices.contains(source), source > index,
               pendingNextIndex == nil, !waveWaiting else { return }

@@ -2332,6 +2332,40 @@ struct NightwellAccountDevicesResponse: Decodable {
         } catch { self.error = error.localizedDescription }
     }
     // Bulk copy confirms the destination's actual contents, without changing the source.
+    @discardableResult
+    func removeUpcomingTracks(_ ids: Set<String>) -> Bool {
+        guard NativePlayer.shared.removeUpcomingTracks(ids: ids) else { return false }
+        clock.sync()
+        savePlayback(force: true)
+        Task { await publishLiveSync(takeover: false) }
+        return true
+    }
+
+    func saveQueueAsPlaylist(_ tracks: [Track], name: String) async -> Bool {
+        guard let owner = account?.id else { authPresented = true; return false }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !tracks.isEmpty else { return false }
+        let server = origin, client = api, generation = sessionGeneration
+        do {
+            let created: Playlist = try await client.request("/api/playlists", method: "POST",
+                body: ["name": String(title.prefix(80))])
+            guard account?.id == owner, origin == server, sessionGeneration == generation else { return false }
+            if !playlists.contains(where: { $0.id == created.id }) { playlists.append(created) }
+            librarySearchIndexScope = ""
+            saveSessionSnapshot()
+            guard let count = await addCollectionTracks(tracks, to: created) else { return false }
+            guard account?.id == owner, origin == server, sessionGeneration == generation else { return false }
+            if count != Set(tracks.map(\.id)).count {
+                error = "Плейлист создан, но не все треки подтверждены сервером."
+                return false
+            }
+            return true
+        } catch {
+            if account?.id == owner, origin == server, sessionGeneration == generation { self.error = error.localizedDescription }
+            return false
+        }
+    }
+
     func addCollectionTracks(_ tracks: [Track], to target: Playlist) async -> Int? {
         guard let owner = account?.id else { authPresented = true; return nil }
         let server = origin, client = api, generation = sessionGeneration

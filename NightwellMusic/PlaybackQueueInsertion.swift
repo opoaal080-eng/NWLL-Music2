@@ -33,6 +33,17 @@ enum PlaybackQueueInsertion {
                     queuedIDs: Set(manual.map(id)))
     }
 
+    static func removing<Element>(ids: Set<String>, from tracks: [Element],
+        currentIndex: Int, queuedIDs: Set<String>, id: (Element) -> String
+    ) -> Edit<Element>? {
+        guard tracks.indices.contains(currentIndex), !ids.isEmpty else { return nil }
+        let prefix = Array(tracks.prefix(currentIndex + 1))
+        let future = tracks.dropFirst(currentIndex + 1).filter { !ids.contains(id($0)) }
+        guard prefix.count + future.count != tracks.count else { return nil }
+        return Edit(tracks: prefix + future, index: currentIndex,
+                    queuedIDs: queuedIDs.intersection(Set(future.map(id))))
+    }
+
     // Manual requests remain first even when the source playlist is shuffled.
     static func nextQueuedIndex<Element>(
         in tracks: [Element], after index: Int, queuedIDs: Set<String>,
