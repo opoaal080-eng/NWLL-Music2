@@ -161,6 +161,13 @@ import AVFoundation
         XCTAssertTrue(LyricSearch.entries(nil).isEmpty)
     }
 
+    func testRecognitionSearchQueryUsesAvailableMetadata() {
+        XCTAssertEqual(MusicRecognitionMatch(title: " Song ", artist: " Artist ").searchQuery, "Artist Song")
+        XCTAssertEqual(MusicRecognitionMatch(title: " Song ", artist: "").searchQuery, "Song")
+        XCTAssertEqual(MusicRecognitionMatch(title: "", artist: " Artist ").searchQuery, "Artist")
+        XCTAssertTrue(MusicRecognitionMatch(title: " ", artist: "").searchQuery.isEmpty)
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1

@@ -26,6 +26,7 @@ targets:
         NWSourceCommit: SOURCE_COMMIT
         NWExternalPremiumPayments: true
         NSSupportsLiveActivities: true
+        NSMicrophoneUsageDescription: "Nightwell Music использует микрофон только по твоему запросу для распознавания играющей рядом музыки."
         UIBackgroundModes: [audio]
         CFBundleURLTypes:
           - CFBundleURLName: fun.nightwell.music

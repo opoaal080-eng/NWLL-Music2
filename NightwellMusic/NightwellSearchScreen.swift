@@ -14,12 +14,27 @@ struct NightwellSearchScreen: View {
     @State private var searchFieldOriginX: CGFloat = 50
     @State private var searchFocused = false
     @State private var focusRequest = 0
+    @State private var recognitionPresented = false
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Поиск").font(.largeTitle.bold()).id("nightwell-search-top")
+                    HStack {
+                        Text("Поиск").font(.largeTitle.bold())
+                        Spacer()
+                        Button {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            recognitionPresented = true
+                        } label: {
+                            Image(systemName: "waveform.badge.magnifyingglass")
+                                .font(.system(size: 22, weight: .medium))
+                                .frame(width: 46, height: 46)
+                                .background(.white.opacity(0.08), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Распознать музыку")
+                    }.id("nightwell-search-top")
                     HStack(spacing: 12) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 20))
@@ -193,6 +208,14 @@ struct NightwellSearchScreen: View {
                 proxy.scrollTo("nightwell-search-top", anchor: .top)
             }
             .onAppear { collapsed = false }
+        }
+        .sheet(isPresented: $recognitionPresented) {
+            MusicRecognitionSheet { query in
+                store.query = query
+                store.scheduleSearch()
+            }
+            .environmentObject(store)
+            .presentationDetents([.medium, .large])
         }
     }
 }
