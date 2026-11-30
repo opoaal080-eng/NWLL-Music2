@@ -103,16 +103,13 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
                 })
             }
             if let track = snapshot?.track {
-                let sound = UIAction(title: "Звук трека", image: UIImage(systemName: TrackTool.sound.symbol)) { [weak self] _ in
-                    self?.onTrackTools?(track, .sound)
-                }
                 let moments = UIAction(title: "Моменты", image: UIImage(systemName: TrackTool.moments.symbol)) { [weak self] _ in
                     self?.onTrackTools?(track, .moments)
                 }
                 let replacement = UIAction(title: "Найти замену", image: UIImage(systemName: TrackTool.replacement.symbol)) { [weak self] _ in
                     self?.onTrackTools?(track, .replacement)
                 }
-                actions.append(UIMenu(title: "Этот трек", image: UIImage(systemName: "music.note"), children: [sound, moments, replacement]))
+                actions.append(UIMenu(title: "Этот трек", image: UIImage(systemName: "music.note"), children: [moments, replacement]))
                 actions.append(UIAction(title: "Играть следующим",
                                         image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward")) { [weak self] _ in
                     self?.onEnqueue?(track, true)
