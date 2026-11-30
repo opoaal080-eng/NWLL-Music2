@@ -78,6 +78,24 @@ import AVFoundation
         XCTAssertTrue(CollectionTrackFilter.matching(tracks, query: "missing").isEmpty)
     }
 
+    func testPlaylistOrganizationPinsSortsAndKeepsAccountsSeparate() throws {
+        let suite = "nw-playlist-org-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let playlists = [Playlist(id: "b", name: "Beta"), Playlist(id: "a", name: "Alpha"), Playlist(id: "c", name: "Charlie")]
+        var settings = PlaylistOrganization()
+        XCTAssertEqual(settings.ordered(playlists).map(\.id), ["b", "a", "c"])
+        settings.togglePin("c")
+        settings.sort = .name
+        XCTAssertEqual(settings.ordered(playlists).map(\.id), ["c", "a", "b"])
+        settings.save(scope: "A", defaults: defaults)
+        XCTAssertEqual(PlaylistOrganization.read(scope: "A", defaults: defaults), settings)
+        XCTAssertEqual(PlaylistOrganization.read(scope: "B", defaults: defaults), PlaylistOrganization())
+        settings.togglePin("c")
+        XCTAssertEqual(settings.ordered(playlists).map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(PlaylistOrganization.copyName("Mix", existing: ["Mix (копия)", "mix (копия 2)"]), "Mix (копия 3)")
+    }
+
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
         var sound = TrackSoundProfile()
         sound.enabled = true; sound.speed = 4; sound.pitch = -99; sound.volume = -1

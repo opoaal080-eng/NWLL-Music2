@@ -2262,6 +2262,54 @@ struct NightwellAccountDevicesResponse: Decodable {
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
+    // Copy with existing API routes. Never modify or delete the original.
+    func duplicatePlaylist(_ original: Playlist) async {
+        guard let owner = account?.id else { authPresented = true; return }
+        let server = origin, client = api, generation = sessionGeneration
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
+        var copy: Playlist?
+        var expected = Set<String>()
+        do {
+            // Do not silently duplicate a stale cache.
+            let source: TrackResult = try await client.request("/api/playlists/" + original.id + "/tracks", timeout: 15)
+            guard current(), !Task.isCancelled else { return }
+            let name = PlaylistOrganization.copyName(original.name, existing: playlists.map(\.name))
+            let created: Playlist = try await client.request("/api/playlists", method: "POST", body: ["name": name])
+            guard current() else { return }
+            copy = created
+            if !playlists.contains(where: { $0.id == created.id }) { playlists.append(created) }
+            librarySearchIndexScope = ""
+            saveSessionSnapshot()
+            let path = "/api/playlists/" + created.id + "/tracks"
+            expected = Set(source.tracks.map(\.id))
+            var sent = Set<String>()
+            for track in source.tracks where sent.insert(track.id).inserted {
+                guard current(), !Task.isCancelled else { return }
+                let _: OK = try await client.request(path + "/" + track.id, method: "POST")
+            }
+            let verified: TrackResult = try await client.request(path, timeout: 15)
+            guard current() else { return }
+            persistPlaylistTracks(verified.tracks, playlist: created.id)
+            guard Set(verified.tracks.map(\.id)) == expected else {
+                error = "Копия создана, но сервер подтвердил не все треки. Проверь новый плейлист."
+                return
+            }
+            await refresh()
+        } catch {
+            guard current() else { return }
+            if let copy {
+                let path = "/api/playlists/" + copy.id + "/tracks"
+                if let partial: TrackResult = try? await client.request(path, timeout: 10), current() {
+                    persistPlaylistTracks(partial.tracks, playlist: copy.id)
+                }
+                guard current() else { return }
+                self.error = "Копия создана, но копирование могло завершиться не полностью. Исходный плейлист не изменён."
+            } else {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     func deletePlaylist(_ id: String) async {
         do {
             let _: OK = try await api.request("/api/playlists/" + id, method: "DELETE")

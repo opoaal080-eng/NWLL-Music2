@@ -404,6 +404,9 @@ struct NativeRoot: View {
     @State private var togetherPresented = false
     @StateObject private var togetherSession = NightwellTogetherSession()
     @State private var favoriteSort = "recent"
+    @State private var playlistOrganization = PlaylistOrganization()
+    @State private var playlistOrganizationScope = ""
+    @State private var playlistCopyInProgress: String?
     @StateObject private var librarySession = LibraryNavigationSession<MusicStore.Screen>(overview: .library)
     @AppStorage(NavigationLayout.storageKey) private var navigationLayout = NavigationLayout.belowPlayer
     @AppStorage("nw-ambient-lyrics") private var showHomeLyrics = true
@@ -1531,6 +1534,19 @@ struct NativeRoot: View {
             $0.title.localizedStandardCompare($1.title) == .orderedAscending
         }
     }
+    private var playlistScope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") }
+    private var activePlaylistOrganization: PlaylistOrganization {
+        playlistOrganizationScope == playlistScope ? playlistOrganization : PlaylistOrganization()
+    }
+    private func reloadPlaylistOrganization() {
+        playlistOrganization = PlaylistOrganization.read(scope: playlistScope)
+        playlistOrganizationScope = playlistScope
+    }
+    private func changePlaylistOrganization(_ change: (inout PlaylistOrganization) -> Void) {
+        if playlistOrganizationScope != playlistScope { reloadPlaylistOrganization() }
+        change(&playlistOrganization)
+        playlistOrganization.save(scope: playlistScope)
+    }
     // Use monochrome SF Symbols until the playlist model exposes real artwork.
     private func playlistIcon(for name: String) -> String {
         let lowercased = name.lowercased()
@@ -1757,11 +1773,21 @@ struct NativeRoot: View {
                             .font(.system(size: 12, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.47))
+                        Menu {
+                            Button("Исходный порядок", systemImage: activePlaylistOrganization.sort == .original ? "checkmark" : "list.bullet") {
+                                changePlaylistOrganization { $0.sort = .original }
+                            }
+                            Button("По названию", systemImage: activePlaylistOrganization.sort == .name ? "checkmark" : "textformat.abc") {
+                                changePlaylistOrganization { $0.sort = .name }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down").frame(width: 40, height: 40)
+                        }.accessibilityLabel("Сортировка плейлистов")
                     }
                     .padding(.top, 7)
 
                     LazyVStack(spacing: 8) {
-                        ForEach(store.playlists) { playlist in
+                        ForEach(activePlaylistOrganization.ordered(store.playlists)) { playlist in
                             HStack(spacing: 0) {
                                 Button { selectedPlaylist = playlist } label: {
                                     HStack(spacing: 11) {
@@ -1783,11 +1809,19 @@ struct NativeRoot: View {
                                                 PlaylistDownloadRing(playlistID: playlist.id)
                                             }
                                             .accessibilityHidden(true)
-                                        Text(playlist.name)
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(.white)
-                                            .lineLimit(2)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(playlist.name)
+                                                .font(.system(size: 15, weight: .semibold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(2)
+                                            if playlistCopyInProgress == playlist.id {
+                                                Text("Копирование…").font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }.frame(maxWidth: .infinity, alignment: .leading)
+                                        if activePlaylistOrganization.pinned.contains(playlist.id) {
+                                            Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
+                                                .accessibilityLabel("Закреплён")
+                                        }
                                         Spacer(minLength: 0)
                                     }
                                     .padding(.leading, 10)
@@ -1798,6 +1832,18 @@ struct NativeRoot: View {
                                 .accessibilityLabel("Открыть плейлист \(playlist.name)")
 
                                 Menu {
+                                    Button(activePlaylistOrganization.pinned.contains(playlist.id) ? "Открепить" : "Закрепить",
+                                           systemImage: activePlaylistOrganization.pinned.contains(playlist.id) ? "pin.slash" : "pin") {
+                                        changePlaylistOrganization { $0.togglePin(playlist.id) }
+                                    }
+                                    Button("Создать копию", systemImage: "plus.square.on.square") {
+                                        guard playlistCopyInProgress == nil else { return }
+                                        playlistCopyInProgress = playlist.id
+                                        Task {
+                                            defer { playlistCopyInProgress = nil }
+                                            await store.duplicatePlaylist(playlist)
+                                        }
+                                    }.disabled(playlistCopyInProgress != nil || store.account == nil)
                                     Button("Твой ритм по плейлисту", systemImage: "waveform.path") {
                                         selectedPlaylist = nil
                                         Task { await store.rhythm(around: playlist) }
@@ -1848,6 +1894,7 @@ struct NativeRoot: View {
             }
             .coordinateSpace(name: "nightwell-library-scroll")
             .modifier(NightwellLibraryScrollTracker(collapsed: libraryScrollBinding(for: .playlists)))
+            .task(id: playlistScope) { reloadPlaylistOrganization() }
             .scrollPosition(id: libraryScrollPosition(for: .playlists), anchor: .top)
             .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
             .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
@@ -1917,6 +1964,51 @@ struct NativeRoot: View {
             }
             Button("Поделиться", systemImage: "square.and.arrow.up") { Task { shareText = await store.share(kind: kind, title: title, tracks: tracks); showShare = shareText != nil } }
         } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).glass() } }
+    }
+}
+
+struct PlaylistOrganization: Codable, Equatable {
+    enum Sort: String, Codable { case original, name }
+    var pinned: [String] = []
+    var sort: Sort = .original
+
+    mutating func togglePin(_ id: String) {
+        if pinned.contains(id) { pinned.removeAll { $0 == id } }
+        else { pinned.insert(id, at: 0) }
+    }
+    func ordered(_ playlists: [Playlist]) -> [Playlist] {
+        let rank = Dictionary(pinned.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        return playlists.enumerated().sorted { a, b in
+            let x = rank[a.element.id] ?? Int.max
+            let y = rank[b.element.id] ?? Int.max
+            if x != y { return x < y }
+            if sort == .name {
+                let order = a.element.name.localizedStandardCompare(b.element.name)
+                if order != .orderedSame { return order == .orderedAscending }
+            }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+    static func read(scope: String, defaults: UserDefaults = .standard) -> Self {
+        guard let data = defaults.data(forKey: "nw-playlist-organization-v1|" + scope),
+              let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return value
+    }
+    func save(scope: String, defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: "nw-playlist-organization-v1|" + scope)
+        }
+    }
+    static func copyName(_ name: String, existing: [String]) -> String {
+        let used = Set(existing.map { $0.lowercased() })
+        let base = String(name.prefix(70)) + " (копия"
+        var candidate = base + ")"
+        var index = 2
+        while used.contains(candidate.lowercased()) {
+            candidate = base + " " + String(index) + ")"
+            index += 1
+        }
+        return candidate
     }
 }
 
