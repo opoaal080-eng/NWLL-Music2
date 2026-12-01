@@ -278,10 +278,14 @@ struct NativeHome: View {
                     VStack(spacing: 22) {
                         homeTitle(false)
                         playButton(false)
-                        loadingCaption
+                            .overlay(alignment: .bottom) {
+                                loadingCaption
+                                    .fixedSize()
+                                    .offset(y: 27)
+                                    .allowsHitTesting(false)
+                            }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, max(24, controlsHeight * 0.07))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
