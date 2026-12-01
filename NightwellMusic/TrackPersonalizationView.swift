@@ -384,6 +384,22 @@ struct MusicIdentityView: View {
         Dictionary(grouping: selected, by: \.artist).map { ($0.key, $0.value.reduce(0) { $0 + $1.seconds }) }.sorted { $0.1 > $1.1 }
     }
     var body: some View {
+        ZStack {
+            statisticsContent
+                .opacity(showStories ? 0 : 1)
+                .allowsHitTesting(!showStories)
+                .accessibilityHidden(showStories)
+            if showStories {
+                MusicIdentityStories(history: history, onClose: { showStories = false })
+                    .nightwellLiveFeatureTheme()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .zIndex(1)
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private var statisticsContent: some View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 16) {
@@ -394,19 +410,25 @@ struct MusicIdentityView: View {
                     accountSections
                 } else {
                 NightwellFeatureSegments(selection: $period, options: [("Всё время", 0), ("Месяц", 1), ("Год", 2)])
-                NightwellFeatureSection {
-                    Button { showStories = true } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "sparkles.rectangle.stack").font(.title2)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Music Identity Stories").font(.headline)
-                                Text("Твои музыкальные итоги").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption)
-                        }.padding(.vertical, 8)
-                    }.buttonStyle(.plain)
+                Button { showStories = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "sparkles.rectangle.stack").font(.title2)
+                            .foregroundStyle(appearance.accent)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Music Identity Stories").font(.headline)
+                            Text("Твои музыкальные итоги").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                    .padding(14)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                    .nightwellFeatureCard(18)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("music-identity-stories-open")
                 NightwellFeatureSection("Твоя музыка") {
                     LabeledContent("Время", value: String(format: "%.1f ч", seconds / 3600))
                     LabeledContent("Прослушивания", value: String(selected.reduce(0) { $0 + $1.plays }))
@@ -454,9 +476,6 @@ struct MusicIdentityView: View {
             .nightwellFeatureBackdrop()
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
-            .fullScreenCover(isPresented: $showStories) {
-                MusicIdentityStories(history: history).nightwellLiveFeatureTheme()
-            }
             .navigationTitle("Music Identity")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
             .preferredColorScheme(.dark)
@@ -536,10 +555,10 @@ struct MusicIdentityView: View {
 
 
 private struct MusicIdentityStories: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.nightwellAppearance) private var appearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let history: [MusicIdentityEntry]
+    let onClose: () -> Void
     @State private var period = 7
     @State private var page = 0
     @State private var animate = false
@@ -591,8 +610,13 @@ private struct MusicIdentityStories: View {
             HStack {
                 Text("Music Identity").font(.headline)
                 Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title2) }
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill").font(.title2)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
                     .accessibilityLabel("Закрыть")
+                    .accessibilityIdentifier("music-identity-stories-close")
             }
             NightwellFeatureSegments(selection: $period, options: [("Неделя", 7), ("Месяц", 30), ("Год", 365)])
             HStack(spacing: 5) {
