@@ -793,6 +793,9 @@ private struct MusicIdentityStories: View {
                     LinearGradient(colors: [item.colors.first?.opacity(0.20) ?? .clear, .black.opacity(0.30)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
+            } else if appearance == .winter {
+                NightwellWinterBackdrop()
+                    .overlay { NightwellWinterSnow(animated: false) }
             } else {
                 LinearGradient(colors: [Color(white: 0.22), Color(white: 0.065), .black],
                                startPoint: .topLeading, endPoint: .bottomTrailing)

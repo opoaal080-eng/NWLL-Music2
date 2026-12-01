@@ -179,7 +179,7 @@ struct NativeHome: View {
             .tracking(-1.2)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
-            .foregroundStyle(appearance == .vice ? NightwellAppearance.gold : .white)
+            .foregroundStyle(appearance.primaryFill)
             .shadow(color: appearance == .vice ? NightwellAppearance.pink.opacity(0.35) : .clear,
                     radius: appearance == .vice ? 17 : 0)
             .multilineTextAlignment(.center)
@@ -509,7 +509,7 @@ struct GlassSlider: View {
                 }
                 Capsule()
                     .fill(LinearGradient(
-                        colors: appearance == .vice
+                        colors: appearance != .standard
                             ? [appearance.progressTint.opacity(0.83), appearance.progressTint]
                             : [Color.white.opacity(0.65), Color.white],
                         startPoint: .leading, endPoint: .trailing))
@@ -519,7 +519,7 @@ struct GlassSlider: View {
                             radius: appearance == .vice ? 4 : 0)
                 Circle()
                     .fill(LinearGradient(
-                        colors: appearance == .vice
+                        colors: appearance != .standard
                             ? [appearance.progressTint.opacity(0.84), appearance.progressTint]
                             : [.white.opacity(0.95), Color.white],
                         startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -993,6 +993,8 @@ struct FullPlayer: View {
             // Keep cover-based ambience, with a dusk layer in Vice Nights.
             if appearance == .vice {
                 NightwellViceBackdrop().ignoresSafeArea()
+            } else if appearance == .winter {
+                NightwellWinterBackdrop().ignoresSafeArea()
             } else {
                 Color.black.ignoresSafeArea()
             }
@@ -1046,6 +1048,9 @@ struct FullPlayer: View {
                 NightwellArtworkEdgeGlow(playing: clock.playing, active: !showQueue)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
+            }
+            if appearance == .winter && !showQueue {
+                NightwellWinterSnow().ignoresSafeArea()
             }
             if showLyrics && appearance == .standard && !showQueue { HomeSparkles().ignoresSafeArea() }
     }
@@ -1667,6 +1672,8 @@ struct PlaybackQueue: View {
             ZStack {
             if appearance == .vice {
                 NightwellViceBackdrop().ignoresSafeArea()
+            } else if appearance == .winter {
+                NightwellWinterBackdrop().ignoresSafeArea()
             } else {
                 LinearGradient(
                     stops: [
@@ -2168,7 +2175,7 @@ struct NativeSettings: View {
         }
         var subtitle: String {
             switch self {
-            case .themes: return "Стандартная и Vice Nights"
+            case .themes: return "Стандартная, Vice Nights и Winter Edition"
             case .customization: return "Вкладки, обложки, очередь, текст и фон"
             case .playback: return "Звук, буфер, громкость и офлайн"
             case .child: return "Только одобренные песни на этом iPhone"
@@ -2251,7 +2258,7 @@ struct NativeSettings: View {
                         .accessibilityLabel("Тема " + option.title)
                     }
                 }
-                Text("Vice Nights вдохновлена цветовой палитрой официальных материалов GTA VI.")
+                Text("Winter Edition — фирменное сезонное оформление Nightwell Music.")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.55))
             }
