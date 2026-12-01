@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Combine
 import AVKit
 import AVFoundation
@@ -158,7 +159,8 @@ private struct HomeSparkles: View {
 struct NativeHome: View {
     @Environment(\.nightwellAppearance) private var appearance
     let configureWave: () -> Void
-    @State private var suppressMixTapUntil = Date.distantPast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var holdingPlay = false
     @EnvironmentObject var store: MusicStore
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     @AppStorage("nw-ambient-lyrics") private var showHomeLyrics = true
@@ -185,53 +187,69 @@ struct NativeHome: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func playButton(_ compact: Bool) -> some View {
-        Button {
-            if clock.current == nil { Task { await store.wave() } }
-            else { clock.toggle() }
-        } label: {
-            Image(systemName: status.playing ? "pause.fill" : "play.fill")
-                .font(.system(size: compact ? 25 : 31, weight: .light))
-                .foregroundStyle(.white)
-                .frame(width: compact ? 68 : 88, height: compact ? 68 : 88)
-                .frostedGlass(compact ? 34 : 44, bordered: false, intensity: 0.20)
-                .overlay {
-                    if appearance == .vice {
-                        Circle().strokeBorder(
-                            LinearGradient(colors: [NightwellAppearance.pink, NightwellAppearance.cyan],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            lineWidth: 1.6)
-                    }
-                }
-                .contentShape(Circle())
+    private func togglePlayback() {
+        if clock.current == nil {
+            if !store.loading { Task { await store.wave() } }
+        } else {
+            clock.toggle()
         }
-        .accessibilityLabel(status.playing ? "Пауза" : "Воспроизвести")
-        .buttonStyle(.plain)
     }
 
-    private func waveButton(_ compact: Bool) -> some View {
-        Button {
-            if Date() >= suppressMixTapUntil { Task { await store.wave() } }
-        } label: {
-            HStack(spacing: 7) {
-                if store.loading { ProgressView().tint(.white) }
-                Text(store.loading ? "Подбираем…" : "Новая подборка")
-                    .lineLimit(1).minimumScaleFactor(0.8)
+    private func requestNewWave() {
+        guard !store.loading else { return }
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        Task { await store.wave() }
+    }
+
+    private func playButton(_ compact: Bool) -> some View {
+        let hold = LongPressGesture(minimumDuration: 0.55, maximumDistance: 14)
+            .updating($holdingPlay) { value, state, _ in state = value }
+        let tap = TapGesture()
+        return ZStack {
+            if store.loading {
+                ProgressView().tint(.white).controlSize(.regular)
+            } else {
+                Image(systemName: status.playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: compact ? 25 : 31, weight: .light))
+                    .foregroundStyle(.white)
             }
-            .font(.system(size: compact ? 11 : 13, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, compact ? 12 : 18)
-            .frame(height: compact ? 34 : 40)
-            .frostedGlass(22, bordered: false, intensity: 0.20)
         }
-        .disabled(store.loading)
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-            suppressMixTapUntil = Date().addingTimeInterval(1)
-            configureWave()
+        .frame(width: compact ? 68 : 88, height: compact ? 68 : 88)
+        .frostedGlass(compact ? 34 : 44, bordered: false, intensity: 0.20)
+        .overlay {
+            if appearance == .vice {
+                Circle().strokeBorder(
+                    LinearGradient(colors: [NightwellAppearance.pink, NightwellAppearance.cyan],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1.6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .scaleEffect(holdingPlay && !reduceMotion ? 0.94 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: holdingPlay)
+        .contentShape(Circle())
+        .gesture(hold.exclusively(before: tap).onEnded { result in
+            switch result {
+            case .first(true): requestNewWave()
+            case .second: togglePlayback()
+            default: break
+            }
         })
-        .buttonStyle(.plain)
-        .accessibilityHint("Удерживай, чтобы настроить подборку")
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(store.loading ? "Подбираем" : status.playing ? "Пауза" : "Воспроизвести")
+        .accessibilityHint("Удерживай для новой подборки")
+        .accessibilityAction { togglePlayback() }
+        .accessibilityAction(named: "Новая подборка") { requestNewWave() }
         .accessibilityAction(named: "Настроить подборку") { configureWave() }
+    }
+
+    private var loadingCaption: some View {
+        Text(store.loading ? "Подбираем…" : " ")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white.opacity(0.65))
+            .opacity(store.loading ? 1 : 0)
+            .accessibilityHidden(!store.loading)
     }
 
     var body: some View {
@@ -244,12 +262,12 @@ struct NativeHome: View {
                     // iPhone landscape: controls on the left, karaoke on the
                     // right. Nothing is layered over the playback button.
                     HStack(alignment: .center, spacing: 18) {
-                        VStack(spacing: 13) {
-                            homeTitle(true)
-                            waveButton(true)
+                        homeTitle(true)
+                            .frame(maxWidth: .infinity)
+                        VStack(spacing: 8) {
+                            playButton(true)
+                            loadingCaption
                         }
-                        .frame(maxWidth: .infinity)
-                        playButton(true)
                         if showHomeLyrics {
                             HomeLyricLine(model: store.lyrics, clock: clock, fontSize: 20)
                                 .frame(maxWidth: .infinity, minHeight: 70)
@@ -260,7 +278,7 @@ struct NativeHome: View {
                     VStack(spacing: 22) {
                         homeTitle(false)
                         playButton(false)
-                        waveButton(false)
+                        loadingCaption
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.bottom, max(24, controlsHeight * 0.07))
@@ -268,7 +286,21 @@ struct NativeHome: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, bottomContentInset)
-            .background { if appearance == .standard { HomeSparkles() } }
+            .background { if appearance == .standard { HomeSparkles().allowsHitTesting(false) } }
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                    .onEnded { value in
+                        // Only the home content receives this swipe; the
+                        // dock, horizontal track gestures and tabs are untouched.
+                        guard value.startLocation.y < controlsHeight else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard dy < -65, -dy > abs(dx) * 1.5 else { return }
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                        configureWave()
+                    }
+            )
         }
     }
 }
@@ -608,12 +640,13 @@ private extension EnvironmentValues {
 private struct ArtworkColorBackground: View {
     @Environment(\.nightwellAppearance) private var appearance
     let url: URL?
+    var showsArtwork = true
     @State private var palette: UIImage?
     @State private var textColors: [Color] = []
 
     var body: some View {
         GeometryReader { geometry in
-            if let palette {
+            if showsArtwork, let palette {
                 Image(uiImage: palette)
                     .resizable()
                     .interpolation(.high)
@@ -709,16 +742,37 @@ private struct FullPlayerProgress: View {
                 // During a handoff the visible metadata belongs to the next
                 // item while the former stream still owns the actual playhead.
                 .allowsHitTesting(clock.displayID == clock.id)
-                HStack {
-                    Text(formatTime(shownPosition))
-                    Spacer()
-                    Text("−" + formatTime(max(0, duration - shownPosition)))
-                }
-                .font(compact ? .caption2 : .caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+                timeLabels(position: shownPosition, duration: duration)
+                    // Reset the digit transition on track changes instead of
+                    // rolling the previous track's time into the new one.
+                    .id(clock.displayID)
             }
         }
+    }
+
+    private func timeLabels(position: Double, duration: Double) -> some View {
+        let elapsed = position.isFinite ? max(0, Int(position)) : 0
+        let remaining = duration.isFinite && position.isFinite
+            ? max(0, Int(duration - position)) : 0
+        let animate = active && scene == .active && !reduced && !seeking &&
+            clock.displayID == clock.id
+        return HStack {
+            rollingTime(seconds: elapsed, remaining: false, animated: animate)
+            Spacer()
+            rollingTime(seconds: remaining, remaining: true, animated: animate)
+        }
+        .font(compact ? .caption2 : .caption)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+    }
+
+    private func rollingTime(seconds: Int, remaining: Bool, animated: Bool) -> some View {
+        // numericText preserves unchanged digits and automatically reverses
+        // the rolling direction when the countdown decreases.
+        Text((remaining ? "−" : "") + formatTime(Double(seconds)))
+            .contentTransition(animated ? .numericText(value: Double(seconds)) : .identity)
+            .animation(animated ? .easeInOut(duration: 0.24) : nil, value: seconds)
+            .lineLimit(1)
     }
 }
 
@@ -942,11 +996,12 @@ struct FullPlayer: View {
                 ArtworkColorBackground(
                     url: clock.displayCurrent?.cover_url.flatMap {
                         URL(string: $0, relativeTo: store.origin)
-                    }
+                    },
+                    showsArtwork: coverStyle != "classic"
                 )
+                .opacity(appearance == .vice ? 0.91 : 1)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
-                .opacity(appearance == .vice ? 0.91 : 1)
 
                 // Immersive style keeps the full-height artwork behind the
                 // controls. Classic style draws a rounded square in its slot.
@@ -982,6 +1037,11 @@ struct FullPlayer: View {
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
                 }
+            }
+            if clock.displayCurrent != nil || clock.current != nil {
+                NightwellArtworkEdgeGlow(playing: clock.playing, active: !showQueue)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
             if showLyrics && appearance == .standard && !showQueue { HomeSparkles().ignoresSafeArea() }
     }

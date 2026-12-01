@@ -32,9 +32,41 @@ struct NightwellArtworkColors: Codable, Equatable {
     }
 }
 
+enum NightwellGlowPlacement: Equatable {
+    case perimeter, top, bottom
+}
+
+struct NightwellGlowWeights: Equatable {
+    var perimeter: Double
+    var top: Double
+    var bottom: Double
+
+    init(_ placement: NightwellGlowPlacement) {
+        perimeter = placement == .perimeter ? 1 : 0
+        top = placement == .top ? 1 : 0
+        bottom = placement == .bottom ? 1 : 0
+    }
+
+    private init(perimeter: Double, top: Double, bottom: Double) {
+        self.perimeter = perimeter
+        self.top = top
+        self.bottom = bottom
+    }
+
+    func mixed(with next: Self, fraction: Double) -> Self {
+        let t = min(1, max(0, fraction))
+        return .init(perimeter: perimeter + (next.perimeter - perimeter) * t,
+                     top: top + (next.top - top) * t,
+                     bottom: bottom + (next.bottom - bottom) * t)
+    }
+}
+
 @MainActor
 final class NightwellArtworkPalette: ObservableObject {
     @Published private(set) var colors: NightwellArtworkColors
+    @Published private(set) var glowTarget: NightwellGlowPlacement = .perimeter
+    private var glowPrevious = NightwellGlowWeights(.perimeter)
+    private var glowBegan: TimeInterval = 0
     private var previous: NightwellArtworkColors
     private var transitionBegan: TimeInterval = 0
     private var requestedTrackKey = ""
@@ -53,6 +85,23 @@ final class NightwellArtworkPalette: ObservableObject {
         let progress = max(0, min(1, (time - transitionBegan) / 1.25))
         let eased = progress * progress * (3 - 2 * progress)
         return previous.mixed(with: colors, fraction: eased)
+    }
+
+    // Both the root tabs and the presented player sample the same transition.
+    // Reversing navigation mid-animation starts from the actual current mix.
+    func setGlowPlacement(_ placement: NightwellGlowPlacement, animated: Bool) {
+        guard glowTarget != placement else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        glowPrevious = animated ? glowWeights(at: now) : NightwellGlowWeights(placement)
+        glowBegan = animated ? now : 0
+        glowTarget = placement
+    }
+
+    func glowWeights(at time: TimeInterval) -> NightwellGlowWeights {
+        let target = NightwellGlowWeights(glowTarget)
+        guard glowBegan > 0 else { return target }
+        let t = max(0, min(1, (time - glowBegan) / 0.65))
+        return glowPrevious.mixed(with: target, fraction: t * t * (3 - 2 * t))
     }
 
     func refresh(track: Track?, origin: URL) async {
@@ -231,5 +280,180 @@ final class NightwellArtworkPalette: ObservableObject {
                               b: primary.b * 0.66)
         }
         return .init(primary: primary, secondary: secondary)
+    }
+}
+
+
+// A shared, noninteractive edge light. Existing cover sampling is reused across
+// tabs and the player; no artwork decoding occurs in the render loop.
+struct NightwellArtworkEdgeGlow: View {
+    @EnvironmentObject private var palette: NightwellArtworkPalette
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var premium = PremiumFeatureState.shared
+    @AppStorage("nw-ambient-animate-when-paused") private var animatePaused = true
+    @AppStorage("nw-ambient-audio-sensitivity") private var sensitivity = 4.0
+    let playing: Bool
+    var active = true
+    @State private var changingColor = false
+    @State private var changingPlacement = false
+    @State private var phaseOffset = 0.0
+    @State private var phaseAnchor: TimeInterval?
+    @State private var phaseSpeed = 1.0
+
+    private var flows: Bool {
+        palette.glowTarget == .perimeter && active && scene == .active &&
+            !reduceMotion && (playing || animatePaused)
+    }
+
+    private var speed: Double {
+        let value = premium.allowed ? premium.preferences.ribbon_speed : 1.0
+        return value.isFinite ? min(1.5, max(0.5, value)) : 1.0
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0,
+                                paused: scene != .active || reduceMotion || (!flows && !changingColor && !changingPlacement))) { tick in
+            let now = ProcessInfo.processInfo.systemUptime
+            let colors = reduceMotion ? palette.colors : palette.at(now)
+            let weights = reduceMotion ? NightwellGlowWeights(palette.glowTarget) : palette.glowWeights(at: now)
+            let phase = phase(at: tick.date.timeIntervalSinceReferenceDate)
+            let energy = weights.perimeter > 0.01 && active && playing && !reduceMotion ? audioEnergy() : 0
+            let strength = intensity
+            Canvas(opaque: false, rendersAsynchronously: false) { context, size in
+                draw(context: context, size: size, colors: colors,
+                     weights: weights, phase: phase, strength: strength, energy: energy)
+            }
+        }
+        .onAppear { updateMotion() }
+        .onChange(of: flows) { _ in updateMotion() }
+        .onChange(of: speed) { _ in updateMotion() }
+        .task(id: palette.colors) {
+            changingColor = true
+            do { try await Task.sleep(nanoseconds: 1_350_000_000) }
+            catch { return }
+            changingColor = false
+        }
+        .task(id: palette.glowTarget) {
+            changingPlacement = true
+            do { try await Task.sleep(nanoseconds: 720_000_000) }
+            catch { return }
+            changingPlacement = false
+        }
+        // A single canvas spans the entire display including safe areas. There
+        // is no separately sized blurred image, mask, or clipped stroke.
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func phase(at time: TimeInterval) -> Double {
+        guard let anchor = phaseAnchor else { return phaseOffset }
+        return phaseOffset + max(0, time - anchor) * 0.052 * phaseSpeed
+    }
+
+    private func updateMotion() {
+        let now = Date().timeIntervalSinceReferenceDate
+        phaseOffset = phase(at: now).truncatingRemainder(dividingBy: 1)
+        phaseSpeed = speed
+        phaseAnchor = flows ? now : nil
+    }
+
+    private var intensity: Double {
+        let value = premium.allowed ? premium.preferences.ribbon_intensity : 1.0
+        return value.isFinite ? min(1.5, max(0.5, value)) : 1.0
+    }
+
+    private func draw(context: GraphicsContext, size: CGSize, colors: NightwellArtworkColors,
+                      weights: NightwellGlowWeights, phase: Double, strength: Double, energy: Double) {
+        let w = Double(size.width), h = Double(size.height)
+        guard w > 1, h > 1 else { return }
+        let short = min(w, h)
+        let bounds = Path(CGRect(origin: .zero, size: size))
+        let main = colors.primary.color
+        let alternate = colors.secondary.color
+
+        // Wide radial falloffs are evaluated over the same screen-sized path.
+        // Unlike a blurred border, they do not have a safe-area edge to reveal.
+        if weights.perimeter > 0.001 {
+            let alpha = weights.perimeter * strength
+            let radius = short * 0.96
+            for index in 0..<6 {
+                let position = perimeterPoint(phase + Double(index) / 6, width: w, height: h)
+                let tint = index.isMultiple(of: 2) ? main : alternate
+                let peak = min(0.72, (0.46 + energy * 0.12) * alpha)
+                light(context, bounds: bounds, tint: tint, center: position,
+                      radius: radius, opacity: peak)
+            }
+            // A restrained base wash fills the gaps between moving edge lights.
+            for x in [0.0, w] {
+                light(context, bounds: bounds, tint: main, center: CGPoint(x: x, y: h * 0.5),
+                      radius: short * 0.78, opacity: min(0.32, 0.19 * alpha))
+            }
+        }
+
+        if weights.top > 0.001 {
+            endGlow(context, bounds: bounds, main: main, alternate: alternate,
+                    width: w, height: h, upper: true, strength: weights.top * strength)
+        }
+        if weights.bottom > 0.001 {
+            endGlow(context, bounds: bounds, main: main, alternate: alternate,
+                    width: w, height: h, upper: false, strength: weights.bottom * strength)
+        }
+    }
+
+    private func endGlow(_ context: GraphicsContext, bounds: Path, main: Color, alternate: Color,
+                         width w: Double, height h: Double, upper: Bool, strength: Double) {
+        let y = upper ? 0.0 : h
+        let innerY = upper ? h * 0.12 : h * 0.88
+        let short = min(w, h)
+        light(context, bounds: bounds, tint: main, center: CGPoint(x: w * 0.5, y: y),
+              radius: max(w, h) * 0.55, opacity: min(0.5, 0.30 * strength))
+        light(context, bounds: bounds, tint: main, center: CGPoint(x: 0, y: innerY),
+              radius: short * 0.72, opacity: min(0.75, 0.57 * strength))
+        light(context, bounds: bounds, tint: alternate, center: CGPoint(x: w, y: innerY),
+              radius: short * 0.72, opacity: min(0.65, 0.48 * strength))
+        light(context, bounds: bounds, tint: main, center: CGPoint(x: w * 0.5, y: y),
+              radius: short * 0.64, opacity: min(0.65, 0.42 * strength))
+    }
+
+    private func light(_ context: GraphicsContext, bounds: Path, tint: Color,
+                       center: CGPoint, radius: Double, opacity: Double) {
+        let stops: [Gradient.Stop] = [
+            .init(color: tint.opacity(opacity), location: 0),
+            .init(color: tint.opacity(opacity * 0.62), location: 0.24),
+            .init(color: tint.opacity(opacity * 0.19), location: 0.60),
+            .init(color: tint.opacity(opacity * 0.025), location: 0.86),
+            .init(color: tint.opacity(0), location: 1)
+        ]
+        context.fill(bounds, with: .radialGradient(Gradient(stops: stops),
+            center: center, startRadius: 0, endRadius: radius))
+    }
+
+    private func perimeterPoint(_ phase: Double, width w: Double, height h: Double) -> CGPoint {
+        let length = 2 * (w + h)
+        var distance = (phase - floor(phase)) * length
+        if distance < w { return CGPoint(x: distance, y: 0) }
+        distance -= w
+        if distance < h { return CGPoint(x: w, y: distance) }
+        distance -= h
+        if distance < w { return CGPoint(x: w - distance, y: h) }
+        return CGPoint(x: 0, y: h - (distance - w))
+    }
+
+    private func audioEnergy() -> Double {
+        let levels = NativePlayer.shared.auraLevels()
+        let enabled = premium.allowed
+            ? [premium.preferences.aura_voice, premium.preferences.aura_low,
+               premium.preferences.aura_mid, premium.preferences.aura_high]
+            : [true, true, true, true]
+        var sum = 0.0
+        for (index, value) in levels.enumerated() {
+            if index < enabled.count && enabled[index] && value.isFinite {
+                sum += min(1, max(0, value))
+            }
+        }
+        let mean = sum / Double(max(1, levels.count))
+        let gain = sensitivity.isFinite ? min(4, max(0.5, sensitivity)) : 4
+        return min(1, pow(mean, 0.56) * gain * 0.50)
     }
 }

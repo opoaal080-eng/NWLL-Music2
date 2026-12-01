@@ -460,14 +460,8 @@ struct NativeRoot: View {
                 )
                 .ignoresSafeArea()
             }
-            if !backgroundOnly && appearance == .standard {
-                // Keep one backdrop alive while the app changes tabs, pauses,
-                // buffers audio, and restores a session after launch.
-                RibbonScene(playing: store.clock.playing, flash: store.likeFlash,
-                            active: store.screen == .home && !settings && !fullPlayer && selectedPlaylist == nil && !navigationMenuPresented && !profilePresented)
-                    .ignoresSafeArea()
-                    .opacity(store.screen == .home ? 1.0 : 0.18)
-                    .allowsHitTesting(false)
+            if !backgroundOnly && store.clock.current != nil {
+                artworkEdgeGlow
             }
             if backgroundOnly { BackgroundOnlyScene(clock: store.clock, lyrics: store.lyrics, flash: store.likeFlash) }
             if backgroundOnly {
@@ -518,6 +512,21 @@ struct NativeRoot: View {
             }
         }
         }
+    }
+
+    private var glowPlacement: NightwellGlowPlacement {
+        if fullPlayer { return .bottom }
+        return store.screen == .home ? .perimeter : .top
+    }
+
+    private var artworkEdgeGlow: some View {
+        NightwellArtworkEdgeGlow(
+            playing: store.clock.playing,
+            active: !settings && !fullPlayer && selectedPlaylist == nil &&
+                !navigationMenuPresented && !profilePresented && !store.authPresented
+        )
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 
     private var viceIntroBanner: some View {
@@ -633,11 +642,6 @@ struct NativeRoot: View {
                     NativeSupportView(close: { supportPresented = false })
                         .environmentObject(store)
                 }
-            } else if waveSettingsPresented {
-                NightwellPopup(title: "", maxHeight: 554, dimsBackground: false, centered: true, close: { waveSettingsPresented = false }) {
-                    NativeWaveSettingsView(close: { waveSettingsPresented = false })
-                        .environmentObject(store)
-                }
             } else if settings {
                 NightwellPopup(title: "", maxHeight: 554, dimsBackground: false, centered: true, transparentSettings: true, handlesBackGesture: false, close: { settings = false }) {
                     NativeSettings(close: {
@@ -669,10 +673,27 @@ struct NativeRoot: View {
             .task(id: artworkRefreshKey) {
                 await artworkPalette.refresh(track: store.clock.current, origin: store.origin)
             }
+            .onAppear {
+                artworkPalette.setGlowPlacement(glowPlacement, animated: false)
+            }
+            .onChange(of: glowPlacement) { target in
+                artworkPalette.setGlowPlacement(target, animated: !reducedMotion)
+            }
+    }
+
+    private var waveSettingsScene: some View {
+        artworkScene
+            .sheet(isPresented: $waveSettingsPresented) {
+                NativeWaveSettingsView(close: { waveSettingsPresented = false })
+                    .environmentObject(store)
+                    .nightwellFeatureSheet()
+                    .presentationDetents([.large])
+                    .nightwellEdgeBack { waveSettingsPresented = false }
+            }
     }
 
     private var navigationSheetsScene: some View {
-        artworkScene
+        waveSettingsScene
         .task(id: store.account?.id) {
             await favoritePremium.refresh(store)
         }
@@ -1008,7 +1029,11 @@ struct NativeRoot: View {
                 api: store.api,
                 origin: store.origin)
         }
-        .fullScreenCover(isPresented: $fullPlayer) { FullPlayer(clock: store.clock).environmentObject(togetherSession) }
+        .fullScreenCover(isPresented: $fullPlayer) {
+            FullPlayer(clock: store.clock)
+                .environmentObject(togetherSession)
+                .environmentObject(artworkPalette)
+        }
         .sheet(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession)
                 .environmentObject(store)
@@ -1583,7 +1608,11 @@ struct NativeRoot: View {
     @ViewBuilder private func screenContent(for screen: MusicStore.Screen, bottomContentInset: CGFloat) -> some View {
         switch screen {
         case .home:
-            NativeHome(configureWave: { waveSettingsPresented = true }, clock: store.clock)
+            NativeHome(configureWave: {
+                guard !fullPlayer && !settings && !store.authPresented &&
+                    !supportPresented && selectedPlaylist == nil && !navigationMenuPresented else { return }
+                waveSettingsPresented = true
+            }, clock: store.clock)
         case .library:
             LibraryOverview(favorites: favoriteTracks, scrollPosition: libraryScrollPosition(for: .library),
                             openFavorites: { navigate(to: .likes) },
