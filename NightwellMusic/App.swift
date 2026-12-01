@@ -460,14 +460,8 @@ struct NativeRoot: View {
                 )
                 .ignoresSafeArea()
             }
-            if !backgroundOnly && appearance == .standard {
-                // Keep one backdrop alive while the app changes tabs, pauses,
-                // buffers audio, and restores a session after launch.
-                RibbonScene(playing: store.clock.playing, flash: store.likeFlash,
-                            active: store.screen == .home && !settings && !fullPlayer && selectedPlaylist == nil && !navigationMenuPresented && !profilePresented)
-                    .ignoresSafeArea()
-                    .opacity(store.screen == .home ? 1.0 : 0.18)
-                    .allowsHitTesting(false)
+            if !backgroundOnly && store.clock.current != nil {
+                artworkEdgeGlow
             }
             if backgroundOnly { BackgroundOnlyScene(clock: store.clock, lyrics: store.lyrics, flash: store.likeFlash) }
             if backgroundOnly {
@@ -518,6 +512,17 @@ struct NativeRoot: View {
             }
         }
         }
+    }
+
+    private var artworkEdgeGlow: some View {
+        NightwellArtworkEdgeGlow(
+            placement: store.screen == .home ? .perimeter : .top,
+            playing: store.clock.playing,
+            active: !settings && !fullPlayer && selectedPlaylist == nil &&
+                !navigationMenuPresented && !profilePresented && !store.authPresented
+        )
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 
     private var viceIntroBanner: some View {
@@ -1008,7 +1013,11 @@ struct NativeRoot: View {
                 api: store.api,
                 origin: store.origin)
         }
-        .fullScreenCover(isPresented: $fullPlayer) { FullPlayer(clock: store.clock).environmentObject(togetherSession) }
+        .fullScreenCover(isPresented: $fullPlayer) {
+            FullPlayer(clock: store.clock)
+                .environmentObject(togetherSession)
+                .environmentObject(artworkPalette)
+        }
         .sheet(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession)
                 .environmentObject(store)

@@ -233,3 +233,144 @@ final class NightwellArtworkPalette: ObservableObject {
         return .init(primary: primary, secondary: secondary)
     }
 }
+
+
+// A shared, noninteractive edge light. Existing cover sampling is reused across
+// tabs and the player; no artwork decoding occurs in the render loop.
+struct NightwellArtworkEdgeGlow: View {
+    enum Placement: Equatable { case perimeter, top, bottom }
+
+    @EnvironmentObject private var palette: NightwellArtworkPalette
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var premium = PremiumFeatureState.shared
+    @AppStorage("nw-ambient-animate-when-paused") private var animatePaused = true
+    @AppStorage("nw-ambient-audio-sensitivity") private var sensitivity = 4.0
+    let placement: Placement
+    let playing: Bool
+    var active = true
+    @State private var transitioning = false
+    @State private var phaseOffset = 0.0
+    @State private var phaseAnchor: TimeInterval?
+    @State private var phaseSpeed = 1.0
+
+    private var flows: Bool {
+        placement == .perimeter && active && scene == .active &&
+            !reduceMotion && (playing || animatePaused)
+    }
+
+    private var speed: Double {
+        let value = premium.allowed ? premium.preferences.ribbon_speed : 1.0
+        return value.isFinite ? min(1.5, max(0.5, value)) : 1.0
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0,
+                                paused: scene != .active || !active || reduceMotion || (!flows && !transitioning))) { tick in
+            GeometryReader { proxy in
+                let colors = reduceMotion || !active ? palette.colors : palette.at(ProcessInfo.processInfo.systemUptime)
+                let angle = phase(at: tick.date.timeIntervalSinceReferenceDate)
+                glow(colors: colors, angle: angle, size: proxy.size)
+            }
+        }
+        .onAppear { updateMotion() }
+        .onChange(of: flows) { _ in updateMotion() }
+        .onChange(of: speed) { _ in updateMotion() }
+        .task(id: palette.colors) {
+            transitioning = true
+            do { try await Task.sleep(nanoseconds: 1_350_000_000) }
+            catch { return }
+            transitioning = false
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func phase(at time: TimeInterval) -> Double {
+        guard let anchor = phaseAnchor else { return phaseOffset }
+        return phaseOffset + max(0, time - anchor) * 17 * phaseSpeed
+    }
+
+    private func updateMotion() {
+        let now = Date().timeIntervalSinceReferenceDate
+        phaseOffset = phase(at: now).truncatingRemainder(dividingBy: 360)
+        phaseSpeed = speed
+        phaseAnchor = flows ? now : nil
+    }
+
+    private var intensity: Double {
+        let value = premium.allowed ? premium.preferences.ribbon_intensity : 1.0
+        return value.isFinite ? min(1.5, max(0.5, value)) : 1.0
+    }
+
+    private func glow(colors: NightwellArtworkColors, angle: Double, size: CGSize) -> some View {
+        let main = colors.primary.color
+        let alternate = colors.secondary.color
+        let shape = RoundedRectangle(cornerRadius: 48, style: .continuous)
+        let gradient = AngularGradient(
+            gradient: Gradient(colors: [
+                main.opacity(0.88), alternate.opacity(0.38),
+                main.opacity(0.26), alternate.opacity(0.80),
+                main.opacity(0.38), main.opacity(0.88)
+            ]),
+            center: .center, startAngle: .degrees(angle), endAngle: .degrees(angle + 360)
+        )
+        let strength = intensity
+        let energy: Double = placement == .perimeter && active && playing && !reduceMotion ? audioEnergy() : 0
+        return ZStack {
+            if placement != .perimeter {
+                RadialGradient(
+                    colors: [main.opacity(0.28 * strength), main.opacity(0.10 * strength), .clear],
+                    center: placement == .bottom ? .bottom : .top,
+                    startRadius: 0, endRadius: max(size.width, size.height) * 0.57
+                )
+            }
+            shape.strokeBorder(gradient, lineWidth: 32)
+                .blur(radius: 29)
+                .opacity(min(1, (0.78 + energy * 0.18) * strength))
+            shape.strokeBorder(gradient, lineWidth: 11)
+                .blur(radius: 13)
+                .opacity(min(1, (0.80 + energy * 0.15) * strength))
+            shape.strokeBorder(main.opacity(0.36), lineWidth: 3)
+                .blur(radius: 5)
+                .opacity(min(1, strength))
+        }
+        .frame(width: size.width, height: size.height)
+        .mask { edgeMask }
+        .clipped()
+    }
+
+    private var edgeMask: some View {
+        let stops: [Gradient.Stop] = [
+            .init(color: .clear, location: 0),
+            .init(color: .clear, location: 0.46),
+            .init(color: .white.opacity(0.10), location: 0.64),
+            .init(color: .white.opacity(0.55), location: 0.83),
+            .init(color: .white, location: 1)
+        ]
+        return Group {
+            switch placement {
+            case .perimeter: Color.white
+            case .bottom: LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+            case .top: LinearGradient(stops: stops, startPoint: .bottom, endPoint: .top)
+            }
+        }
+    }
+
+    private func audioEnergy() -> Double {
+        let levels = NativePlayer.shared.auraLevels()
+        let enabled = premium.allowed
+            ? [premium.preferences.aura_voice, premium.preferences.aura_low,
+               premium.preferences.aura_mid, premium.preferences.aura_high]
+            : [true, true, true, true]
+        var sum = 0.0
+        for (index, value) in levels.enumerated() {
+            if index < enabled.count && enabled[index] && value.isFinite {
+                sum += min(1, max(0, value))
+            }
+        }
+        let mean = sum / Double(max(1, levels.count))
+        let gain = sensitivity.isFinite ? min(4, max(0.5, sensitivity)) : 4
+        return min(1, pow(mean, 0.56) * gain * 0.50)
+    }
+}

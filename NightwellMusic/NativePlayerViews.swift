@@ -946,7 +946,18 @@ struct FullPlayer: View {
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
-                .opacity(appearance == .vice ? 0.91 : 1)
+                // Keep only a subtle artwork wash under the lower glow in
+                // classic mode. The sampled lyric palette is still published.
+                .opacity(coverStyle == "classic" ? 0.16 : (appearance == .vice ? 0.91 : 1))
+                .mask {
+                    if coverStyle == "classic" {
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .clear, location: 0.40),
+                            .init(color: .black, location: 1)
+                        ], startPoint: .top, endPoint: .bottom)
+                    } else { Color.black }
+                }
 
                 // Immersive style keeps the full-height artwork behind the
                 // controls. Classic style draws a rounded square in its slot.
@@ -982,6 +993,11 @@ struct FullPlayer: View {
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
                 }
+            }
+            if clock.displayCurrent != nil || clock.current != nil {
+                NightwellArtworkEdgeGlow(placement: .bottom, playing: clock.playing, active: !showQueue)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
             if showLyrics && appearance == .standard && !showQueue { HomeSparkles().ignoresSafeArea() }
     }
