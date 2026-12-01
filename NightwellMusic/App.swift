@@ -2473,7 +2473,7 @@ struct NativeTrackRow: View {
             }
         }
         .sheet(item: $trackTool) { tool in
-            TrackPersonalizationView(track: track, tool: tool).environmentObject(store).nightwellFeatureSheet()
+            TrackPersonalizationView(track: track, playlist: playlist, tool: tool).environmentObject(store).nightwellFeatureSheet()
         }
         .sheet(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession)
@@ -3407,7 +3407,7 @@ struct PlaylistScreen: View {
         .sheet(isPresented: $sharing) {
             if let shareURL { ShareSheet(items: [shareURL]) }
         }
-        .task(id: playlist.id) { await refreshPlaylist() }
+        .task(id: playlist.id + "|" + String(store.playlistReplacementRevision)) { await refreshPlaylist() }
     }
 
     private var playlistArtwork: some View {

@@ -107,7 +107,40 @@ struct TrackPersonalizationView: View {
     @State private var busy = false
     @State private var notice = ""
     @State private var replacement: Track?
-    @State private var replacingPlaylist = false
+    private enum ReplacementTarget {
+        case queue, favorites, playlist(Playlist)
+        var title: String {
+            switch self {
+            case .queue: return "В очереди воспроизведения"
+            case .favorites: return "В избранном"
+            case .playlist(let playlist): return "В «" + playlist.name + "»"
+            }
+        }
+    }
+    @State private var replacementTarget: ReplacementTarget = .queue
+    @State private var matchingPlaylists: [Playlist] = []
+    @State private var checkingPlaylists = false
+    @State private var replacing = false
+    @State private var confirmReplacement = false
+
+    private var replacementDestinations: [ReplacementTarget] {
+        var targets: [ReplacementTarget] = []
+        if store.clock.queue.contains(where: { $0.id == track.id }) || isCurrent {
+            targets.append(.queue)
+        }
+        if store.likes.contains(track.id) { targets.append(.favorites) }
+        var seen = Set<String>()
+        for item in ([playlist].compactMap { $0 } + matchingPlaylists) {
+            if seen.insert(item.id).inserted { targets.append(.playlist(item)) }
+        }
+        return targets
+    }
+
+    private func chooseReplacement(_ candidate: Track, target: ReplacementTarget) {
+        replacement = candidate
+        replacementTarget = target
+        confirmReplacement = true
+    }
     private var owner: String { store.account?.id ?? "device" }
     private var isCurrent: Bool { store.clock.id == track.id }
     private var duration: Double {
@@ -161,28 +194,46 @@ struct TrackPersonalizationView: View {
         .presentationDetents(tool == .sound ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(30)
-        .confirmationDialog(replacingPlaylist ? "Заменить запись в плейлисте?" : "Заменить запись в избранном?", isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }), titleVisibility: .visible) {
+        .alert("Заменить трек?", isPresented: $confirmReplacement) {
             Button("Заменить") {
-                guard let next = replacement else { return }
-                replacement = nil
-                let inPlaylist = replacingPlaylist
+                guard let next = replacement, !replacing else { return }
+                let target = replacementTarget
+                replacing = true
+                notice = ""
                 Task {
                     let ok: Bool
-                    if inPlaylist, let playlist {
-                        ok = await store.replacePlaylistTrack(track, with: next, playlist: playlist)
-                    } else { ok = await store.replaceFavorite(track, with: next) }
-                    notice = ok ? "Запись заменена" : "Замена не подтверждена сервером"
+                    switch target {
+                    case .queue: ok = store.replaceQueuedTrack(track, with: next)
+                    case .favorites: ok = await store.replaceFavorite(track, with: next)
+                    case .playlist(let item): ok = await store.replacePlaylistTrack(track, with: next, playlist: item)
+                    }
+                    replacing = false
+                    replacement = nil
+                    notice = ok ? "Трек заменён. " + target.title : "Не удалось подтвердить замену. Проверь подключение и повтори."
+                    if ok {
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                        if case .playlist(let item) = target { matchingPlaylists.removeAll { $0.id == item.id } }
+                    }
                 }
             }
             Button("Отмена", role: .cancel) { replacement = nil }
+        } message: {
+            Text("«" + track.title + "» → «" + (replacement?.title ?? "") + "». " + replacementTarget.title + ".")
         }
+        .interactiveDismissDisabled(replacing)
         .onAppear {
             sound = TrackPersonalization.sound(origin: store.origin, owner: owner, id: track.id)
             moments = TrackPersonalization.moments(origin: store.origin, owner: owner, id: track.id)
             end = min(15, duration)
         }
         .task {
-            if tool == .replacement { await searchReplacement() }
+            if tool == .replacement {
+                checkingPlaylists = true
+                async let search: Void = searchReplacement()
+                matchingPlaylists = await store.replacementPlaylists(containing: track)
+                checkingPlaylists = false
+                await search
+            }
         }
     }
 
@@ -294,30 +345,55 @@ struct TrackPersonalizationView: View {
                 HStack { ProgressView(); Text("Ищем другую запись…").font(.subheadline).foregroundStyle(.secondary) }
                     .frame(maxWidth: .infinity).padding(.vertical, 18)
             }
+            Text("Выбери другую запись и нажми «Заменить». Прослушивание само по себе не изменяет избранное или плейлисты.")
+                .font(.caption).foregroundStyle(.secondary)
+            if checkingPlaylists {
+                HStack { ProgressView(); Text("Проверяем плейлисты…").font(.caption) }
+                    .foregroundStyle(.secondary)
+            }
+            if replacing {
+                HStack { ProgressView(); Text("Заменяем трек…").font(.subheadline) }
+            }
             ForEach(candidates) { candidate in
-                HStack(spacing: 10) {
-                    Cover(track: candidate, origin: store.origin, pixelWidth: 120)
-                        .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 9))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(candidate.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                        Text(candidate.artist + " · " + (candidate.source ?? "Каталог")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Cover(track: candidate, origin: store.origin, pixelWidth: 120)
+                            .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 9))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(candidate.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                            Text(candidate.artist + " · " + (candidate.source ?? "Каталог")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Button { store.previewReplacement(candidate) } label: {
+                            Image(systemName: "play.circle").font(.title2)
+                                .frame(width: 40, height: 44)
+                        }.buttonStyle(.plain).accessibilityLabel("Послушать")
                     }
-                    Spacer(minLength: 0)
-                    Button { store.play(candidate, in: [candidate]) } label: {
-                        Image(systemName: "play.circle").font(.title2)
-                    }.buttonStyle(.plain).accessibilityLabel("Послушать")
-                    if store.likes.contains(track.id) || playlist != nil {
+                    let destinations = replacementDestinations
+                    if destinations.count == 1, let target = destinations.first {
+                        Button { chooseReplacement(candidate, target: target) } label: {
+                            Label("Заменить", systemImage: "arrow.triangle.2.circlepath")
+                        }.buttonStyle(NightwellFeatureButtonStyle(primary: true))
+                    } else if !destinations.isEmpty {
                         Menu {
-                            if store.likes.contains(track.id) {
-                                Button("В избранном") { replacingPlaylist = false; replacement = candidate }
+                            ForEach(destinations.indices, id: \.self) { index in
+                                Button(destinations[index].title) { chooseReplacement(candidate, target: destinations[index]) }
                             }
-                            if let playlist {
-                                Button("В «" + playlist.name + "»") { replacingPlaylist = true; replacement = candidate }
-                            }
-                        } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.body).frame(width: 34, height: 44) }
-                        .accessibilityLabel("Заменить")
+                        } label: {
+                            Label("Заменить", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .foregroundStyle(.black)
+                                .background(appearance.accent, in: Capsule())
+                        }
+                    } else {
+                        Text(checkingPlaylists ? "Проверяем, где сохранён трек" : "Трек не найден в очереди, избранном или доступных плейлистах")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                }.padding(.vertical, 5)
+                }
+                .padding(12)
+                .nightwellFeatureCard(18)
+                .disabled(replacing)
             }
             if !busy {
                 Button("Повторить поиск") { Task { await searchReplacement() } }
