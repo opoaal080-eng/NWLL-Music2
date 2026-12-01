@@ -1244,50 +1244,81 @@ struct FullPlayer: View {
     }
 
     @ViewBuilder private func playerTransport(compact: Bool) -> some View {
-                VStack(spacing: compact ? 10 : 16) {
-                    FullPlayerProgress(clock: clock, seeking: $seeking, compact: compact, active: !showQueue)
-                    HStack {
-                        Button {
-                            shuffleMode = (shuffleMode + 1) % 3
-                            NativePlayer.shared.setShuffleMode(shuffleMode)
-                        } label: {
-                            Image(systemName: shuffleMode == 2 ? "shuffle.circle.fill" : "shuffle")
-                                .foregroundStyle(shuffleMode == 0 ? Color.secondary
-                                    : (appearance == .vice ? NightwellAppearance.cyan : .white))
-                        }
-                        .accessibilityLabel(["Перемешивание выключено", "Обычное перемешивание", "Умное перемешивание"][shuffleMode]); Spacer()
-                        Button { NativePlayer.shared.step(-1) } label: {
-                            Image(systemName: "backward.end")
-                                .foregroundStyle(appearance == .vice
-                                                 ? NightwellAppearance.cyan.opacity(0.92) : .white)
-                        }; Spacer()
-                        Button { clock.toggle() } label: {
-                            Image(systemName: clock.playing ? "pause" : "play.fill")
-                                .font(.system(size: compact ? 21 : 25))
-                                .foregroundStyle(appearance == .vice
-                                                 ? NightwellAppearance.cyan : .white)
-                                .frame(width: compact ? 54 : 68, height: compact ? 54 : 68)
-                                .frostedGlass(compact ? 27 : 34, bordered: false, intensity: 0.20)
-                                .overlay {
-                                    if appearance == .vice {
-                                        Circle()
-                                            .strokeBorder(
-                                                LinearGradient(
-                                                    colors: [NightwellAppearance.pink.opacity(0.85),
-                                                             NightwellAppearance.cyan.opacity(0.60)],
-                                                    startPoint: .topLeading, endPoint: .bottomTrailing),
-                                                lineWidth: 1.2)
-                                    }
-                                }
-                        }; Spacer()
-                        Button { NativePlayer.shared.step(1) } label: {
-                            Image(systemName: "forward.end")
-                                .foregroundStyle(appearance == .vice
-                                                 ? NightwellAppearance.cyan.opacity(0.92) : .white)
-                        }; Spacer()
-                        repeatControl
-                    }.font(.system(size: compact ? 17 : 20))
+        VStack(spacing: compact ? 10 : 16) {
+            FullPlayerProgress(clock: clock, seeking: $seeking, compact: compact, active: !showQueue)
+            HStack(spacing: 0) {
+                // Both side groups receive exactly the same flexible width.
+                // The center button never shifts when the repeat badge or
+                // shuffle symbol changes size.
+                HStack(spacing: 0) {
+                    shuffleTransportButton
+                        .frame(maxWidth: .infinity)
+                    stepTransportButton(-1)
+                        .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: .infinity)
+
+                centralTransportButton(compact: compact)
+
+                HStack(spacing: 0) {
+                    stepTransportButton(1)
+                        .frame(maxWidth: .infinity)
+                    repeatControl
+                        .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .font(.system(size: compact ? 17 : 20))
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
+
+    private var shuffleTransportButton: some View {
+        Button {
+            shuffleMode = (shuffleMode + 1) % 3
+            NativePlayer.shared.setShuffleMode(shuffleMode)
+        } label: {
+            Image(systemName: shuffleMode == 2 ? "shuffle.circle.fill" : "shuffle")
+                .foregroundStyle(shuffleMode == 0 ? Color.secondary : appearance.progressTint)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(["Перемешивание выключено", "Обычное перемешивание", "Умное перемешивание"][shuffleMode])
+    }
+
+    private func stepTransportButton(_ direction: Int) -> some View {
+        Button { NativePlayer.shared.step(direction) } label: {
+            Image(systemName: direction < 0 ? "backward.end" : "forward.end")
+                .foregroundStyle(appearance.progressTint.opacity(appearance == .vice ? 0.92 : 1))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(direction < 0 ? "Предыдущий трек" : "Следующий трек")
+    }
+
+    private func centralTransportButton(compact: Bool) -> some View {
+        Button { clock.toggle() } label: {
+            Image(systemName: clock.playing ? "pause" : "play.fill")
+                .font(.system(size: compact ? 21 : 25))
+                .foregroundStyle(appearance.progressTint)
+                .frame(width: compact ? 54 : 68, height: compact ? 54 : 68)
+                .frostedGlass(compact ? 27 : 34, bordered: false, intensity: 0.20)
+                .overlay {
+                    if appearance == .vice {
+                        Circle().strokeBorder(
+                            LinearGradient(colors: [NightwellAppearance.pink.opacity(0.85),
+                                                    NightwellAppearance.cyan.opacity(0.60)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: 1.2)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(clock.playing ? "Пауза" : "Воспроизвести")
     }
 
     private func cycleRepeat() {
@@ -1343,7 +1374,7 @@ struct FullPlayer: View {
     }
 
     @ViewBuilder private func playerQuickActions(compact: Bool) -> some View {
-                HStack {
+                HStack(spacing: 0) {
                     Button { withAnimation { showLyrics.toggle() } } label: { Image(systemName: "text.bubble").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Текст песни")
                     if showLyrics {
                         Button { showLyricSearch = true } label: {
