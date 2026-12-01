@@ -439,7 +439,8 @@ struct MusicIdentityView: View {
                         let date = Calendar.current.date(byAdding: .day, value: day - 6, to: Calendar.current.startOfDay(for: Date())) ?? Date()
                         let amount = selected.filter { Calendar.current.isDate($0.day, inSameDayAs: date) }.reduce(0) { $0 + $1.seconds }
                         HStack {
-                            Text(date.formatted(.dateTime.weekday(.abbreviated))).frame(width: 42, alignment: .leading)
+                            Text(date.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "ru_RU"))))
+                                .frame(width: 42, alignment: .leading)
                             ProgressView(value: min(1, amount / 3600)).tint(appearance.progressTint)
                             Text(String(Int(amount / 60)) + " мин").font(.caption)
                         }
