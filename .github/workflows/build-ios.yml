@@ -14,10 +14,11 @@ on:
       - 'scripts/test-*.swift'
       - 'scripts/fixtures/**'
       - 'scripts/make-neutral-app-icon.py'
+      - 'scripts/configure-ios-variant.py'
       - 'scripts/prepare-vice-palms.py'
       - '.github/workflows/build-ios.yml'
   push:
-    branches: [fix/ios-swipe-reversal-20261122, main, feature/windows-mobile-parity-20261106, fix/ios-clip-cache-retry-20261111, fix/clip-unlimited-device-cache-20261111, feature/search-glow-android-suggestions-ios-20261112, fix/ios-search-transfer-regressions-20261112, feature/account-devices-2-free-5-premium-20261114, fix/ios-latest-account-family-20261116]
+    branches: [release/ios-stable, fix/ios-swipe-reversal-20261122, main, feature/windows-mobile-parity-20261106, fix/ios-clip-cache-retry-20261111, fix/clip-unlimited-device-cache-20261111, feature/search-glow-android-suggestions-ios-20261112, fix/ios-search-transfer-regressions-20261112, feature/account-devices-2-free-5-premium-20261114, fix/ios-latest-account-family-20261116]
     paths:
       - 'NightwellMusic/**'
       - 'NightwellWidgets/**'
@@ -29,6 +30,7 @@ on:
       - 'scripts/test-*.swift'
       - 'scripts/fixtures/**'
       - 'scripts/make-neutral-app-icon.py'
+      - 'scripts/configure-ios-variant.py'
       - 'scripts/prepare-vice-palms.py'
       - '.github/workflows/build-ios.yml'
 concurrency:
@@ -39,6 +41,8 @@ concurrency:
 
 permissions:
   contents: read
+env:
+  NW_IOS_VARIANT: ${{ (github.head_ref || github.ref_name) == 'fix/ios-swipe-reversal-20261122' && 'test' || 'stable' }}
 jobs:
   ios:
     # The new NowPlaying MediaSession API requires the iOS 27 SDK.
@@ -87,7 +91,7 @@ jobs:
           SWIFT
           swift test --package-path "$NIGHTWELL_EQ_CHECK" --filter 'NativeEQPlaybackTests.testPauseStopsRenderingAndResumeContinuesTheScheduledFile|LibraryNavigationSessionTests|PlaybackProgressPresentationTests|TrackSwipeInteractionTests'
       - name: Generate neutral app icon
-        run: python3 scripts/make-neutral-app-icon.py --platform ios
+        run: python3 scripts/make-neutral-app-icon.py --platform ios --variant "$NW_IOS_VARIANT"
       - name: Prepare animated Vice Nights palm layers
         run: |
           python3 -m venv .vice-venv
@@ -95,6 +99,7 @@ jobs:
           .vice-venv/bin/python scripts/prepare-vice-palms.py --platform ios
       - name: Generate project
         run: |
+          python3 scripts/configure-ios-variant.py --variant "$NW_IOS_VARIANT"
           sed -i '' "s/SOURCE_COMMIT/$GITHUB_SHA/" project.yml
           xcodegen generate
       - name: Build unsigned IPA
@@ -104,17 +109,18 @@ jobs:
           test -s build-device/Build/Products/Release-iphoneos/NightwellMusic.app/PlugIns/NightwellWidgets.appex/NightwellWidgets
           # Never restore old compiled assets: they carry the Halloween launcher icon.
           test -s NightwellMusic/Assets.xcassets/AppIcon.appiconset/Icon.png
+          python3 scripts/configure-ios-variant.py --variant "$NW_IOS_VARIANT" --verify-app build-device/Build/Products/Release-iphoneos/NightwellMusic.app
           mkdir -p output/Payload
           cp -R build-device/Build/Products/Release-iphoneos/NightwellMusic.app output/Payload/
           cd output
-          zip -qr Nightwell-Music-recovered-unsigned.ipa Payload
+          zip -qr "Nightwell-Music-$NW_IOS_VARIANT.ipa" Payload
       - name: Record IPA checksum and commit
         run: python3 scripts/build-provenance.py --platform ios --directory output --output output/build-provenance.json
       - uses: actions/upload-artifact@v4
         with:
-          name: Nightwell-Music-iOS-unsigned
+          name: Nightwell-Music-iOS-${{ env.NW_IOS_VARIANT }}-unsigned
           path: |
-            output/Nightwell-Music-recovered-unsigned.ipa
+            output/Nightwell-Music-${{ env.NW_IOS_VARIANT }}.ipa
             output/build-provenance.json
       - name: Verify system pause and interface responsiveness
         run: |
