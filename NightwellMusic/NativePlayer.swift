@@ -1568,6 +1568,34 @@ final class NativePlayer {
         }
     }
 
+    // Replace the existing queue slots rather than starting a one-song queue.
+    // Preserve playback mode, index and pause state; refuse during handoff or
+    // an offline fallback to avoid corrupting its separately saved online queue.
+    func replaceQueueRecording(id original: String, with item: [String: Any]) -> Bool {
+        guard pendingNextIndex == nil, !waveWaiting, onlineQueueBeforeOutage == nil,
+              let replacement = nativeTrack(from: item), replacement.id != original,
+              childAllows(replacement.id), tracks.contains(where: { $0.id == original }) else { return false }
+        let replacingCurrent = current?.id == original
+        let wasPlaying = wantsPlay
+        invalidateNextAudioWarmup()
+        tracks = tracks.map { $0.id == original ? replacement : $0 }
+        if queuedIDs.remove(original) != nil { queuedIDs.insert(replacement.id) }
+        if waveActive && !waveSeen.contains(replacement.id) { waveSeen.append(replacement.id) }
+        queueRevision += 1
+        if replacingCurrent {
+            cancelPendingNext()
+            directForwardTrackID = nil
+            unavailableIDs.remove(replacement.id)
+            ended = false
+            load()
+            if wasPlaying { play() } else { pause() }
+        } else {
+            prewarmNextAsset()
+            publish()
+        }
+        return true
+    }
+
     // Never call prepare/load/play here: a queue edit must leave the current
     // audio item, playhead, pause state and source recommendation mode intact.
     @discardableResult

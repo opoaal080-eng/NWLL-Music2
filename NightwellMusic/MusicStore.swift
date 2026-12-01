@@ -232,6 +232,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var downloadRefreshTask: Task<Void, Never>?
     @Published private(set) var damagedOffline: [Track] = []
     @Published var playlists: [Playlist] = []
+    @Published private(set) var playlistReplacementRevision = 0
     @Published var likes: Set<String> = []
     @Published private(set) var favoriteOrder: [String] = []
     @Published private(set) var favoriteTrackDetails: [Track] = []
@@ -2402,6 +2403,52 @@ struct NightwellAccountDevicesResponse: Decodable {
         }
     }
 
+    // Resolve real playlist membership even when the tool was opened from
+    // the full player, which has no playlist argument.
+    func replacementPlaylists(containing track: Track) async -> [Playlist] {
+        guard let owner = account?.id else { return [] }
+        let server = origin, client = api, generation = sessionGeneration
+        let available = playlists
+        var matches: [Playlist] = []
+        for item in available {
+            guard !Task.isCancelled, account?.id == owner, origin == server,
+                  sessionGeneration == generation else { return [] }
+            if let result: TrackResult = try? await client.request("/api/playlists/" + item.id + "/tracks", timeout: 8) {
+                guard account?.id == owner, origin == server, sessionGeneration == generation else { return [] }
+                persistPlaylistTracks(result.tracks, playlist: item.id)
+                if result.tracks.contains(where: { $0.id == track.id }) { matches.append(item) }
+            } else if cachedPlaylistTracks(item.id)?.contains(where: { $0.id == track.id }) == true {
+                matches.append(item)
+            }
+        }
+        return matches
+    }
+
+    // Auditioning should not discard the original playback queue.
+    func previewReplacement(_ candidate: Track) {
+        if clock.queue.isEmpty {
+            play(candidate, in: [candidate])
+            return
+        }
+        if !clock.queue.contains(where: { $0.id == candidate.id }) {
+            guard enqueue(candidate, next: true) else { return }
+        }
+        _ = NativePlayer.shared.playQueueTrackNow(trackID: candidate.id)
+        clock.sync()
+        savePlayback(force: true)
+        Task { await publishLiveSync(takeover: true) }
+    }
+
+    func replaceQueuedTrack(_ original: Track, with replacement: Track) -> Bool {
+        let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let selected = playbackSelection(replacement, downloaded: downloaded),
+              NativePlayer.shared.replaceQueueRecording(id: original.id, with: selected.dictionary) else { return false }
+        clock.sync()
+        savePlayback(force: true)
+        Task { await publishLiveSync(takeover: false) }
+        return true
+    }
+
     func findReplacement(for track: Track) async -> [Track] {
         let server = origin, owner = account?.id, client = api
         var candidates = catalog + offline + results
@@ -2458,7 +2505,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             guard current(), after.tracks.contains(where: { $0.id == replacement.id }),
                   !after.tracks.contains(where: { $0.id == original.id }) else { return false }
             persistPlaylistTracks(after.tracks, playlist: playlist.id)
-            objectWillChange.send()
+            playlistReplacementRevision &+= 1
             return true
         } catch { return false }
     }
