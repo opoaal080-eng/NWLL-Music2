@@ -200,6 +200,7 @@ struct NightwellPopup<Content: View>: View {
                     ))
                     .background {
                         if appearance == .vice { NightwellViceBackdrop() }
+                        else if appearance == .winter { NightwellWinterBackdrop() }
                     }
                     .frostedGlass(32, bordered: !transparentSettings, intensity: transparentSettings ? 0.28 : 1)
                     .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
@@ -453,6 +454,8 @@ struct NativeRoot: View {
                 } else {
                     NightwellViceBackdrop().ignoresSafeArea()
                 }
+            } else if appearance == .winter {
+                NightwellWinterBackdrop().ignoresSafeArea()
             } else {
                 LinearGradient(
                     colors: [Color(red: 0.055, green: 0.062, blue: 0.074), Color(white: 0.025), .black],
@@ -463,6 +466,9 @@ struct NativeRoot: View {
             }
             if !backgroundOnly && store.clock.current != nil {
                 artworkEdgeGlow
+            }
+            if appearance == .winter && !backgroundOnly {
+                NightwellWinterSnow(animated: !fullPlayer && !settings).ignoresSafeArea()
             }
             if backgroundOnly { BackgroundOnlyScene(clock: store.clock, lyrics: store.lyrics, flash: store.likeFlash) }
             if backgroundOnly {
@@ -1706,7 +1712,7 @@ struct NativeRoot: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(.black)
                         .background(
-                            appearance == .vice ? NightwellAppearance.gold : Color.white,
+                            appearance.primaryFill,
                             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                         )
                         .disabled(tracks.isEmpty)
@@ -3286,7 +3292,7 @@ struct PlaylistScreen: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(Color.black)
                         .background(
-                            appearance == .vice ? NightwellAppearance.gold : Color.white,
+                            appearance.primaryFill,
                             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                         )
                         .disabled(tracks.isEmpty)

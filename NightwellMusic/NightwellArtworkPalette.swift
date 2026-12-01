@@ -287,6 +287,7 @@ final class NightwellArtworkPalette: ObservableObject {
 // A shared, noninteractive edge light. Existing cover sampling is reused across
 // tabs and the player; no artwork decoding occurs in the render loop.
 struct NightwellArtworkEdgeGlow: View {
+    @Environment(\.nightwellAppearance) private var appearance
     @EnvironmentObject private var palette: NightwellArtworkPalette
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -319,7 +320,7 @@ struct NightwellArtworkEdgeGlow: View {
             let weights = reduceMotion ? NightwellGlowWeights(palette.glowTarget) : palette.glowWeights(at: now)
             let phase = phase(at: tick.date.timeIntervalSinceReferenceDate)
             let energy = weights.perimeter > 0.01 && active && playing && !reduceMotion ? audioEnergy() : 0
-            let strength = intensity
+            let strength = intensity * (appearance == .winter ? 0.67 : 1.0)
             Canvas(opaque: false, rendersAsynchronously: false) { context, size in
                 draw(context: context, size: size, colors: colors,
                      weights: weights, phase: phase, strength: strength, energy: energy)
