@@ -150,182 +150,28 @@ struct NativeWaveSettingsView: View {
     @State private var presets: [WavePreset] = []
     @State private var presetName = ""
     @State private var namingPreset = false
-    @State private var presetsExpanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 8) {
-                Button("Сбросить") { draft = WaveSettings(); activeScenario = nil; prompt = ""; message = "" }
-                    .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(appearance.accent)
-                    .frame(width: 109, height: 42)
-                    .nightwellLiquidGlass(20)
-                    .disabled(applying)
-                Spacer(minLength: 4)
-                Text("Настроить подборку")
-                    .font(.system(size: 17, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 4)
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(appearance.accent)
-                        .frame(width: 40, height: 40)
-                        .nightwellLiquidGlass(20)
+        VStack(spacing: 0) {
+            sheetHeader
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 22) {
+                    promptSection
+                    scenarioSection
+                    ForEach(WaveSettings.keys.indices, id: \.self) { section in
+                        filterSection(section)
+                    }
+                    presetSection
                 }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
                 .disabled(applying)
             }
-            Text("Выбери, что хочется услышать сейчас")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.white.opacity(0.72))
-                .padding(.horizontal, 2)
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Под настроение и занятие").font(.headline)
-                        let suggestion = WaveScenario.suggested(hour: Calendar.current.component(.hour, from: Date()))
-                        Text("Сейчас можно попробовать: " + suggestion.title).font(.caption).foregroundStyle(.secondary)
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            ForEach(WaveScenario.allCases) { scenario in
-                                Button {
-                                    draft = scenario.applying(to: draft)
-                                    activeScenario = scenario
-                                    message = ""
-                                } label: {
-                                    Label(scenario.title, systemImage: scenario.icon)
-                                        .font(.subheadline.weight(.medium))
-                                        .frame(maxWidth: .infinity, minHeight: 40)
-                                        .foregroundStyle(activeScenario == scenario ? appearance.accent : .white)
-                                        .nightwellFeatureCard(20, selected: activeScenario == scenario)
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                        HStack(spacing: 8) {
-                            TextField("Что хочешь послушать?", text: $prompt)
-                                .font(.subheadline).submitLabel(.search)
-                                .onSubmit { interpretPrompt() }
-                                .accessibilityLabel("Текстовый запрос для подборки")
-                            Button { interpretPrompt() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
-                                .buttonStyle(.plain).disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }.padding(12).nightwellFeatureCard(16)
-                        Text("Например: спокойное на вечер, русская музыка, без слов. Запрос меняет фильтры ниже.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    DisclosureGroup(isExpanded: $presetsExpanded) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(presets) { preset in
-                                HStack(spacing: 8) {
-                                    Button {
-                                        draft = preset.settings
-                                        activeScenario = nil
-                                        prompt = ""
-                                        message = ""
-                                    } label: {
-                                        HStack {
-                                            Text(preset.name).lineLimit(1)
-                                            Spacer()
-                                            if draft == preset.settings {
-                                                Image(systemName: "checkmark").foregroundStyle(appearance.accent)
-                                            }
-                                        }.frame(minHeight: 40)
-                                    }.buttonStyle(.plain)
-                                    Menu {
-                                        Button("Удалить", role: .destructive) {
-                                            presets.removeAll { $0.id == preset.id }
-                                            savePresets()
-                                        }
-                                    } label: {
-                                        Image(systemName: "ellipsis").frame(width: 40, height: 40)
-                                            .accessibilityLabel("Действия: " + preset.name)
-                                    }
-                                }
-                            }
-                            Button {
-                                presetName = ""
-                                namingPreset = true
-                            } label: {
-                                Label("Сохранить текущие фильтры", systemImage: "plus")
-                                    .font(.subheadline)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .frame(minHeight: 44)
-                            }.buttonStyle(.plain)
-                            Text("До 8 наборов. Одинаковое название обновляет сохранённый набор.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }.padding(.top, 6)
-                    } label: {
-                        Label("Мои настройки ритма", systemImage: "bookmark")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .tint(appearance.accent)
-                    .disabled(applying)
-                    ForEach(0..<3, id: \.self) { section in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(WaveSettings.titles[section])
-                                .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(.white)
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
-                                ForEach(WaveSettings.values[section].indices, id: \.self) { option in
-                                    let selected = draft[section] == WaveSettings.values[section][option]
-                                    Button {
-                                        draft[section] = WaveSettings.values[section][option]
-                                        activeScenario = nil
-                                    } label: {
-                                        HStack(spacing: 8) {
-                                            if selected { Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)) }
-                                            Text(WaveSettings.labels[section][option])
-                                                .font(.system(size: 15, weight: .medium))
-                                                .lineLimit(1)
-                                        }
-                                        .frame(maxWidth: .infinity, minHeight: 40)
-                                        .foregroundStyle(selected ? appearance.accent : Color.white.opacity(0.92))
-                                        .nightwellFeatureCard(22, selected: selected)
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    .accessibilityAddTraits(selected ? .isSelected : [])
-                                }
-                            }
-                        }
-                    }
-
-                    if !message.isEmpty {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(appearance.accent)
-                    }
-                    Button {
-                applying = true
-                Task {
-                    do { try await store.applyWaveSettings(draft); close() }
-                    catch { message = error.localizedDescription }
-                    applying = false
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    if applying { ProgressView().tint(appearance.accent) }
-                    Text("Готово")
-                        .font(.system(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(appearance.accent)
-                .frame(maxWidth: .infinity, minHeight: 48)
-            }
-            .buttonStyle(.plain)
-            .nightwellLiquidGlass(28)
-            .padding(.horizontal, 0)
-            .padding(.bottom, 6)
-            .disabled(applying || store.loading)
-            .background(Color.clear)
-                }
-            }
-
+            applyFooter
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
-        .padding(.bottom, 2)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.clear)
+        .padding(.top, 14)
+        .nightwellFeatureBackdrop()
+        .interactiveDismissDisabled(applying)
         .onAppear { reloadPresets() }
         .onChange(of: store.account?.id) { _ in reloadPresets() }
         .onChange(of: store.origin) { _ in reloadPresets() }
@@ -349,6 +195,195 @@ struct NativeWaveSettingsView: View {
             Text("Сохраняются выбранные характер, настроение и язык.")
         }
     }
+    private var sheetHeader: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Твой ритм").font(.system(size: 27, weight: .bold, design: .rounded))
+                Text("Настрой свою подборку").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Button {
+                draft = WaveSettings(); activeScenario = nil; prompt = ""; message = ""
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 42, height: 42)
+                    .nightwellFeatureCard(21)
+            }.buttonStyle(.plain).disabled(applying).accessibilityLabel("Сбросить")
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 42, height: 42)
+                    .nightwellFeatureCard(21)
+            }.buttonStyle(.plain).disabled(applying).accessibilityLabel("Закрыть")
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 12)
+    }
+
+    private var promptSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Что хочется услышать?").font(.headline)
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles").foregroundStyle(appearance.accent)
+                TextField("Например, спокойное на вечер", text: $prompt)
+                    .font(.subheadline).submitLabel(.search)
+                    .onSubmit { interpretPrompt() }
+                    .accessibilityLabel("Текстовый запрос для подборки")
+                Button { interpretPrompt() } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 27))
+                        .foregroundStyle(appearance.accent)
+                }.buttonStyle(.plain)
+                    .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(14).nightwellFeatureCard(20)
+        }
+    }
+
+    private var scenarioSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Под занятие").font(.headline)
+            let suggestion = WaveScenario.suggested(hour: Calendar.current.component(.hour, from: Date()))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(WaveScenario.allCases) { scenario in
+                        Button {
+                            draft = scenario.applying(to: draft)
+                            activeScenario = scenario
+                            message = ""
+                        } label: {
+                            VStack(spacing: 7) {
+                                Image(systemName: scenario.icon).font(.system(size: 21, weight: .medium))
+                                Text(scenario.title).font(.caption.weight(.medium)).lineLimit(1)
+                            }
+                            .frame(width: 89, height: 72)
+                            .foregroundStyle(activeScenario == scenario ? appearance.accent : .white)
+                            .nightwellFeatureCard(18, selected: activeScenario == scenario)
+                        }.buttonStyle(.plain)
+                         .accessibilityAddTraits(activeScenario == scenario ? .isSelected : [])
+                    }
+                }
+            }
+            Text("Сейчас можно попробовать: " + suggestion.title)
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func filterSection(_ section: Int) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(WaveSettings.titles[section]).font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8) {
+                ForEach(WaveSettings.values[section].indices, id: \.self) { option in
+                    filterChip(section: section, option: option)
+                }
+            }
+        }
+    }
+
+    private func filterChip(section: Int, option: Int) -> some View {
+        let selected = draft[section] == WaveSettings.values[section][option]
+        return Button {
+            draft[section] = WaveSettings.values[section][option]
+            activeScenario = nil
+            message = ""
+        } label: {
+            HStack(spacing: 5) {
+                if selected { Image(systemName: "checkmark").font(.caption.weight(.semibold)) }
+                Text(WaveSettings.labels[section][option])
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1).minimumScaleFactor(0.72)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(selected ? Color.black : Color.white.opacity(0.9))
+            .background {
+                Capsule().fill(selected ? appearance.accent : Color.white.opacity(0.075))
+            }
+            .contentShape(Capsule())
+        }.buttonStyle(.plain)
+         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var presetSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Мои настройки ритма").font(.headline)
+                Spacer(minLength: 4)
+                Button {
+                    presetName = ""
+                    namingPreset = true
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 40).nightwellFeatureCard(20)
+                }.buttonStyle(.plain).accessibilityLabel("Сохранить текущие фильтры")
+            }
+            if presets.isEmpty {
+                Text("Сохрани любимое сочетание фильтров, чтобы быстро вернуться к нему.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(presets) { preset in
+                HStack(spacing: 8) {
+                    Button {
+                        draft = preset.settings
+                        activeScenario = nil
+                        prompt = ""
+                        message = ""
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "bookmark")
+                            Text(preset.name).lineLimit(1)
+                            Spacer()
+                            if draft == preset.settings {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(appearance.accent)
+                            }
+                        }.frame(minHeight: 40).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Menu {
+                        Button("Удалить", role: .destructive) {
+                            presets.removeAll { $0.id == preset.id }
+                            savePresets()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 38, height: 40)
+                    }.accessibilityLabel("Действия: " + preset.name)
+                }
+                .padding(.horizontal, 12)
+                .nightwellFeatureCard(16, selected: draft == preset.settings)
+            }
+        }
+    }
+
+    private var applyFooter: some View {
+        VStack(spacing: 8) {
+            if !message.isEmpty {
+                Text(message).font(.caption).foregroundStyle(appearance.accent)
+                    .multilineTextAlignment(.center)
+            }
+            Button {
+                guard !applying, !store.loading else { return }
+                applying = true
+                Task {
+                    do { try await store.applyWaveSettings(draft); close() }
+                    catch { message = error.localizedDescription }
+                    applying = false
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if applying { ProgressView().tint(.black) }
+                    else { Image(systemName: "waveform") }
+                    Text(applying ? "Подбираем…" : "Включить подборку")
+                }
+                .frame(minHeight: 12)
+            }
+            .buttonStyle(NightwellFeatureButtonStyle(primary: true))
+            .disabled(applying || store.loading)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial)
+    }
+
     private func reloadPresets() {
         let account = store.account?.id ?? "device"
         draft = WaveSettings.read(store.origin, account)
@@ -367,6 +402,6 @@ struct NativeWaveSettingsView: View {
             return
         }
         draft = next; activeScenario = nil
-        message = "Фильтры подобраны. Проверь их и нажми «Готово»."
+        message = "Фильтры подобраны. Проверь их и включи подборку."
     }
 }

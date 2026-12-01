@@ -638,11 +638,6 @@ struct NativeRoot: View {
                     NativeSupportView(close: { supportPresented = false })
                         .environmentObject(store)
                 }
-            } else if waveSettingsPresented {
-                NightwellPopup(title: "", maxHeight: 554, dimsBackground: false, centered: true, close: { waveSettingsPresented = false }) {
-                    NativeWaveSettingsView(close: { waveSettingsPresented = false })
-                        .environmentObject(store)
-                }
             } else if settings {
                 NightwellPopup(title: "", maxHeight: 554, dimsBackground: false, centered: true, transparentSettings: true, handlesBackGesture: false, close: { settings = false }) {
                     NativeSettings(close: {
@@ -676,8 +671,19 @@ struct NativeRoot: View {
             }
     }
 
-    private var navigationSheetsScene: some View {
+    private var waveSettingsScene: some View {
         artworkScene
+            .sheet(isPresented: $waveSettingsPresented) {
+                NativeWaveSettingsView(close: { waveSettingsPresented = false })
+                    .environmentObject(store)
+                    .nightwellFeatureSheet()
+                    .presentationDetents([.large])
+                    .nightwellEdgeBack { waveSettingsPresented = false }
+            }
+    }
+
+    private var navigationSheetsScene: some View {
+        waveSettingsScene
         .task(id: store.account?.id) {
             await favoritePremium.refresh(store)
         }
@@ -1592,7 +1598,11 @@ struct NativeRoot: View {
     @ViewBuilder private func screenContent(for screen: MusicStore.Screen, bottomContentInset: CGFloat) -> some View {
         switch screen {
         case .home:
-            NativeHome(configureWave: { waveSettingsPresented = true }, clock: store.clock)
+            NativeHome(configureWave: {
+                guard !fullPlayer && !settings && !store.authPresented &&
+                    !supportPresented && selectedPlaylist == nil && !navigationMenuPresented else { return }
+                waveSettingsPresented = true
+            }, clock: store.clock)
         case .library:
             LibraryOverview(favorites: favoriteTracks, scrollPosition: libraryScrollPosition(for: .library),
                             openFavorites: { navigate(to: .likes) },
