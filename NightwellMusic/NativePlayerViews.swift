@@ -742,16 +742,37 @@ private struct FullPlayerProgress: View {
                 // During a handoff the visible metadata belongs to the next
                 // item while the former stream still owns the actual playhead.
                 .allowsHitTesting(clock.displayID == clock.id)
-                HStack {
-                    Text(formatTime(shownPosition))
-                    Spacer()
-                    Text("−" + formatTime(max(0, duration - shownPosition)))
-                }
-                .font(compact ? .caption2 : .caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+                timeLabels(position: shownPosition, duration: duration)
+                    // Reset the digit transition on track changes instead of
+                    // rolling the previous track's time into the new one.
+                    .id(clock.displayID)
             }
         }
+    }
+
+    private func timeLabels(position: Double, duration: Double) -> some View {
+        let elapsed = position.isFinite ? max(0, Int(position)) : 0
+        let remaining = duration.isFinite && position.isFinite
+            ? max(0, Int(duration - position)) : 0
+        let animate = active && scene == .active && !reduced && !seeking &&
+            clock.displayID == clock.id
+        return HStack {
+            rollingTime(seconds: elapsed, remaining: false, animated: animate)
+            Spacer()
+            rollingTime(seconds: remaining, remaining: true, animated: animate)
+        }
+        .font(compact ? .caption2 : .caption)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+    }
+
+    private func rollingTime(seconds: Int, remaining: Bool, animated: Bool) -> some View {
+        // numericText preserves unchanged digits and automatically reverses
+        // the rolling direction when the countdown decreases.
+        Text((remaining ? "−" : "") + formatTime(Double(seconds)))
+            .contentTransition(animated ? .numericText(value: Double(seconds)) : .identity)
+            .animation(animated ? .easeInOut(duration: 0.24) : nil, value: seconds)
+            .lineLimit(1)
     }
 }
 
