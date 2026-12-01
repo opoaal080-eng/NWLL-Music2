@@ -514,9 +514,13 @@ struct NativeRoot: View {
         }
     }
 
+    private var glowPlacement: NightwellGlowPlacement {
+        if fullPlayer { return .bottom }
+        return store.screen == .home ? .perimeter : .top
+    }
+
     private var artworkEdgeGlow: some View {
         NightwellArtworkEdgeGlow(
-            placement: store.screen == .home ? .perimeter : .top,
             playing: store.clock.playing,
             active: !settings && !fullPlayer && selectedPlaylist == nil &&
                 !navigationMenuPresented && !profilePresented && !store.authPresented
@@ -668,6 +672,12 @@ struct NativeRoot: View {
             .environmentObject(togetherSession)
             .task(id: artworkRefreshKey) {
                 await artworkPalette.refresh(track: store.clock.current, origin: store.origin)
+            }
+            .onAppear {
+                artworkPalette.setGlowPlacement(glowPlacement, animated: false)
+            }
+            .onChange(of: glowPlacement) { target in
+                artworkPalette.setGlowPlacement(target, animated: !reducedMotion)
             }
     }
 

@@ -640,12 +640,13 @@ private extension EnvironmentValues {
 private struct ArtworkColorBackground: View {
     @Environment(\.nightwellAppearance) private var appearance
     let url: URL?
+    var showsArtwork = true
     @State private var palette: UIImage?
     @State private var textColors: [Color] = []
 
     var body: some View {
         GeometryReader { geometry in
-            if let palette {
+            if showsArtwork, let palette {
                 Image(uiImage: palette)
                     .resizable()
                     .interpolation(.high)
@@ -974,22 +975,12 @@ struct FullPlayer: View {
                 ArtworkColorBackground(
                     url: clock.displayCurrent?.cover_url.flatMap {
                         URL(string: $0, relativeTo: store.origin)
-                    }
+                    },
+                    showsArtwork: coverStyle != "classic"
                 )
+                .opacity(appearance == .vice ? 0.91 : 1)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
-                // Keep only a subtle artwork wash under the lower glow in
-                // classic mode. The sampled lyric palette is still published.
-                .opacity(coverStyle == "classic" ? 0.16 : (appearance == .vice ? 0.91 : 1))
-                .mask {
-                    if coverStyle == "classic" {
-                        LinearGradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .clear, location: 0.40),
-                            .init(color: .black, location: 1)
-                        ], startPoint: .top, endPoint: .bottom)
-                    } else { Color.black }
-                }
 
                 // Immersive style keeps the full-height artwork behind the
                 // controls. Classic style draws a rounded square in its slot.
@@ -1027,7 +1018,7 @@ struct FullPlayer: View {
                 }
             }
             if clock.displayCurrent != nil || clock.current != nil {
-                NightwellArtworkEdgeGlow(placement: .bottom, playing: clock.playing, active: !showQueue)
+                NightwellArtworkEdgeGlow(playing: clock.playing, active: !showQueue)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
