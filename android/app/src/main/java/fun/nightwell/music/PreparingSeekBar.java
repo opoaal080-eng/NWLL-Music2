@@ -49,10 +49,10 @@ final class PreparingSeekBar extends SeekBar {
             postInvalidateDelayed(66);
         }
         if(position>0){
-            ink.setShader(new LinearGradient(left,y,left+width*position,y,0xa6ffffff,0xffffffff,Shader.TileMode.CLAMP));
+            int tint=NightwellMaterial.progress(getContext());ink.setShader(new LinearGradient(left,y,left+width*position,y,(tint&0x00ffffff)|0xa6000000,tint,Shader.TileMode.CLAMP));
             c.drawRoundRect(left,y-h,left+width*position,y+h,h,h,ink);ink.setShader(null);
         }
-        ink.setColor(0xfffafafa);
+        ink.setColor(NightwellMaterial.progress(getContext()));
         c.drawCircle(left+position*width,y,(isPressed()?5.75f:5f)*d,ink);
     }
 }

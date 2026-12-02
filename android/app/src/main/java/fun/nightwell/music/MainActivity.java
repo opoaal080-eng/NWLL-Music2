@@ -312,7 +312,7 @@ public final class MainActivity extends Activity {
     private String lastDisplayedPlayerError="";
     private android.widget.ImageView miniCover;private CircularProgressRing miniProgressRing;
     private ArtworkCache artworkCache;
-    private TextView fullTime,homePlay,fullPlay,fullLike,fullDislike,fullAudioOutput,fullShuffle,fullRepeat,repeatBadge;
+    private TextView fullTime,fullRemainingTime,homePlay,fullPlay,fullLike,fullDislike,fullAudioOutput,fullShuffle,fullRepeat,repeatBadge;
     private SeekBar seek;
     // Search glow renders behind the text and follows its true selection caret.
     // Its frame clock runs only while the input field has focus.
@@ -525,55 +525,17 @@ public final class MainActivity extends Activity {
     TextView text(String label,int size){TextView v=new TextView(this);v.setText(label);v.setTextSize(size);v.setTextColor(0xfff3f3f5);v.setFontFeatureSettings("kern");v.setIncludeFontPadding(false);v.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY);v.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NORMAL);return v;}
     // One visual system. Dark enough to prevent the underlying player text
     // shining through dialogs, with soft lighting rather than outlined boxes.
-    GradientDrawable glass(int corners){
-        // Semi-transparent sheets remain readable without bright 1dp borders.
-        // Keep modal surfaces stronger than inline controls for text contrast.
-        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            new int[]{0xef2b2d35,0xeb1f2129,0xf0191b22});
-        d.setCornerRadius(dp(corners));
-        return d;
-    }
-    GradientDrawable surface(){return glass(30);}
-    GradientDrawable fieldSurface(int color,int corners){
-        // The former fully opaque backgrounds and white strokes made every
-        // card, button and settings row look like a separate hard-edged box.
-        // Respect source alpha so low-key controls stay especially subtle.
-        int sourceAlpha=Color.alpha(color);
-        boolean light=Color.red(color)>208&&Color.green(color)>208
-            &&Color.blue(color)>208&&sourceAlpha>=210;
-        GradientDrawable fill;
-        if(light){
-            // Keep the important primary Play action readable against dark text.
-            fill=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xeef4f5f7,0xe4e6e8ed});
-        }else{
-            int topAlpha=Math.max(19,Math.min(83,Math.round(sourceAlpha*0.32f)));
-            int bottomAlpha=Math.max(11,Math.min(49,Math.round(sourceAlpha*0.19f)));
-            fill=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.argb(topAlpha,53,56,66),
-                          Color.argb(bottomAlpha,28,31,39)});
-        }
-        fill.setCornerRadius(dp(corners));
-        return fill;
-    }
-    android.graphics.drawable.Drawable touchSurface(int color,int corners){
-        GradientDrawable fill=fieldSurface(color,corners);
-        GradientDrawable mask=new GradientDrawable();
-        mask.setColor(Color.WHITE);
-        mask.setCornerRadius(dp(corners));
-        // Feedback only while pressed, no permanent outline or raised border.
-        android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed},fieldSurface(0xff727680,corners));
-        states.addState(new int[]{},fill);
-        return states;
-    }
+    GradientDrawable glass(int corners){return NightwellMaterial.sheet(this,corners);}
+    GradientDrawable surface(){return glass(40);}
+    GradientDrawable fieldSurface(int color,int corners){return NightwellMaterial.field(this,color,corners);}
+    android.graphics.drawable.Drawable touchSurface(int color,int corners){return NightwellMaterial.touch(this,color,corners);}
     TextView sectionLabel(String label){TextView v=text(label.toUpperCase(java.util.Locale.ROOT),11);v.setLetterSpacing(.095f);v.setTextColor(0xffadb0b8);v.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));v.setPadding(dp(5),dp(12),dp(5),dp(7));return v;}
     void styleField(EditText view){view.setTextColor(0xfff4f4f7);view.setHintTextColor(0xff8f95a5);view.setTextSize(15);view.setMinHeight(dp(50));view.setBackground(fieldSurface(0x88262a33,16));view.setPadding(dp(14),dp(10),dp(14),dp(10));}
     void styleSwitch(android.widget.Switch view){
         view.setTextColor(0xfff0f1f6);view.setTextSize(15);view.setPadding(0,dp(9),0,dp(9));view.setMinHeight(dp(48));view.setMaxLines(3);
         android.graphics.drawable.StateListDrawable track=new android.graphics.drawable.StateListDrawable();
         for(boolean checked:new boolean[]{true,false}){
-            GradientDrawable shape=new GradientDrawable();shape.setColor(checked?0xff34c759:0xff39393d);shape.setCornerRadius(dp(16));shape.setSize(dp(51),dp(31));
+            GradientDrawable shape=new GradientDrawable();shape.setColor(checked?("standard".equals(appearanceTheme())?0xff34c759:NightwellMaterial.accent(this)):NightwellMaterial.cardColors(this)[0]);shape.setCornerRadius(dp(16));shape.setSize(dp(51),dp(31));
             track.addState(checked?new int[]{android.R.attr.state_checked}:new int[]{},shape);
         }
         GradientDrawable thumb=new GradientDrawable();thumb.setColor(Color.WHITE);thumb.setShape(GradientDrawable.OVAL);thumb.setSize(dp(27),dp(27));
@@ -586,7 +548,7 @@ public final class MainActivity extends Activity {
 
     // Wrap each logical setting in a quiet surface instead of stacking a
     // wall of loose controls, hints and sliders.
-    private GradientDrawable settingsCardSurface(int radius){GradientDrawable d=new GradientDrawable();d.setColor(0xff29292e);d.setCornerRadius(dp(radius));return d;}
+    private GradientDrawable settingsCardSurface(int radius){return NightwellMaterial.card(this,radius);}
     void arrangeSettingsControls(LinearLayout panel){
         java.util.List<View> old=new java.util.ArrayList<>();
         for(int i=0;i<panel.getChildCount();i++)old.add(panel.getChildAt(i));
@@ -1044,7 +1006,7 @@ public final class MainActivity extends Activity {
         // Preserve the active collection scroll position on orientation changes.
         if(root!=null&&isCollectionScreen()&&screen.equals(displayedCollectionScreen))
             retainCollectionPosition();
-        if(ribbon!=null)ribbon.running(false);if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=false;lyricsOpen=false;seek=null;fullTime=null;fullPlay=null;fullLike=null;fullDislike=null;fullAudioOutput=null;
+        if(ribbon!=null)ribbon.running(false);if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=false;lyricsOpen=false;seek=null;fullTime=null;fullRemainingTime=null;fullPlay=null;fullLike=null;fullDislike=null;fullAudioOutput=null;
         // Render scenery and aura across the window, outside the padded controls.
         android.widget.FrameLayout scene=new android.widget.FrameLayout(this);
         scene.setBackground(new NativeSceneryDrawable(this));
@@ -1107,7 +1069,7 @@ public final class MainActivity extends Activity {
         brand.setGravity(Gravity.CENTER);
         brand.setTextColor(Color.WHITE);
         GradientDrawable brandSurface=new GradientDrawable();
-        brandSurface.setColor(0xff121212);
+        brandSurface.setColor(NightwellMaterial.sheetColors(this)[2]);
         brandSurface.setCornerRadius(dp(12));
         brandSurface.setStroke(dp(1),0x33ffffff);
         brand.setBackground(brandSurface);
@@ -1117,7 +1079,7 @@ public final class MainActivity extends Activity {
         headerBrandButton=brand;
         brand.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);
         LinearLayout wordmark=column();wordmark.setGravity(Gravity.CENTER_VERTICAL);wordmark.setPadding(dp(9),0,0,0);
-        TextView brandName=text("Nı\u0307ghtwell",25);headerConnectionBrandName=brandName;brandName.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);brandName.setTextColor(0xfff3f3f5);brandName.setIncludeFontPadding(false);brandName.setSingleLine(true);brandName.setAutoSizeTextTypeUniformWithConfiguration(18,25,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        TextView brandName=text("Nightwell",25);headerConnectionBrandName=brandName;brandName.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);brandName.setTextColor(0xfff3f3f5);brandName.setIncludeFontPadding(false);brandName.setSingleLine(true);brandName.setAutoSizeTextTypeUniformWithConfiguration(18,25,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         wordmark.addView(brandName,new LinearLayout.LayoutParams(-1,dp(landscape?27:31)));
         TextView brandCaption=text("M U S I C",12);brandCaption.setIncludeFontPadding(false);brandCaption.setSingleLine(true);brandCaption.setTextColor(0xff92959f);LinearLayout.LayoutParams captionParams=new LinearLayout.LayoutParams(-1,-2);captionParams.topMargin=dp(1);wordmark.addView(brandCaption,captionParams);
         wordmark.setOnClickListener(v->navigate("Главная"));wordmark.setContentDescription("Nightwell Music, на главный экран");headerWordmark=wordmark;head.addView(wordmark,new LinearLayout.LayoutParams(0,-2,1));wordmark.setVisibility(isCollectionScreen()?View.INVISIBLE:View.VISIBLE);if(landscape){brandName.setTextSize(20);brandCaption.setTextSize(9);}TextView searchButton=iconButton("⌕",()->navigate("Поиск"));headerSearchButton=searchButton;searchButton.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);searchButton.setBackground(touchSurface(0x40202228,22));head.addView(searchButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
@@ -1177,8 +1139,8 @@ public final class MainActivity extends Activity {
         dock.setBackground(null);
         LinearLayout miniPage=row();miniPage.setGravity(Gravity.CENTER_VERTICAL);miniPage.setClickable(true);miniPage.setOnClickListener(v->openPlayer());
         miniCover=new android.widget.ImageView(this);miniCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);GradientDrawable coverShape=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff53565c,0xff24262c});coverShape.setCornerRadius(dp(14));miniCover.setBackground(coverShape);miniCover.setClipToOutline(true);miniCover.setOnClickListener(v->openPlayer());LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));coverParams.rightMargin=dp(7);miniPage.addView(miniCover,coverParams);
-        LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(miniTitle);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());miniPage.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(0xffeeeeee);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(landscape?12:14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(landscape?10:12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(miniTitle);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());miniPage.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(0xffeeeeee);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(landscape?26:29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(landscape?40:48),dp(landscape?40:48)));
         FrameLayout dockContainer=new FrameLayout(this);
         dockContainer.setBackground(null);
         dockContainer.setClipToOutline(false);
@@ -2142,7 +2104,7 @@ public final class MainActivity extends Activity {
         }
         if(screen.equals("Поиск")){
             FrameLayout searchBox=new FrameLayout(this);
-            GradientDrawable searchGlass=new GradientDrawable();searchGlass.setColor(0x20ffffff);searchGlass.setCornerRadius(dp(28));searchGlass.setStroke(dp(1),0x38ffffff);searchBox.setBackground(searchGlass);
+            GradientDrawable searchGlass=new GradientDrawable();searchGlass=NightwellMaterial.card(this,28);searchGlass.setStroke(dp(1),"vice".equals(appearanceTheme())?0x73ff30a8:0x30ffffff);searchBox.setBackground(searchGlass);
             searchBox.setClipToOutline(true);
             WhiteSearchCaretGlow glow=new WhiteSearchCaretGlow(this);
             searchBox.addView(glow,new FrameLayout.LayoutParams(-1,-1));
@@ -3567,7 +3529,7 @@ public final class MainActivity extends Activity {
                 "Подготовка следующего трека"):
             buffering?"Подготовка аудио":
                 (state.optBoolean("playing")?"Пауза":"Воспроизвести"));
-    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(ribbon!=null)ribbon.playing(state.optBoolean("playing"));if(trackChanged){boolean swipeTransition=(miniSwipe!=null&&miniSwipe.isCommitting())||(fullSwipe!=null&&fullSwipe.isCommitting());if(miniSwipe!=null)miniSwipe.resetForTrackChange();if(fullSwipe!=null)fullSwipe.resetForTrackChange();currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();if(!swipeTransition)animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));seek.setMax(duration);seek.setProgress((int)state.optDouble("position"));seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(fullTime!=null)setLabel(fullTime,time(state.optDouble("position"))+"     /     "+time(state.optDouble("duration")));if(full&&fullRepeat!=null)updateRepeatControl();String playbackError=state.optString("error");
+    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(ribbon!=null)ribbon.playing(state.optBoolean("playing"));if(trackChanged){boolean swipeTransition=(miniSwipe!=null&&miniSwipe.isCommitting())||(fullSwipe!=null&&fullSwipe.isCommitting());if(miniSwipe!=null)miniSwipe.resetForTrackChange();if(fullSwipe!=null)fullSwipe.resetForTrackChange();currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();if(!swipeTransition)animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));seek.setMax(duration);seek.setProgress((int)state.optDouble("position"));seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(fullTime!=null)setLabel(fullTime,time(state.optDouble("position")));if(fullRemainingTime!=null)setLabel(fullRemainingTime,"−"+time(Math.max(0,state.optDouble("duration")-state.optDouble("position"))));if(full&&fullRepeat!=null)updateRepeatControl();String playbackError=state.optString("error");
         if(!playbackError.isEmpty()&&status!=null){
             status.setText(playbackError);
             lastDisplayedPlayerError=playbackError;
@@ -3612,7 +3574,7 @@ public final class MainActivity extends Activity {
                 .setInterpolator(new android.view.animation.AccelerateInterpolator())
                 .withEndAction(()->{full=false;build();}).start();
         });
-        top.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        int headerButton=isLandscapeLayout()?38:44;close.setBackground(touchSurface(0x40ffffff,headerButton/2));top.addView(close,new LinearLayout.LayoutParams(dp(headerButton),dp(headerButton)));
         LinearLayout center=column();center.setGravity(Gravity.CENTER);
         fullAudioOutput=text("♫  "+audioOutputName()+"  ⌄",12);
         fullAudioOutput.setGravity(Gravity.CENTER);
@@ -3631,7 +3593,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams captionParams=new LinearLayout.LayoutParams(-1,dp(24));
         center.addView(caption,captionParams);
         top.addView(center,new LinearLayout.LayoutParams(0,dp(50),1));
-        top.addView(iconButton("⋯",()->fullPlayerMenu(track)),new LinearLayout.LayoutParams(dp(48),dp(48)));
+        TextView playerMenu=iconButton("⋯",()->fullPlayerMenu(track));playerMenu.setBackground(touchSurface(0x40ffffff,headerButton/2));top.addView(playerMenu,new LinearLayout.LayoutParams(dp(headerButton),dp(headerButton)));
         body.addView(top);
         if(opening&&android.animation.ValueAnimator.areAnimatorsEnabled()){
             body.animate().cancel();
@@ -3658,13 +3620,13 @@ public final class MainActivity extends Activity {
         details.addView(verticalSpacer,new LinearLayout.LayoutParams(1,0,landscapePlayer?1f:.40f));
         LinearLayout metadata=row();metadata.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout names=column();
-        TextView title=text(track.optString("title"),20);title.setMaxLines(2);title.setLetterSpacing(-.025f);title.setLineSpacing(dp(2),1f);title.setAutoSizeTextTypeUniformWithConfiguration(17,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setPadding(dp(2),dp(12),dp(4),dp(6));names.addView(title);
-        TextView artist=text(track.optString("artist")+"  ›",12);artist.setTextColor(0xc2ffffff);artist.setMaxLines(1);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);artist.setPadding(dp(10),dp(5),dp(10),dp(5));artist.setBackground(touchSurface(0x14ffffff,20));artist.setOnClickListener(v->chooseArtist(track.optString("artist")));artist.setContentDescription("Открыть исполнителя");names.addView(artist);
+        TextView title=text(track.optString("title"),20);title.setMaxLines(2);title.setLetterSpacing(-.025f);title.setLineSpacing(dp(2),1f);title.setAutoSizeTextTypeUniformWithConfiguration(17,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setPadding(0,dp(5),dp(4),dp(8));title.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.primary(this):Color.WHITE);names.addView(title);
+        TextView artist=text(track.optString("artist")+"  ›",12);artist.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.progress(this):NightwellMaterial.secondary(this));artist.setMaxLines(1);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);artist.setPadding(dp(10),dp(5),dp(10),dp(5));artist.setBackground(touchSurface(0x14ffffff,20));artist.setOnClickListener(v->chooseArtist(track.optString("artist")));artist.setContentDescription("Открыть исполнителя");names.addView(artist);
         metadata.addView(names,new LinearLayout.LayoutParams(0,-2,1));
         fullLike=iconButton(likes.contains(track.optString("id"))?"♥":"♡",()->toggleFavorite(current()));
         fullLike.setContentDescription(likes.contains(track.optString("id"))?"Убрать из избранного":"Добавить в избранное");
         fullLike.setTextColor(likes.contains(track.optString("id"))?0xffeeeeee:0xffa4a6b1);
-        LinearLayout.LayoutParams likeParams=new LinearLayout.LayoutParams(dp(48),dp(48));
+        int metadataButton=isLandscapeLayout()?38:44;fullLike.setBackground(touchSurface(0x40ffffff,metadataButton/2));fullLike.setTextColor(NightwellMaterial.accent(this));LinearLayout.LayoutParams likeParams=new LinearLayout.LayoutParams(dp(metadataButton),dp(metadataButton));
         likeParams.setMargins(dp(4),0,dp(0),0);
         fullDislike=iconButton("⊖",()->{
             JSONObject selected=current();
@@ -3681,7 +3643,7 @@ public final class MainActivity extends Activity {
         fullDislike.setTextColor(0xffd4d5db);
         fullDislike.setTextSize(23);
         fullDislike.setContentDescription(hidden?"Вернуть в рекомендации":"Не рекомендовать");
-        metadata.addView(fullDislike,new LinearLayout.LayoutParams(dp(44),dp(48)));
+        fullDislike.setBackground(touchSurface(0x40ffffff,metadataButton/2));metadata.addView(fullDislike,new LinearLayout.LayoutParams(dp(metadataButton),dp(metadataButton)));
         metadata.addView(fullLike,likeParams);
         LinearLayout.LayoutParams metadataParams=new LinearLayout.LayoutParams(-1,-2);
         metadataParams.bottomMargin=dp(4);
@@ -3694,7 +3656,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams transportParams=new LinearLayout.LayoutParams(-1,-2);
         transportParams.topMargin=dp(isLandscapeLayout()?5:13);
         details.addView(transport,transportParams);
-        seek=new PreparingSeekBar(this);seek.setMinimumHeight(dp(44));seek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xfff0f0f0));seek.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0x88c6c9d0));seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x333b3d43));android.graphics.drawable.GradientDrawable tinyThumb=new android.graphics.drawable.GradientDrawable();tinyThumb.setShape(android.graphics.drawable.GradientDrawable.OVAL);tinyThumb.setColor(0xfff8f8f8);tinyThumb.setStroke(dp(1),0x88ffffff);tinyThumb.setSize(dp(8),dp(8));seek.setThumb(tinyThumb);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int p,boolean user){}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){cancelMix();if(playback!=null)playback.seek(b.getProgress());}});transport.addView(seek);fullTime=text("",12);fullTime.setPadding(dp(5),0,dp(5),dp(5));fullTime.setTextColor(0xffc8c8c8);transport.addView(fullTime);
+        seek=new PreparingSeekBar(this);seek.setMinimumHeight(dp(44));seek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xfff0f0f0));seek.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0x88c6c9d0));seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x333b3d43));android.graphics.drawable.GradientDrawable tinyThumb=new android.graphics.drawable.GradientDrawable();tinyThumb.setShape(android.graphics.drawable.GradientDrawable.OVAL);tinyThumb.setColor(0xfff8f8f8);tinyThumb.setStroke(dp(1),0x88ffffff);tinyThumb.setSize(dp(8),dp(8));seek.setThumb(tinyThumb);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int p,boolean user){}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){cancelMix();if(playback!=null)playback.seek(b.getProgress());}});transport.addView(seek);LinearLayout timestamps=row();timestamps.setPadding(dp(11),0,dp(11),dp(5));fullTime=text("0:00",12);fullTime.setTextColor(NightwellMaterial.secondary(this));fullRemainingTime=text("−0:00",12);fullRemainingTime.setTextColor(NightwellMaterial.secondary(this));fullRemainingTime.setGravity(Gravity.RIGHT);timestamps.addView(fullTime,new LinearLayout.LayoutParams(0,-2,1));timestamps.addView(fullRemainingTime,new LinearLayout.LayoutParams(0,-2,1));transport.addView(timestamps);
         LinearLayout controls=row();controls.setGravity(Gravity.CENTER);
         TextView shuffleButton=iconButton("⇄",()->{
             if(playback==null)return;
@@ -3726,9 +3688,9 @@ public final class MainActivity extends Activity {
         for(TextView button:new TextView[]{shuffleButton,backward,forward,repeatButton}){
             button.setBackground(null);button.setPadding(0,0,0,0);button.setTextSize(25);
         }
-        backward.setTextSize(20);forward.setTextSize(20);
+        backward.setTextSize(isLandscapeLayout()?17:20);forward.setTextSize(isLandscapeLayout()?17:20);backward.setTextColor(NightwellMaterial.progress(this));forward.setTextColor(NightwellMaterial.progress(this));
         fullPlay.setTextColor(0xffeeeeee);fullPlay.setTextSize(25);
-        fullPlay.setBackground(new PlayerGlassSurface(this,34));
+        fullPlay.setBackground(new PlayerGlassSurface(this,isLandscapeLayout()?27:34));
         fullPlay.setTextColor(NightwellThemeView.progress(appearanceTheme()));
         fullPlay.setElevation(0);
         fullPlay.setPadding(0,0,0,0);
@@ -3738,13 +3700,13 @@ public final class MainActivity extends Activity {
         centerPlay.leftMargin=dp(2);centerPlay.rightMargin=dp(2);
         controls.addView(fullPlay,centerPlay);
         controls.addView(forward,new LinearLayout.LayoutParams(0,dp(59),1));
-        FrameLayout repeatFrame=new FrameLayout(this);repeatFrame.addView(repeatButton,new FrameLayout.LayoutParams(-1,-1));repeatBadge=text("",10);repeatBadge.setGravity(Gravity.CENTER);repeatBadge.setTextColor(0xff17171a);GradientDrawable badgeShape=new GradientDrawable();badgeShape.setColor(Color.WHITE);badgeShape.setCornerRadius(dp(8));repeatBadge.setBackground(badgeShape);repeatBadge.setPadding(dp(4),0,dp(4),0);repeatBadge.setVisibility(View.GONE);FrameLayout.LayoutParams badgeParams=new FrameLayout.LayoutParams(-2,dp(15),Gravity.TOP|Gravity.RIGHT);badgeParams.topMargin=dp(4);badgeParams.rightMargin=dp(10);repeatFrame.addView(repeatBadge,badgeParams);controls.addView(repeatFrame,new LinearLayout.LayoutParams(0,dp(56),1));updateRepeatControl();
+        FrameLayout repeatFrame=new FrameLayout(this);repeatFrame.addView(repeatButton,new FrameLayout.LayoutParams(-1,-1));repeatBadge=text("",10);repeatBadge.setGravity(Gravity.CENTER);repeatBadge.setTextColor(0xff17171a);GradientDrawable badgeShape=new GradientDrawable();badgeShape.setColor(NightwellMaterial.progress(this));badgeShape.setCornerRadius(dp(8));repeatBadge.setBackground(badgeShape);repeatBadge.setPadding(dp(4),0,dp(4),0);repeatBadge.setVisibility(View.GONE);FrameLayout.LayoutParams badgeParams=new FrameLayout.LayoutParams(-2,dp(15),Gravity.TOP|Gravity.RIGHT);badgeParams.topMargin=dp(4);badgeParams.rightMargin=dp(10);repeatFrame.addView(repeatBadge,badgeParams);controls.addView(repeatFrame,new LinearLayout.LayoutParams(0,dp(56),1));updateRepeatControl();
         transport.addView(controls);
-        LinearLayout quick=row();quick.setGravity(Gravity.CENTER);quick.setBackground(touchSurface(0x50ffffff,32));
+        LinearLayout quick=row();quick.setGravity(Gravity.CENTER);quick.setBackground(touchSurface(0x50ffffff,isLandscapeLayout()?25:32));
         String[] glyphs=lyricsOpen?new String[]{"lyrics","search","queue","sound"}:new String[]{"lyrics","queue","sound"};String[] captions=lyricsOpen?new String[]{"Текст песни","Найти строку","Очередь","Звук трека"}:new String[]{"Текст песни","Очередь","Звук трека"};
         Runnable[] actions=lyricsOpen?new Runnable[]{this::togglePlayerLyrics,this::findLyricLine,this::showQueue,()->trackSoundPanel(track)}:new Runnable[]{this::togglePlayerLyrics,this::showQueue,()->trackSoundPanel(track)};
-        for(int i=0;i<glyphs.length;i++){NavigationMenuIcon glyph=new NavigationMenuIcon(this,glyphs[i],Color.WHITE);FrameLayout hit=new FrameLayout(this);final Runnable action=actions[i];hit.setContentDescription(captions[i]);hit.setOnClickListener(v->action.run());FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);hit.addView(glyph,gp);quick.addView(hit,new LinearLayout.LayoutParams(0,dp(50),1));}
-        LinearLayout.LayoutParams queueParams=new LinearLayout.LayoutParams(-1,dp(50));queueParams.topMargin=dp(10);transport.addView(quick,queueParams);
+        for(int i=0;i<glyphs.length;i++){NavigationMenuIcon glyph=new NavigationMenuIcon(this,glyphs[i],"vice".equals(appearanceTheme())?NightwellMaterial.accent(this):Color.WHITE);FrameLayout hit=new FrameLayout(this);final Runnable action=actions[i];hit.setContentDescription(captions[i]);hit.setOnClickListener(v->action.run());FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);hit.addView(glyph,gp);quick.addView(hit,new LinearLayout.LayoutParams(0,dp(isLandscapeLayout()?38:50),1));}
+        LinearLayout.LayoutParams queueParams=new LinearLayout.LayoutParams(-1,dp(isLandscapeLayout()?38:50));queueParams.topMargin=dp(10);transport.addView(quick,queueParams);
         if(opening&&android.animation.ValueAnimator.areAnimatorsEnabled()){
             content.setAlpha(0f);
             content.setTranslationY(dp(10));
@@ -3757,7 +3719,7 @@ public final class MainActivity extends Activity {
         if(fullRepeat==null||playback==null)return;
         int count=playback.smartRepeatCount(),mode=playback.player.getRepeatMode();
         setLabel(fullRepeat,count==0&&mode==androidx.media3.common.Player.REPEAT_MODE_ONE?"↻1":"↻");
-        fullRepeat.setTextColor(count>0||mode!=androidx.media3.common.Player.REPEAT_MODE_OFF?Color.WHITE:0x80ffffff);
+        fullRepeat.setTextColor(count>0||mode!=androidx.media3.common.Player.REPEAT_MODE_OFF?NightwellMaterial.progress(this):0x99ffffff);
         fullRepeat.setContentDescription(count>0?"Умный повтор. Осталось "+count:"Повтор. Удерживайте для умного повтора");
         if(repeatBadge!=null){repeatBadge.setVisibility(count>0?View.VISIBLE:View.GONE);setLabel(repeatBadge,String.valueOf(count));}
     }
@@ -4920,7 +4882,7 @@ public final class MainActivity extends Activity {
         TextView introduction=text("Настрой музыку под себя",13);
         introduction.setTextColor(0xffadb0b9);
         introduction.setPadding(dp(4),0,0,dp(18));introduction.setTextSize(14);
-        list.addView(introduction);
+        // iOS settings start with category rows, without a separate introduction.
         final String[] pages={"Темы","Кастомизация","Воспроизведение","Детский режим","О приложении"};
         final String[] captions={
             "Стандартная, Vice Nights и Winter Edition",
@@ -4935,20 +4897,20 @@ public final class MainActivity extends Activity {
         for(int i=0;i<pages.length;i++){
             final String selected=pages[i];
             LinearLayout item=row();
-            item.setPadding(dp(12),dp(10),dp(12),dp(10));
-            item.setBackground(settingsCardSurface(22));
-            FrameLayout iconBox=new FrameLayout(this);iconBox.setBackground(fieldSurface(0xff33353a,12));NavigationMenuIcon symbol=new NavigationMenuIcon(this,symbols[i],0xffe6e6e6);iconBox.addView(symbol,new FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER));item.addView(iconBox,new LinearLayout.LayoutParams(dp(40),dp(40)));
-            LinearLayout names=column();names.setPadding(dp(11),0,0,0);
+            item.setPadding(dp(16),dp(6),dp(16),dp(6));
+            item.setBackground(settingsCardSurface(18));
+            FrameLayout iconBox=new FrameLayout(this);NavigationMenuIcon symbol=new NavigationMenuIcon(this,symbols[i],NightwellMaterial.foreground(this));iconBox.addView(symbol,new FrameLayout.LayoutParams(dp(21),dp(21),Gravity.CENTER));item.addView(iconBox,new LinearLayout.LayoutParams(dp(28),dp(42)));
+            LinearLayout names=column();names.setPadding(dp(14),0,0,0);
             TextView title=text(selected,16);
             title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
-            TextView subtitle=text(captions[i],13);subtitle.setMaxLines(2);
-            subtitle.setTextColor(0xffa7aab4);subtitle.setPadding(0,dp(4),0,0);
+            TextView subtitle=text(captions[i],12);subtitle.setMaxLines(2);
+            subtitle.setTextColor(NightwellMaterial.secondary(this));subtitle.setPadding(0,dp(4),0,0);
             names.addView(title);names.addView(subtitle);
             item.addView(names,new LinearLayout.LayoutParams(0,-2,1));
             TextView chevron=text("›",21);chevron.setTextColor(0xff9b9da6);
             item.addView(chevron,new LinearLayout.LayoutParams(dp(18),-2));
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
-            item.setMinimumHeight(dp(78));params.bottomMargin=dp(10);
+            item.setMinimumHeight(dp(68));params.bottomMargin=dp(12);
             list.addView(item,params);
             item.setOnClickListener(v->{dialog.dismiss();if("Темы".equals(selected))themesPanel();else if("Детский режим".equals(selected))childPlaybackPanel(false);else settingsPage(selected);});
         }
