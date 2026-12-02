@@ -195,30 +195,10 @@ struct TrackPersonalizationView: View {
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(30)
         .alert("Заменить трек?", isPresented: $confirmReplacement) {
-            Button("Заменить") {
-                guard let next = replacement, !replacing else { return }
-                let target = replacementTarget
-                replacing = true
-                notice = ""
-                Task {
-                    let ok: Bool
-                    switch target {
-                    case .queue: ok = store.replaceQueuedTrack(track, with: next)
-                    case .favorites: ok = await store.replaceFavorite(track, with: next)
-                    case .playlist(let item): ok = await store.replacePlaylistTrack(track, with: next, playlist: item)
-                    }
-                    replacing = false
-                    replacement = nil
-                    notice = ok ? "Трек заменён. " + target.title : "Не удалось подтвердить замену. Проверь подключение и повтори."
-                    if ok {
-                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                        if case .playlist(let item) = target { matchingPlaylists.removeAll { $0.id == item.id } }
-                    }
-                }
-            }
+            Button("Заменить") { confirmSelectedReplacement() }
             Button("Отмена", role: .cancel) { replacement = nil }
         } message: {
-            Text("«" + track.title + "» → «" + (replacement?.title ?? "") + "». " + replacementTarget.title + ".")
+            Text(replacementConfirmationText)
         }
         .interactiveDismissDisabled(replacing)
         .onAppear {
@@ -233,6 +213,33 @@ struct TrackPersonalizationView: View {
                 matchingPlaylists = await store.replacementPlaylists(containing: track)
                 checkingPlaylists = false
                 await search
+            }
+        }
+    }
+
+    private var replacementConfirmationText: String {
+        let name = replacement?.title ?? ""
+        return "«\(track.title)» → «\(name)». \(replacementTarget.title)."
+    }
+
+    private func confirmSelectedReplacement() {
+        guard let next = replacement, !replacing else { return }
+        let target = replacementTarget
+        replacing = true
+        notice = ""
+        Task {
+            let ok: Bool
+            switch target {
+            case .queue: ok = store.replaceQueuedTrack(track, with: next)
+            case .favorites: ok = await store.replaceFavorite(track, with: next)
+            case .playlist(let item): ok = await store.replacePlaylistTrack(track, with: next, playlist: item)
+            }
+            replacing = false
+            replacement = nil
+            notice = ok ? "Трек заменён. " + target.title : "Не удалось подтвердить замену. Проверь подключение и повтори."
+            if ok {
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                if case .playlist(let item) = target { matchingPlaylists.removeAll { $0.id == item.id } }
             }
         }
     }
