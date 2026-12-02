@@ -333,6 +333,8 @@ public final class PlaybackService extends MediaSessionService {
         }, 850);
     }
     private float baseVolume=1f;
+    private float trackVolume=1f;
+    void refreshTrackSound(String id){if(player==null||!id.equals(activeMediaId()))return;TrackSoundProfile profile=TrackSoundProfile.load(this,origin,offlineAccount,id);trackVolume=profile.enabled?(float)profile.volume:1f;premiumEqualizer.setIndividual(profile.enabled?profile.bands:null);float speed=profile.enabled?(float)profile.speed:1f;float pitch=profile.enabled?(float)Math.pow(2,profile.pitch/12):1f;player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(speed,pitch));updateFade();}
     private boolean fadeInActive=false;
     private double transitionSeconds=.8;
     private int volumeLevelingStrength;
@@ -380,7 +382,7 @@ public final class PlaybackService extends MediaSessionService {
                 loudnessGain+=(target-loudnessGain)*.12;
             }
         } else if(volumeLevelingStrength==0) loudnessGain=1;
-        float leveled=(float)(baseVolume*loudnessGain);
+        float leveled=(float)(baseVolume*loudnessGain*trackVolume);
         if(transitionSeconds<=0){fadeInActive=false;player.setVolume(leveled);return;}
         long duration=player.getDuration(),position=Math.max(0,player.getCurrentPosition());
         boolean known=duration>200 && duration!=C.TIME_UNSET;
@@ -477,7 +479,8 @@ public final class PlaybackService extends MediaSessionService {
                 streamRetryCount = 0;
                 manualTransition=reason==Player.MEDIA_ITEM_TRANSITION_REASON_SEEK;tickListening();
                 fadeInActive=transitionSeconds>0 && (reason==Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason==Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT);
-                player.setVolume(fadeInActive?0:baseVolume);
+                refreshTrackSound(item==null?"":item.mediaId);
+                player.setVolume(fadeInActive?0:baseVolume*trackVolume);
                 if(waveActive && item!=null){waveSeen.addLast(item.mediaId);while(waveSeen.size()>120)waveSeen.removeFirst();}
                 if(item!=null && !item.mediaId.isEmpty())rememberPlayed(item.mediaId);
                 refillWave();
@@ -675,6 +678,7 @@ public final class PlaybackService extends MediaSessionService {
             if(waveActive){player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);}
             queueArtists=selectedArtists;
             player.setMediaSources(items,selected,Math.max(0,data.optLong("position",0)));
+            refreshTrackSound(id);
             player.prepare();
         } catch (Exception ex) { error="Не удалось загрузить очередь."; }
     }
@@ -697,7 +701,7 @@ public final class PlaybackService extends MediaSessionService {
             long position=Math.max(0,(long)(seconds*1000));
             lastGoodPositionMs=position;
             if(!player.getPlayWhenReady())pausedPositionMs=position;
-            fadeInActive=false;player.setVolume(baseVolume);player.seekTo(position);
+            fadeInActive=false;player.setVolume(baseVolume*trackVolume);player.seekTo(position);
         }
     }
     void transitionDuration(double value) { if(Double.isFinite(value)){transitionSeconds=Math.max(0,Math.min(5,value));getSharedPreferences("playback",MODE_PRIVATE).edit().putFloat("nw-transition-seconds",(float)transitionSeconds).apply();updateFade();} }

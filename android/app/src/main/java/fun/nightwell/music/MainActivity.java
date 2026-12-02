@@ -3788,8 +3788,8 @@ public final class MainActivity extends Activity {
         FrameLayout repeatFrame=new FrameLayout(this);repeatFrame.addView(repeatButton,new FrameLayout.LayoutParams(-1,-1));repeatBadge=text("",10);repeatBadge.setGravity(Gravity.CENTER);repeatBadge.setTextColor(0xff17171a);GradientDrawable badgeShape=new GradientDrawable();badgeShape.setColor(Color.WHITE);badgeShape.setCornerRadius(dp(8));repeatBadge.setBackground(badgeShape);repeatBadge.setPadding(dp(4),0,dp(4),0);repeatBadge.setVisibility(View.GONE);FrameLayout.LayoutParams badgeParams=new FrameLayout.LayoutParams(-2,dp(15),Gravity.TOP|Gravity.RIGHT);badgeParams.topMargin=dp(4);badgeParams.rightMargin=dp(10);repeatFrame.addView(repeatBadge,badgeParams);controls.addView(repeatFrame,new LinearLayout.LayoutParams(0,dp(56),1));updateRepeatControl();
         transport.addView(controls);
         LinearLayout quick=row();quick.setGravity(Gravity.CENTER);quick.setBackground(touchSurface(0x50ffffff,32));
-        String[] glyphs={"lyrics","queue","sliders"};String[] captions={"Текст песни","Очередь","Эквалайзер"};
-        Runnable[] actions={()->showLyrics(track),this::showQueue,()->feature("sound")};
+        String[] glyphs={"lyrics","queue","sliders"};String[] captions={"Текст песни","Очередь","Звук трека"};
+        Runnable[] actions={()->showLyrics(track),this::showQueue,()->trackSoundPanel(track)};
         for(int i=0;i<glyphs.length;i++){NavigationMenuIcon glyph=new NavigationMenuIcon(this,glyphs[i],Color.WHITE);FrameLayout hit=new FrameLayout(this);final Runnable action=actions[i];hit.setContentDescription(captions[i]);hit.setOnClickListener(v->action.run());FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);hit.addView(glyph,gp);quick.addView(hit,new LinearLayout.LayoutParams(0,dp(50),1));}
         LinearLayout.LayoutParams queueParams=new LinearLayout.LayoutParams(-1,dp(50));queueParams.topMargin=dp(10);transport.addView(quick,queueParams);
         if(android.animation.ValueAnimator.areAnimatorsEnabled()){
@@ -4391,6 +4391,35 @@ public final class MainActivity extends Activity {
         styleSheet(dialog);
         dialog.show();
     }
+    private void soundParameter(LinearLayout panel,String title,int max,int initial,java.util.function.IntFunction<String> display,java.util.function.IntConsumer change){
+        LinearLayout header=row();TextView name=text(title,14);header.addView(name,new LinearLayout.LayoutParams(0,-2,1));TextView amount=text(display.apply(initial),13);amount.setTextColor(0xaaffffff);header.addView(amount);panel.addView(header);
+        PreparingSeekBar slider=new PreparingSeekBar(this);slider.setContentDescription(title);slider.setMax(max);slider.setProgress(initial);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar bar,int value,boolean fromUser){amount.setText(display.apply(value));if(fromUser)change.accept(value);}public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){}});
+        panel.addView(slider,new LinearLayout.LayoutParams(-1,dp(38)));
+    }
+    private void trackSoundPanel(JSONObject track){
+        if(track==null)return;String id=track.optString("id"),owner=user,server=origin;if(id.isEmpty())return;
+        TrackSoundProfile[] draft={TrackSoundProfile.load(this,server,owner,id)};
+        LinearLayout outer=column(),summary=row();ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);GradientDrawable clip=new GradientDrawable();clip.setColor(0xff26262a);clip.setCornerRadius(dp(11));art.setBackground(clip);art.setClipToOutline(true);if(artworkCache!=null)artworkCache.load(art,server,track.optString("cover_url"));LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(dp(48),dp(48));ap.rightMargin=dp(12);summary.addView(art,ap);LinearLayout names=column();TextView title=text(track.optString("title"),15);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setMaxLines(1);names.addView(title);TextView artist=text(track.optString("artist"),12);artist.setTextColor(0x99ffffff);names.addView(artist);summary.addView(names,new LinearLayout.LayoutParams(0,-2,1));outer.addView(summary);
+        LinearLayout controls=premiumCard(outer,"");Runnable[] render={null};
+        render[0]=()->{
+            controls.removeAllViews();TrackSoundProfile profile=draft[0];
+            android.widget.Switch enabled=new android.widget.Switch(this);enabled.setText("Индивидуальный звук");styleSwitch(enabled);enabled.setChecked(profile.enabled);controls.addView(enabled);enabled.setOnCheckedChangeListener((b,on)->{profile.enabled=on;render[0].run();});
+            if(!profile.enabled)return;
+            LinearLayout presets=row();String[] labels={"Оригинал","Slowed","Speed Up"};double[] speeds={1,.8,1.25},pitches={0,-2,2};
+            for(int i=0;i<3;i++){final int index=i;TextView preset=sheetAction(labels[i],()->{profile.speed=speeds[index];profile.pitch=pitches[index];render[0].run();});preset.setGravity(Gravity.CENTER);preset.setTextSize(12);if(Math.abs(profile.speed-speeds[i])<.001&&Math.abs(profile.pitch-pitches[i])<.001)preset.setBackground(fieldSurface(0x99ffffff,20));presets.addView(preset,new LinearLayout.LayoutParams(0,dp(44),1));}controls.addView(presets);
+            soundParameter(controls,"Скорость",30,(int)Math.round((profile.speed-.5)*20),v->String.format(java.util.Locale.ROOT,"%.2f×",.5+v*.05),v->profile.speed=.5+v*.05);
+            soundParameter(controls,"Тональность",24,(int)Math.round(profile.pitch+12),v->String.format(java.util.Locale.ROOT,"%+d пт",v-12),v->profile.pitch=v-12);
+            soundParameter(controls,"Громкость",100,(int)Math.round(profile.volume*100),v->v+"%",v->profile.volume=v/100.0);
+            TextView eq=text("Эквалайзер",15);eq.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);eq.setPadding(0,dp(10),0,dp(6));controls.addView(eq);
+            String[] frequencies={"60 Гц","250 Гц","1 кГц","4 кГц","12 кГц"};
+            for(int i=0;i<5;i++){final int band=i;soundParameter(controls,frequencies[i],24,(int)Math.round((profile.bands[i]+6)*2),v->String.format(java.util.Locale.ROOT,"%+.1f дБ",v*.5-6),v->profile.bands[band]=v*.5-6);}
+        };
+        render[0].run();
+        Runnable save=()->{if(!owner.equals(user)||!server.equals(origin))return;TrackSoundProfile.save(this,server,owner,id,draft[0]);if(playback!=null)playback.refreshTrackSound(id);};
+        TextView saveButton=sheetAction("Сохранить",()->{save.run();if(featureWindow!=null)featureWindow.dismiss();});saveButton.setGravity(Gravity.CENTER);saveButton.setTextColor(Color.BLACK);GradientDrawable button=new GradientDrawable();button.setColor(NightwellThemeView.accent(appearanceTheme()));button.setCornerRadius(dp(24));saveButton.setBackground(button);addSpacedAction(outer,saveButton,8);
+        TextView reset=sheetAction("Сбросить настройки",()->{draft[0]=new TrackSoundProfile();save.run();render[0].run();});reset.setGravity(Gravity.CENTER);outer.addView(reset);featureDialog("Звук трека",outer);
+    }
     void fullPlayerMenu(JSONObject track){
         boolean video=foundClip(track)!=null;
         boolean classic="classic".equals(getSharedPreferences("appearance",MODE_PRIVATE)
@@ -4447,12 +4476,14 @@ public final class MainActivity extends Activity {
             downloaded?"Удалить загрузку":"Скачать","Поделиться","Добавить в плейлист",
             hiddenRecommendations().contains(id)?"Вернуть в рекомендации":"Не рекомендовать",
             isArtistHidden(track)?"Вернуть исполнителя":"Не рекомендовать исполнителя"));
+        actionsList.add("Звук трека");
         if(!togetherCode.isEmpty()&&!user.isEmpty())
             actionsList.add("Добавить в совместное прослушивание");
         nightwellOptions(track.optString("title","Действия с треком"),
             actionsList.toArray(new String[0]),chosen->{
                 if(chosen==0){seededRhythmByTrack(track);return;}
                 if(chosen==1){openClip(track);return;}
+                if("Звук трека".equals(actionsList.get(chosen))){trackSoundPanel(track);return;}
                 if("Добавить в совместное прослушивание".equals(actionsList.get(chosen))){
                     String room=togetherCode;
                     if(room.isEmpty())return;
