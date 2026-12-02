@@ -271,6 +271,7 @@ public final class MainActivity extends Activity {
     private boolean bindingRegistered,visible,full,lyricsOpen,downloads,backgroundOnly;
     private String user="",screen="Главная",selectedPlaylist="",query="",currentID="",origin;
     private String libraryDestination="Медиатека";
+    private NightwellThemeView themeBackdrop;
     private TextView headerSearchButton;
     private int trackTransitionDirection=1;
     private volatile int generation;
@@ -1124,6 +1125,7 @@ public final class MainActivity extends Activity {
         // Render scenery and aura across the window, outside the padded controls.
         android.widget.FrameLayout scene=new android.widget.FrameLayout(this);
         scene.setBackground(new NativeSceneryDrawable(this));
+        themeBackdrop=new NightwellThemeView(this,appearanceTheme(),true);scene.addView(themeBackdrop,new FrameLayout.LayoutParams(-1,-1));
         coverBackdrop=new ImageView(this);
         coverBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
         coverBackdrop.setAlpha(.85f);
@@ -1295,7 +1297,7 @@ public final class MainActivity extends Activity {
     private void styleNavigationTab(TextView tab,boolean selected){
         if(tab==null)return;
         tab.setSelected(selected);
-        tab.setTextColor(selected?Color.WHITE:0x75ffffff);
+        tab.setTextColor(selected?NightwellThemeView.accent(appearanceTheme()):0x75ffffff);
         tab.invalidate();
     }
     private void refreshNavigationTabSelection(){
@@ -2155,7 +2157,7 @@ public final class MainActivity extends Activity {
             android.widget.FrameLayout stage=new NightwellHomeStage(this,this::waveSettings);body.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
             ribbon.setVisibility(View.VISIBLE);ribbon.running(visible&&!smokeMode);
             LinearLayout intro=column();intro.setGravity(Gravity.CENTER);intro.setPadding(0,0,0,0);
-            TextView theme=text("Твой ритм",compact?29:44);theme.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));theme.setLetterSpacing(-.035f);theme.setIncludeFontPadding(false);theme.setLineSpacing(0,.92f);theme.setMaxLines(1);theme.setAutoSizeTextTypeUniformWithConfiguration(29,44,1,android.util.TypedValue.COMPLEX_UNIT_SP);intro.addView(theme);theme.setGravity(Gravity.CENTER);
+            TextView theme=text("Твой ритм",compact?29:44);theme.setTextColor(NightwellThemeView.primary(appearanceTheme()));theme.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));theme.setLetterSpacing(-.035f);theme.setIncludeFontPadding(false);theme.setLineSpacing(0,.92f);theme.setMaxLines(1);theme.setAutoSizeTextTypeUniformWithConfiguration(29,44,1,android.util.TypedValue.COMPLEX_UNIT_SP);intro.addView(theme);theme.setGravity(Gravity.CENTER);
             android.widget.FrameLayout.LayoutParams introParams=new android.widget.FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);
             introParams.bottomMargin=dp(compact?150:110);
             stage.addView(intro,introParams);
@@ -3774,7 +3776,7 @@ public final class MainActivity extends Activity {
         backward.setTextSize(20);forward.setTextSize(20);
         fullPlay.setTextColor(0xffeeeeee);fullPlay.setTextSize(25);
         fullPlay.setBackground(touchSurface(0x50ffffff,34));
-        fullPlay.setTextColor(0xfff3f3f5);
+        fullPlay.setTextColor(NightwellThemeView.progress(appearanceTheme()));
         fullPlay.setElevation(0);
         fullPlay.setPadding(0,0,0,0);
         controls.addView(shuffleButton,new LinearLayout.LayoutParams(0,dp(56),1));
@@ -3825,9 +3827,9 @@ public final class MainActivity extends Activity {
     void updateCoverBackdrop(){
         if(coverBackdrop==null)return;
         boolean visibleCover=full||"Главная".equals(screen);
-        coverBackdrop.setVisibility(visibleCover?View.VISIBLE:View.GONE);
+        coverBackdrop.setVisibility(visibleCover&&(full||"standard".equals(appearanceTheme()))?View.VISIBLE:View.GONE);
         if(coverBackdropShade!=null)
-            coverBackdropShade.setVisibility(visibleCover?View.VISIBLE:View.GONE);
+            coverBackdropShade.setVisibility(visibleCover&&(full||"standard".equals(appearanceTheme()))?View.VISIBLE:View.GONE);
         JSONObject selected=current();
         String url=selected==null?"":selected.optString("cover_url");
         // The dock's frosted glass tracks artwork on every screen; the full
@@ -4781,14 +4783,14 @@ public final class MainActivity extends Activity {
         introduction.setTextColor(0xffadb0b9);
         introduction.setPadding(dp(4),0,0,dp(16));
         list.addView(introduction);
-        final String[] pages={"Кастомизация","Воспроизведение","Оформление","О приложении"};
+        final String[] pages={"Темы","Кастомизация","Воспроизведение","О приложении"};
         final String[] captions={
-            "Обложки, очередь и текст песен",
-            "Звук, загрузка и переходы",
-            "Темы и визуальные эффекты",
+            "Стандартная, Vice Nights и Winter Edition",
+            "Вкладки, обложки, очередь, текст и фон",
+            "Звук, буфер, громкость и офлайн",
             "Версия и сведения о сборке"
         };
-        final String[] symbols={"◈","♫","✧","ⓘ"};
+        final String[] symbols={"palette","sliders","wave","info"};
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Настройки")
             .setView(list).setPositiveButton("Готово",null).create();
         for(int i=0;i<pages.length;i++){
@@ -4796,10 +4798,7 @@ public final class MainActivity extends Activity {
             LinearLayout item=row();
             item.setPadding(dp(12),0,dp(10),0);
             item.setBackground(touchSurface(0xff282a30,15));
-            TextView symbol=text(symbols[i],20);
-            symbol.setTextColor(0xffd5d6dc);symbol.setGravity(Gravity.CENTER);
-            symbol.setBackground(fieldSurface(0xff33353a,12));
-            item.addView(symbol,new LinearLayout.LayoutParams(dp(40),dp(40)));
+            FrameLayout iconBox=new FrameLayout(this);iconBox.setBackground(fieldSurface(0xff33353a,12));NavigationMenuIcon symbol=new NavigationMenuIcon(this,symbols[i],0xffe6e6e6);iconBox.addView(symbol,new FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER));item.addView(iconBox,new LinearLayout.LayoutParams(dp(40),dp(40)));
             LinearLayout names=column();names.setPadding(dp(11),0,0,0);
             TextView title=text(selected,15);
             title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
@@ -4812,11 +4811,39 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,dp(68));
             params.bottomMargin=dp(7);
             list.addView(item,params);
-            item.setOnClickListener(v->{dialog.dismiss();settingsPage(selected);});
+            item.setOnClickListener(v->{dialog.dismiss();if("Темы".equals(selected))themesPanel();else settingsPage(selected);});
         }
         styleNavigationSheet(dialog);dialog.show();
     }
 
+    private String appearanceTheme(){return getSharedPreferences("appearance",MODE_PRIVATE).getString("nw-appearance-theme","standard");}
+    private void themesPanel(){
+        LinearLayout outer=column(),card=premiumCard(outer,"Темы оформления");
+        TextView explanation=text("Стандартная тема остаётся прежней. Выбранное оформление сохраняется и включается сразу.",12);explanation.setTextColor(0x99ffffff);card.addView(explanation);
+        String[] ids={"standard","vice","winter"},titles={"Стандартная","Vice Nights","Winter Edition"},subs={"Чёрно-белый Nightwell","Неон и закат в стиле GTA VI","Зимняя ночь и шампанское золото"};
+        LinearLayout[] boxes=new LinearLayout[ids.length];
+        for(int i=0;i<ids.length;i+=2){
+            LinearLayout pair=row();pair.setGravity(Gravity.TOP);
+            for(int j=i;j<Math.min(i+2,ids.length);j++){
+                final int k=j;LinearLayout tile=column();boxes[j]=tile;tile.setPadding(dp(8),dp(8),dp(8),dp(8));
+                tile.setBackground(themeTileSurface(ids[j],ids[j].equals(appearanceTheme())));
+                FrameLayout preview=new FrameLayout(this);GradientDrawable clip=new GradientDrawable();clip.setColor(Color.BLACK);clip.setCornerRadius(dp(16));preview.setBackground(clip);preview.setClipToOutline(true);
+                preview.addView(new NightwellThemeView(this,ids[j],false),new FrameLayout.LayoutParams(-1,-1));
+                TextView mark=text("N",28);mark.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);mp.leftMargin=dp(12);mp.topMargin=dp(10);preview.addView(mark,mp);
+                TextView name=text(ids[j].equals("vice")?"VICE NIGHTS":ids[j].equals("winter")?"WINTER EDITION":"NIGHTWELL",10);name.setLetterSpacing(.12f);name.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);FrameLayout.LayoutParams np=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.LEFT);np.leftMargin=dp(12);np.bottomMargin=dp(12);preview.addView(name,np);tile.addView(preview,new LinearLayout.LayoutParams(-1,dp(130)));
+                TextView label=text(titles[j],13);label.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);label.setPadding(0,dp(8),0,0);tile.addView(label);
+                TextView desc=text(subs[j],11);desc.setTextColor(0x99ffffff);desc.setMinHeight(dp(34));tile.addView(desc);
+                tile.setContentDescription("Тема "+titles[j]);tile.setOnClickListener(v->{getSharedPreferences("appearance",MODE_PRIVATE).edit().putString("nw-appearance-theme",ids[k]).apply();for(int z=0;z<boxes.length;z++)if(boxes[z]!=null)boxes[z].setBackground(themeTileSurface(ids[z],z==k));if(themeBackdrop!=null)themeBackdrop.setTheme(ids[k]);if(full)openPlayer();else showScreen();applyPremium();});
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(4),dp(6),dp(4),dp(6));pair.addView(tile,lp);
+            }
+            if(i+1>=ids.length)pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));card.addView(pair);
+        }
+        TextView note=text("Winter Edition — фирменное сезонное оформление Nightwell Music.",11);note.setTextColor(0x88ffffff);card.addView(note);
+        addSpacedAction(outer,sheetAction("Дополнительные настройки лент",()->feature("appearance")),0);featureDialog("Темы",outer);
+    }
+    private GradientDrawable themeTileSurface(String id,boolean selected){
+        GradientDrawable d=new GradientDrawable();d.setColor(selected?((NightwellThemeView.accent(id)&0x00ffffff)|0x22000000):0x09ffffff);d.setCornerRadius(dp(20));d.setStroke(dp(1),selected?NightwellThemeView.accent(id):0x1affffff);return d;
+    }
     void settingsPage(String page){
         LinearLayout panel=column();
         panel.setPadding(dp(14),dp(12),dp(14),dp(14));
@@ -4961,8 +4988,8 @@ public final class MainActivity extends Activity {
         ambient.setOnCheckedChangeListener((button,checked)->getSharedPreferences("appearance",MODE_PRIVATE).edit().putBoolean("ambient-lyrics",checked).apply());
         panel.addView(ambient);
         }else if("Оформление".equals(page)){
-        TextView themes=sheetAction("Темы и ленты",()->feature("appearance"));
-        trackPremiumFeature(themes,"Темы и ленты");
+        TextView themes=sheetAction("Темы и ленты",this::themesPanel);
+        
         panel.addView(themes);
 
         }else{
@@ -4993,7 +5020,7 @@ public final class MainActivity extends Activity {
             android.content.SharedPreferences aura=getSharedPreferences("aura-response",MODE_PRIVATE);
             ribbon.setAuraResponse(aura.getBoolean(user+"|aura_voice",true),aura.getBoolean(user+"|aura_low",true),aura.getBoolean(user+"|aura_mid",true),aura.getBoolean(user+"|aura_high",true));
         }
-        if(root!=null){String theme=allowed?premiumPrefs.optString("theme"):"";int tint=theme.equals("aurora")?0x66105a45:theme.equals("ocean")?0x660c3f73:theme.equals("sunset")?0x6682282d:Color.TRANSPARENT;root.setBackgroundColor(tint);}
+        if(root!=null){String theme=allowed&&"standard".equals(appearanceTheme())?premiumPrefs.optString("theme"):"";int tint=theme.equals("aurora")?0x66105a45:theme.equals("ocean")?0x660c3f73:theme.equals("sunset")?0x6682282d:Color.TRANSPARENT;root.setBackgroundColor(tint);}
         if(premiumTabButton!=null)premiumTabButton.setVisibility(shouldShowPremiumTab()?View.VISIBLE:View.GONE);
         // Update labels in already-open settings panels without closing them.
         for(java.util.Map.Entry<TextView,String> entry:new java.util.ArrayList<>(premiumFeatureViews.entrySet())){
