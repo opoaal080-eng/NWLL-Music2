@@ -1341,29 +1341,16 @@ struct NativeRoot: View {
     private func navigationTab(_ title: String, icon: String, selected: Bool,
                                landscape: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Group {
-                if landscape {
-                    HStack(spacing: 7) {
-                        Image(systemName: selected && icon != "magnifyingglass" ? icon + ".fill" : icon)
-                            .font(.system(size: 16, weight: selected ? .semibold : .regular))
-                        Text(title).font(.system(size: 12, weight: .medium))
-                    }
-                } else {
-                    VStack(spacing: 2) {
-                        Image(systemName: selected && icon != "magnifyingglass" ? icon + ".fill" : icon)
-                            .font(.system(size: 18, weight: selected ? .semibold : .regular))
-                        Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
-                    }
-                }
-            }
-            .foregroundStyle(.white.opacity(selected ? 1 : 0.46))
-            .scaleEffect(selected && !reducedMotion ? 1.055 : 1)
-            .animation(reducedMotion ? nil : .easeOut(duration: 0.2), value: selected)
-            .frame(maxWidth: .infinity, minHeight: 44,
-                   alignment: landscape ? .center : .bottom)
-            .contentShape(Rectangle())
+            Image(systemName: selected && icon != "magnifyingglass" ? icon + ".fill" : icon)
+                .font(.system(size: landscape ? 20 : 23, weight: selected ? .semibold : .regular))
+                .foregroundStyle(.white.opacity(selected ? 1 : 0.46))
+                .scaleEffect(selected && !reducedMotion ? 1.055 : 1)
+                .animation(reducedMotion ? nil : .easeOut(duration: 0.2), value: selected)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
