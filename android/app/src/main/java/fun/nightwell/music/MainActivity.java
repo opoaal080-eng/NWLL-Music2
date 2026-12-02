@@ -2512,7 +2512,7 @@ public final class MainActivity extends Activity {
             libraryTile("Офлайн","download","Скачанные треки",()->navigate("Офлайн")),
             libraryTile("Подборки дня","sparkles","Для тебя",this::dailyPublicPlaylists),
             libraryTile("Умные плейлисты","wave","Для тебя",()->feature("smart")),
-            libraryTile("История","history","Недавнее",this::showRecentLibrary)
+            libraryTile("История","history","Недавнее и на повторе",this::showRecentLibrary)
         };
         for(int i=0;i<tiles.length;i+=2){
             LinearLayout pair=row();pair.setGravity(Gravity.TOP);LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=dp(6);
@@ -2520,18 +2520,56 @@ public final class MainActivity extends Activity {
         }
     }
     private void showRecentLibrary(){
-        LinearLayout panel=column();panel.setPadding(dp(16),dp(12),dp(16),dp(12));TextView heading=text("История",24);heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);panel.addView(heading);
-        ScrollView scroll=new ScrollView(this);LinearLayout entries=column();scroll.addView(entries);panel.addView(scroll,new LinearLayout.LayoutParams(-1,dp(360)));
+        LinearLayout outer=column(),segments=row(),entries=column();outer.addView(segments);
+        EditText searchField=new EditText(this);searchField.setSingleLine(true);searchField.setHint("Трек или исполнитель");styleField(searchField);outer.addView(searchField);outer.addView(entries);
+        final String server=origin,owner=user;int[] mode={0};
+        JSONArray history=MusicIdentityHistory.snapshot(this,server,owner);
         java.util.HashMap<String,JSONObject> known=new java.util.HashMap<>();
         for(JSONArray source:new JSONArray[]{catalog,queue,favoriteTracks.visible(likes,catalog,queue,new JSONArray())}){
             for(int i=0;i<source.length();i++){JSONObject t=source.optJSONObject(i);if(t!=null)known.put(t.optString("id"),t);}
         }
-        JSONArray recent=new JSONArray();java.util.Iterator<String> iterator=mixRecent.descendingIterator();while(iterator.hasNext()){JSONObject track=known.get(iterator.next());if(track!=null)recent.put(track);}
-        AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).create();
-        if(recent.length()==0)entries.addView(text("Пока нет доступных недавних треков.",14));
-        else{addSpacedAction(entries,sheetAction("Слушать историю",()->{dialog.dismiss();play(recent.optJSONObject(0),recent,false);}),8);
-            for(int i=0;i<recent.length();i++){JSONObject track=recent.optJSONObject(i);addSpacedAction(entries,sheetAction(track.optString("title")+"  ·  "+track.optString("artist"),()->{dialog.dismiss();play(track,recent,false);}),4);}}
-        addSpacedAction(panel,sheetAction("Готово",dialog::dismiss),0);styleNavigationSheet(dialog);dialog.show();
+        TextView[] tabs=new TextView[3];Runnable[] render={null};
+        render[0]=()->{
+            entries.removeAllViews();
+            for(int i=0;i<tabs.length;i++)if(tabs[i]!=null){tabs[i].setTextColor(i==mode[0]?NightwellThemeView.accent(appearanceTheme()):0x99ffffff);tabs[i].setBackground(fieldSurface(i==mode[0]?0x77ffffff:0x15ffffff,18));}
+            String query=searchField.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            java.util.Calendar date=java.util.Calendar.getInstance();date.setTimeInMillis(MusicIdentityHistory.dayStart(System.currentTimeMillis()));date.add(java.util.Calendar.DAY_OF_YEAR,mode[0]==1?-6:-29);
+            long cutoff=mode[0]==0?0:date.getTimeInMillis();
+            java.util.HashMap<String,JSONObject> latest=new java.util.HashMap<>();
+            java.util.HashMap<String,Double> seconds=new java.util.HashMap<>();java.util.HashMap<String,Integer> plays=new java.util.HashMap<>();
+            for(int i=0;i<history.length();i++){
+                JSONObject item=history.optJSONObject(i);if(item==null||item.optLong("day")<cutoff)continue;
+                String id=item.optString("trackID"),haystack=(item.optString("title")+" "+item.optString("artist")).toLowerCase(java.util.Locale.ROOT);
+                boolean matches=true;for(String term:query.split("\\s+"))if(!haystack.contains(term)){matches=false;break;}if(!matches)continue;
+                JSONObject previous=latest.get(id);if(previous==null||previous.optLong("lastPlayed")<item.optLong("lastPlayed"))latest.put(id,item);
+                seconds.put(id,seconds.getOrDefault(id,0d)+item.optDouble("seconds",0));plays.put(id,plays.getOrDefault(id,0)+item.optInt("plays"));
+            }
+            java.util.ArrayList<String> ranking=new java.util.ArrayList<>(latest.keySet());
+            ranking.sort((x,y)->{if(mode[0]==0)return Long.compare(latest.get(y).optLong("lastPlayed"),latest.get(x).optLong("lastPlayed"));int cmp=Double.compare(seconds.get(y),seconds.get(x));return cmp!=0?cmp:Integer.compare(plays.get(y),plays.get(x));});
+            JSONArray playable=new JSONArray();java.util.HashMap<String,JSONObject> available=new java.util.HashMap<>();
+            for(int i=0;i<Math.min(mode[0]==0?150:50,ranking.size());i++){String id=ranking.get(i);JSONObject item=known.get(id);if(item==null)continue;available.put(id,item);playable.put(item);}
+            if(playable.length()>0){
+                LinearLayout actions=row();
+                TextView all=sheetAction(mode[0]==0?"Слушать историю":"Слушать на повторе",()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(playable.optJSONObject(0),playable,false);});all.setGravity(Gravity.CENTER);actions.addView(all,new LinearLayout.LayoutParams(0,dp(48),1));
+                TextView shuffle=sheetAction("Перемешать",()->{if(!owner.equals(user)||!server.equals(origin))return;java.util.ArrayList<JSONObject> copy=new java.util.ArrayList<>();for(int i=0;i<playable.length();i++)copy.add(playable.optJSONObject(i));java.util.Collections.shuffle(copy);JSONArray q=new JSONArray(copy);if(featureWindow!=null)featureWindow.dismiss();play(q.optJSONObject(0),q,false);});shuffle.setGravity(Gravity.CENTER);actions.addView(shuffle,new LinearLayout.LayoutParams(0,dp(48),1));entries.addView(actions);
+            }
+            LinearLayout panel=premiumCard(entries,mode[0]==0?"Недавние прослушивания":"На повторе");
+            if(ranking.isEmpty())panel.addView(text(query.isEmpty()?"Пока нет прослушиваний за этот период.":"Ничего не найдено.",14));
+            for(int i=0;i<Math.min(mode[0]==0?150:50,ranking.size());i++){
+                String id=ranking.get(i);JSONObject item=latest.get(id),track=available.get(id);
+                LinearLayout line=row();line.setMinimumHeight(dp(58));LinearLayout labels=column();
+                TextView title=text(item.optString("title"),15);title.setMaxLines(1);labels.addView(title);
+                TextView artist=text(item.optString("artist"),12);artist.setTextColor(0xaaffffff);labels.addView(artist);
+                TextView detail=text(mode[0]==0?new java.text.SimpleDateFormat("d MMM",new java.util.Locale("ru","RU")).format(new java.util.Date(item.optLong("lastPlayed"))):(int)(seconds.get(id)/60)+" мин · "+plays.get(id)+" просл.",11);detail.setTextColor(0x88ffffff);labels.addView(detail);line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+                if(track!=null){TextView playButton=action("▶",()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(track,playable,false);});line.addView(playButton,new LinearLayout.LayoutParams(dp(42),dp(44)));}
+                else{TextView unavailable=text("Недоступен",11);unavailable.setTextColor(0x88ffffff);line.addView(unavailable);}panel.addView(line);
+            }
+            TextView note=text("История этого устройства, включая офлайн. Старые записи сгруппированы по дням.",12);note.setTextColor(0x99ffffff);entries.addView(note);
+        };
+        String[] names={"Недавнее","7 дней","30 дней"};
+        for(int i=0;i<3;i++){final int index=i;tabs[i]=sheetAction(names[i],()->{mode[0]=index;render[0].run();});tabs[i].setGravity(Gravity.CENTER);segments.addView(tabs[i],new LinearLayout.LayoutParams(0,dp(44),1));}
+        searchField.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render[0].run();}public void afterTextChanged(Editable e){}});
+        render[0].run();featureDialog("История",outer);
     }
 
     private void addSpacedAction(LinearLayout parent,TextView button,int bottomMarginDp){
