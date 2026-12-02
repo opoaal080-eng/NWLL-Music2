@@ -636,6 +636,25 @@ public final class PlaybackService extends MediaSessionService {
     }
     // Keep the active decoder and seek position intact while changing
     // the order of future media items. Abort any staged handoff first.
+    boolean previewReplacement(JSONObject track){
+        if(player==null)return false;String id=track.optString("id");
+        try{for(int i=0;i<player.getMediaItemCount();i++)if(id.equals(player.getMediaItemAt(i).mediaId)){selectTrack(id);return true;}
+            MediaSource source=mediaSource(mediaItem(track,origin));int index=Math.max(0,player.getCurrentMediaItemIndex()+1);player.addMediaSource(index,source);selectTrack(id);persistPlayback(true);return true;
+        }catch(Exception e){return false;}
+    }
+    boolean replaceQueueRecording(String old,JSONObject track){
+        if(player==null)return false;String next=track.optString("id");if(old.equals(next))return false;
+        int original=-1,duplicate=-1;for(int i=0;i<player.getMediaItemCount();i++){String id=player.getMediaItemAt(i).mediaId;if(id.equals(old)&&original<0)original=i;if(id.equals(next)&&duplicate<0)duplicate=i;}
+        if(original<0)return false;
+        try{
+            MediaSource source=mediaSource(mediaItem(track,origin));boolean wasCurrent=original==player.getCurrentMediaItemIndex(),playing=player.getPlayWhenReady();
+            cancelPreparedNext();failedNext.clear();
+            if(duplicate>=0){if(duplicate==player.getCurrentMediaItemIndex()&&!wasCurrent){player.moveMediaItem(duplicate,original);int shifted=duplicate<original?original-1:original+1;player.removeMediaItem(shifted);persistPlayback(true);return true;}player.removeMediaItem(duplicate);if(duplicate<original)original--;}
+            player.addMediaSource(original,source);if(wasCurrent){clearMoment(momentID);clearSmartRepeat();player.seekTo(original,0);}player.removeMediaItem(original+1);
+            if(wasCurrent){if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();player.setPlayWhenReady(playing);}
+            queueArtists=new java.util.ArrayList<>();for(int i=0;i<player.getMediaItemCount();i++)queueArtists.add(String.valueOf(player.getMediaItemAt(i).mediaMetadata.artist).toLowerCase(java.util.Locale.ROOT));persistPlayback(true);return true;
+        }catch(Exception e){return false;}
+    }
     void moveUpcomingTrack(int from,int to) {
         if(player==null)return;
         int current=player.getCurrentMediaItemIndex();

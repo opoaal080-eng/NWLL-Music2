@@ -4493,6 +4493,80 @@ public final class MainActivity extends Activity {
         if(id.equals(currentID)){TextView whole=sheetAction("Играть трек целиком",()->{if(playback!=null)playback.clearMoment(id);if(featureWindow!=null)featureWindow.dismiss();});outer.addView(whole);}
         render[0].run();featureDialog("Моменты",outer);
     }
+    private boolean replacementBusy;
+    private static boolean containsTrack(JSONArray tracks,String id){if(tracks==null)return false;for(int i=0;i<tracks.length();i++){JSONObject t=tracks.optJSONObject(i);if(t!=null&&id.equals(t.optString("id")))return true;}return false;}
+    private String replacementOrderKey(String playlist){return origin+"|"+user+"|"+playlist;}
+    private JSONArray orderedPlaylistReplacement(JSONArray tracks,String playlist){
+        try{return ReplacementOrder.mergeTracks(tracks,new JSONArray(getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getString(replacementOrderKey(playlist),"[]")));}catch(Exception e){return tracks;}
+    }
+    private void replacementPanel(JSONObject original){
+        if(original==null||original.optString("id").isEmpty())return;
+        final String owner=user,server=origin,old=original.optString("id");final NativeAPI client=api;
+        LinearLayout outer=column(),results=column();TextView explanation=text("Выбери другую запись и нажми «Заменить». Прослушивание само по себе не изменяет избранное или плейлисты.",13);explanation.setTextColor(0xaaffffff);outer.addView(explanation);
+        TextView note=text("Ищем другую запись…",13);outer.addView(note);outer.addView(results);
+        JSONArray local=new JSONArray();for(JSONArray source:new JSONArray[]{catalog,queue,shown})if(source!=null)for(int i=0;i<source.length();i++)local.put(source.optJSONObject(i));final JSONArray owned=playlists;
+        featureDialog("Найти замену",outer);final Dialog window=featureWindow;
+        playlistIndexer.execute(()->{
+            JSONArray remote=null;try{if(!owner.isEmpty())remote=client.request("api/tracks?q="+Uri.encode(original.optString("artist")+" "+original.optString("title"))).optJSONArray("tracks");}catch(Exception ignored){}
+            if(remote!=null)for(int i=0;i<remote.length();i++)local.put(remote.optJSONObject(i));
+            java.util.LinkedHashMap<String,JSONObject> unique=new java.util.LinkedHashMap<>();
+            for(int i=0;i<local.length();i++){JSONObject t=local.optJSONObject(i);if(t!=null&&ReplacementOrder.score(original,t)>0)unique.putIfAbsent(t.optString("id"),t);}
+            java.util.ArrayList<JSONObject> found=new java.util.ArrayList<>(unique.values());found.sort((x,y)->Integer.compare(ReplacementOrder.score(original,y),ReplacementOrder.score(original,x)));
+            java.util.ArrayList<JSONObject> matches=new java.util.ArrayList<>();
+            for(int i=0;i<owned.length();i++){JSONObject item=owned.optJSONObject(i);if(item==null)continue;String id=item.optString("id");if(!id.matches("[A-Za-z0-9_-]+"))continue;try{JSONArray tracks=client.request("api/playlists/"+id+"/tracks").optJSONArray("tracks");if(containsTrack(tracks,old))matches.add(item);}catch(Exception ignored){}}
+            ui.post(()->{if(isDestroyed()||!window.isShowing()||!owner.equals(user)||!server.equals(origin)||client!=api)return;note.setText(found.isEmpty()?"Подходящих записей пока нет.":"Выбери подходящий вариант.");
+                for(int i=0;i<Math.min(12,found.size());i++){JSONObject candidate=found.get(i);LinearLayout card=premiumCard(results,"");LinearLayout header=row();ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setBackground(fieldSurface(0x20ffffff,9));art.setClipToOutline(true);if(artworkCache!=null)artworkCache.load(art,server,candidate.optString("cover_url"));header.addView(art,new LinearLayout.LayoutParams(dp(44),dp(44)));
+                    LinearLayout info=column();info.setPadding(dp(10),0,0,0);info.addView(text(candidate.optString("title"),15));TextView sub=text(candidate.optString("artist")+" · "+candidate.optString("source","Каталог"),12);sub.setTextColor(0xaaffffff);info.addView(sub);header.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+                    TextView audition=action("▶",()->{if(playback!=null&&owner.equals(user)&&server.equals(origin)){if(playback.previewReplacement(candidate)){queue=new JSONObjectSafe(playback.snapshot(true)).tracks();updatePlayback();}else note.setText("Не удалось открыть запись.");}});audition.setContentDescription("Послушать");header.addView(audition,new LinearLayout.LayoutParams(dp(44),dp(44)));card.addView(header);
+                    TextView replace=sheetAction("Заменить",()->{
+                        java.util.ArrayList<String> labels=new java.util.ArrayList<>(),targets=new java.util.ArrayList<>();
+                        if(containsTrack(queue,old)){labels.add("В очереди воспроизведения");targets.add("queue");}
+                        if(likes.contains(old)){labels.add("В избранном");targets.add("favorites");}
+                        for(JSONObject playlist:matches){labels.add("В «"+playlist.optString("name")+"»");targets.add("playlist|"+playlist.optString("id"));}
+                        if(targets.isEmpty()){note.setText("Трек не найден в очереди, избранном или доступных плейлистах.");return;}
+                        nightwellOptions("Где заменить?",labels.toArray(new String[0]),index->nightwellOptions("Заменить трек?\n"+original.optString("title")+" → "+candidate.optString("title"),new String[]{"Заменить · "+labels.get(index),"Отмена"},choice->{if(choice==0)replaceRecording(original,candidate,targets.get(index),note,owner,server,client);}));
+                    });replace.setGravity(Gravity.CENTER);replace.setTextColor(Color.BLACK);replace.setBackground(fieldSurface(NightwellThemeView.accent(appearanceTheme()),24));addSpacedAction(card,replace,0);
+                }
+            });
+        });
+    }
+    private static final class JSONObjectSafe{
+        private final JSONObject value;JSONObjectSafe(String text){JSONObject parsed;try{parsed=new JSONObject(text);}catch(Exception e){parsed=new JSONObject();}value=parsed;}
+        JSONArray tracks(){JSONArray a=value.optJSONArray("queueTracks");return a==null?new JSONArray():a;}
+    }
+    private void replaceRecording(JSONObject original,JSONObject candidate,String target,TextView note,String owner,String server,NativeAPI client){
+        if(replacementBusy||!owner.equals(user)||!server.equals(origin)||client!=api)return;String old=original.optString("id"),next=candidate.optString("id");if(!old.matches("[A-Za-z0-9_-]+")||!next.matches("[A-Za-z0-9_-]+")||old.equals(next))return;
+        if("queue".equals(target)){boolean ok=playback!=null&&playback.replaceQueueRecording(old,candidate);if(ok){queue=new JSONObjectSafe(playback.snapshot(true)).tracks();updatePlayback();updateList();publishLive(false);}note.setText(ok?"Трек заменён в очереди.":"Не удалось заменить трек в очереди.");return;}
+        boolean favorite="favorites".equals(target);String playlist=favorite?"":target.substring("playlist|".length());if(owner.isEmpty()||(!favorite&&!playlist.matches("[A-Za-z0-9_-]+")))return;
+        if(favorite&&!favoritePending.isEmpty()){note.setText("Дождись завершения изменений избранного.");return;}
+        JSONArray beforeOrder=favorite?favoriteTracks.orderIds(likes):new JSONArray();
+        replacementBusy=true;note.setText("Заменяем трек…");if(favorite){favoritePending.add(old);favoritePending.add(next);favoriteRevision++;}
+        io.execute(()->{JSONArray verified=null,desired=null;String error="";
+            String path=favorite?"api/likes":"api/playlists/"+playlist+"/tracks",key=favorite?"ids":"tracks";
+            try{
+                JSONArray before=client.request(path).optJSONArray(key);if(before==null)throw new java.io.IOException("no collection");
+                JSONArray ids=favorite?before:ReplacementOrder.ids(before);if(!ReplacementOrder.has(ids,old))throw new java.io.IOException("original missing");
+                JSONArray preferred=favorite?beforeOrder:new JSONArray(getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getString(server+"|"+owner+"|"+playlist,"[]"));
+                JSONArray ordered=ReplacementOrder.merge(ids,preferred,favorite);
+                if(!ReplacementOrder.has(ids,next))client.request(path+"/"+next,"POST",null);
+                JSONArray added=client.request(path).optJSONArray(key);if(added==null||!ReplacementOrder.has(favorite?added:ReplacementOrder.ids(added),next))throw new java.io.IOException("not added");
+                if(!owner.equals(user)||!server.equals(origin)||client!=api)throw new java.io.IOException("session changed");
+                client.request(path+"/"+old,"DELETE",null);
+                verified=client.request(path).optJSONArray(key);
+                JSONArray actual=verified==null?new JSONArray():favorite?verified:ReplacementOrder.ids(verified);
+                if(!ReplacementOrder.has(actual,next)||ReplacementOrder.has(actual,old))throw new java.io.IOException("not confirmed");
+                desired=ReplacementOrder.merge(actual,ReplacementOrder.replace(ordered,old,next),favorite);
+            }catch(Exception e){error="Не удалось подтвердить замену. Обнови коллекцию и повтори.";}
+            final JSONArray confirmed=verified,order=desired;final String failure=error;
+            ui.post(()->{replacementBusy=false;if(!owner.equals(user)||!server.equals(origin)||client!=api)return;
+                if(favorite){favoritePending.remove(old);favoritePending.remove(next);favoriteRevision++;}
+                if(!failure.isEmpty()||confirmed==null||order==null){note.setText(failure);if(!owner.isEmpty())loadLibrary(owner);return;}
+                if(favorite){HashSet<String> actual=new HashSet<>();for(int i=0;i<confirmed.length();i++)actual.add(confirmed.optString(i));for(String pending:favoritePending){if(likes.contains(pending))actual.add(pending);else actual.remove(pending);}likes.clear();likes.addAll(actual);favoriteTracks.remember(candidate);favoriteTracks.applyOrder(order,likes);favoriteTracks.reconcile(likes,confirmed,null);saveFavoriteIndex();saveLibrarySnapshot();refreshFavoriteButtons();if(!TrackSoundProfile.load(this,server,owner,next).enabled)TrackSoundProfile.save(this,server,owner,next,TrackSoundProfile.load(this,server,owner,old));if(autoFavoritesEnabled())download(new JSONArray().put(candidate));if(!full&&("Избранное".equals(screen)||"Медиатека".equals(screen)))showScreen();}
+                else{JSONArray sorted=ReplacementOrder.mergeTracks(confirmed,order);getSharedPreferences("nw-replacement-order",MODE_PRIVATE).edit().putString(replacementOrderKey(playlist),order.toString()).apply();getSharedPreferences("playlist-snapshots",MODE_PRIVATE).edit().putString(playlistSnapshotKey(playlist),sorted.toString()).apply();ownedSearchIndex=null;if(playlist.equals(selectedPlaylist)){shown=sorted;updateList();}}
+                note.setText("Трек заменён. Исходная позиция сохранена.");
+            });
+        });
+    }
     void fullPlayerMenu(JSONObject track){
         boolean video=foundClip(track)!=null;
         boolean classic="classic".equals(getSharedPreferences("appearance",MODE_PRIVATE)
@@ -4502,7 +4576,7 @@ public final class MainActivity extends Activity {
         java.util.List<String> options=new java.util.ArrayList<>();
         options.add("Твой ритм по треку");
         options.add(video?"Клип":"Найти клип");
-        options.add("Качество звука");options.add("Моменты");
+        options.add("Качество звука");options.add("Моменты");options.add("Найти замену");
         
         if(!classic)options.add(animate?"Отключить анимацию обложки":"Включить анимацию обложки");
         options.add("Действия с треком");
@@ -4512,6 +4586,7 @@ public final class MainActivity extends Activity {
             else if(item.equals("Клип")||item.equals("Найти клип"))openClip(track);
             else if(item.equals("Качество звука"))qualityPlayerMenu();
             else if(item.equals("Моменты"))trackMomentsPanel(track);
+            else if(item.equals("Найти замену"))replacementPanel(track);
             
             else if(item.contains("анимацию обложки")){
                 getSharedPreferences("appearance",MODE_PRIVATE).edit()
@@ -4550,7 +4625,7 @@ public final class MainActivity extends Activity {
             downloaded?"Удалить загрузку":"Скачать","Поделиться","Добавить в плейлист",
             hiddenRecommendations().contains(id)?"Вернуть в рекомендации":"Не рекомендовать",
             isArtistHidden(track)?"Вернуть исполнителя":"Не рекомендовать исполнителя"));
-        actionsList.add("Звук трека");actionsList.add("Моменты");
+        actionsList.add("Звук трека");actionsList.add("Моменты");actionsList.add("Найти замену");
         if(!togetherCode.isEmpty()&&!user.isEmpty())
             actionsList.add("Добавить в совместное прослушивание");
         nightwellOptions(track.optString("title","Действия с треком"),
@@ -4559,6 +4634,7 @@ public final class MainActivity extends Activity {
                 if(chosen==1){openClip(track);return;}
                 if("Звук трека".equals(actionsList.get(chosen))){trackSoundPanel(track);return;}
                 if("Моменты".equals(actionsList.get(chosen))){trackMomentsPanel(track);return;}
+                if("Найти замену".equals(actionsList.get(chosen))){replacementPanel(track);return;}
                 if("Добавить в совместное прослушивание".equals(actionsList.get(chosen))){
                     String room=togetherCode;
                     if(room.isEmpty())return;
@@ -4602,7 +4678,7 @@ public final class MainActivity extends Activity {
         task(()->api.request("api/playlists/"+id+"/tracks"),v->{
             if(gen!=generation||!id.equals(selectedPlaylist))return;
             JSONArray tracks=v.optJSONArray("tracks");if(tracks==null)return;
-            shown=tracks;updateList();
+            shown=orderedPlaylistReplacement(tracks,id);updateList();
             if(tracks.toString().length()<750000){
                 getSharedPreferences("playlist-snapshots",MODE_PRIVATE)
                     .edit().putString(playlistSnapshotKey(id),tracks.toString()).apply();
