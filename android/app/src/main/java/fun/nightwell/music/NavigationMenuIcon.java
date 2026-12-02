@@ -24,6 +24,8 @@ final class NavigationMenuIcon extends View {
             case "stats":c.drawRoundRect(3,13,7,21,1,1,paint);c.drawRoundRect(10,7,14,21,1,1,paint);c.drawRoundRect(17,3,21,21,1,1,paint);break;
             case "star":for(int i=0;i<10;i++){double a=-Math.PI/2+i*Math.PI/5;float r=i%2==0?10:4.5f;float x=12+(float)Math.cos(a)*r,y=12+(float)Math.sin(a)*r;if(i==0)p.moveTo(x,y);else p.lineTo(x,y);}p.close();break;
             case "settings":c.drawCircle(12,12,6.5f,paint);c.drawCircle(12,12,2.5f,paint);for(int i=0;i<8;i++){double a=i*Math.PI/4;c.drawLine(12+(float)Math.cos(a)*7,12+(float)Math.sin(a)*7,12+(float)Math.cos(a)*9.5f,12+(float)Math.sin(a)*9.5f,paint);}break;
+            case "lyrics":c.drawRoundRect(3,3,21,17,4,4,paint);p.moveTo(6,17);p.lineTo(6,21);p.lineTo(11,17);c.drawLine(7,8,17,8,paint);c.drawLine(7,12,15,12,paint);break;
+            case "queue":for(int y=6;y<=18;y+=6){c.drawCircle(4,y,.8f,paint);c.drawLine(8,y,21,y,paint);}break;
             case "sliders":for(int i=0;i<3;i++){float y=5+i*7,x=i==1?15:8;c.drawLine(3,y,x-2,y,paint);c.drawLine(x+2,y,21,y,paint);c.drawCircle(x,y,2,paint);}break;
             case "mail":c.drawRoundRect(3,5,21,19,2,2,paint);p.moveTo(3,6);p.lineTo(12,13);p.lineTo(21,6);break;
             default:c.drawCircle(12,7,4,paint);p.moveTo(4,21);p.cubicTo(4,11,20,11,20,21);break;

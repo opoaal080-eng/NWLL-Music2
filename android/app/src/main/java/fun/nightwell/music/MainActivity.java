@@ -308,7 +308,7 @@ public final class MainActivity extends Activity {
     private String lastDisplayedPlayerError="";
     private android.widget.ImageView miniCover;private CircularProgressRing miniProgressRing;
     private ArtworkCache artworkCache;
-    private TextView fullTime,homePlay,fullPlay,fullLike,fullDislike,fullAudioOutput,fullShuffle;
+    private TextView fullTime,homePlay,fullPlay,fullLike,fullDislike,fullAudioOutput,fullShuffle,fullRepeat,repeatBadge;
     private SeekBar seek;
     // Search glow renders behind the text and follows its true selection caret.
     // Its frame clock runs only while the input field has focus.
@@ -565,7 +565,16 @@ public final class MainActivity extends Activity {
     }
     TextView sectionLabel(String label){TextView v=text(label.toUpperCase(java.util.Locale.ROOT),11);v.setLetterSpacing(.095f);v.setTextColor(0xffadb0b8);v.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));v.setPadding(dp(5),dp(12),dp(5),dp(7));return v;}
     void styleField(EditText view){view.setTextColor(0xfff4f4f7);view.setHintTextColor(0xff8f95a5);view.setTextSize(15);view.setMinHeight(dp(50));view.setBackground(fieldSurface(0x88262a33,16));view.setPadding(dp(14),dp(10),dp(14),dp(10));}
-    void styleSwitch(android.widget.Switch view){view.setTextColor(0xfff0f1f6);view.setTextSize(15);view.setPadding(dp(2),dp(10),dp(2),dp(10));}
+    void styleSwitch(android.widget.Switch view){
+        view.setTextColor(0xfff0f1f6);view.setTextSize(15);view.setPadding(dp(2),dp(10),dp(2),dp(10));
+        android.graphics.drawable.StateListDrawable track=new android.graphics.drawable.StateListDrawable();
+        for(boolean checked:new boolean[]{true,false}){
+            GradientDrawable shape=new GradientDrawable();shape.setColor(checked?0xff34c759:0xff39393d);shape.setCornerRadius(dp(16));shape.setSize(dp(51),dp(31));
+            track.addState(checked?new int[]{android.R.attr.state_checked}:new int[]{},shape);
+        }
+        GradientDrawable thumb=new GradientDrawable();thumb.setColor(Color.WHITE);thumb.setShape(GradientDrawable.OVAL);thumb.setSize(dp(27),dp(27));
+        view.setThumbTintList(null);view.setTrackTintList(null);view.setThumbDrawable(thumb);view.setTrackDrawable(track);view.setSwitchMinWidth(dp(51));view.setSwitchPadding(dp(10));view.setSplitTrack(false);
+    }
     // Common iOS-like presentation for every Android action, settings and
     // confirmation window: bottom anchored, wide, rounded, softly dimmed.
     void styleSheet(AlertDialog dialog){
@@ -2206,7 +2215,7 @@ public final class MainActivity extends Activity {
         }
         if(screen.equals("Поиск")){
             FrameLayout searchBox=new FrameLayout(this);
-            searchBox.setBackground(touchSurface(0xff202228,14));
+            GradientDrawable searchGlass=new GradientDrawable();searchGlass.setColor(0x20ffffff);searchGlass.setCornerRadius(dp(28));searchGlass.setStroke(dp(1),0x38ffffff);searchBox.setBackground(searchGlass);
             searchBox.setClipToOutline(true);
             WhiteSearchCaretGlow glow=new WhiteSearchCaretGlow(this);
             searchBox.addView(glow,new FrameLayout.LayoutParams(-1,-1));
@@ -2216,11 +2225,13 @@ public final class MainActivity extends Activity {
             search.setSingleLine(true);
             search.setTextSize(15);
             search.setHintTextColor(0xff999ca8);
-            search.setPadding(dp(14),dp(7),dp(14),dp(7));
+            search.setPadding(dp(2),dp(7),dp(2),dp(7));
             search.setBackgroundColor(Color.TRANSPARENT);
             search.setHint("Поиск треков, артистов и плейлистов");
             search.setSelectAllOnFocus(false);
-            searchBox.addView(search,new FrameLayout.LayoutParams(-1,dp(42)));
+            TextView searchGlyph=action("⌕",()->{search.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(search,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);});searchGlyph.setTextColor(0xdcffffff);searchGlyph.setBackground(null);searchGlyph.setPadding(0,0,0,0);FrameLayout.LayoutParams searchGlyphParams=new FrameLayout.LayoutParams(dp(46),dp(54),Gravity.LEFT|Gravity.CENTER_VERTICAL);searchBox.addView(searchGlyph,searchGlyphParams);
+            FrameLayout.LayoutParams entryParams=new FrameLayout.LayoutParams(-1,dp(54),Gravity.CENTER_VERTICAL);entryParams.leftMargin=dp(46);entryParams.rightMargin=dp(46);searchBox.addView(search,entryParams);
+            TextView clearSearch=action("×",()->search.setText(""));clearSearch.setContentDescription("Очистить поиск");clearSearch.setTextColor(0xc7ffffff);clearSearch.setVisibility(View.GONE);clearSearch.setBackground(null);clearSearch.setPadding(0,0,0,0);FrameLayout.LayoutParams clearParams=new FrameLayout.LayoutParams(dp(44),dp(54),Gravity.RIGHT|Gravity.CENTER_VERTICAL);searchBox.addView(clearSearch,clearParams);
             LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,-2);
             searchParams.bottomMargin=dp(11);
             body.addView(searchBox,searchParams);
@@ -2230,7 +2241,7 @@ public final class MainActivity extends Activity {
                 if(search==null||!search.isAttachedToWindow()||search.getLayout()==null)return;
                 int insertion=Math.max(0,search.getSelectionStart());
                 float caret=search.getLayout().getPrimaryHorizontal(insertion)
-                    +search.getTotalPaddingLeft()-search.getScrollX();
+                    +search.getLeft()+search.getTotalPaddingLeft()-search.getScrollX();
                 glow.follow(caret);
             };
             entry.selectionUpdated=moveGlow;
@@ -2242,7 +2253,7 @@ public final class MainActivity extends Activity {
             search.addTextChangedListener(new TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int st,int c,int a){}
                 public void onTextChanged(CharSequence s,int st,int before,int count){
-                    query=s.toString();updateSearchSuggestions(query);
+                    query=s.toString();clearSearch.setVisibility(query.isEmpty()?View.GONE:View.VISIBLE);updateSearchSuggestions(query);
                     search(query);search.post(moveGlow);
                 }
                 public void afterTextChanged(Editable e){}
@@ -3598,7 +3609,7 @@ public final class MainActivity extends Activity {
                 "Подготовка следующего трека"):
             buffering?"Подготовка аудио":
                 (state.optBoolean("playing")?"Пауза":"Воспроизвести"));
-    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(ribbon!=null)ribbon.playing(state.optBoolean("playing"));if(trackChanged){currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));seek.setMax(duration);seek.setProgress((int)state.optDouble("position"));seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(fullTime!=null)setLabel(fullTime,time(state.optDouble("position"))+"     /     "+time(state.optDouble("duration")));String playbackError=state.optString("error");
+    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(ribbon!=null)ribbon.playing(state.optBoolean("playing"));if(trackChanged){currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));seek.setMax(duration);seek.setProgress((int)state.optDouble("position"));seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(fullTime!=null)setLabel(fullTime,time(state.optDouble("position"))+"     /     "+time(state.optDouble("duration")));if(full&&fullRepeat!=null)updateRepeatControl();String playbackError=state.optString("error");
         if(!playbackError.isEmpty()&&status!=null){
             status.setText(playbackError);
             lastDisplayedPlayerError=playbackError;
@@ -3748,8 +3759,15 @@ public final class MainActivity extends Activity {
         TextView backward=iconButton("|‹",this::previous);
         fullPlay=iconButton(playback!=null&&playback.player.getPlayWhenReady()?"Ⅱ":"▶",this::toggle);
         TextView forward=iconButton("›|",this::nextTrack);
-        TextView repeatButton=iconButton("↻",()->{if(playback!=null)playback.setRepeat((playback.player.getRepeatMode()==androidx.media3.common.Player.REPEAT_MODE_ONE?0:
-            playback.player.getRepeatMode()==androidx.media3.common.Player.REPEAT_MODE_ALL?2:1));});
+        TextView repeatButton=iconButton("↻",()->{
+            if(playback==null)return;
+            int mode=playback.player.getRepeatMode();
+            playback.setRepeat(playback.smartRepeatCount()>0?0:mode==androidx.media3.common.Player.REPEAT_MODE_ONE?0:mode==androidx.media3.common.Player.REPEAT_MODE_ALL?2:1);
+            updateRepeatControl();
+        });
+        fullRepeat=repeatButton;
+        repeatButton.setOnLongClickListener(v->{smartRepeatPopup(v);return true;});
+        repeatButton.setContentDescription("Повтор. Удерживайте для умного повтора");
         for(TextView button:new TextView[]{shuffleButton,backward,forward,repeatButton}){
             button.setBackground(null);button.setPadding(0,0,0,0);button.setTextSize(25);
         }
@@ -3765,17 +3783,13 @@ public final class MainActivity extends Activity {
         centerPlay.leftMargin=dp(2);centerPlay.rightMargin=dp(2);
         controls.addView(fullPlay,centerPlay);
         controls.addView(forward,new LinearLayout.LayoutParams(0,dp(59),1));
-        controls.addView(repeatButton,new LinearLayout.LayoutParams(0,dp(56),1));
+        FrameLayout repeatFrame=new FrameLayout(this);repeatFrame.addView(repeatButton,new FrameLayout.LayoutParams(-1,-1));repeatBadge=text("",10);repeatBadge.setGravity(Gravity.CENTER);repeatBadge.setTextColor(0xff17171a);GradientDrawable badgeShape=new GradientDrawable();badgeShape.setColor(Color.WHITE);badgeShape.setCornerRadius(dp(8));repeatBadge.setBackground(badgeShape);repeatBadge.setPadding(dp(4),0,dp(4),0);repeatBadge.setVisibility(View.GONE);FrameLayout.LayoutParams badgeParams=new FrameLayout.LayoutParams(-2,dp(15),Gravity.TOP|Gravity.RIGHT);badgeParams.topMargin=dp(4);badgeParams.rightMargin=dp(10);repeatFrame.addView(repeatBadge,badgeParams);controls.addView(repeatFrame,new LinearLayout.LayoutParams(0,dp(56),1));updateRepeatControl();
         transport.addView(controls);
-        TextView queueButton=action("Объёмная очередь  ·  "+queue.length()+"   ›",this::showQueue);
-        queueButton.setTextSize(13);
-        queueButton.setTextColor(0xffc1c4ce);
-        queueButton.setMinHeight(dp(43));
-        queueButton.setPadding(dp(8),dp(9),dp(8),dp(7));
-        queueButton.setBackground(null);
-        LinearLayout.LayoutParams queueParams=new LinearLayout.LayoutParams(-1,dp(46));
-        queueParams.topMargin=dp(10);
-        transport.addView(queueButton,queueParams);
+        LinearLayout quick=row();quick.setGravity(Gravity.CENTER);quick.setBackground(touchSurface(0x50ffffff,32));
+        String[] glyphs={"lyrics","queue","sliders"};String[] captions={"Текст песни","Очередь","Эквалайзер"};
+        Runnable[] actions={()->showLyrics(track),this::showQueue,()->feature("sound")};
+        for(int i=0;i<glyphs.length;i++){NavigationMenuIcon glyph=new NavigationMenuIcon(this,glyphs[i],Color.WHITE);FrameLayout hit=new FrameLayout(this);final Runnable action=actions[i];hit.setContentDescription(captions[i]);hit.setOnClickListener(v->action.run());FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);hit.addView(glyph,gp);quick.addView(hit,new LinearLayout.LayoutParams(0,dp(50),1));}
+        LinearLayout.LayoutParams queueParams=new LinearLayout.LayoutParams(-1,dp(50));queueParams.topMargin=dp(10);transport.addView(quick,queueParams);
         if(android.animation.ValueAnimator.areAnimatorsEnabled()){
             content.setAlpha(0f);
             content.setTranslationY(dp(10));
@@ -3783,6 +3797,30 @@ public final class MainActivity extends Activity {
                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         }
         updatePlayback();
+    }
+    private void updateRepeatControl(){
+        if(fullRepeat==null||playback==null)return;
+        int count=playback.smartRepeatCount(),mode=playback.player.getRepeatMode();
+        fullRepeat.setText(count==0&&mode==androidx.media3.common.Player.REPEAT_MODE_ONE?"↻1":"↻");
+        fullRepeat.setTextColor(count>0||mode!=androidx.media3.common.Player.REPEAT_MODE_OFF?Color.WHITE:0x80ffffff);
+        fullRepeat.setContentDescription(count>0?"Умный повтор. Осталось "+count:"Повтор. Удерживайте для умного повтора");
+        if(repeatBadge!=null){repeatBadge.setVisibility(count>0?View.VISIBLE:View.GONE);repeatBadge.setText(String.valueOf(count));}
+    }
+    private void smartRepeatPopup(View anchor){
+        if(playback==null||currentID.isEmpty())return;
+        final String id=currentID;
+        LinearLayout panel=column();panel.setPadding(dp(14),dp(12),dp(14),dp(12));panel.setBackground(glass(24));
+        TextView heading=text("Умный повтор",17);heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);heading.setGravity(Gravity.CENTER);panel.addView(heading);
+        LinearLayout controls=row();controls.setGravity(Gravity.CENTER);
+        EditText count=new EditText(this);count.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);count.setSingleLine(true);count.setGravity(Gravity.CENTER);count.setTextSize(24);count.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});styleField(count);
+        count.setText(String.valueOf(playback.smartRepeatCount()>0?playback.smartRepeatCount():3));count.setSelectAllOnFocus(true);
+        java.util.function.IntSupplier value=()->{try{return Math.max(1,Math.min(999,Integer.parseInt(count.getText().toString())));}catch(Exception e){return 1;}};
+        controls.addView(action("−",()->count.setText(String.valueOf(Math.max(1,value.getAsInt()-1)))),new LinearLayout.LayoutParams(dp(42),dp(48)));
+        controls.addView(count,new LinearLayout.LayoutParams(dp(82),dp(48)));
+        controls.addView(action("+",()->count.setText(String.valueOf(Math.min(999,value.getAsInt()+1)))),new LinearLayout.LayoutParams(dp(42),dp(48)));panel.addView(controls);
+        android.widget.PopupWindow popup=new android.widget.PopupWindow(panel,dp(246),-2,true);popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));popup.setOutsideTouchable(true);popup.setElevation(dp(8));popup.setInputMethodMode(android.widget.PopupWindow.INPUT_METHOD_NEEDED);popup.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        TextView apply=sheetAction("Применить",()->{if(playback!=null&&id.equals(currentID)){playback.setSmartRepeat(id,value.getAsInt());updateRepeatControl();}popup.dismiss();});apply.setGravity(Gravity.CENTER);panel.addView(apply);
+        TextView cancel=sheetAction("Отмена",popup::dismiss);cancel.setGravity(Gravity.CENTER);panel.addView(cancel);panel.setFocusableInTouchMode(true);panel.requestFocus();popup.showAsDropDown(anchor,-dp(178),-dp(210));
     }
     void updateCoverBackdrop(){
         if(coverBackdrop==null)return;
@@ -4361,7 +4399,7 @@ public final class MainActivity extends Activity {
         options.add("Твой ритм по треку");
         options.add(video?"Клип":"Найти клип");
         options.add("Качество звука");
-        options.add("Эквалайзер");
+        
         if(!classic)options.add(animate?"Отключить анимацию обложки":"Включить анимацию обложки");
         options.add("Действия с треком");
         nightwellOptions("Плеер",options.toArray(new String[0]),n->{
@@ -4369,7 +4407,7 @@ public final class MainActivity extends Activity {
             if(item.equals("Твой ритм по треку"))seededRhythmByTrack(track);
             else if(item.equals("Клип")||item.equals("Найти клип"))openClip(track);
             else if(item.equals("Качество звука"))qualityPlayerMenu();
-            else if(item.equals("Эквалайзер"))feature("sound");
+            
             else if(item.contains("анимацию обложки")){
                 getSharedPreferences("appearance",MODE_PRIVATE).edit()
                     .putBoolean("nw-animated-album-artwork",!animate).apply();
@@ -4837,6 +4875,7 @@ public final class MainActivity extends Activity {
             });
             panel.addView(animatedCover);
         }else if("Воспроизведение".equals(page)){
+            TextView equalizer=sheetAction("Эквалайзер",()->feature("sound"));trackPremiumFeature(equalizer,"Эквалайзер");panel.addView(equalizer);
             android.widget.Switch keepPlaying=new android.widget.Switch(this);
             keepPlaying.setText("Играть текущий трек до готовности следующего");
             styleSwitch(keepPlaying);
@@ -4860,7 +4899,7 @@ public final class MainActivity extends Activity {
         TextView label=text("Переход между треками · 0.8 с",15);
         label.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
         panel.addView(label);
-        SeekBar duration=new SeekBar(this);duration.setMax(50);
+        SeekBar duration=new PreparingSeekBar(this);duration.setMax(50);
         duration.setProgress((int)(getSharedPreferences("playback",MODE_PRIVATE).getFloat("nw-transition-seconds",.8f)*10));
         duration.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int p,boolean fromUser){
@@ -4878,7 +4917,7 @@ public final class MainActivity extends Activity {
         TextView bufferLabel=text("Буфер потока · "+(selected==0?"Быстрый (1 с)":selected+" с"),15);
         bufferLabel.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
         panel.addView(bufferLabel);
-        SeekBar buffer=new SeekBar(this);buffer.setMax(values.length-1);buffer.setProgress(selectedIndex);
+        SeekBar buffer=new PreparingSeekBar(this);buffer.setMax(values.length-1);buffer.setProgress(selectedIndex);
         buffer.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar bar,int progress,boolean fromUser){
                 int seconds=values[Math.min(values.length-1,Math.max(0,progress))];
@@ -4892,7 +4931,7 @@ public final class MainActivity extends Activity {
         TextView equalLabel=text("Одинаковая громкость · Выкл.",15);
         equalLabel.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
         panel.addView(equalLabel);
-        SeekBar equalVolume=new SeekBar(this);equalVolume.setMax(10);
+        SeekBar equalVolume=new PreparingSeekBar(this);equalVolume.setMax(10);
         int equalPreset=Math.max(0,Math.min(100,getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-equal-volume",0)));
         equalVolume.setProgress(equalPreset/10);
         equalLabel.setText(equalPreset==0?"Одинаковая громкость · Выкл.":"Одинаковая громкость · "+equalPreset+"%");
