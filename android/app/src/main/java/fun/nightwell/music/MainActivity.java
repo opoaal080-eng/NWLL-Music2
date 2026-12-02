@@ -270,6 +270,8 @@ public final class MainActivity extends Activity {
     private PlaybackService playback;
     private boolean bindingRegistered,visible,full,lyricsOpen,downloads,backgroundOnly;
     private String user="",screen="Главная",selectedPlaylist="",query="",currentID="",origin;
+    private String libraryDestination="Медиатека";
+    private TextView headerSearchButton;
     private int trackTransitionDirection=1;
     private volatile int generation;
     private final LatestRequest waveRequest=new LatestRequest(),accountRequest=new LatestRequest();
@@ -1038,62 +1040,24 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isCollectionScreen(){
-        return "Избранное".equals(screen)||"Плейлисты".equals(screen)||"Офлайн".equals(screen);
+        return "Медиатека".equals(screen)||"Избранное".equals(screen)||"Плейлисты".equals(screen)||"Офлайн".equals(screen)||!selectedPlaylist.isEmpty();
     }
 
     private void updateCollectionHeader(boolean collapsed, boolean animated){
-        final boolean next=collapsed&&isCollectionScreen()&&!full;
-        if(headerCollectionTitle==null||headerWordmark==null)return;
-        headerCollectionTitle.setText(next?screen:"");
-        if(next==collectionScrolled){
-            // Rebuilt screens may reuse the header after another collection
-            // or after returning from the full-screen player.
-            headerWordmark.animate().cancel();
-            headerCollectionTitle.animate().cancel();
-            headerWordmark.setAlpha(next?0f:1f);
-            headerWordmark.setVisibility(next?View.INVISIBLE:View.VISIBLE);
-            headerCollectionTitle.setAlpha(next?1f:0f);
-            headerCollectionTitle.setVisibility(next?View.VISIBLE:View.GONE);
-            refreshLiveHandoff();
-            return;
-        }
+        final boolean collection=isCollectionScreen()&&!full;
+        final boolean next=collection&&(collapsed||"Медиатека".equals(screen));
         collectionScrolled=next;
-        headerWordmark.animate().cancel();
-        headerCollectionTitle.animate().cancel();
-        boolean motion=animated&&android.animation.ValueAnimator.areAnimatorsEnabled();
-        if(next){
-            headerCollectionTitle.setAlpha(motion?0f:1f);
-            headerCollectionTitle.setVisibility(View.VISIBLE);
-            if(motion){
-                headerWordmark.setVisibility(View.VISIBLE);
-                headerWordmark.animate().alpha(0f).setDuration(160).withEndAction(()->{
-                    if(collectionScrolled&&headerWordmark!=null)headerWordmark.setVisibility(View.INVISIBLE);
-                }).start();
-                headerCollectionTitle.animate().alpha(1f).setDuration(190).start();
-            }else{
-                headerWordmark.setAlpha(0f);
-                headerWordmark.setVisibility(View.INVISIBLE);
-            }
-        }else{
-            headerWordmark.setAlpha(motion?0f:1f);
-            headerWordmark.setVisibility(View.VISIBLE);
-            if(motion){
-                headerCollectionTitle.animate().alpha(0f).setDuration(140).withEndAction(()->{
-                    if(!collectionScrolled&&headerCollectionTitle!=null)
-                        headerCollectionTitle.setVisibility(View.GONE);
-                }).start();
-                headerWordmark.animate().alpha(1f).setDuration(190).start();
-            }else{
-                headerCollectionTitle.setAlpha(0f);
-                headerCollectionTitle.setVisibility(View.GONE);
-            }
-        }
+        if(headerCollectionTitle==null||headerWordmark==null)return;
+        headerWordmark.animate().cancel();headerWordmark.setAlpha(1f);
+        headerWordmark.setVisibility(collection?View.INVISIBLE:View.VISIBLE);
+        headerCollectionTitle.animate().cancel();headerCollectionTitle.setText(next?screen:"");
+        headerCollectionTitle.setVisibility(next?View.VISIBLE:View.GONE);headerCollectionTitle.setAlpha(1f);
         refreshLiveHandoff();
     }
 
     // Same 12 dp collapse threshold and near-zero return hysteresis as iPhone.
     private void collectionOffsetChanged(int offsetPixels){
-        if(!isCollectionScreen()||full)return;
+        if(!isCollectionScreen()||full||"Медиатека".equals(screen))return;
         if(!collectionScrolled&&offsetPixels>=dp(12))updateCollectionHeader(true,true);
         else if(collectionScrolled&&offsetPixels<=dp(1))updateCollectionHeader(false,true);
     }
@@ -1196,9 +1160,9 @@ public final class MainActivity extends Activity {
         scene.addView(root,new android.widget.FrameLayout.LayoutParams(-1,-1));setContentView(scene);
         root.setOnApplyWindowInsetsListener((v,insets)->{int top,bottom;if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());top=bars.top;bottom=Math.max(bars.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom);}else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();}v.setPadding(dp(isLandscapeLayout()?10:20),dp(isLandscapeLayout()?0:8)+top,dp(isLandscapeLayout()?10:20),bottom);return insets;});root.requestApplyInsets();
         head=row();
-        libraryBackButton=iconButton("‹",()->navigate("Главная"));
+        libraryBackButton=iconButton("‹",this::backFromLibrary);
         libraryBackButton.setContentDescription("Назад");
-        libraryBackButton.setVisibility(isCollectionScreen()?View.VISIBLE:View.GONE);
+        libraryBackButton.setVisibility(isCollectionScreen()&&!"Медиатека".equals(screen)?View.VISIBLE:View.GONE);
         head.addView(libraryBackButton,new LinearLayout.LayoutParams(dp(40),dp(44)));
         librarySettingsButton=iconButton("⚙",this::settings);
         librarySettingsButton.setContentDescription("Настройки");
@@ -1222,7 +1186,7 @@ public final class MainActivity extends Activity {
         TextView brandName=text("Nı\u0307ghtwell",25);headerConnectionBrandName=brandName;brandName.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);brandName.setTextColor(0xfff3f3f5);brandName.setIncludeFontPadding(false);brandName.setSingleLine(true);brandName.setAutoSizeTextTypeUniformWithConfiguration(18,25,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         wordmark.addView(brandName,new LinearLayout.LayoutParams(-1,dp(landscape?27:31)));
         TextView brandCaption=text("M U S I C",12);brandCaption.setIncludeFontPadding(false);brandCaption.setSingleLine(true);brandCaption.setTextColor(0xff92959f);LinearLayout.LayoutParams captionParams=new LinearLayout.LayoutParams(-1,-2);captionParams.topMargin=dp(1);wordmark.addView(brandCaption,captionParams);
-        wordmark.setOnClickListener(v->navigate("Главная"));wordmark.setContentDescription("Nightwell Music, на главный экран");headerWordmark=wordmark;head.addView(wordmark,new LinearLayout.LayoutParams(0,-2,1));wordmark.setVisibility(isCollectionScreen()?View.INVISIBLE:View.VISIBLE);if(landscape){brandName.setTextSize(20);brandCaption.setTextSize(9);}TextView searchButton=iconButton("⌕",()->navigate("Поиск"));searchButton.setBackground(touchSurface(0x40202228,22));head.addView(searchButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        wordmark.setOnClickListener(v->navigate("Главная"));wordmark.setContentDescription("Nightwell Music, на главный экран");headerWordmark=wordmark;head.addView(wordmark,new LinearLayout.LayoutParams(0,-2,1));wordmark.setVisibility(isCollectionScreen()?View.INVISIBLE:View.VISIBLE);if(landscape){brandName.setTextSize(20);brandCaption.setTextSize(9);}TextView searchButton=iconButton("⌕",()->navigate("Поиск"));headerSearchButton=searchButton;searchButton.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);searchButton.setBackground(touchSurface(0x40202228,22));head.addView(searchButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
         compactHandoff=iconButton("⇄",this::continueLiveHere);
         compactHandoff.setContentDescription("Продолжить на этом устройстве");
         compactHandoff.setVisibility(View.GONE);
@@ -1300,7 +1264,7 @@ public final class MainActivity extends Activity {
             navigation.setBackgroundColor(Color.TRANSPARENT);
             homeTabButton=addBottomNavigationTab(navigation,"home","Главная",()->navigate("Главная"));
             searchTabButton=addBottomNavigationTab(navigation,"search","Поиск",()->navigate("Поиск"));
-            libraryTabButton=addBottomNavigationTab(navigation,"library","Медиатека",()->navigate("Избранное"));
+            libraryTabButton=addBottomNavigationTab(navigation,"library","Медиатека",()->navigate(isCollectionScreen()?"Медиатека":libraryDestination));
             premiumTabButton=addBottomNavigationTab(navigation,"star","Premium",this::premium);
             premiumTabButton.setVisibility(shouldShowPremiumTab()?View.VISIBLE:View.GONE);
             root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(44)));
@@ -2041,7 +2005,7 @@ public final class MainActivity extends Activity {
         saveFavoriteIndex();
         saveLibrarySnapshot();
         refreshFavoriteButtons();
-        if(!full&&"Избранное".equals(screen))showScreen();
+        if(!full&&("Избранное".equals(screen)||"Медиатека".equals(screen)))showScreen();
         else updateList();
 
         io.execute(()->{
@@ -2095,7 +2059,7 @@ public final class MainActivity extends Activity {
                 saveFavoriteIndex();
                 saveLibrarySnapshot();
                 refreshFavoriteButtons();
-                if(!full&&"Избранное".equals(screen))showScreen();
+                if(!full&&("Избранное".equals(screen)||"Медиатека".equals(screen)))showScreen();
                 else updateList();
                 if(verified&&confirmed){
                     if(wanted&&autoFavoritesEnabled())download(new JSONArray().put(track));
@@ -2117,6 +2081,7 @@ public final class MainActivity extends Activity {
             button.setTextColor(liked?0xffeeeeee:0xffa4a6b1);
         }
     }
+    private void backFromLibrary(){if(!selectedPlaylist.isEmpty())navigate("Плейлисты");else navigate("Медиатека");}
     void navigate(String next){
         generation++;
         api.cancelSearch();
@@ -2129,6 +2094,7 @@ public final class MainActivity extends Activity {
         }
         screen=next;
         selectedPlaylist="";
+        if(isCollectionScreen())libraryDestination=next;
         query="";
         if(full)build();else showScreen();
     }
@@ -2151,7 +2117,8 @@ public final class MainActivity extends Activity {
         collectionActions=null;
         offlineActions=null;
         playlistCollectionScroll=null;
-        if(libraryBackButton!=null)libraryBackButton.setVisibility(isCollectionScreen()?View.VISIBLE:View.GONE);
+        if(libraryBackButton!=null)libraryBackButton.setVisibility(isCollectionScreen()&&!"Медиатека".equals(screen)?View.VISIBLE:View.GONE);
+        if(headerSearchButton!=null)headerSearchButton.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);
         if(librarySettingsButton!=null)librarySettingsButton.setVisibility(isCollectionScreen()?View.VISIBLE:View.GONE);
         if(libraryExtraButton!=null)libraryExtraButton.setVisibility(isCollectionScreen()?View.VISIBLE:View.GONE);
         if(profileAvatarButton!=null)profileAvatarButton.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);
@@ -2165,8 +2132,9 @@ public final class MainActivity extends Activity {
         updateCoverBackdrop();
         if(android.animation.ValueAnimator.areAnimatorsEnabled()){body.setAlpha(.5f);body.animate().alpha(1).setDuration(180);}
         if(ribbon!=null){ribbon.running(false);ribbon.setVisibility(View.GONE);}body.removeAllViews();list=null;search=null;searchSuggestions=null;artistStrip=null;adapter=null;favoriteCount=null;
+        if(screen.equals("Медиатека")){showLibraryOverview();return;}
         if(!screen.equals("Главная")){
-            TextView title=text(screen,isLandscapeLayout()?21:30);
+            TextView title=text(screen,isLandscapeLayout()?21:34);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
             title.setMaxLines(1);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams titleLayout=new LinearLayout.LayoutParams(-1,-2);
             titleLayout.bottomMargin=dp(isLandscapeLayout()?7:13);
@@ -2175,22 +2143,20 @@ public final class MainActivity extends Activity {
         }
         if(screen.equals("Главная")){
             boolean compact=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-            android.widget.FrameLayout stage=new android.widget.FrameLayout(this);body.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
+            android.widget.FrameLayout stage=new NightwellHomeStage(this,this::waveSettings);body.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
             ribbon.setVisibility(View.VISIBLE);ribbon.running(visible&&!smokeMode);
             LinearLayout intro=column();intro.setGravity(Gravity.CENTER);intro.setPadding(0,0,0,0);
-            TextView theme=text("Твой ритм",compact?30:Math.min(48,getResources().getConfiguration().screenWidthDp/8));theme.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));theme.setLetterSpacing(-.035f);theme.setIncludeFontPadding(false);theme.setLineSpacing(0,.92f);theme.setMaxLines(2);theme.setAutoSizeTextTypeUniformWithConfiguration(25,43,1,android.util.TypedValue.COMPLEX_UNIT_SP);intro.addView(theme);theme.setGravity(Gravity.CENTER);
+            TextView theme=text("Твой ритм",compact?29:44);theme.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));theme.setLetterSpacing(-.035f);theme.setIncludeFontPadding(false);theme.setLineSpacing(0,.92f);theme.setMaxLines(1);theme.setAutoSizeTextTypeUniformWithConfiguration(29,44,1,android.util.TypedValue.COMPLEX_UNIT_SP);intro.addView(theme);theme.setGravity(Gravity.CENTER);
             android.widget.FrameLayout.LayoutParams introParams=new android.widget.FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);
-            introParams.bottomMargin=dp(compact?150:165);
+            introParams.bottomMargin=dp(compact?150:110);
             stage.addView(intro,introParams);
-            homePlay=action("▶",()->{if(currentID.isEmpty())wave();else toggle();});homePlay.setTextColor(0xff111215);homePlay.setTextSize(31);homePlay.setBackground(touchSurface(0xfff1f1f2,44));homePlay.setElevation(dp(5));android.widget.FrameLayout.LayoutParams playParams=new android.widget.FrameLayout.LayoutParams(dp(88),dp(88),Gravity.CENTER);if(compact){playParams.gravity=Gravity.CENTER_VERTICAL|Gravity.RIGHT;playParams.rightMargin=dp(50);}else playParams.topMargin=dp(30);stage.addView(homePlay,playParams);
-            TextView mix=action("Новая подборка",this::wave);mix.setOnLongClickListener(v->{waveSettings();return true;});mix.setContentDescription("Новая подборка. Удерживай, чтобы настроить");mix.setTextSize(14);mix.setBackground(touchSurface(0xff2b2d33,21));mix.setTextColor(0xffffffff);mix.setTypeface(null,android.graphics.Typeface.BOLD);android.widget.FrameLayout.LayoutParams mixParams=new android.widget.FrameLayout.LayoutParams(dp(184),dp(44),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);mixParams.bottomMargin=dp(compact?20:124);stage.addView(mix,mixParams);
-            homeLyric=text("",16);homeLine="";homeWord=-2;homeKineticSpans.clear();homeLyric.setGravity(Gravity.CENTER);homeLyric.setTextColor(0xffe1e1e1);homeLyric.setMaxLines(2);homeLyric.setOnClickListener(v->{JSONObject t=current();if(t!=null)showLyrics(t);});android.widget.FrameLayout.LayoutParams lyricParams=new android.widget.FrameLayout.LayoutParams(-1,dp(50),Gravity.BOTTOM);stage.addView(homeLyric,lyricParams);if(compact)homeLyric.setVisibility(View.VISIBLE);
+            homePlay=action("▶",()->{if(currentID.isEmpty())wave();else toggle();});homePlay.setTextColor(Color.WHITE);homePlay.setTextSize(31);homePlay.setBackground(touchSurface(0x50ffffff,44));homePlay.setElevation(0);homePlay.setOnLongClickListener(v->{wave();return true;});homePlay.setContentDescription("Воспроизвести. Удерживайте для новой подборки");android.widget.FrameLayout.LayoutParams playParams=new android.widget.FrameLayout.LayoutParams(dp(88),dp(88),Gravity.CENTER);if(compact){playParams.gravity=Gravity.CENTER_VERTICAL|Gravity.RIGHT;playParams.rightMargin=dp(50);}else playParams.topMargin=dp(42);stage.addView(homePlay,playParams);
+            homeLyric=text("",16);homeLine="";homeWord=-2;homeKineticSpans.clear();homeLyric.setGravity(Gravity.CENTER);homeLyric.setTextColor(0xffe1e1e1);homeLyric.setMaxLines(2);homeLyric.setOnClickListener(v->{JSONObject t=current();if(t!=null)showLyrics(t);});android.widget.FrameLayout.LayoutParams lyricParams=new android.widget.FrameLayout.LayoutParams(-1,dp(50),Gravity.BOTTOM);stage.addView(homeLyric,lyricParams);homeLyric.setVisibility(compact||backgroundOnly?View.VISIBLE:View.GONE);
             if(compact&&!backgroundOnly){
                 // Real two-column landscape layout. Prevent the album/lyrics
                 // area from overlapping playback controls on short screens.
                 stage.removeView(intro);
                 stage.removeView(homePlay);
-                stage.removeView(mix);
                 stage.removeView(homeLyric);
                 LinearLayout twoColumns=row();
                 twoColumns.setGravity(Gravity.CENTER_VERTICAL);
@@ -2201,10 +2167,6 @@ public final class MainActivity extends Activity {
                 LinearLayout controls=row();controls.setGravity(Gravity.CENTER);
                 homePlay.setTextSize(26);
                 controls.addView(homePlay,new LinearLayout.LayoutParams(dp(68),dp(68)));
-                LinearLayout.LayoutParams waveParams=new LinearLayout.LayoutParams(dp(150),dp(38));
-                waveParams.leftMargin=dp(10);
-                mix.setTextSize(12);
-                controls.addView(mix,waveParams);
                 left.addView(controls,new LinearLayout.LayoutParams(-1,-2));
                 twoColumns.addView(left,new LinearLayout.LayoutParams(0,-1,0.46f));
                 LinearLayout lyricColumn=column();lyricColumn.setGravity(Gravity.CENTER);
@@ -2218,7 +2180,6 @@ public final class MainActivity extends Activity {
             }
             if(backgroundOnly){
                 intro.setVisibility(View.GONE);
-                mix.setVisibility(View.GONE);
                 homePlay.setVisibility(View.GONE);
                 homeLyric.setTextSize(27);homeLyric.setAutoSizeTextTypeUniformWithConfiguration(19,29,1,android.util.TypedValue.COMPLEX_UNIT_SP);homeLyric.setLineSpacing(dp(4),1.05f);
                 homeLyric.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));
@@ -2496,6 +2457,70 @@ public final class MainActivity extends Activity {
             return true;
         });
     }
+    private String libraryCount(int count,String one,String few,String many){
+        int ending=count%100;return count+" "+(ending>=11&&ending<=14?many:count%10==1?one:count%10>=2&&count%10<=4?few:many);
+    }
+    private LinearLayout libraryTile(String title,String kind,String detail,Runnable click){
+        LinearLayout tile=row();tile.setGravity(Gravity.CENTER_VERTICAL);tile.setMinimumHeight(dp(72));tile.setPadding(0,dp(5),dp(4),dp(5));
+        NavigationMenuIcon icon=new NavigationMenuIcon(this,kind,0xe6ffffff);
+        GradientDrawable bg=new GradientDrawable();bg.setColor(0x0bffffff);bg.setCornerRadius(dp(12));icon.setBackground(bg);
+        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(44),dp(44));ip.rightMargin=dp(8);tile.addView(icon,ip);
+        LinearLayout labels=column();TextView name=text(title,15);name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));name.setMaxLines(2);
+        TextView sub=text(detail,12);sub.setTextColor(0x80ffffff);sub.setMaxLines(2);sub.setPadding(0,dp(4),0,0);
+        labels.addView(name);labels.addView(sub);tile.addView(labels,new LinearLayout.LayoutParams(0,-2,1));tile.setContentDescription(title+", "+detail);tile.setOnClickListener(v->click.run());return tile;
+    }
+    private void showLibraryOverview(){
+        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout content=column();content.setPadding(0,dp(4),0,dp(12));scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        final JSONArray favorites=sortedFavorites(favoriteTracks.visible(likes,catalog,queue,new JSONArray()));
+        LinearLayout entry=row();entry.setMinimumHeight(dp(104));entry.setGravity(Gravity.CENTER_VERTICAL);
+        NightwellLibraryHeart heart=new NightwellLibraryHeart(this);
+        LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(76),dp(80));hp.rightMargin=dp(16);entry.addView(heart,hp);
+        LinearLayout labels=column();TextView title=text("Избранное",22);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        TextView count=text(libraryCount(likes.size(),"трек","трека","треков"),15);count.setTextColor(0x8cffffff);count.setPadding(0,dp(7),0,0);
+        labels.addView(title);labels.addView(count);entry.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        TextView chevron=action("›",()->navigate("Избранное"));chevron.setTextColor(0x73ffffff);entry.addView(chevron,new LinearLayout.LayoutParams(dp(28),dp(44)));
+        entry.setOnClickListener(v->navigate("Избранное"));content.addView(entry,new LinearLayout.LayoutParams(-1,-2));
+        for(int i=0;i<Math.min(3,favorites.length());i++){
+            JSONObject track=favorites.optJSONObject(i);if(track==null)continue;
+            LinearLayout preview=row();preview.setMinimumHeight(dp(62));preview.setPadding(0,dp(4),0,dp(4));
+            ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            GradientDrawable shape=new GradientDrawable();shape.setColor(0xff282830);shape.setCornerRadius(dp(10));cover.setBackground(shape);cover.setClipToOutline(true);
+            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(48),dp(48));cp.rightMargin=dp(10);preview.addView(cover,cp);
+            if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));
+            LinearLayout meta=column();TextView name=text(track.optString("title"),15);name.setMaxLines(1);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
+            TextView artist=text(track.optString("artist"),12);artist.setTextColor(0x99ffffff);artist.setMaxLines(1);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);artist.setPadding(0,dp(4),0,0);
+            meta.addView(name);meta.addView(artist);preview.addView(meta,new LinearLayout.LayoutParams(0,-2,1));
+            preview.addView(action("⋯",()->trackMenu(track)),new LinearLayout.LayoutParams(dp(44),dp(44)));preview.setOnClickListener(v->play(track,favorites,false));content.addView(preview,new LinearLayout.LayoutParams(-1,-2));
+        }
+        TextView section=text("Ещё в медиатеке",20);section.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);section.setPadding(0,dp(18),0,dp(8));content.addView(section);
+        LinearLayout[] tiles={
+            libraryTile("Плейлисты","list",libraryCount(playlists.length(),"плейлист","плейлиста","плейлистов"),()->navigate("Плейлисты")),
+            libraryTile("Офлайн","download","Скачанные треки",()->navigate("Офлайн")),
+            libraryTile("Подборки дня","sparkles","Для тебя",this::dailyPublicPlaylists),
+            libraryTile("Умные плейлисты","wave","Для тебя",()->feature("smart")),
+            libraryTile("История","history","Недавнее",this::showRecentLibrary)
+        };
+        for(int i=0;i<tiles.length;i+=2){
+            LinearLayout pair=row();pair.setGravity(Gravity.TOP);LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=dp(6);
+            pair.addView(tiles[i],left);if(i+1<tiles.length)pair.addView(tiles[i+1],new LinearLayout.LayoutParams(0,-2,1));else pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));content.addView(pair,new LinearLayout.LayoutParams(-1,-2));
+        }
+    }
+    private void showRecentLibrary(){
+        LinearLayout panel=column();panel.setPadding(dp(16),dp(12),dp(16),dp(12));TextView heading=text("История",24);heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);panel.addView(heading);
+        ScrollView scroll=new ScrollView(this);LinearLayout entries=column();scroll.addView(entries);panel.addView(scroll,new LinearLayout.LayoutParams(-1,dp(360)));
+        java.util.HashMap<String,JSONObject> known=new java.util.HashMap<>();
+        for(JSONArray source:new JSONArray[]{catalog,queue,favoriteTracks.visible(likes,catalog,queue,new JSONArray())}){
+            for(int i=0;i<source.length();i++){JSONObject t=source.optJSONObject(i);if(t!=null)known.put(t.optString("id"),t);}
+        }
+        JSONArray recent=new JSONArray();java.util.Iterator<String> iterator=mixRecent.descendingIterator();while(iterator.hasNext()){JSONObject track=known.get(iterator.next());if(track!=null)recent.put(track);}
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).create();
+        if(recent.length()==0)entries.addView(text("Пока нет доступных недавних треков.",14));
+        else{addSpacedAction(entries,sheetAction("Слушать историю",()->{dialog.dismiss();play(recent.optJSONObject(0),recent,false);}),8);
+            for(int i=0;i<recent.length();i++){JSONObject track=recent.optJSONObject(i);addSpacedAction(entries,sheetAction(track.optString("title")+"  ·  "+track.optString("artist"),()->{dialog.dismiss();play(track,recent,false);}),4);}}
+        addSpacedAction(panel,sheetAction("Готово",dialog::dismiss),0);styleNavigationSheet(dialog);dialog.show();
+    }
+
     private void addSpacedAction(LinearLayout parent,TextView button,int bottomMarginDp){
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
         params.bottomMargin=dp(bottomMarginDp);
@@ -2897,7 +2922,7 @@ public final class MainActivity extends Activity {
                     favoriteTracks.rememberLiked(value.optJSONArray("items"),likes);
                     favoriteTracks.rememberLiked(value.optJSONArray("favorites"),likes);
                     saveFavoriteIndex();saveLibrarySnapshot();checkAutoFavoriteDownloads();
-                    if(!full&&screen.equals("Избранное"))showScreen();
+                    if(!full&&(screen.equals("Избранное")||screen.equals("Медиатека")))showScreen();
                 }});
             }catch(Exception ex){ui.post(()->{
                 if(!isDestroyed()&&client==api&&revision==libraryGeneration&&
@@ -2910,7 +2935,7 @@ public final class MainActivity extends Activity {
                 JSONObject value=client.request("api/playlists");
                 JSONArray items=value.optJSONArray("playlists");
                 ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)&&items!=null){
-                    playlists=items;ownedSearchIndex=null;saveLibrarySnapshot();warmPlaylistSearchIndex(items,account,revision);if(!full&&screen.equals("Плейлисты"))showScreen();
+                    playlists=items;ownedSearchIndex=null;saveLibrarySnapshot();warmPlaylistSearchIndex(items,account,revision);if(!full&&(screen.equals("Плейлисты")||screen.equals("Медиатека")))showScreen();
                 }});
             }catch(Exception ex){ui.post(()->{
                 if(!isDestroyed()&&client==api&&revision==libraryGeneration&&
@@ -5211,7 +5236,7 @@ public final class MainActivity extends Activity {
         });
     }
     android.view.GestureDetector gestures(boolean expanded){return new android.view.GestureDetector(this,new android.view.GestureDetector.SimpleOnGestureListener(){public boolean onDown(android.view.MotionEvent e){return true;}public boolean onSingleTapUp(android.view.MotionEvent e){if(!expanded)openPlayer();return true;}public boolean onFling(android.view.MotionEvent start,android.view.MotionEvent end,float vx,float vy){if(start==null||end==null)return false;float dx=end.getX()-start.getX(),dy=end.getY()-start.getY();if(Math.abs(dx)>dp(65)&&Math.abs(dx)>Math.abs(dy)*1.25f){if(playback==null)return false;if(dx<0)nextTrack();else previous();return true;}if(expanded&&dy>dp(90)&&dy>Math.abs(dx)*1.35f){full=false;build();return true;}return false;}});}
-    @Override public void onBackPressed(){if(backgroundOnly){backgroundOnly=false;build();}else if(full){full=false;build();}else if(!screen.equals("Главная"))navigate("Главная");else super.onBackPressed();}
+    @Override public void onBackPressed(){if(backgroundOnly){backgroundOnly=false;build();}else if(full){full=false;build();}else if(isCollectionScreen()&&!"Медиатека".equals(screen))backFromLibrary();else if(!screen.equals("Главная"))navigate("Главная");else super.onBackPressed();}
     void importFiles(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(i,72);}
     void handleAudioImportResult(int request,int result,Intent data){if(request!=72||result!=RESULT_OK||data==null)return;ArrayList<Uri> uris=new ArrayList<>();if(data.getClipData()!=null)for(int i=0;i<data.getClipData().getItemCount();i++)uris.add(data.getClipData().getItemAt(i).getUri());else if(data.getData()!=null)uris.add(data.getData());io.execute(()->{for(Uri uri:uris)try{OfflineStore.importFile(this,origin,uri);}catch(Exception ex){ui.post(()->status.setText("Не удалось импортировать файл"));}ui.post(()->navigate("Офлайн"));});}
     // All four library screens use the same recyclable cover-first row.
