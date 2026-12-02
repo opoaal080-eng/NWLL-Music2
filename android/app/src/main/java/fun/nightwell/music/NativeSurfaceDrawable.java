@@ -1,13 +1,12 @@
 package fun.nightwell.music;
-
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
-
-/** Opaque Android surface. No scenery sampling, blur or reflective borders. */
-final class NativeSurfaceDrawable extends GradientDrawable {
+/** Shared low-contrast glass card with its requested corner geometry. */
+final class NativeSurfaceDrawable extends GradientDrawable{
     NativeSurfaceDrawable(View view,float corners){
-        setColor(Color.rgb(32,34,40));
-        setCornerRadius(Math.min(corners,18)*view.getResources().getDisplayMetrics().density);
+        super(Orientation.TL_BR,new int[]{0x28ffffff,0x15ffffff,0x0bffffff});
+        float density=view.getResources().getDisplayMetrics().density;
+        setCornerRadius(Math.max(0,corners)*density);
+        setStroke(Math.max(1,Math.round(density)),0x13ffffff);
     }
 }

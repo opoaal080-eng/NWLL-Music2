@@ -19,7 +19,7 @@ final class NightwellDialog extends Dialog {
     private boolean navigation;
     private LinearLayout shell;
     private final float density;
-    private NightwellDialog(Builder builder){super(builder.context,android.R.style.Theme_Material_NoActionBar);spec=builder;density=getContext().getResources().getDisplayMetrics().density;setCancelable(true);setCanceledOnTouchOutside(true);}
+    private NightwellDialog(Builder builder){super(builder.context,android.R.style.Theme_Material_Dialog_NoActionBar);spec=builder;density=getContext().getResources().getDisplayMetrics().density;setCancelable(true);setCanceledOnTouchOutside(true);}
     void presentation(boolean navigation){this.navigation=navigation;}
     Button getButton(int which){return buttons.get(which);}
     private int dp(float n){return Math.round(n*density);}
@@ -56,7 +56,7 @@ final class NightwellDialog extends Dialog {
             }shell.addView(actions,new LinearLayout.LayoutParams(-1,-2));
         }
         setContentView(shell);
-        Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.40f);window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.setNavigationBarColor(0xff111216);}
+        Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.40f);window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.setNavigationBarColor(0xff111216);NightwellGlass.install(window,shell,30);}
     }
     @Override protected void onStart(){super.onStart();Window w=getWindow();if(w==null)return;int screen=getContext().getResources().getDisplayMetrics().widthPixels;boolean landscape=getContext().getResources().getConfiguration().orientation==2;int width=Math.min(dp(landscape?720:600),screen-dp(16));w.setLayout(width,-2);WindowManager.LayoutParams lp=w.getAttributes();lp.y=dp(6);w.setAttributes(lp);
         if(android.animation.ValueAnimator.areAnimatorsEnabled()){shell.setAlpha(0f);shell.setTranslationY(dp(26));shell.setScaleX(.97f);shell.setScaleY(.97f);shell.animate().alpha(1).translationY(0).scaleX(1).scaleY(1).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();}
