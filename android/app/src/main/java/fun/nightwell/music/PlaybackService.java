@@ -131,7 +131,7 @@ public final class PlaybackService extends MediaSessionService {
         // The first Next always attempts normal preparation. Extra presses
         // during preparation are ignored, not interpreted as skip requests.
         if(player == null || nextPreparing || pendingWaveNext) return;
-        clearSmartRepeat();
+        clearMoment(momentID);clearSmartRepeat();
         int destination=player.getNextMediaItemIndex();
         final String currentId=activeMediaId();
         if(destination!=C.INDEX_UNSET&&failedNext.maySkip(currentId,error)){
@@ -371,6 +371,29 @@ public final class PlaybackService extends MediaSessionService {
         // Avoid 25 volume updates a second while playing the middle of a song.
         waveHandler.postDelayed(this,nearTransition?50:500);
     }};
+    private String momentID="";
+    private long momentStart,momentEnd;
+    private boolean momentLoop;
+    private final Runnable momentTick=new Runnable(){public void run(){
+        if(player==null||momentID.isEmpty())return;
+        if(!momentID.equals(activeMediaId())){clearMoment(momentID);return;}
+        if(player.getPlayWhenReady()&&player.getCurrentPosition()>=momentEnd-25){finishMoment();}
+        if(!momentID.isEmpty())waveHandler.postDelayed(this,35);
+    }};
+    boolean playMoment(String id,double start,double end,boolean loop){
+        if(player==null||id.isEmpty()||!id.equals(activeMediaId())||!Double.isFinite(start)||!Double.isFinite(end)||start<0||end-start<.999)return false;
+        long duration=player.getDuration();if(duration>0&&duration!=C.TIME_UNSET)end=Math.min(end,duration/1000.0);
+        if(end-start<.999)return false;
+        clearMoment(momentID);clearSmartRepeat();player.setRepeatMode(Player.REPEAT_MODE_OFF);cancelPreparedNext();
+        momentID=id;momentStart=(long)(start*1000);momentEnd=(long)(end*1000);momentLoop=loop;
+        player.setPauseAtEndOfMediaItems(true);seek(start);play();waveHandler.removeCallbacks(momentTick);waveHandler.post(momentTick);return true;
+    }
+    void clearMoment(String id){if(momentID.isEmpty()||!momentID.equals(id))return;momentID="";waveHandler.removeCallbacks(momentTick);if(player!=null)player.setPauseAtEndOfMediaItems(false);}
+    private void finishMoment(){
+        if(momentID.isEmpty()||!momentID.equals(activeMediaId()))return;
+        if(momentLoop){seek(momentStart/1000.0);if(player.getPlaybackState()==Player.STATE_ENDED)player.prepare();player.play();}
+        else{pause();clearMoment(momentID);}
+    }
     private void updateFade() {
         if(player==null)return;
         if(player.isPlaying() && volumeLevelingStrength>0){
@@ -458,6 +481,7 @@ public final class PlaybackService extends MediaSessionService {
         player.setWakeMode(C.WAKE_MODE_NETWORK);
         player.addListener(new Player.Listener() {
             @Override public void onMediaItemTransition(MediaItem item,int reason) {
+                if(!momentID.isEmpty()&&(item==null||!momentID.equals(item.mediaId)))clearMoment(momentID);
                 if(smartRepeat.active()){
                     String id=item==null?"":item.mediaId;
                     if(!smartRepeat.matches(id))clearSmartRepeat();
@@ -511,7 +535,7 @@ public final class PlaybackService extends MediaSessionService {
                 }else { pausedPositionMs=-1; refillWave();watchBuffering(); }
             }
             @Override public void onPlaybackStateChanged(int state) {
-                if(state==Player.STATE_ENDED)clearSmartRepeat();
+                if(state==Player.STATE_ENDED){if(!momentID.isEmpty()){finishMoment();return;}clearSmartRepeat();}
                 if(state==Player.STATE_READY && readyAfterMs < 0 && startupAt > 0)
                     readyAfterMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-startupAt);
                 if(state==Player.STATE_BUFFERING && audibleAfterMs>=0 && player.getPlayWhenReady())
@@ -624,7 +648,7 @@ public final class PlaybackService extends MediaSessionService {
         persistPlayback(true);
     }
     void prepare(String json) {
-        clearSmartRepeat();
+        clearMoment(momentID);clearSmartRepeat();
         cancelPreparedNext();
         failedNext.clear();
         cancelStreamRetry();
@@ -693,7 +717,7 @@ public final class PlaybackService extends MediaSessionService {
         player.play();refillWave();
     }
     void pause() { cancelPreparedNext(); cancelStreamRetry(); capturePausePosition(); player.pause(); }
-    void stop() { clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
+    void stop() { clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
         if(audioCache!=null)for(String key:new HashSet<>(audioCache.getKeys()))if(key.startsWith(cacheScope+"|"))try{audioCache.removeResource(key);}catch(Exception ignored){}
     }
     void seek(double seconds) {
@@ -752,7 +776,7 @@ public final class PlaybackService extends MediaSessionService {
     int smartRepeatCount(){return smartRepeat.count(activeMediaId());}
     void setSmartRepeat(String id,int total){
         if(player==null||id.isEmpty()||!id.equals(activeMediaId()))return;
-        smartRepeat.start(id,total);
+        clearMoment(momentID);smartRepeat.start(id,total);
         player.setRepeatMode(smartRepeatCount()>1?Player.REPEAT_MODE_ONE:Player.REPEAT_MODE_OFF);
     }
     private void clearSmartRepeat(){
@@ -762,7 +786,7 @@ public final class PlaybackService extends MediaSessionService {
         }
     }
     void setRepeat(int repeat) {
-        smartRepeat.clear();
+        clearMoment(momentID);smartRepeat.clear();
         player.setRepeatMode(repeat==1&&!waveActive?Player.REPEAT_MODE_ALL:
             repeat==2?Player.REPEAT_MODE_ONE:Player.REPEAT_MODE_OFF);
     }

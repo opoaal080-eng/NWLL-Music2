@@ -4458,6 +4458,41 @@ public final class MainActivity extends Activity {
         TextView saveButton=sheetAction("Сохранить",()->{save.run();if(featureWindow!=null)featureWindow.dismiss();});saveButton.setGravity(Gravity.CENTER);saveButton.setTextColor(Color.BLACK);GradientDrawable button=new GradientDrawable();button.setColor(NightwellThemeView.accent(appearanceTheme()));button.setCornerRadius(dp(24));saveButton.setBackground(button);addSpacedAction(outer,saveButton,8);
         TextView reset=sheetAction("Сбросить настройки",()->{draft[0]=new TrackSoundProfile();save.run();render[0].run();});reset.setGravity(Gravity.CENTER);outer.addView(reset);featureDialog("Звук трека",outer);
     }
+    private void trackMomentsPanel(JSONObject track){
+        if(track==null)return;final String id=track.optString("id"),owner=user,server=origin;if(id.isEmpty())return;
+        double knownDuration=track.optDouble("duration",0);
+        if(playback!=null&&id.equals(currentID)&&playback.player.getDuration()>0)knownDuration=Math.max(knownDuration,playback.player.getDuration()/1000.0);
+        final double duration=Double.isFinite(knownDuration)?Math.min(604800,Math.max(0,knownDuration)):0;
+        LinearLayout outer=column(),editor=premiumCard(outer,"Фрагмент"),saved=premiumCard(outer,"Сохранённые");
+        TextView title=text(track.optString("title")+" · "+track.optString("artist"),15);outer.addView(title,0);
+        JSONArray moments=TrackMoments.load(this,server,owner,id);
+        double[] range={0,Math.min(15,duration)};
+        boolean[] looping={true};
+        EditText name=new EditText(this);name.setSingleLine(true);name.setHint("Название момента (необязательно)");styleField(name);
+        TextView span=text("",13);span.setTextColor(0xaaffffff);
+        if(duration>=1){
+            PreparingSeekBar begin=new PreparingSeekBar(this),finish=new PreparingSeekBar(this);
+            int maximum=Math.max(1,(int)Math.round(duration*10));begin.setMax(maximum);finish.setMax(maximum);finish.setProgress((int)Math.round(range[1]*10));
+            TextView beginLabel=text("Начало · "+time(range[0]),14),finishLabel=text("Конец · "+time(range[1]),14);
+            Runnable refresh=()->{beginLabel.setText("Начало · "+time(range[0]));finishLabel.setText("Конец · "+time(range[1]));span.setText("Фрагмент · "+String.format(java.util.Locale.ROOT,"%.1f с",range[1]-range[0]));};
+            begin.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar bar,int v,boolean fromUser){if(!fromUser)return;range[0]=Math.max(0,Math.min(duration-1,v/10.0));range[1]=Math.min(duration,Math.max(range[1],range[0]+1));begin.setProgress((int)Math.round(range[0]*10));finish.setProgress((int)Math.round(range[1]*10));refresh.run();}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}});
+            finish.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar bar,int v,boolean fromUser){if(!fromUser)return;range[1]=Math.min(duration,Math.max(1,v/10.0));range[0]=Math.max(0,Math.min(range[0],range[1]-1));begin.setProgress((int)Math.round(range[0]*10));finish.setProgress((int)Math.round(range[1]*10));refresh.run();}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}});
+            editor.addView(beginLabel);editor.addView(begin,new LinearLayout.LayoutParams(-1,dp(40)));editor.addView(finishLabel);editor.addView(finish,new LinearLayout.LayoutParams(-1,dp(40)));editor.addView(span);refresh.run();
+            editor.addView(name);
+        }else editor.addView(text("Запусти трек, чтобы определить его длительность и создать момент.",14));
+        android.widget.Switch loop=new android.widget.Switch(this);loop.setText("Зацикливать");styleSwitch(loop);loop.setChecked(true);loop.setOnCheckedChangeListener((b,v)->looping[0]=v);editor.addView(loop);
+        Runnable[] render={null};
+        render[0]=()->{saved.removeAllViews();TextView heading=text("Сохранённые",16);heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);saved.addView(heading);
+            if(moments.length()==0)saved.addView(text("Пока нет сохранённых моментов.",14));
+            for(int i=0;i<moments.length();i++){final int index=i;JSONObject moment=moments.optJSONObject(i);if(moment==null)continue;LinearLayout line=row();line.setMinimumHeight(dp(54));
+                TextView playButton=sheetAction("▶  "+moment.optString("name")+"\n"+time(moment.optDouble("start"))+" – "+time(moment.optDouble("end")),()->{if(!owner.equals(user)||!server.equals(origin))return;if(playback==null)return;if(!id.equals(currentID)){JSONArray q=new JSONArray().put(track);play(track,q,false);}if(playback.playMoment(id,moment.optDouble("start"),moment.optDouble("end"),looping[0])){if(featureWindow!=null)featureWindow.dismiss();}else status.setText("Не удалось воспроизвести момент.");});line.addView(playButton,new LinearLayout.LayoutParams(0,-2,1));
+                TextView remove=action("×",()->{if(!owner.equals(user)||!server.equals(origin))return;moments.remove(index);TrackMoments.save(this,server,owner,id,moments);render[0].run();});remove.setContentDescription("Удалить "+moment.optString("name"));line.addView(remove,new LinearLayout.LayoutParams(dp(44),dp(48)));saved.addView(line);
+            }
+        };
+        if(duration>=1){TextView save=sheetAction("Сохранить момент",()->{if(!owner.equals(user)||!server.equals(origin)||range[1]-range[0]<.999)return;try{String label=name.getText().toString().trim();JSONObject moment=new JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("name",label.isEmpty()?"Момент "+time(range[0]):label).put("start",range[0]).put("end",range[1]);for(int i=Math.min(49,moments.length());i>0;i--)moments.put(i,moments.optJSONObject(i-1));moments.put(0,moment);TrackMoments.save(this,server,owner,id,moments);name.setText("");render[0].run();}catch(Exception ignored){}});save.setGravity(Gravity.CENTER);editor.addView(save);}
+        if(id.equals(currentID)){TextView whole=sheetAction("Играть трек целиком",()->{if(playback!=null)playback.clearMoment(id);if(featureWindow!=null)featureWindow.dismiss();});outer.addView(whole);}
+        render[0].run();featureDialog("Моменты",outer);
+    }
     void fullPlayerMenu(JSONObject track){
         boolean video=foundClip(track)!=null;
         boolean classic="classic".equals(getSharedPreferences("appearance",MODE_PRIVATE)
@@ -4467,7 +4502,7 @@ public final class MainActivity extends Activity {
         java.util.List<String> options=new java.util.ArrayList<>();
         options.add("Твой ритм по треку");
         options.add(video?"Клип":"Найти клип");
-        options.add("Качество звука");
+        options.add("Качество звука");options.add("Моменты");
         
         if(!classic)options.add(animate?"Отключить анимацию обложки":"Включить анимацию обложки");
         options.add("Действия с треком");
@@ -4476,6 +4511,7 @@ public final class MainActivity extends Activity {
             if(item.equals("Твой ритм по треку"))seededRhythmByTrack(track);
             else if(item.equals("Клип")||item.equals("Найти клип"))openClip(track);
             else if(item.equals("Качество звука"))qualityPlayerMenu();
+            else if(item.equals("Моменты"))trackMomentsPanel(track);
             
             else if(item.contains("анимацию обложки")){
                 getSharedPreferences("appearance",MODE_PRIVATE).edit()
@@ -4514,7 +4550,7 @@ public final class MainActivity extends Activity {
             downloaded?"Удалить загрузку":"Скачать","Поделиться","Добавить в плейлист",
             hiddenRecommendations().contains(id)?"Вернуть в рекомендации":"Не рекомендовать",
             isArtistHidden(track)?"Вернуть исполнителя":"Не рекомендовать исполнителя"));
-        actionsList.add("Звук трека");
+        actionsList.add("Звук трека");actionsList.add("Моменты");
         if(!togetherCode.isEmpty()&&!user.isEmpty())
             actionsList.add("Добавить в совместное прослушивание");
         nightwellOptions(track.optString("title","Действия с треком"),
@@ -4522,6 +4558,7 @@ public final class MainActivity extends Activity {
                 if(chosen==0){seededRhythmByTrack(track);return;}
                 if(chosen==1){openClip(track);return;}
                 if("Звук трека".equals(actionsList.get(chosen))){trackSoundPanel(track);return;}
+                if("Моменты".equals(actionsList.get(chosen))){trackMomentsPanel(track);return;}
                 if("Добавить в совместное прослушивание".equals(actionsList.get(chosen))){
                     String room=togetherCode;
                     if(room.isEmpty())return;
