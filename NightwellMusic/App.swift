@@ -1327,7 +1327,7 @@ struct NativeRoot: View {
                           landscape: landscape) { navigate(to: .home) }
             navigationTab("Поиск", icon: "magnifyingglass", selected: store.screen == .search,
                           landscape: landscape) { navigate(to: .search) }
-            navigationTab("Медиатека", icon: "music.note.list", selected: isLibraryScreen,
+            navigationTab("Медиатека", icon: "music.note", selected: isLibraryScreen,
                           landscape: landscape) { navigate(to: libraryDestination) }
             if initialSessionLoaded && favoritePremium.shouldOfferPremium(for: store.account?.id) {
                 navigationTab("Premium", icon: "star", selected: false,
@@ -1341,7 +1341,19 @@ struct NativeRoot: View {
     private func navigationTab(_ title: String, icon: String, selected: Bool,
                                landscape: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: selected && icon == "house" ? "house.fill" : icon)
+            Group {
+                if icon == "music.note" {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .strokeBorder(lineWidth: 1.65)
+                            .frame(width: landscape ? 19 : 23, height: landscape ? 19 : 23)
+                        Image(systemName: "music.note")
+                            .font(.system(size: landscape ? 12 : 14, weight: .semibold))
+                    }
+                } else {
+                    Image(systemName: selected && icon == "house" ? "house.fill" : icon)
+                }
+            }
                 .font(.system(size: landscape ? 20 : 23, weight: selected ? .semibold : .regular))
                 .foregroundStyle(.white.opacity(selected ? 1 : 0.46))
                 .scaleEffect(selected && !reducedMotion ? 1.055 : 1)

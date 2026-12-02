@@ -596,6 +596,36 @@ struct NightwellAccountDevicesResponse: Decodable {
         return "nw-favorites-order-v3|" + origin.absoluteString + "|" + id
     }
 
+    private func replacementOrderKey(_ collection: String) -> String? {
+        guard let owner = account?.id else { return nil }
+        return "nw-replacement-order-v1|" + origin.absoluteString + "|" + owner + "|" + collection
+    }
+
+    private func replacementOrder(_ collection: String) -> [String] {
+        guard let key = replacementOrderKey(collection) else { return [] }
+        return UserDefaults.standard.stringArray(forKey: key) ?? []
+    }
+
+    private func saveReplacementOrder(_ ids: [String], collection: String) {
+        guard let key = replacementOrderKey(collection) else { return }
+        if ids.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
+        else { UserDefaults.standard.set(ids, forKey: key) }
+    }
+
+    private func forgetReplacementPosition(_ id: String, collection: String) {
+        let saved = replacementOrder(collection)
+        guard saved.contains(id) else { return }
+        saveReplacementOrder(saved.filter { $0 != id }, collection: collection)
+    }
+
+    private func orderedPlaylistTracks(_ tracks: [Track], playlist id: String) -> [Track] {
+        let preferred = replacementOrder("playlist|" + id)
+        guard !preferred.isEmpty else { return tracks }
+        let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ids = ReplacementCollectionOrder.merge(canonical: tracks.map(\.id), preferred: preferred, newAtFront: false)
+        return ids.compactMap { byID[$0] }
+    }
+
     private func saveFavoriteOrder() {
         guard let key = favoriteOrderKey else { return }
         UserDefaults.standard.set(favoriteOrder, forKey: key)
@@ -619,7 +649,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             result.removeAll { $0 == newestID }
             result.insert(newestID, at: 0)
         }
-        favoriteOrder = result
+        favoriteOrder = ReplacementCollectionOrder.merge(canonical: result,
+            preferred: replacementOrder("favorites"), newAtFront: true)
         saveFavoriteOrder()
         favoriteTrackDetails.removeAll { !valid.contains($0.id) }
         persistFavoriteTrackDetails()
@@ -2120,7 +2151,9 @@ struct NightwellAccountDevicesResponse: Decodable {
 
     private func applyFavoriteSnapshot(_ ids: [String]) {
         let membership = FavoriteMutationPolicy.membership(server: ids, pending: pendingFavoriteStates())
-        let order = FavoriteMutationPolicy.order(server: ids, membership: membership, local: favoriteOrder)
+        let canonical = FavoriteMutationPolicy.order(server: ids, membership: membership, local: favoriteOrder)
+        let order = ReplacementCollectionOrder.merge(canonical: canonical,
+            preferred: replacementOrder("favorites"), newAtFront: true)
         if likes != membership { likes = membership }
         if favoriteOrder != order { favoriteOrder = order; saveFavoriteOrder() }
         favoriteTrackDetails.removeAll { !membership.contains($0.id) }
@@ -2201,6 +2234,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     // This read confirms this mutation only. A concurrent
                     // write for another track must not be overwritten.
                     if desired { syncFavoriteDownloadsIfEnabled(newest: track) }
+                    else { forgetReplacementPosition(id, collection: "favorites") }
                     return
                 }
             } catch {
@@ -2212,6 +2246,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             // A successful HTTP mutation is not undone merely because a
             // follow-up read failed. The next normal refresh verifies it.
             if desired { syncFavoriteDownloadsIfEnabled(newest: track) }
+            else { forgetReplacementPosition(id, collection: "favorites") }
             return
         }
         // A contradictory fresh server response or a failed write without
@@ -2238,7 +2273,7 @@ struct NightwellAccountDevicesResponse: Decodable {
 
     private func persistPlaylistTracks(_ tracks: [Track], playlist id: String) {
         guard let key = playlistCacheKey(id),
-              let data = try? JSONEncoder().encode(tracks),
+              let data = try? JSONEncoder().encode(orderedPlaylistTracks(tracks, playlist: id)),
               data.count < 3_500_000 else { return }
         UserDefaults.standard.set(data, forKey: key)
         librarySearchIndexScope = ""
@@ -2250,7 +2285,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         do {
             let value: TrackResult = try await api.request("/api/playlists/" + id + "/tracks", timeout: 10)
             if key != nil { persistPlaylistTracks(value.tracks, playlist: id) }
-            return value.tracks
+            return orderedPlaylistTracks(value.tracks, playlist: id)
         } catch {
             if key != nil, let saved = cachedPlaylistTracks(id) {
                 return saved
@@ -2321,6 +2356,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             playlists.removeAll { $0.id == id }
             librarySearchIndexScope = ""
             if let key = playlistCacheKey(id) { UserDefaults.standard.removeObject(forKey: key) }
+            saveReplacementOrder([], collection: "playlist|" + id)
             saveSessionSnapshot()
             await refresh()
         } catch { self.error = error.localizedDescription }
@@ -2329,6 +2365,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         do {
             let _: OK = try await api.request("/api/playlists/" + playlist.id + "/tracks/" + track.id,
                                               method: remove ? "DELETE" : "POST")
+            if remove { forgetReplacementPosition(track.id, collection: "playlist|" + playlist.id) }
             if var cached = cachedPlaylistTracks(playlist.id) {
                 cached.removeAll { $0.id == track.id }
                 if !remove { cached.append(track) }
@@ -2472,11 +2509,24 @@ struct NightwellAccountDevicesResponse: Decodable {
     // Never automatically mutate a user's playlists based on a similarity score.
     func replaceFavorite(_ original: Track, with replacement: Track) async -> Bool {
         guard account != nil, likes.contains(original.id), original.id != replacement.id else { return false }
-        let owner = account?.id, server = origin
+        let owner = account?.id, server = origin, generation = sessionGeneration, client = api
+        let before = FavoriteMutationPolicy.order(server: favoriteOrder, membership: likes, local: [])
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
         if !likes.contains(replacement.id) { await like(replacement) }
-        guard account?.id == owner, origin == server, likes.contains(replacement.id) else { return false }
+        guard current(), likes.contains(replacement.id) else { return false }
+        // Independently confirm the new membership before deleting the old track.
+        guard let added: LikeResult = try? await client.request("/api/likes", timeout: 10),
+              current(), added.ids.contains(replacement.id) else { return false }
         if likes.contains(original.id) { await like(original) }
-        guard account?.id == owner, origin == server, !likes.contains(original.id), likes.contains(replacement.id) else { return false }
+        guard current(), !likes.contains(original.id), likes.contains(replacement.id),
+              let verified: LikeResult = try? await client.request("/api/likes", timeout: 10),
+              current(), verified.ids.contains(replacement.id), !verified.ids.contains(original.id) else { return false }
+        let desired = ReplacementCollectionOrder.replacing(original.id, with: replacement.id, in: before)
+        let canonical = FavoriteMutationPolicy.order(server: verified.ids, membership: likes, local: favoriteOrder)
+        favoriteOrder = ReplacementCollectionOrder.merge(canonical: canonical, preferred: desired, newAtFront: true)
+        saveReplacementOrder(favoriteOrder, collection: "favorites")
+        saveFavoriteOrder()
+        saveSessionSnapshot()
         let scope = owner ?? "device"
         let settings = TrackPersonalization.sound(origin: server, owner: scope, id: original.id)
         if !TrackPersonalization.sound(origin: server, owner: scope, id: replacement.id).enabled {
@@ -2493,6 +2543,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         do {
             let before: TrackResult = try await client.request(path, timeout: 10)
             guard current(), before.tracks.contains(where: { $0.id == original.id }) else { return false }
+            let originalOrder = orderedPlaylistTracks(before.tracks, playlist: playlist.id).map(\.id)
             if !before.tracks.contains(where: { $0.id == replacement.id }) {
                 let _: OK = try await client.request(path + "/" + replacement.id, method: "POST")
             }
@@ -2504,6 +2555,10 @@ struct NightwellAccountDevicesResponse: Decodable {
             let after: TrackResult = try await client.request(path, timeout: 10)
             guard current(), after.tracks.contains(where: { $0.id == replacement.id }),
                   !after.tracks.contains(where: { $0.id == original.id }) else { return false }
+            let desired = ReplacementCollectionOrder.replacing(original.id, with: replacement.id, in: originalOrder)
+            let order = ReplacementCollectionOrder.merge(canonical: after.tracks.map(\.id),
+                preferred: desired, newAtFront: false)
+            saveReplacementOrder(order, collection: "playlist|" + playlist.id)
             persistPlaylistTracks(after.tracks, playlist: playlist.id)
             playlistReplacementRevision &+= 1
             return true

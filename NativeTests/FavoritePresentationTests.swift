@@ -46,6 +46,26 @@ import Combine
         XCTAssertTrue(store.favoriteDisplayTracks.isEmpty)
     }
 
+    func testReplacementPreservesOriginalSlotAcrossRefresh() {
+        let desired = ReplacementCollectionOrder.replacing("old", with: "new", in: ["a", "old", "b", "c"])
+        XCTAssertEqual(desired, ["a", "new", "b", "c"])
+        XCTAssertEqual(ReplacementCollectionOrder.merge(canonical: ["a", "b", "c", "new"], preferred: desired, newAtFront: false),
+                       ["a", "new", "b", "c"])
+        XCTAssertEqual(ReplacementCollectionOrder.merge(canonical: ["fresh", "new", "a", "b", "c"], preferred: desired, newAtFront: true),
+                       ["fresh", "a", "new", "b", "c"])
+        XCTAssertEqual(ReplacementCollectionOrder.merge(canonical: ["a", "new", "c", "added"], preferred: desired, newAtFront: false),
+                       ["a", "new", "c", "added"])
+    }
+
+    func testReplacementAlreadyPresentDoesNotDuplicateTrack() {
+        XCTAssertEqual(ReplacementCollectionOrder.replacing("old", with: "new", in: ["new", "a", "old", "b"]),
+                       ["a", "new", "b"])
+        XCTAssertEqual(ReplacementCollectionOrder.replacing("old", with: "new", in: ["a", "old", "b", "new"]),
+                       ["a", "new", "b"])
+        XCTAssertEqual(ReplacementCollectionOrder.replacing("old", with: "new", in: ["a", "b"]),
+                       ["a", "b"])
+    }
+
     func testPendingRemovalCannotBeReinsertedByStaleServerSnapshot() {
         let server = ["deleted", "keep", "keep"]
         let membership = FavoriteMutationPolicy.membership(server: server, pending: ["deleted": false, "new": true])
