@@ -5318,6 +5318,40 @@ public final class MainActivity extends Activity {
     private void identityMetric(LinearLayout panel,String label,String value){
         LinearLayout line=row();line.setMinimumHeight(dp(34));TextView key=text(label,14);key.setMaxLines(2);line.addView(key,new LinearLayout.LayoutParams(0,-2,1));TextView amount=text(value,14);amount.setTextColor(0xaaffffff);amount.setGravity(Gravity.RIGHT);line.addView(amount);panel.addView(line);
     }
+    private void showIdentityStories(){
+        String owner=user,server=origin;JSONArray history=MusicIdentityHistory.snapshot(this,server,owner);
+        LinearLayout outer=column(),periods=row(),progress=row(),controls=row();int[] days={7},page={0};IdentityStoryCard[] cards={null};TextView[] periodButtons=new TextView[3];View[] bars=new View[4];
+        outer.addView(periods);outer.addView(progress,new LinearLayout.LayoutParams(-1,dp(9)));
+        IdentityStoryCard card=new IdentityStoryCard(this);cards[0]=card;card.setContentDescription("Music Identity Stories");card.setMinimumHeight(dp(280));int h=Math.max(dp(280),Math.min(dp(510),getResources().getDisplayMetrics().heightPixels-dp(330)));outer.addView(card,new LinearLayout.LayoutParams(-1,h));
+        String[] periodNames={"Неделя","Месяц","Год"};int[] values={7,30,365};Runnable[] render={null};
+        TextView back=action("‹",()->{page[0]=Math.max(0,page[0]-1);render[0].run();}),next=action("›",()->{page[0]=Math.min(3,page[0]+1);render[0].run();});
+        render[0]=()->{IdentityStoryCard.Data data=IdentityStoryCard.summarize(history,days[0]);card.setData(data,page[0],appearanceTheme());for(int i=0;i<bars.length;i++){GradientDrawable line=new GradientDrawable();line.setCornerRadius(dp(3));line.setColor(i<=page[0]?NightwellThemeView.progress(appearanceTheme()):0x40ffffff);bars[i].setBackground(line);}for(int i=0;i<3;i++){periodButtons[i].setTextColor(values[i]==days[0]?NightwellThemeView.accent(appearanceTheme()):0x99ffffff);periodButtons[i].setBackground(fieldSurface(values[i]==days[0]?0x40ffffff:0x10ffffff,18));}back.setEnabled(page[0]>0);back.setAlpha(page[0]>0?1:.35f);next.setEnabled(page[0]<3);next.setAlpha(page[0]<3?1:.35f);};
+        for(int i=0;i<3;i++){final int index=i;periodButtons[i]=sheetAction(periodNames[i],()->{days[0]=values[index];page[0]=0;render[0].run();});periodButtons[i].setGravity(Gravity.CENTER);periods.addView(periodButtons[i],new LinearLayout.LayoutParams(0,dp(44),1));}
+        for(int i=0;i<4;i++){bars[i]=new View(this);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(3),1);lp.setMargins(dp(2),dp(3),dp(2),0);progress.addView(bars[i],lp);}
+        controls.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));TextView shareButton=sheetAction("Поделиться",()->chooseIdentityCards(IdentityStoryCard.summarize(history,days[0]),page[0],owner,server));shareButton.setGravity(Gravity.CENTER);controls.addView(shareButton,new LinearLayout.LayoutParams(0,dp(48),1));controls.addView(next,new LinearLayout.LayoutParams(dp(48),dp(48)));outer.addView(controls);
+        final float[] touch={0};card.setOnTouchListener((v,event)->{if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN){touch[0]=event.getX();return true;}if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP){float delta=event.getX()-touch[0];if(Math.abs(delta)>dp(35)){page[0]=Math.max(0,Math.min(3,page[0]+(delta<0?1:-1)));render[0].run();}return true;}return true;});
+        TextView note=text("По истории прослушиваний этого устройства",12);note.setGravity(Gravity.CENTER);note.setTextColor(0x99ffffff);outer.addView(note);render[0].run();featureDialog("Music Identity Stories",outer);
+    }
+    private void chooseIdentityCards(IdentityStoryCard.Data data,int page,String owner,String server){
+        LinearLayout panel=column();boolean[] selected={false,false,false,false};selected[page]=true;
+        android.app.Dialog dialog=premiumSheet("Выбрать карточки",panel,true,null);TextView[] rows=new TextView[4];TextView[] send={null};
+        Runnable refresh=()->{int count=0;for(int i=0;i<4;i++){if(selected[i])count++;rows[i].setText((selected[i]?"✓  ":"○  ")+IdentityStoryCard.TITLES[i]+"\n"+data.values[i]);}send[0].setText("Поделиться · "+count);send[0].setEnabled(count>0);send[0].setAlpha(count>0?1:.4f);};
+        TextView all=sheetAction("Выбрать все / снять выбор",()->{boolean every=true;for(boolean v:selected)every&=v;java.util.Arrays.fill(selected,!every);refresh.run();});panel.addView(all);
+        for(int i=0;i<4;i++){final int index=i;rows[i]=sheetAction("",()->{selected[index]=!selected[index];refresh.run();});panel.addView(rows[i]);}
+        send[0]=sheetAction("Поделиться",()->{if(!owner.equals(user)||!server.equals(origin))return;boolean[] copy=selected.clone();dialog.dismiss();exportIdentityCards(data,copy,appearanceTheme(),owner,server);});send[0].setGravity(Gravity.CENTER);panel.addView(send[0]);panel.addView(text("Каждая карточка отправляется отдельным изображением.",12));refresh.run();dialog.show();
+    }
+    private void exportIdentityCards(IdentityStoryCard.Data data,boolean[] selected,String theme,String owner,String server){
+        io.execute(()->{java.io.File directory=new java.io.File(getCacheDir(),"identity-stories/"+java.util.UUID.randomUUID());try{
+            if(!directory.mkdirs())throw new java.io.IOException("cache");java.util.ArrayList<android.net.Uri> uris=new java.util.ArrayList<>();
+            for(int i=0;i<4;i++)if(selected[i]){
+                java.io.File file=new java.io.File(directory,"Nightwell-Music-Identity-"+(i+1)+".png");Bitmap bitmap=Bitmap.createBitmap(1080,1920,Bitmap.Config.ARGB_8888);
+                try(java.io.FileOutputStream stream=new java.io.FileOutputStream(file)){IdentityStoryCard.drawCard(new android.graphics.Canvas(bitmap),1080,1920,data,i,theme);if(!bitmap.compress(Bitmap.CompressFormat.PNG,100,stream))throw new java.io.IOException("png");}finally{bitmap.recycle();}
+                uris.add(androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".storyfiles",file));
+            }
+            ui.post(()->{if(isDestroyed()||!owner.equals(user)||!server.equals(origin)||uris.isEmpty())return;Intent share=new Intent(uris.size()==1?Intent.ACTION_SEND:Intent.ACTION_SEND_MULTIPLE);share.setType("image/png");if(uris.size()==1)share.putExtra(Intent.EXTRA_STREAM,uris.get(0));else share.putParcelableArrayListExtra(Intent.EXTRA_STREAM,uris);android.content.ClipData clips=android.content.ClipData.newUri(getContentResolver(),"Music Identity",uris.get(0));for(int i=1;i<uris.size();i++)clips.addItem(new android.content.ClipData.Item(uris.get(i)));share.setClipData(clips);share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(share,"Music Identity"));});
+        }catch(Exception e){ui.post(()->status.setText("Не удалось создать изображения Music Identity."));}
+        });
+    }
     private void musicIdentity(){
         LinearLayout outer=column(),scope=row(),periodRow=row(),content=column();outer.addView(scope);outer.addView(periodRow);outer.addView(content);
         int[] period={0};boolean[] account={false};int[] generation={0};final String owner=user,server=origin;
@@ -5338,6 +5372,7 @@ public final class MainActivity extends Activity {
                     }catch(Exception e){ui.post(()->{if(ticket==generation[0])note.setText("Не удалось загрузить историю. Повторите попытку.");});}});
                 });return;
             }
+            TextView stories=sheetAction("Music Identity Stories  ›\nТвои музыкальные итоги",()->showIdentityStories());addSpacedAction(content,stories,12);
             JSONArray history=MusicIdentityHistory.snapshot(this,server,owner);
             java.util.Calendar cutoff=java.util.Calendar.getInstance();if(period[0]==1)cutoff.add(java.util.Calendar.MONTH,-1);else if(period[0]==2)cutoff.add(java.util.Calendar.YEAR,-1);
             cutoff.set(java.util.Calendar.HOUR_OF_DAY,0);cutoff.set(java.util.Calendar.MINUTE,0);cutoff.set(java.util.Calendar.SECOND,0);cutoff.set(java.util.Calendar.MILLISECOND,0);
