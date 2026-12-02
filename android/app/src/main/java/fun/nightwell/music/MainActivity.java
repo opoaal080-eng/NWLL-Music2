@@ -1028,8 +1028,8 @@ public final class MainActivity extends Activity {
             super.onDraw(canvas);
             fadePaint.setShader(new android.graphics.LinearGradient(
                 0,0,0,h,
-                new int[]{0x00ffffff,0x20ffffff,0xaaffffff,0xffffffff},
-                new float[]{0f,0.22f,0.62f,1f},
+                new int[]{0x00ffffff,0x00ffffff,0x32ffffff,0xb0ffffff,0xffffffff},
+                new float[]{0f,.12f,.37f,.73f,1f},
                 android.graphics.Shader.TileMode.CLAMP));
             fadePaint.setXfermode(new android.graphics.PorterDuffXfermode(
                 android.graphics.PorterDuff.Mode.DST_IN));
@@ -1067,20 +1067,20 @@ public final class MainActivity extends Activity {
         // navigation surface or outline: the fade blends into the scenery.
         FrameLayout dockGlass=new FrameLayout(this);
         navigationGlassArtwork=new FadedNavigationArtwork(this);
-        navigationGlassArtwork.setAlpha(Build.VERSION.SDK_INT>=31 ? 0.48f : 0.15f);
+        navigationGlassArtwork.setAlpha(Build.VERSION.SDK_INT>=31 ? 0.62f : 0.18f);
         if(Build.VERSION.SDK_INT>=31){
             navigationGlassArtwork.setRenderEffect(
                 android.graphics.RenderEffect.createBlurEffect(
-                    dp(28),dp(28),android.graphics.Shader.TileMode.CLAMP));
+                    dp(36),dp(36),android.graphics.Shader.TileMode.CLAMP));
         }
         dockGlass.addView(navigationGlassArtwork,new FrameLayout.LayoutParams(-1,-1));
         View dockGlassTint=new View(this);
         dockGlassTint.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0x00151921,0x16151921,0x4713161d,0x75111318}));
+            new int[]{0x00151921,0x00151921,0x22151921,0x6613161d,0xa0111318}));
         dockGlass.addView(dockGlassTint,new FrameLayout.LayoutParams(-1,-1));
         FrameLayout.LayoutParams glassParams=new FrameLayout.LayoutParams(
-            -1,dp(156),Gravity.BOTTOM);
+            -1,dp(isLandscapeLayout()?142:204),Gravity.BOTTOM);
         scene.addView(dockGlass,glassParams);
         dockGlass.setVisibility(backgroundOnly?View.GONE:View.VISIBLE);
         boolean landscape=isLandscapeLayout();
@@ -1174,19 +1174,14 @@ public final class MainActivity extends Activity {
         dock=row();dock.setPadding(dp(14),0,dp(14),0);
         // Mini-player sits in the existing diffuse tab-bar blur, not a raised
         // opaque bordered capsule competing with the controls.
-        GradientDrawable glassDock=new GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            new int[]{0x3bffffff,0x19ffffff});
-        glassDock.setCornerRadius(dp(34));
-        glassDock.setStroke(dp(1),0x38ffffff);
         dock.setBackground(null);
         LinearLayout miniPage=row();miniPage.setGravity(Gravity.CENTER_VERTICAL);miniPage.setClickable(true);miniPage.setOnClickListener(v->openPlayer());
         miniCover=new android.widget.ImageView(this);miniCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);GradientDrawable coverShape=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff53565c,0xff24262c});coverShape.setCornerRadius(dp(14));miniCover.setBackground(coverShape);miniCover.setClipToOutline(true);miniCover.setOnClickListener(v->openPlayer());LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));coverParams.rightMargin=dp(7);miniPage.addView(miniCover,coverParams);
         LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(miniTitle);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());miniPage.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(0xffeeeeee);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(48),dp(48)));
         FrameLayout dockContainer=new FrameLayout(this);
-        dockContainer.setBackground(glassDock);
-        dockContainer.setClipToOutline(true);
+        dockContainer.setBackground(null);
+        dockContainer.setClipToOutline(false);
         dockContainer.addView(dock,new FrameLayout.LayoutParams(-1,dp(landscape?54:68)));
         LinearLayout.LayoutParams dockParams=new LinearLayout.LayoutParams(-1,-2);
         dockParams.topMargin=dp(landscape?3:4);
@@ -4018,12 +4013,6 @@ public final class MainActivity extends Activity {
                     ordinal<=word?0xffffffff:0xffa0a2af);
             styled.setSpan(color,from,to,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             homeKineticSpans.add(color);
-            if(ordinal==word){
-                android.text.style.BackgroundColorSpan glow=
-                    new android.text.style.BackgroundColorSpan(0x24ffffff);
-                styled.setSpan(glow,from,to,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                homeKineticSpans.add(glow);
-            }
             ordinal++;
         }
         homeLyric.invalidate();
@@ -4104,7 +4093,7 @@ public final class MainActivity extends Activity {
                 }
             },range[0],range[1],android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        lyricsText.setHighlightColor(Color.TRANSPARENT);
+        lyricsText.setHighlightColor(Color.TRANSPARENT);lyricsText.setTextIsSelectable(false);
         lyricsText.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
         lyricsText.setText(styled,android.widget.TextView.BufferType.SPANNABLE);
         lyricLayoutTrack=lyricsTrack;
@@ -4208,12 +4197,6 @@ public final class MainActivity extends Activity {
                                 new android.text.style.ForegroundColorSpan(0xffffffff);
                             styled.setSpan(lit,begin,finish,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                             lyricDynamicSpans.add(lit);
-                        }
-                        if(ordinal==word){
-                            android.text.style.BackgroundColorSpan glow=
-                                new android.text.style.BackgroundColorSpan(0x24ffffff);
-                            styled.setSpan(glow,begin,finish,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                            lyricDynamicSpans.add(glow);
                         }
                         ordinal++;
                     }
