@@ -55,14 +55,10 @@ final class NightwellTabGlyph extends TextView {
                 c.drawLine(14.7f,14.7f,21,21,ink);
                 break;
             case "library":
-                c.drawLine(3,5,10,5,ink);
-                c.drawLine(3,10,10,10,ink);
-                c.drawLine(3,15,8,15,ink);
-                p.moveTo(15,17);p.lineTo(15,5.4f);p.lineTo(21,3.8f);p.lineTo(21,14.5f);
-                c.drawPath(p,ink);p.reset();
-                ink.setStyle(Paint.Style.FILL);
-                c.drawOval(10,15.2f,15.8f,19.5f,ink);
-                c.drawOval(16.1f,12.7f,21.8f,17.1f,ink);
+                c.drawRoundRect(3.2f,3.8f,7.8f,20.2f,1.3f,1.3f,ink);
+                c.drawRoundRect(9.4f,3.8f,14f,20.2f,1.3f,1.3f,ink);
+                c.save();c.rotate(-13,18.3f,12);c.drawRoundRect(16.1f,4.4f,20.7f,20.2f,1.3f,1.3f,ink);c.restore();
+                c.drawLine(4.5f,7.2f,6.5f,7.2f,ink);c.drawLine(10.7f,7.2f,12.7f,7.2f,ink);
                 break;
             case "star":
                 for(int i=0;i<10;i++){

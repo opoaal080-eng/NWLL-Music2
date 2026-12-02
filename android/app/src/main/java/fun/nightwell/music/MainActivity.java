@@ -402,7 +402,7 @@ public final class MainActivity extends Activity {
     private android.graphics.Bitmap cachedProfileAvatar;
     private String cachedProfileUser="", cachedProfileNickname="";
     private static final int PLAYLIST_DOCUMENT = 633;
-    private AlertDialog transferDialog;
+    private NightwellDialog transferDialog;
     private EditText transferInput,transferTitle;
     private Spinner transferMode;
     private Spinner transferMethod;
@@ -580,89 +580,8 @@ public final class MainActivity extends Activity {
     }
     // Common iOS-like presentation for every Android action, settings and
     // confirmation window: bottom anchored, wide, rounded, softly dimmed.
-    void styleSheet(AlertDialog dialog){
-        dialog.setOnShowListener(ignored->{
-            Window window=dialog.getWindow();
-            if(window==null)return;
-            window.setBackgroundDrawable(glass(32));
-            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            WindowManager.LayoutParams params=window.getAttributes();
-            params.gravity=Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL;
-            params.dimAmount=.18f;
-            params.y=dp(8);
-            window.setAttributes(params);
-            int width=Math.min(dp(isLandscapeLayout()?760:600),
-                getResources().getDisplayMetrics().widthPixels-dp(isLandscapeLayout()?28:16));
-            window.setLayout(width,WindowManager.LayoutParams.WRAP_CONTENT);
-            View decor=window.getDecorView();
-            decor.setPadding(dp(10),dp(10),dp(10),dp(14));
-            decor.post(()->{
-                int limit=(int)(getResources().getDisplayMetrics().heightPixels*
-                    (isLandscapeLayout()?.94f:.90f));
-                if(decor.getHeight()>limit)window.setLayout(width,limit);
-            });
-            window.setNavigationBarColor(0xff101114);
-            for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,
-                    AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
-                Button button=dialog.getButton(which);
-                if(button==null)continue;
-                button.setAllCaps(false);
-                button.setTextSize(16);
-                button.setTextColor(which==AlertDialog.BUTTON_NEGATIVE?
-                    0xffb6bac7:0xffeeeeee);
-                button.setMinHeight(dp(49));
-                button.setBackground(touchSurface(0xff292b30,19));
-            }
-            if(android.animation.ValueAnimator.areAnimatorsEnabled()){
-                decor.setAlpha(0f);
-                decor.setTranslationY(dp(28));
-                decor.setScaleX(.97f);
-                decor.setScaleY(.97f);
-                decor.animate().alpha(1f).translationY(0f)
-                    .scaleX(1f).scaleY(1f).setDuration(280)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
-            }
-        });
-    }
-    // Use a wide bottom sheet for the major navigation screens; keep generic
-    // one-off confirmation dialogs as small floating windows.
-    void styleNavigationSheet(AlertDialog dialog){
-        dialog.setOnShowListener(ignored->{
-            Window window=dialog.getWindow();
-            if(window==null)return;
-            window.setBackgroundDrawable(glass(32));
-            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            WindowManager.LayoutParams attrs=window.getAttributes();
-            attrs.gravity=Gravity.BOTTOM;
-            attrs.dimAmount=.18f;
-            window.setAttributes(attrs);
-            int width=getResources().getDisplayMetrics().widthPixels-
-                dp(isLandscapeLayout()?30:16);
-            int maxHeight=(int)(getResources().getDisplayMetrics().heightPixels*
-                (isLandscapeLayout()?.91f:.83f));
-            window.setLayout(width,WindowManager.LayoutParams.WRAP_CONTENT);
-            View decor=window.getDecorView();
-            decor.setPadding(dp(6),dp(5),dp(6),dp(9));
-            decor.post(()->{
-                if(decor.getHeight()>maxHeight)window.setLayout(width,maxHeight);
-            });
-            window.setNavigationBarColor(0xff0d0e11);
-            for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE}){
-                Button button=dialog.getButton(which);
-                if(button==null)continue;
-                button.setAllCaps(false);
-                button.setTextSize(14);
-                button.setTextColor(0xfff1f2f5);
-                button.setBackground(touchSurface(0xff33353b,14));
-                button.setPadding(dp(14),dp(9),dp(14),dp(9));
-            }
-            if(android.animation.ValueAnimator.areAnimatorsEnabled()){
-                decor.setAlpha(0f);decor.setTranslationY(dp(15));
-                decor.animate().alpha(1f).translationY(0f).setDuration(240)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
-            }
-        });
-    }
+    void styleSheet(NightwellDialog dialog){dialog.presentation(false);}
+    void styleNavigationSheet(NightwellDialog dialog){dialog.presentation(true);}
 
     // Wrap each logical setting in a quiet surface instead of stacking a
     // wall of loose controls, hints and sliders.
@@ -779,7 +698,7 @@ public final class MainActivity extends Activity {
             entries.addView(line,params);
             if(playing)focused[0]=line;
         }
-        AlertDialog dialog=new AlertDialog.Builder(this)
+        NightwellDialog dialog=new NightwellDialog.Builder(this)
             .setTitle("Очередь воспроизведения")
             .setView(scroll)
             .setPositiveButton("Готово",null).create();
@@ -806,7 +725,7 @@ public final class MainActivity extends Activity {
     }
 
     // A single in-place carousel. Page changes never recreate the dialog.
-    // Previously switching between cards closed and reopened AlertDialog, which
+    // Previously switching between cards closed and reopened NightwellDialog, which
     // looked like flickering and lost swipe/long-press gesture continuity.
     void showDepthQueue(){
         final int playing=playback==null?-1:playback.player.getCurrentMediaItemIndex();
@@ -872,7 +791,7 @@ public final class MainActivity extends Activity {
         help.setPadding(dp(3),dp(10),dp(3),dp(3));
         panel.addView(help);
 
-        AlertDialog dialog=new AlertDialog.Builder(this).setView(scroll).create();
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setView(scroll).create();
         close.setOnClickListener(v->dialog.dismiss());
 
         final Runnable[] render=new Runnable[1];
@@ -1337,7 +1256,7 @@ public final class MainActivity extends Activity {
             android.util.Log.w("NightwellAudioRoute","System output picker unavailable",ignored);
         }
         try{
-            new AlertDialog.Builder(this)
+            new NightwellDialog.Builder(this)
                 .setTitle("Устройство вывода")
                 .setMessage("Сейчас: "+audioOutputName()+"\\nВыберите настройки подключения устройства.")
                 .setItems(new String[]{"Bluetooth","Настройки звука"},(dialog,which)->{
@@ -1535,7 +1454,7 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);
             p.bottomMargin=dp(8);panel.addView(item,p);
         }
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Слушать вместе")
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Слушать вместе")
             .setView(panel).setPositiveButton("Готово",null).create();
         final Runnable[] refreshUI={null};
         refreshUI[0]=()->{
@@ -1692,9 +1611,9 @@ public final class MainActivity extends Activity {
         logout.setTextColor(0xffffaaa9);
         logout.setBackground(touchSurface(0xff30262a,17));
         panel.addView(logout,new LinearLayout.LayoutParams(-1,dp(54)));
-        AlertDialog sheet=new AlertDialog.Builder(this).setTitle("Профиль")
+        NightwellDialog sheet=new NightwellDialog.Builder(this).setTitle("Профиль")
             .setView(panel).setPositiveButton("Готово",null).create();
-        logout.setOnClickListener(v->new AlertDialog.Builder(this)
+        logout.setOnClickListener(v->new NightwellDialog.Builder(this)
             .setTitle("Выйти из аккаунта?")
             .setNegativeButton("Отмена",null)
             .setPositiveButton("Выйти",(dialog,which)->{
@@ -1715,7 +1634,7 @@ public final class MainActivity extends Activity {
         panel.addView(entries);
         ScrollView scroll=new ScrollView(this);
         scroll.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this)
+        NightwellDialog dialog=new NightwellDialog.Builder(this)
             .setTitle("Мои устройства")
             .setView(scroll)
             .setPositiveButton("Готово",null).create();
@@ -1743,7 +1662,7 @@ public final class MainActivity extends Activity {
                             +" · "+deviceName+(current?" · Это устройство":"")
                             +(device.optBoolean("blocked")?" · Недоступно":"");
                         TextView remove=sheetAction(label+"    ×",()->{
-                            new AlertDialog.Builder(this)
+                            new NightwellDialog.Builder(this)
                                 .setTitle("Удалить устройство?")
                                 .setMessage("После отвязки потребуется зарегистрировать его заново.")
                                 .setNegativeButton("Отмена",null)
@@ -1810,7 +1729,7 @@ public final class MainActivity extends Activity {
             JSONArray tickets=data.optJSONArray("tickets");
             LinearLayout panel=column();panel.setPadding(dp(18),dp(12),dp(18),dp(12));
             ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-            AlertDialog dialog=new AlertDialog.Builder(this).setTitle(adminMode?"Управление обращениями":"Обращения").setView(scroll).setNegativeButton("Закрыть",null).create();
+            NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(adminMode?"Управление обращениями":"Обращения").setView(scroll).setNegativeButton("Закрыть",null).create();
             if(!adminMode)panel.addView(action("＋ Новое обращение",()->{dialog.dismiss();supportCreate();}));
             panel.addView(action(adminMode?"Мои обращения":"Администрирование",()->{
                 dialog.dismiss();
@@ -1862,7 +1781,7 @@ public final class MainActivity extends Activity {
         },uploadResult->supportDetail(id,adminMode));
     }
     void chooseSupportAttachment(){
-        new AlertDialog.Builder(this).setTitle("Прикрепить вложение")
+        new NightwellDialog.Builder(this).setTitle("Прикрепить вложение")
             .setItems(new String[]{"Файлы","Галерея"},(dialog,which)->{
                 Intent choose=new Intent(which==0?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_GET_CONTENT);
                 choose.setType(which==0?"*/*":"image/*");
@@ -1884,9 +1803,9 @@ public final class MainActivity extends Activity {
         String[] values={"question","bug","suggestion","account","other"};
         kindPicker.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));kindPicker.setBackground(fieldSurface(0x88262a33,18));
         form.addView(kindPicker);form.addView(body);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Новое обращение").setView(form).setNegativeButton("Отмена",null).setPositiveButton("Отправить",null).create();
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Новое обращение").setView(form).setNegativeButton("Отмена",null).setPositiveButton("Отправить",null).create();
         styleSheet(dialog);dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+        dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(subject.length()<4||body.length()<5){Toast.makeText(this,"Заполни тему и описание",Toast.LENGTH_SHORT).show();return;}
             task(()->api.request("api/support/tickets","POST",new JSONObject().put("subject",subject.getText().toString()).put("body",body.getText().toString()).put("kind",values[kindPicker.getSelectedItemPosition()])),result->{dialog.dismiss();supportTickets(false);});
         });
@@ -1962,15 +1881,15 @@ public final class MainActivity extends Activity {
                 panel.addView(supportAttachment(attachment,()->downloadSupportFile(id,attachment)));
             }
             ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-            AlertDialog dialog=new AlertDialog.Builder(this).setTitle(data.optString("subject")).setView(scroll).setNegativeButton("Закрыть",null).create();
+            NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(data.optString("subject")).setView(scroll).setNegativeButton("Закрыть",null).create();
             if(!data.optString("status").equals("closed"))panel.addView(action("Прикрепить файл до 10 МБ",()->{supportUploadTicket=id;supportUploadAdmin=adminMode;dialog.dismiss();chooseSupportAttachment();}));
             if(!data.optString("status").equals("closed"))panel.addView(action(adminMode?"Ответить":"Дополнить",()->{
                 EditText reply=new EditText(this);reply.setMinLines(3);
-                new AlertDialog.Builder(this).setTitle("Сообщение").setView(reply).setNegativeButton("Отмена",null).setPositiveButton("Отправить",(d,n)->task(()->api.request((adminMode?"api/support/admin/tickets/":"api/support/tickets/")+id+"/messages","POST",new JSONObject().put("body",reply.getText().toString())),result->{dialog.dismiss();supportDetail(id,adminMode);})).show();
+                new NightwellDialog.Builder(this).setTitle("Сообщение").setView(reply).setNegativeButton("Отмена",null).setPositiveButton("Отправить",(d,n)->task(()->api.request((adminMode?"api/support/admin/tickets/":"api/support/tickets/")+id+"/messages","POST",new JSONObject().put("body",reply.getText().toString())),result->{dialog.dismiss();supportDetail(id,adminMode);})).show();
             }));
             if(adminMode)panel.addView(action("Изменить статус",()->{
                 String[] statuses={"new","in_progress","waiting_user","resolved","closed"};
-                new AlertDialog.Builder(this).setItems(statuses,(d,n)->task(()->api.request("api/support/admin/tickets/"+id+"/status","PATCH",new JSONObject().put("status",statuses[n])),result->{dialog.dismiss();supportDetail(id,true);})).show();
+                new NightwellDialog.Builder(this).setItems(statuses,(d,n)->task(()->api.request("api/support/admin/tickets/"+id+"/status","PATCH",new JSONObject().put("status",statuses[n])),result->{dialog.dismiss();supportDetail(id,true);})).show();
             }));
             styleSheet(dialog);dialog.show();
         });
@@ -2098,7 +2017,10 @@ public final class MainActivity extends Activity {
         }
     }
     private void backFromLibrary(){if(!selectedPlaylist.isEmpty())navigate("Плейлисты");else navigate("Медиатека");}
+    private int screenTransitionDirection=0;
+    private int tabPosition(String value){if("Главная".equals(value))return 0;if("Поиск".equals(value))return 1;return 2;}
     void navigate(String next){
+        if(!next.equals(screen)){int oldTab=tabPosition(screen),newTab=tabPosition(next);screenTransitionDirection=oldTab==newTab?("Медиатека".equals(next)?-1:1):Integer.compare(newTab,oldTab);}
         generation++;
         api.cancelSearch();
         if(pendingSearch!=null)ui.removeCallbacks(pendingSearch);
@@ -2146,7 +2068,7 @@ public final class MainActivity extends Activity {
         }
         if(atmosphere!=null)atmosphere.setVisibility(screen.equals("Главная")?View.VISIBLE:View.GONE);
         updateCoverBackdrop();
-        if(android.animation.ValueAnimator.areAnimatorsEnabled()){body.setAlpha(.5f);body.animate().alpha(1).setDuration(180);}
+        int direction=screenTransitionDirection;screenTransitionDirection=0;if(direction!=0&&android.animation.ValueAnimator.areAnimatorsEnabled()){body.animate().cancel();body.setAlpha(.62f);body.setTranslationX(dp(18)*direction);body.animate().alpha(1).translationX(0).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();}
         if(ribbon!=null){ribbon.running(false);ribbon.setVisibility(View.GONE);}body.removeAllViews();list=null;search=null;searchSuggestions=null;artistStrip=null;adapter=null;favoriteCount=null;
         if(screen.equals("Медиатека")){showLibraryOverview();return;}
         if(!screen.equals("Главная")){
@@ -3448,7 +3370,7 @@ public final class MainActivity extends Activity {
         java.util.List<String> artists=splitArtistNames(raw);
         if(artists.isEmpty())return;
         if(artists.size()==1){openArtistProfile(artists.get(0));return;}
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Выбери исполнителя")
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Выбери исполнителя")
             .setItems(artists.toArray(new String[0]),(d,index)->openArtistProfile(artists.get(index)))
             .create();
         styleSheet(dialog);dialog.show();
@@ -3481,7 +3403,7 @@ public final class MainActivity extends Activity {
         content.addView(info);
         LinearLayout songs=column();content.addView(songs);
         ScrollView scroll=new ScrollView(this);scroll.addView(content);
-        AlertDialog dialog=new AlertDialog.Builder(this).setView(scroll)
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setView(scroll)
             .setNegativeButton("Закрыть",(d,w)->{}).create();
         styleSheet(dialog);dialog.show();
         String owner=user;
@@ -3572,12 +3494,12 @@ public final class MainActivity extends Activity {
             TextView note=text("Настроение и язык определяются по описанию треков и могут совпадать не точно.",12);note.setTextColor(0xffaaaaaa);note.setPadding(0,dp(8),0,0);panel.addView(note);
         };render[0].run();
         android.widget.ScrollView scroll=new android.widget.ScrollView(this);scroll.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Настроить подборку").setView(scroll).setPositiveButton("Применить",null).setNeutralButton("Сбросить",null).setNegativeButton("Отмена",null).create();
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Настроить подборку").setView(scroll).setPositiveButton("Применить",null).setNeutralButton("Сбросить",null).setNegativeButton("Отмена",null).create();
         styleSheet(dialog);dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{java.util.Arrays.fill(draft.selected,0);render[0].run();});
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-            task(()->{try{JSONObject result=api.request("api/wave-options");if(result.optInt("version")<1)throw new java.io.IOException();return result;}catch(Exception error){ui.post(()->{if(dialog.isShowing())dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);});throw new java.io.IOException("Для настроек подборки нужно обновить сервер Nightwell Music.");}},value->{
+        dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setOnClickListener(v->{java.util.Arrays.fill(draft.selected,0);render[0].run();});
+        dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(false);
+            task(()->{try{JSONObject result=api.request("api/wave-options");if(result.optInt("version")<1)throw new java.io.IOException();return result;}catch(Exception error){ui.post(()->{if(dialog.isShowing())dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(true);});throw new java.io.IOException("Для настроек подборки нужно обновить сервер Nightwell Music.");}},value->{
                 if(!account.equals(user)||isDestroyed())return;
                 cancelMix();draft.save(this,origin,account);dialog.dismiss();wave();
             });
@@ -4115,7 +4037,7 @@ public final class MainActivity extends Activity {
         if(!currentID.equals(id))return;acceptLyrics(id,v);lyricLines=v.optBoolean("synced")?v.optJSONArray("lines"):null;lyricsTrack=id;activeLyric=-2;activeLyricWord=-2;
         lyricsScroll=new android.widget.ScrollView(this);lyricsText=text("",26);lyricsText.setGravity(Gravity.CENTER);lyricsText.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);lyricsText.setPadding(dp(22),dp(28),dp(22),dp(28));lyricsText.setLineSpacing(dp(16),1);lyricsScroll.addView(lyricsText);
         if(lyricLines==null||lyricLines.length()==0)lyricsText.setText(v.optString("plain",v.optString("message",lyricsPending(v)?"Ищем подходящий текст…":"Текст пока не найден")));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Текст песни · "+v.optString("source")).setView(lyricsScroll).setPositiveButton("Закрыть",null).create();dialog.setOnDismissListener(d->{ui.removeCallbacks(lyricTicker);lyricsText=null;lyricsScroll=null;lyricLines=null;lyricLayoutTrack="";lyricDynamicSpans.clear();});styleSheet(dialog);dialog.show();status.setText("");syncLyrics(playback==null?0:playback.player.getCurrentPosition()/1000.0);ui.removeCallbacks(lyricTicker);ui.postDelayed(lyricTicker,160);
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Текст песни · "+v.optString("source")).setView(lyricsScroll).setPositiveButton("Закрыть",null).create();dialog.setOnDismissListener(d->{ui.removeCallbacks(lyricTicker);lyricsText=null;lyricsScroll=null;lyricLines=null;lyricLayoutTrack="";lyricDynamicSpans.clear();});styleSheet(dialog);dialog.show();status.setText("");syncLyrics(playback==null?0:playback.player.getCurrentPosition()/1000.0);ui.removeCallbacks(lyricTicker);ui.postDelayed(lyricTicker,160);
     });}
     // Build clickable lyric spans once per lyrics payload. Each word tick updates
     // only the existing paint spans, not the text, its layout, or the scroll offset.
@@ -4440,7 +4362,7 @@ public final class MainActivity extends Activity {
         web.loadDataWithBaseURL(origin,html,"text/html","UTF-8",null);
         android.widget.FrameLayout videoFrame=new android.widget.FrameLayout(this);
         videoFrame.addView(web,new android.widget.FrameLayout.LayoutParams(-1,dp(260)));
-        AlertDialog dialog=new AlertDialog.Builder(this)
+        NightwellDialog dialog=new NightwellDialog.Builder(this)
             .setTitle("Клип · "+track.optString("title")).setView(videoFrame)
             .setNegativeButton("Закрыть",null).create();
         dialog.setOnDismissListener(d->{
@@ -4680,7 +4602,7 @@ public final class MainActivity extends Activity {
                 else {
                     String[] names=new String[playlists.length()];
                     for(int i=0;i<names.length;i++)names[i]=playlists.optJSONObject(i).optString("name");
-                    AlertDialog choose=new AlertDialog.Builder(this).setTitle("В плейлист")
+                    NightwellDialog choose=new NightwellDialog.Builder(this).setTitle("В плейлист")
                         .setItems(names,(x,i)->task(()->api.request(
                             "api/playlists/"+playlists.optJSONObject(i).getString("id")+"/tracks/"+id,
                             "POST",null),v->{})).create();
@@ -4693,7 +4615,7 @@ public final class MainActivity extends Activity {
         final int gen=++generation;api.cancelSearch();
         if(pendingSearch!=null)ui.removeCallbacks(pendingSearch);
         final String id=p.optString("id");
-        screen=p.optString("name");selectedPlaylist=id;
+        screenTransitionDirection=1;screen=p.optString("name");selectedPlaylist=id;
         String cached=getSharedPreferences("playlist-snapshots",MODE_PRIVATE).getString(playlistSnapshotKey(id),null);
         try{shown=cached==null?new JSONArray():orderedPlaylistReplacement(new JSONArray(cached),id);}catch(Exception ignored){shown=new JSONArray();}
         showScreen();updateList();
@@ -4709,18 +4631,15 @@ public final class MainActivity extends Activity {
         });
     }
     void nightwellOptions(String title,String[] options,java.util.function.IntConsumer selected){
-        LinearLayout panel=column();panel.setPadding(dp(20),dp(14),dp(20),dp(22));
-        TextView heading=text(title,24);heading.setTextColor(0xffeeeeee);
-        heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
-        heading.setPadding(0,dp(10),0,dp(18));panel.addView(heading);
-        AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).create();
+        LinearLayout panel=column();panel.setPadding(dp(4),dp(4),dp(4),dp(8));
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(title).setView(panel).create();
         for(int index=0;index<options.length;index++){
             final int choice=index;
             TextView entry=sheetAction(options[index],()->{dialog.dismiss();selected.accept(choice);});
             entry.setTextSize(16);
             entry.setMinHeight(dp(49));
             entry.setPadding(dp(16),0,dp(16),0);
-            entry.setBackground(touchSurface(0xff25272c,19));
+            entry.setBackground(touchSurface(0x10ffffff,16));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(49));
             lp.setMargins(0,dp(4),0,dp(4));panel.addView(entry,lp);
         }
@@ -4735,7 +4654,7 @@ public final class MainActivity extends Activity {
             int n=selected-(kind.equals("playlist")?1:0);
             if(n==0){if(kind.equals("likes"))download(shown);else task(()->api.request("api/playlists/"+id+"/tracks"),v->download(v.optJSONArray("tracks")));}
             else if(n==1)shareCollection(kind,id);
-            else {AlertDialog confirm=new AlertDialog.Builder(this).setMessage("Удалить плейлист?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,b)->task(()->api.request("api/playlists/"+id,"DELETE",null),v->load())).create();styleSheet(confirm);confirm.show();}
+            else {NightwellDialog confirm=new NightwellDialog.Builder(this).setMessage("Удалить плейлист?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,b)->task(()->api.request("api/playlists/"+id,"DELETE",null),v->load())).create();styleSheet(confirm);confirm.show();}
         });
     }
     void shareCollection(String kind,String playlistID){
@@ -4811,7 +4730,7 @@ public final class MainActivity extends Activity {
     void share(String url){startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,url),"Поделиться"));}
     void download(JSONArray items){if(items==null)return;if(user.isEmpty()){auth();return;}String account=user;status.setText("Добавляем в фоновую очередь…");task(()->{if(!api.request("api/premium/me").optBoolean("premium"))throw new java.io.IOException("Скачивание доступно с Premium — 150 ₽ за 30 дней.");BackgroundDownloads.enqueue(this,origin,account,items);return new JSONObject();},v->status.setText(BackgroundDownloads.progress(this)));}
     interface InputDone{void run(String value);}
-    void input(String title,InputDone done){EditText field=new EditText(this);AlertDialog dialog=new AlertDialog.Builder(this).setTitle(title).setView(field).setPositiveButton("Сохранить",(d,n)->done.run(field.getText().toString())).setNegativeButton("Отмена",null).create();styleSheet(dialog);dialog.show();}
+    void input(String title,InputDone done){EditText field=new EditText(this);NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(title).setView(field).setPositiveButton("Сохранить",(d,n)->done.run(field.getText().toString())).setNegativeButton("Отмена",null).create();styleSheet(dialog);dialog.show();}
     private String lastQualityNoticeKey="";
     private void verifyAudioQualitySupport() {
         if(user.isEmpty()||api==null)return;
@@ -4890,7 +4809,7 @@ public final class MainActivity extends Activity {
             field.setSingleLine(true);
             field.setText(profile.optString("nickname",""));
             field.setHint("Ник, от 2 до 32 символов");
-            new AlertDialog.Builder(this).setTitle("Изменить ник")
+            new NightwellDialog.Builder(this).setTitle("Изменить ник")
                 .setView(field).setNegativeButton("Отмена",null)
                 .setPositiveButton("Сохранить",(d,which)->{
                     String nickname=field.getText().toString().trim();
@@ -4996,7 +4915,7 @@ public final class MainActivity extends Activity {
             "Версия и сведения о сборке"
         };
         final String[] symbols={"palette","sliders","wave","shield","info"};
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Настройки")
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Настройки")
             .setView(list).setPositiveButton("Готово",null).create();
         for(int i=0;i<pages.length;i++){
             final String selected=pages[i];
@@ -5242,7 +5161,7 @@ public final class MainActivity extends Activity {
         version.setTextColor(0xff9696a1);version.setPadding(0,dp(12),0,0);panel.addView(version);
         }
         arrangeSettingsControls(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(page).setView(scroll)
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(page).setView(scroll)
             .setPositiveButton("Назад",(d,w)->settings())
             .setNegativeButton("Закрыть",null).create();
         styleNavigationSheet(dialog);dialog.show();
@@ -5563,7 +5482,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
         scroll.removeView(panel);Dialog dialog=premiumSheet("Nightwell Premium",panel,true,null);
         final boolean[] checking={false};
-        renewalCancel.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Отключить автопродление?").setMessage("Оплаченный Premium останется активным до конца срока.").setNegativeButton("Назад",null).setPositiveButton("Отключить",(d,w)->{
+        renewalCancel.setOnClickListener(v->new NightwellDialog.Builder(this).setTitle("Отключить автопродление?").setMessage("Оплаченный Premium останется активным до конца срока.").setNegativeButton("Назад",null).setPositiveButton("Отключить",(d,w)->{
             renewalCancel.setEnabled(false);String owner=user;
             io.execute(()->{boolean ok=false;try{JSONObject result=api.request("api/premium/lava/cancel-renewal","POST",new JSONObject());ok="disabled".equals(result.optString("auto_renewal"));}catch(Exception ignored){}
                 final boolean confirmed=ok;ui.post(()->{if(isDestroyed()||!dialog.isShowing()||!owner.equals(user))return;renewalCancel.setEnabled(true);renewalNote.setText(confirmed?"Автопродление отключено. Оплаченный срок сохранён.":"Lava не подтвердила отмену.");if(confirmed)renewalCancel.setVisibility(View.GONE);});});
@@ -5574,7 +5493,7 @@ public final class MainActivity extends Activity {
         });};
         refresh.setOnClickListener(v->check.run());premiumRefresh=check;dialog.setOnDismissListener(d->{if(premiumRefresh==check)premiumRefresh=null;});dialog.show();check.run();
     }
-    private AlertDialog activeAuthDialog;
+    private NightwellDialog activeAuthDialog;
     void auth(){
         if(activeAuthDialog!=null&&activeAuthDialog.isShowing())return;
         LinearLayout form=column();form.setPadding(dp(20),dp(4),dp(20),dp(8));
@@ -5585,19 +5504,19 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams field=new LinearLayout.LayoutParams(-1,-2);field.bottomMargin=dp(10);
         form.addView(email,field);form.addView(password);
         TextView feedback=text("",13);feedback.setTextColor(0xffffb1b1);feedback.setPadding(0,dp(8),0,dp(4));feedback.setVisibility(View.GONE);form.addView(feedback);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Вход").setView(form)
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Вход").setView(form)
             .setPositiveButton("Войти",null).setNeutralButton("Регистрация",null)
             .setNegativeButton("Отмена",null).create();
         styleSheet(dialog);dialog.setOnDismissListener(d->{if(activeAuthDialog==dialog)activeAuthDialog=null;});
         activeAuthDialog=dialog;dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->loginFromDialog(dialog,email,password,feedback,false));
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->loginFromDialog(dialog,email,password,feedback,true));
+        dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setOnClickListener(v->loginFromDialog(dialog,email,password,feedback,false));
+        dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setOnClickListener(v->loginFromDialog(dialog,email,password,feedback,true));
     }
-    void loginFromDialog(AlertDialog dialog,EditText email,EditText password,TextView feedback,boolean register){
+    void loginFromDialog(NightwellDialog dialog,EditText email,EditText password,TextView feedback,boolean register){
         String address=email.getText().toString().trim(),secret=password.getText().toString();
         if(address.isEmpty()||secret.isEmpty()){feedback.setText("Введи email и пароль.");feedback.setVisibility(View.VISIBLE);return;}
         feedback.setText(register?"Регистрируем аккаунт…":"Выполняем вход…");feedback.setTextColor(0xffdddddd);feedback.setVisibility(View.VISIBLE);
-        Button accept=dialog.getButton(AlertDialog.BUTTON_POSITIVE),signup=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        Button accept=dialog.getButton(NightwellDialog.BUTTON_POSITIVE),signup=dialog.getButton(NightwellDialog.BUTTON_NEUTRAL);
         accept.setEnabled(false);signup.setEnabled(false);
         final boolean[] pending={true};
         ui.postDelayed(()->{if(!pending[0]||isDestroyed()||!dialog.isShowing())return;pending[0]=false;accept.setEnabled(true);signup.setEnabled(true);feedback.setTextColor(0xffffb1b1);feedback.setText("Вход не завершился за 35 секунд. Сервер не отвечает приложению. Попробуй снова.");},35000);
@@ -5744,16 +5663,16 @@ public final class MainActivity extends Activity {
     }
     void handlePlaylistDocument(int result,Intent data){
         if(result!=RESULT_OK||data==null||data.getData()==null||transferDialog==null||!transferDialog.isShowing())return;
-        final Uri uri=data.getData();final AlertDialog dialog=transferDialog;final EditText target=transferInput;final TextView note=transferNote;final int ticket=++transferReadGeneration;
-        note.setText("Читаем файл…");dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+        final Uri uri=data.getData();final NightwellDialog dialog=transferDialog;final EditText target=transferInput;final TextView note=transferNote;final int ticket=++transferReadGeneration;
+        note.setText("Читаем файл…");dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(false);
         io.execute(()->{
             try{
                 String name="Список треков";
                 try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){if(cursor!=null&&cursor.moveToFirst()&&!cursor.isNull(0))name=cursor.getString(0);}
                 final String fileName=name;final String text;
                 try(java.io.InputStream stream=getContentResolver().openInputStream(uri)){text=PlaylistImportFile.read(stream);}
-                ui.post(()->{if(transferDialog!=dialog||!dialog.isShowing()||ticket!=transferReadGeneration)return;target.setText(text);note.setText("Выбран файл: "+fileName);dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);});
-            }catch(Exception ex){ui.post(()->{if(transferDialog!=dialog||!dialog.isShowing()||ticket!=transferReadGeneration)return;note.setText(ex.getMessage()==null?"Не удалось прочитать файл":ex.getMessage());dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);});}
+                ui.post(()->{if(transferDialog!=dialog||!dialog.isShowing()||ticket!=transferReadGeneration)return;target.setText(text);note.setText("Выбран файл: "+fileName);dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(true);});
+            }catch(Exception ex){ui.post(()->{if(transferDialog!=dialog||!dialog.isShowing()||ticket!=transferReadGeneration)return;note.setText(ex.getMessage()==null?"Не удалось прочитать файл":ex.getMessage());dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(true);});}
         });
     }
     // Neural transfer is optional and runs locally; the standard path remains the default.
@@ -5796,7 +5715,7 @@ public final class MainActivity extends Activity {
             if(transferMissingReport.isEmpty())return;
             final String report=transferMissingReport;
             String preview=report.length()>14000?report.substring(0,14000)+"\n…":report;
-            new AlertDialog.Builder(this).setTitle("Ненайденные треки").setMessage(preview)
+            new NightwellDialog.Builder(this).setTitle("Ненайденные треки").setMessage(preview)
                 .setNegativeButton("Закрыть",null)
                 .setPositiveButton("Поделиться",(d,which)->{
                     Intent intent=new Intent(Intent.ACTION_SEND);intent.setType("text/plain");
@@ -5806,7 +5725,7 @@ public final class MainActivity extends Activity {
         });
         transferMissingButton=missing;panel.addView(missing);
         ScrollView form=new ScrollView(this);form.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Перенести музыку").setView(form)
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Перенести музыку").setView(form)
             .setNegativeButton("Закрыть",null).setNeutralButton("Найти треки",null).setPositiveButton("Добавить",null).create();
         transferDialog=dialog;
         dialog.setOnDismissListener(ignored->{
@@ -5814,8 +5733,8 @@ public final class MainActivity extends Activity {
             if(transferDialog==dialog){transferReadGeneration++;transferDialog=null;transferInput=null;transferTitle=null;transferMode=null;transferNote=null;}
         });
         styleSheet(dialog);dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+        dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(false);
+        dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
             if(transferBusy)return;
             String raw=input.getText().toString(),titleText=title.getText().toString().trim();
             if(raw.trim().isEmpty()||titleText.isEmpty()){result.setText("Укажи название плейлиста и список треков");return;}
@@ -5823,8 +5742,8 @@ public final class MainActivity extends Activity {
             final String mode=new String[]{"safe","balanced","wide"}[modes.getSelectedItemPosition()];
             final boolean neural=method.getSelectedItemPosition()==1;
             final NativeAPI client=api;final String owner=user;
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(false);
+            dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(false);
             result.setText(neural?"Обучаем нейросеть и сопоставляем на телефоне…":"Разбираем список и сопоставляем на устройстве…");
             io.execute(()->{
                 try{
@@ -5888,24 +5807,24 @@ public final class MainActivity extends Activity {
                         missing.setText("Не найдено: "+missingTotal+" · Показать список");
                         missing.setVisibility(missingTotal>0?View.VISIBLE:View.GONE);
                         result.setText("Найдено "+ready+" из "+rows.length()+" · "+(neural?"нейросеть":"обычный поиск")+" на телефоне");
-                        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
-                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(ready>0);
+                        dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(true);
+                        dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(ready>0);
                     });
                 }catch(Exception ex){
                     ui.post(()->{
                         if(ticket!=transferGeneration||transferDialog!=dialog||!dialog.isShowing())return;
                         transferBusy=false;result.setText(friendly(ex));
-                        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+                        dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(true);
                     });
                 }
             });
         });
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+        dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(transferBusy||transferMatches.length()==0)return;
             transferBusy=true;final int ticket=++transferGeneration;final NativeAPI client=api;final String owner=user;
             final String titleText=title.getText().toString().trim();final JSONArray rows=transferMatches;
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+            dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(false);
+            dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(false);
             result.setText("Сохраняем плейлист с телефона…");
             io.execute(()->{
                 try{
@@ -5939,14 +5858,14 @@ public final class MainActivity extends Activity {
                         if(ticket!=transferGeneration||transferDialog!=dialog||!dialog.isShowing()||client!=api||!owner.equals(user))return;
                         transferBusy=false;
                         result.setText("Плейлист: "+count+"/"+total+" треков. Ошибок сохранения: "+errors);
-                        if(count<total)dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                        if(count<total)dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(true);
                         if(count==total)load();
                     });
                 }catch(Exception e){
                     ui.post(()->{
                         if(ticket!=transferGeneration||transferDialog!=dialog||!dialog.isShowing())return;
                         transferBusy=false;result.setText(friendly(e)+"\nМожно повторить сохранение.");
-                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                        dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(true);
                     });
                 }
             });

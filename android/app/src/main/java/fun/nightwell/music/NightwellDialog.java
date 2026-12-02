@@ -1,0 +1,82 @@
+package fun.nightwell.music;
+
+import android.app.Dialog;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Bundle;
+import android.view.*;
+import android.widget.*;
+import java.util.LinkedHashMap;
+
+/** App-owned sheet chrome, titles, options and action buttons. No platform AlertDialog layout. */
+final class NightwellDialog extends Dialog {
+    private final Builder spec;
+    private final LinkedHashMap<Integer,Button> buttons=new LinkedHashMap<>();
+    private boolean navigation;
+    private LinearLayout shell;
+    private final float density;
+    private NightwellDialog(Builder builder){super(builder.context,android.R.style.Theme_Material_NoActionBar);spec=builder;density=getContext().getResources().getDisplayMetrics().density;setCancelable(true);setCanceledOnTouchOutside(true);}
+    void presentation(boolean navigation){this.navigation=navigation;}
+    Button getButton(int which){return buttons.get(which);}
+    private int dp(float n){return Math.round(n*density);}
+    private GradientDrawable shape(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    private StateListDrawable touch(int color,int radius){StateListDrawable state=new StateListDrawable();state.addState(new int[]{android.R.attr.state_pressed},shape(0x44ffffff,radius));state.addState(new int[]{},shape(color,radius));return state;}
+    private TextView text(CharSequence text,int size){TextView v=new TextView(getContext());v.setText(text);v.setTextSize(size);v.setTextColor(0xfff4f4f5);v.setIncludeFontPadding(false);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
+    private LinearLayout column(){LinearLayout v=new LinearLayout(getContext());v.setOrientation(LinearLayout.VERTICAL);return v;}
+    @Override protected void onCreate(Bundle state){
+        super.onCreate(state);requestWindowFeature(Window.FEATURE_NO_TITLE);
+        shell=new BoundedColumn(getContext());shell.setOrientation(LinearLayout.VERTICAL);shell.setPadding(dp(16),dp(9),dp(16),dp(13));
+        GradientDrawable background=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff24252a,0xff14151a});background.setCornerRadius(dp(30));background.setStroke(dp(1),0x30ffffff);shell.setBackground(background);
+        View handle=new View(getContext());handle.setBackground(shape(0xff56575c,3));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);shell.addView(handle,hp);
+        if(spec.title!=null&&spec.title.length()>0){
+            LinearLayout header=new LinearLayout(getContext());header.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title=text(spec.title,21);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setMaxLines(3);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            NativeIconButton close=new NativeIconButton(getContext());close.setText("×");close.setTextSize(20);close.setTextColor(0xffe6e6e8);close.setGravity(Gravity.CENTER);close.setBackground(touch(0x14ffffff,20));close.setContentDescription("Закрыть");close.setOnClickListener(v->dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(40),dp(40)));
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);shell.addView(header,p);
+        }
+        LinearLayout content=column();
+        if(spec.message!=null&&spec.message.length()>0){TextView message=text(spec.message,15);message.setTextColor(0xffc7c7ce);message.setLineSpacing(dp(3),1f);message.setPadding(dp(2),dp(3),dp(2),dp(13));content.addView(message,new LinearLayout.LayoutParams(-1,-2));}
+        if(spec.items!=null){for(int i=0;i<spec.items.length;i++){final int index=i;TextView item=text(spec.items[i],16);item.setPadding(dp(14),dp(12),dp(14),dp(12));item.setMinHeight(dp(48));item.setBackground(touch(0x12ffffff,15));item.setOnClickListener(v->{dismiss();if(spec.itemListener!=null)spec.itemListener.onClick(this,index);});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);content.addView(item,lp);}}
+        if(spec.view instanceof ScrollView&&content.getChildCount()==0){shell.addView(spec.view,new LinearLayout.LayoutParams(-1,-2,1));}
+        else {
+            if(spec.view!=null)content.addView(spec.view,new LinearLayout.LayoutParams(-1,-2));
+            ScrollView scroll=new ScrollView(getContext());scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);scroll.addView(content,new ScrollView.LayoutParams(-1,-2));shell.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
+        }
+        if(!spec.actions.isEmpty()){
+            LinearLayout actions=column();actions.setPadding(0,dp(10),0,0);
+            for(int which:new int[]{BUTTON_POSITIVE,BUTTON_NEUTRAL,BUTTON_NEGATIVE}){
+                Action action=spec.actions.get(which);if(action==null)continue;Button button=new Button(getContext());button.setAllCaps(false);button.setText(action.label);button.setTextSize(15);button.setTypeface(Typeface.DEFAULT,Typeface.BOLD);button.setIncludeFontPadding(false);button.setGravity(Gravity.CENTER);button.setPadding(dp(12),dp(8),dp(12),dp(8));button.setMinHeight(dp(46));button.setMinimumHeight(dp(46));button.setElevation(0);button.setStateListAnimator(null);
+                int accent=NightwellThemeView.accent(getContext().getSharedPreferences("appearance",Context.MODE_PRIVATE).getString("nw-appearance-theme","standard"));
+                button.setTextColor(which==BUTTON_POSITIVE?Color.BLACK:0xffe5e5ea);button.setBackground(touch(which==BUTTON_POSITIVE?accent:0x18ffffff,23));
+                button.setOnClickListener(v->{dismiss();if(action.listener!=null)action.listener.onClick(this,which);});buttons.put(which,button);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(5);actions.addView(button,lp);
+            }shell.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        }
+        setContentView(shell);
+        Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.40f);window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.setNavigationBarColor(0xff111216);}
+    }
+    @Override protected void onStart(){super.onStart();Window w=getWindow();if(w==null)return;int screen=getContext().getResources().getDisplayMetrics().widthPixels;boolean landscape=getContext().getResources().getConfiguration().orientation==2;int width=Math.min(dp(landscape?720:600),screen-dp(16));w.setLayout(width,-2);WindowManager.LayoutParams lp=w.getAttributes();lp.y=dp(6);w.setAttributes(lp);
+        if(android.animation.ValueAnimator.areAnimatorsEnabled()){shell.setAlpha(0f);shell.setTranslationY(dp(26));shell.setScaleX(.97f);shell.setScaleY(.97f);shell.animate().alpha(1).translationY(0).scaleX(1).scaleY(1).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();}
+    }
+    private final class BoundedColumn extends LinearLayout{
+        BoundedColumn(Context context){super(context);}
+        @Override protected void onMeasure(int width,int height){int screen=getContext().getResources().getDisplayMetrics().heightPixels;int max=(int)(screen*(navigation?.89f:.85f));int given=MeasureSpec.getSize(height);if(MeasureSpec.getMode(height)!=MeasureSpec.UNSPECIFIED&&given>0)max=Math.min(max,given);super.onMeasure(width,MeasureSpec.makeMeasureSpec(max,MeasureSpec.AT_MOST));}
+    }
+    private static final class Action{final CharSequence label;final DialogInterface.OnClickListener listener;Action(CharSequence label,DialogInterface.OnClickListener listener){this.label=label;this.listener=listener;}}
+    static final class Builder{
+        final Context context;CharSequence title,message;View view;CharSequence[] items;DialogInterface.OnClickListener itemListener;final LinkedHashMap<Integer,Action> actions=new LinkedHashMap<>();
+        Builder(Context context){this.context=context;}
+        Builder setTitle(CharSequence value){title=value;return this;}
+        Builder setMessage(CharSequence value){message=value;return this;}
+        Builder setView(View value){view=value;return this;}
+        Builder setItems(CharSequence[] value,DialogInterface.OnClickListener listener){items=value;itemListener=listener;return this;}
+        Builder setPositiveButton(CharSequence label,DialogInterface.OnClickListener action){actions.put(BUTTON_POSITIVE,new Action(label,action));return this;}
+        Builder setNeutralButton(CharSequence label,DialogInterface.OnClickListener action){actions.put(BUTTON_NEUTRAL,new Action(label,action));return this;}
+        Builder setNegativeButton(CharSequence label,DialogInterface.OnClickListener action){actions.put(BUTTON_NEGATIVE,new Action(label,action));return this;}
+        NightwellDialog create(){return new NightwellDialog(this);}
+        NightwellDialog show(){NightwellDialog dialog=create();dialog.show();return dialog;}
+    }
+}
