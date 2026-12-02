@@ -2086,9 +2086,10 @@ public final class MainActivity extends Activity {
             LinearLayout intro=column();intro.setGravity(Gravity.CENTER);intro.setPadding(0,0,0,0);
             TextView theme=text("Твой ритм",compact?29:44);theme.setTextColor(NightwellThemeView.primary(appearanceTheme()));theme.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));theme.setLetterSpacing(-.035f);theme.setIncludeFontPadding(false);theme.setLineSpacing(0,.92f);theme.setMaxLines(1);theme.setAutoSizeTextTypeUniformWithConfiguration(29,44,1,android.util.TypedValue.COMPLEX_UNIT_SP);intro.addView(theme);theme.setGravity(Gravity.CENTER);
             android.widget.FrameLayout.LayoutParams introParams=new android.widget.FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);
-            introParams.bottomMargin=dp(compact?150:110);
+            introParams.bottomMargin=0;
             stage.addView(intro,introParams);
-            homePlay=action("▶",()->{if(currentID.isEmpty())wave();else toggle();});homePlay.setTextColor(Color.WHITE);homePlay.setTextSize(31);homePlay.setBackground(touchSurface(0x50ffffff,44));homePlay.setElevation(0);homePlay.setOnLongClickListener(v->{wave();return true;});homePlay.setContentDescription("Воспроизвести. Удерживайте для новой подборки");android.widget.FrameLayout.LayoutParams playParams=new android.widget.FrameLayout.LayoutParams(dp(88),dp(88),Gravity.CENTER);if(compact){playParams.gravity=Gravity.CENTER_VERTICAL|Gravity.RIGHT;playParams.rightMargin=dp(50);}else playParams.topMargin=dp(42);stage.addView(homePlay,playParams);
+            homePlay=action("▶",()->{if(currentID.isEmpty())wave();else toggle();});homePlay.setTextColor(Color.WHITE);homePlay.setTextSize(31);homePlay.setBackground(new PlayerGlassSurface(this,44));homePlay.setElevation(0);homePlay.setOnLongClickListener(v->{wave();return true;});homePlay.setContentDescription("Воспроизвести. Удерживайте для новой подборки");android.widget.FrameLayout.LayoutParams playParams=new android.widget.FrameLayout.LayoutParams(dp(88),dp(88),Gravity.CENTER);if(compact){playParams.gravity=Gravity.CENTER_VERTICAL|Gravity.RIGHT;playParams.rightMargin=dp(50);}else playParams.topMargin=dp(42);stage.addView(homePlay,playParams);
+            if(!compact){stage.removeView(homePlay);LinearLayout.LayoutParams centeredPlay=new LinearLayout.LayoutParams(dp(88),dp(88));centeredPlay.gravity=Gravity.CENTER_HORIZONTAL;centeredPlay.topMargin=dp(22);intro.addView(homePlay,centeredPlay);}
             homeLyric=text("",16);homeLine="";homeWord=-2;homeKineticSpans.clear();homeLyric.setGravity(Gravity.CENTER);homeLyric.setTextColor(0xffe1e1e1);homeLyric.setMaxLines(2);homeLyric.setOnClickListener(v->{JSONObject t=current();if(t!=null)showLyrics(t);});android.widget.FrameLayout.LayoutParams lyricParams=new android.widget.FrameLayout.LayoutParams(-1,dp(50),Gravity.BOTTOM);stage.addView(homeLyric,lyricParams);homeLyric.setVisibility(compact||backgroundOnly?View.VISIBLE:View.GONE);
             if(compact&&!backgroundOnly){
                 // Real two-column landscape layout. Prevent the album/lyrics
@@ -2161,7 +2162,7 @@ public final class MainActivity extends Activity {
             TextView searchGlyph=action("⌕",()->{search.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(search,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);});searchGlyph.setTextColor(0xdcffffff);searchGlyph.setBackground(null);searchGlyph.setPadding(0,0,0,0);FrameLayout.LayoutParams searchGlyphParams=new FrameLayout.LayoutParams(dp(46),dp(54),Gravity.LEFT|Gravity.CENTER_VERTICAL);searchBox.addView(searchGlyph,searchGlyphParams);
             FrameLayout.LayoutParams entryParams=new FrameLayout.LayoutParams(-1,dp(54),Gravity.CENTER_VERTICAL);entryParams.leftMargin=dp(46);entryParams.rightMargin=dp(46);searchBox.addView(search,entryParams);
             TextView clearSearch=action("×",()->search.setText(""));clearSearch.setContentDescription("Очистить поиск");clearSearch.setTextColor(0xc7ffffff);clearSearch.setVisibility(View.GONE);clearSearch.setBackground(null);clearSearch.setPadding(0,0,0,0);FrameLayout.LayoutParams clearParams=new FrameLayout.LayoutParams(dp(44),dp(54),Gravity.RIGHT|Gravity.CENTER_VERTICAL);searchBox.addView(clearSearch,clearParams);
-            LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,-2);
+            LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,dp(54));
             searchParams.bottomMargin=dp(11);
             body.addView(searchBox,searchParams);
             searchSuggestions=column();
@@ -3733,7 +3734,7 @@ public final class MainActivity extends Activity {
         }
         backward.setTextSize(20);forward.setTextSize(20);
         fullPlay.setTextColor(0xffeeeeee);fullPlay.setTextSize(25);
-        fullPlay.setBackground(touchSurface(0x50ffffff,34));
+        fullPlay.setBackground(new PlayerGlassSurface(this,34));
         fullPlay.setTextColor(NightwellThemeView.progress(appearanceTheme()));
         fullPlay.setElevation(0);
         fullPlay.setPadding(0,0,0,0);
@@ -3816,12 +3817,12 @@ public final class MainActivity extends Activity {
         // A cover must not push playback controls outside the viewport.
         // Immersive remains broad, while classic has wider side margins.
         int preferred=classic?width-54:width-40;
-        int availableHeight=Math.max(145,height-(landscape?115:345)-(getSharedPreferences("appearance",MODE_PRIVATE).getBoolean("nw-player-inline-lyrics",true)?54:0));
+        int availableHeight=Math.max(145,height-(landscape?115:345));
         int side=landscape?Math.min(width/2-36,height-116):
             Math.min(preferred,availableHeight);
         side=Math.max(145,Math.min(side,landscape?380:560));
-        FrameLayout artwork=swipeArtwork(track,classic?23:8,true);
-        fullSwipe=newTrackCarousel(true,artwork,landscape,classic?23:8);
+        FrameLayout artwork=swipeArtwork(track,24,true);
+        fullSwipe=newTrackCarousel(true,artwork,landscape,24);
         LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(dp(side),dp(side));
         layout.gravity=Gravity.CENTER_HORIZONTAL;layout.topMargin=dp(classic?7:0);layout.bottomMargin=dp(classic?13:6);
         parent.addView(fullSwipe,layout);
@@ -3857,7 +3858,7 @@ public final class MainActivity extends Activity {
         FrameLayout artwork=new FrameLayout(this);
         GradientDrawable backdrop=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff4b4e55,0xff292b31,0xff131418});backdrop.setCornerRadius(dp(radius));backdrop.setStroke(dp(1),0x4cffffff);artwork.setBackground(backdrop);artwork.setClipToOutline(true);
         TextView placeholder=text("N",94);placeholder.setGravity(Gravity.CENTER);placeholder.setTypeface(android.graphics.Typeface.create("sans-serif-black",0));placeholder.setTextColor(0x25ffffff);placeholder.setContentDescription("Обложка Nightwell Music");artwork.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));
-        ImageView cover=animate&&radius!=23?new NightwellMotionCover(this):new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);artwork.addView(cover,new FrameLayout.LayoutParams(-1,-1));if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));return artwork;
+        ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);artwork.addView(cover,new FrameLayout.LayoutParams(-1,-1));if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));return artwork;
     }
     private View swipeMiniPage(JSONObject track,boolean landscape){
         LinearLayout page=row();page.setGravity(Gravity.CENTER_VERTICAL);
@@ -4051,10 +4052,10 @@ public final class MainActivity extends Activity {
         if(playing&&getSharedPreferences("appearance",MODE_PRIVATE).getBoolean("nw-player-inline-lyrics",true)&&activeLyrics!=null&&activeLyrics.optBoolean("synced")){
             JSONArray lines=activeLyrics.optJSONArray("lines");if(lines!=null)for(int i=0;i<lines.length();i++){JSONObject item=lines.optJSONObject(i);if(item==null)continue;if(item.optDouble("time")>position)break;active=item;next=lines.optJSONObject(i+1);}if(active!=null)value=active.optString("text");
         }
-        if(value.isEmpty()){if(line.getVisibility()!=View.GONE)line.setVisibility(View.GONE);return;}
+        if(value.isEmpty()){if(line.getVisibility()!=View.GONE){line.setVisibility(View.GONE);Object original=line.getTag(android.R.id.custom);if(original instanceof Integer&&fullSwipe!=null){android.view.ViewGroup.LayoutParams lp=fullSwipe.getLayoutParams();lp.width=lp.height=(Integer)original;fullSwipe.setLayoutParams(lp);line.setTag(android.R.id.custom,null);}}return;}
         int word=active==null?-1:lyricWordAt(active,next,position);String tag=value+"|"+word;
         if(!tag.equals(line.getTag())){android.text.SpannableString styled=new android.text.SpannableString(value);java.util.regex.Matcher matcher=KINETIC_TOKENS.matcher(value);int i=0;while(matcher.find()){styled.setSpan(new android.text.style.ForegroundColorSpan(i++<=word?Color.WHITE:0xffa0a2af),matcher.start(),matcher.end(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}line.setText(styled);line.setTag(tag);}
-        if(line.getVisibility()!=View.VISIBLE){line.setVisibility(View.VISIBLE);if(android.animation.ValueAnimator.areAnimatorsEnabled()){line.setAlpha(0f);line.animate().alpha(1).setDuration(280).start();}}
+        if(line.getVisibility()!=View.VISIBLE){if(fullSwipe!=null&&!isLandscapeLayout()){android.view.ViewGroup.LayoutParams lp=fullSwipe.getLayoutParams();if(lp instanceof LinearLayout.LayoutParams){int side=Math.min(lp.width,lp.height);if(line.getTag(android.R.id.custom)==null){line.setTag(android.R.id.custom,side);lp.width=lp.height=Math.max(dp(145),side-dp(54));fullSwipe.setLayoutParams(lp);}}}line.setVisibility(View.VISIBLE);if(android.animation.ValueAnimator.areAnimatorsEnabled()){line.setAlpha(0f);line.animate().alpha(1).setDuration(280).start();}}
     }
     private void findLyricLine(){
         if(!full||!lyricsOpen)return;final String id=currentID;JSONArray entries=lyricLines;

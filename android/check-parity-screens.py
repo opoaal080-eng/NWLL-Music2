@@ -1,5 +1,5 @@
 """Capture and assert app-owned screen hierarchies at phone and compact sizes."""
-import pathlib, subprocess, time, xml.etree.ElementTree as ET
+import pathlib, subprocess, time, re, xml.etree.ElementTree as ET
 OUT=pathlib.Path("android/screenshots")
 OUT.mkdir(parents=True,exist_ok=True)
 APP="fun.nightwell.music"
@@ -35,6 +35,11 @@ def capture(screen,suffix,expected):
             values=" ".join((n.get("text","")+" "+n.get("content-desc","")) for n in nodes)
             assert "isn't responding" not in values and "keeps stopping" not in values,"app crashed"
             assert all(value.casefold() in values.casefold() for value in expected),(screen,expected,values[:1200])
+            if screen=="Поиск":
+                field=next((n for n in nodes if n.get("class","").endswith("EditText")),None)
+                assert field is not None,"search field missing"
+                bounds=list(map(int,re.findall(r"\\d+",field.get("bounds",""))))
+                assert len(bounds)==4 and 35 <= (bounds[3]-bounds[1])/(420/160 if suffix=="1080" else 320/160) <= 64,("search field height",bounds)
             (OUT/(screen+"-"+suffix+".xml")).write_text(xml,encoding="utf-8")
             (OUT/(screen+"-"+suffix+".png")).write_bytes(adb("exec-out","screencap","-p",binary=True))
             print("Verified",screen,suffix,flush=True)
