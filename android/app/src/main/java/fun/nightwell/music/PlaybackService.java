@@ -483,6 +483,7 @@ public final class PlaybackService extends MediaSessionService {
                 refillWave();
             }
             @Override public void onIsPlayingChanged(boolean playing) {
+                tickListening();
                 if(playing) {
                     if(audibleAfterMs < 0 && startupAt > 0)
                         audibleAfterMs = Math.max(0,android.os.SystemClock.elapsedRealtime()-startupAt);
@@ -902,15 +903,15 @@ public final class PlaybackService extends MediaSessionService {
         String saved=getSharedPreferences("native-playback",MODE_PRIVATE).getString(base+"|"+(account.isEmpty()?"device":account),null);if(saved==null)return;
         try{JSONObject state=new JSONObject(saved);state.put("queue",state.getJSONArray("queueTracks")).put("position",(long)(state.optDouble("position")*1000)).put("origin",base).put("account",account.isEmpty()?"device":account);prepare(state.toString());setRepeat(state.optInt("repeat"));setShuffleMode(state.optInt("shuffleMode",state.optBoolean("shuffle")?1:0));}catch(Exception ignored){}
     }
-    private String listenedID="",listenedSession="",listenedArtist="";
+    private String listenedID="",listenedSession="",listenedArtist="",listenedTitle="",listenedOrigin="",listenedOwner="";
     private double listenedSeconds;
     private long listenedAt=android.os.SystemClock.elapsedRealtime(),reportedAt;
     private boolean wasAudible,manualTransition;
     private void tickListening(){
         if(player==null)return;
         long now=android.os.SystemClock.elapsedRealtime();String id=player.getCurrentMediaItem()==null?"":player.getCurrentMediaItem().mediaId;
-        if(wasAudible)listenedSeconds+=Math.max(0,Math.min(5,(now-listenedAt)/1000.0));listenedAt=now;
-        if(!id.equals(listenedID)){reportListening(manualTransition&&listenedSeconds<30);manualTransition=false;listenedID=id;listenedArtist=player.getCurrentMediaItem()==null?"":String.valueOf(player.getCurrentMediaItem().mediaMetadata.artist);listenedSession=java.util.UUID.randomUUID().toString();listenedSeconds=0;}
+        if(wasAudible){double delta=Math.max(0,Math.min(5,(now-listenedAt)/1000.0));if(delta>0&&!listenedID.isEmpty()){MusicIdentityHistory.record(this,listenedOrigin,listenedOwner,listenedID,listenedTitle,listenedArtist,delta,listenedSession);listenedSeconds+=delta;}}listenedAt=now;
+        if(!id.equals(listenedID)){reportListening(manualTransition&&listenedSeconds<30);manualTransition=false;listenedID=id;listenedArtist=player.getCurrentMediaItem()==null?"":String.valueOf(player.getCurrentMediaItem().mediaMetadata.artist);listenedTitle=player.getCurrentMediaItem()==null?"":String.valueOf(player.getCurrentMediaItem().mediaMetadata.title);listenedOrigin=origin;listenedOwner=offlineAccount;listenedSession=java.util.UUID.randomUUID().toString();listenedSeconds=0;}
         boolean audible=player.isPlaying();if(now-reportedAt>15000||wasAudible&&!audible)reportListening();wasAudible=audible;
     }
     private void reportListening(){reportListening(false);}
@@ -989,7 +990,7 @@ public final class PlaybackService extends MediaSessionService {
         cancelPreparedNext();
         cancelStreamRetry();
         cancelBufferingWatchdog();
-        persistPlayback(true);
+        tickListening();MusicIdentityHistory.flush(this);persistPlayback(true);
         waveActive=false;cancelWaveRequest();audioPrefetchGeneration++;
         waveHandler.removeCallbacksAndMessages(null);waveIO.shutdownNow();listeningIO.shutdownNow();audioPrefetchIO.shutdownNow();artworkIO.shutdownNow();
         if(session!=null)session.release();if(player!=null)player.release();if(audioCache!=null)audioCache.release();super.onDestroy();

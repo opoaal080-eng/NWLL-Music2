@@ -1423,7 +1423,7 @@ public final class MainActivity extends Activity {
             entries.removeAllViews();
             String[] tabs=startAdditional
                 ? (user.isEmpty()?new String[]{"Слушать вместе","Обращения"}:
-                    new String[]{"Слушать вместе","Моя статистика","Перенос плейлистов","Обращения"})
+                    new String[]{"Слушать вместе","Music Identity","Перенос плейлистов","Обращения"})
                 : (user.isEmpty()?new String[]{"Войти","Главная"}:
                     new String[]{"Главная","Избранное","Плейлисты","Офлайн","Профиль"});
             for(String tab:tabs){
@@ -1436,7 +1436,7 @@ public final class MainActivity extends Activity {
                     case "Настройки":glyph="⚙";break;
                     case "Nightwell Premium":glyph="✧";break;
                     case "Слушать вместе":glyph="◉";break;
-                    case "Моя статистика":glyph="▥";break;
+                    case "Music Identity":glyph="▥";break;
                     case "Перенос плейлистов":glyph="⇩";break;
                     default:glyph="↗";
                 }
@@ -1776,7 +1776,7 @@ public final class MainActivity extends Activity {
     void selectMenu(String tab){
         if(tab.equals("Перенести музыку")||tab.equals("Перенос плейлистов")){nativeTransfer();return;}
         if(tab.equals("Слушать вместе")){together();return;}
-         if(tab.equals("Моя статистика")){feature("stats");return;}
+         if(tab.equals("Music Identity")){musicIdentity();return;}
         if(tab.equals("Nightwell Premium")){premium();return;}
         if(tab.equals("Настройки"))settings();
         else if(tab.equals("Настройка подборки"))waveSettings();
@@ -5059,7 +5059,7 @@ public final class MainActivity extends Activity {
             });
         });
     }
-    void feature(String kind){loadPremium(()->{if(!premiumVerified){status.setText("Не удалось проверить Premium. Проверь подключение.");return;}if(!premiumAllowed()){status.setText("Для этой функции нужен Premium. Музыку можно слушать бесплатно.");return;}if(kind.equals("sound"))equalizerPanel();else if(kind.equals("appearance"))appearancePanel();else if(kind.equals("smart"))smartPanel();else statisticsPanel();});}
+    void feature(String kind){if(kind.equals("stats")){musicIdentity();return;}loadPremium(()->{if(!premiumVerified){status.setText("Не удалось проверить Premium. Проверь подключение.");return;}if(!premiumAllowed()){status.setText("Для этой функции нужен Premium. Музыку можно слушать бесплатно.");return;}if(kind.equals("sound"))equalizerPanel();else if(kind.equals("appearance"))appearancePanel();else if(kind.equals("smart"))smartPanel();else statisticsPanel();});}
     void savePremium(TextView note){if(!premiumAllowed()){note.setText("Нужен действующий Premium");return;}String owner=user;try{JSONObject draft=new JSONObject(premiumPrefs.toString());draft.remove("aura_color_speed");task(()->api.request("api/premium/preferences","PUT",draft),data->{if(!owner.equals(user)){premiumUntil=0;applyPremium();return;}applyPremium();note.setText("Настройки сохранены в аккаунте.");});}catch(Exception e){note.setText("Не удалось сохранить настройки");}}
     private Dialog featureWindow;
     private Runnable presetAction;
@@ -5182,19 +5182,62 @@ public final class MainActivity extends Activity {
     }
     void smartPanel(){String owner=user;task(()->api.request("api/premium/smart-playlists"),data->{if(!owner.equals(user))return;LinearLayout outer=column(),panel=premiumCard(outer,"Ваши подборки");panel.addView(text("Состав пересчитывается при открытии. История — за последние 90 дней.",14));JSONArray rules=data.optJSONArray("playlists");for(int i=0;rules!=null&&i<rules.length();i++){JSONObject rule=rules.optJSONObject(i);String id=rule.optString("id");panel.addView(sheetAction("▶ "+rule.optString("name"),()->task(()->api.request("api/premium/smart-playlists/"+Uri.encode(id)+"/tracks"),result->{if(!owner.equals(user))return;JSONArray items=result.optJSONArray("tracks");if(items!=null&&items.length()>0){play(items.optJSONObject(0),items,false);}else status.setText("Пока нет подходящих треков");})));panel.addView(sheetAction("Удалить «"+rule.optString("name")+"»",()->task(()->api.request("api/premium/smart-playlists/"+Uri.encode(id),"DELETE",null),v->smartPanel())));}
         EditText name=new EditText(this);name.setHint("Название подборки");name.setTextColor(Color.WHITE);name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});panel.addView(name);Spinner kind=new Spinner(this);kind.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Избранное","Недавно добавленные","Не слушал 14 дней"}));panel.addView(kind);panel.addView(sheetAction("Создать умный плейлист",()->{if(name.getText().toString().trim().isEmpty())return;String ruleTitle=name.getText().toString().trim(),ruleType=new String[]{"favorites","recently_added","long_unheard"}[kind.getSelectedItemPosition()];task(()->api.request("api/premium/smart-playlists","POST",new JSONObject().put("name",ruleTitle).put("kind",ruleType).put("days",14).put("track_limit",50)),v->smartPanel());}));featureDialog("Умные плейлисты",outer);});}
-    void statisticsPanel(){String owner=user;task(()->api.request("api/premium/statistics"),data->{if(!owner.equals(user))return;LinearLayout outer=column(),panel=premiumCard(outer,"Последние 90 дней");panel.addView(text("Прослушано: "+Math.round(data.optDouble("seconds")/60)+" мин. · Сессий: "+data.optInt("sessions")+"\nПоследние 90 дней. Месяцы по UTC.",17));String[] keys={"months","artists","tracks"},titles={"По месяцам","Любимые исполнители","Любимые треки"},labels={"month","artist","title"};for(int i=0;i<3;i++){panel=premiumCard(outer,titles[i]);JSONArray rows=data.optJSONArray(keys[i]);for(int k=0;rows!=null&&k<rows.length();k++){JSONObject row=rows.optJSONObject(k);panel.addView(text(row.optString(labels[i])+" · "+Math.round(row.optDouble("seconds")/60)+" мин.",15));}}featureDialog("Моя статистика",outer);});}
+    private void identityMetric(LinearLayout panel,String label,String value){
+        LinearLayout line=row();line.setMinimumHeight(dp(34));TextView key=text(label,14);key.setMaxLines(2);line.addView(key,new LinearLayout.LayoutParams(0,-2,1));TextView amount=text(value,14);amount.setTextColor(0xaaffffff);amount.setGravity(Gravity.RIGHT);line.addView(amount);panel.addView(line);
+    }
+    private void musicIdentity(){
+        LinearLayout outer=column(),scope=row(),periodRow=row(),content=column();outer.addView(scope);outer.addView(periodRow);outer.addView(content);
+        int[] period={0};boolean[] account={false};int[] generation={0};final String owner=user,server=origin;
+        Runnable[] render={null};
+        render[0]=()->{
+            int ticket=++generation[0];content.removeAllViews();periodRow.setVisibility(account[0]?View.GONE:View.VISIBLE);
+            if(account[0]){
+                TextView note=text("Загружаем историю аккаунта…",14);content.addView(note);
+                loadPremium(()->{if(ticket!=generation[0]||!owner.equals(user)||!server.equals(origin))return;
+                    if(!premiumAllowed()){note.setText("История аккаунта доступна с подтверждённым Premium. Статистика устройства доступна бесплатно.");return;}
+                    io.execute(()->{try{
+                        JSONObject data=api.request("api/premium/statistics");
+                        ui.post(()->{if(isDestroyed()||ticket!=generation[0]||!owner.equals(user)||!server.equals(origin)||!premiumAllowed())return;content.removeAllViews();
+                            LinearLayout summary=premiumCard(content,"Последние 90 дней · аккаунт");identityMetric(summary,"Время",String.format(new java.util.Locale("ru"),"%.1f ч",data.optDouble("seconds")/3600));identityMetric(summary,"Сессии",String.valueOf(data.optInt("sessions")));
+                            String[] keys={"months","artists","tracks"},titles={"По месяцам","Любимые исполнители","Любимые треки"},labels={"month","artist","title"};
+                            for(int i=0;i<keys.length;i++){LinearLayout panel=premiumCard(content,titles[i]);JSONArray rows=data.optJSONArray(keys[i]);for(int j=0;rows!=null&&j<rows.length();j++){JSONObject item=rows.optJSONObject(j);if(item!=null)identityMetric(panel,item.optString(labels[i]),Math.round(item.optDouble("seconds")/60)+" мин");}}
+                        });
+                    }catch(Exception e){ui.post(()->{if(ticket==generation[0])note.setText("Не удалось загрузить историю. Повторите попытку.");});}});
+                });return;
+            }
+            JSONArray history=MusicIdentityHistory.snapshot(this,server,owner);
+            java.util.Calendar cutoff=java.util.Calendar.getInstance();if(period[0]==1)cutoff.add(java.util.Calendar.MONTH,-1);else if(period[0]==2)cutoff.add(java.util.Calendar.YEAR,-1);
+            cutoff.set(java.util.Calendar.HOUR_OF_DAY,0);cutoff.set(java.util.Calendar.MINUTE,0);cutoff.set(java.util.Calendar.SECOND,0);cutoff.set(java.util.Calendar.MILLISECOND,0);
+            long start=period[0]==0?0:cutoff.getTimeInMillis();double seconds=0;int plays=0;
+            java.util.HashMap<String,Double> artists=new java.util.HashMap<>(),tracks=new java.util.HashMap<>();
+            java.util.HashMap<String,JSONObject> metadata=new java.util.HashMap<>();
+            java.util.HashMap<Long,Double> days=new java.util.HashMap<>();
+            for(int i=0;i<history.length();i++){JSONObject item=history.optJSONObject(i);if(item==null||item.optLong("day")<start)continue;double amount=item.optDouble("seconds",0);String id=item.optString("trackID"),artist=item.optString("artist","Неизвестный исполнитель");seconds+=amount;plays+=item.optInt("plays");artists.put(artist,artists.getOrDefault(artist,0d)+amount);tracks.put(id,tracks.getOrDefault(id,0d)+amount);metadata.put(id,item);long day=item.optLong("day");days.put(day,days.getOrDefault(day,0d)+amount);}
+            LinearLayout summary=premiumCard(content,"Твоя музыка");identityMetric(summary,"Время",String.format(new java.util.Locale("ru"),"%.1f ч",seconds/3600));identityMetric(summary,"Прослушивания",String.valueOf(plays));identityMetric(summary,"Разные треки",String.valueOf(tracks.size()));
+            LinearLayout activity=premiumCard(content,"Активность за последние 7 дней");java.text.SimpleDateFormat dayName=new java.text.SimpleDateFormat("EEE",new java.util.Locale("ru","RU"));
+            for(int i=6;i>=0;i--){java.util.Calendar day=java.util.Calendar.getInstance();day.setTimeInMillis(MusicIdentityHistory.dayStart(System.currentTimeMillis()));day.add(java.util.Calendar.DAY_OF_YEAR,-i);double amount=days.getOrDefault(day.getTimeInMillis(),0d);LinearLayout line=row();TextView name=text(dayName.format(day.getTime()),13);line.addView(name,new LinearLayout.LayoutParams(dp(42),dp(30)));name.setGravity(Gravity.CENTER_VERTICAL);FrameLayout bar=new FrameLayout(this);GradientDrawable bg=new GradientDrawable();bg.setColor(0x22ffffff);bg.setCornerRadius(dp(4));bar.setBackground(bg);View progress=new View(this);GradientDrawable fill=new GradientDrawable();fill.setColor(Color.WHITE);fill.setCornerRadius(dp(4));progress.setBackground(fill);bar.addView(progress,new FrameLayout.LayoutParams(0,-1));bar.post(()->{progress.getLayoutParams().width=(int)(bar.getWidth()*Math.min(1,amount/3600));progress.requestLayout();});line.addView(bar,new LinearLayout.LayoutParams(0,dp(7),1));TextView min=text((int)(amount/60)+" мин",12);min.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);line.addView(min,new LinearLayout.LayoutParams(dp(62),dp(30)));activity.addView(line);}
+            java.util.ArrayList<String> ranking=new java.util.ArrayList<>(artists.keySet());ranking.sort((x,y)->Double.compare(artists.get(y),artists.get(x)));LinearLayout top=premiumCard(content,"Любимые исполнители");if(ranking.isEmpty())top.addView(text("Пока нет данных",14));for(int i=0;i<Math.min(10,ranking.size());i++){String key=ranking.get(i);identityMetric(top,key,(int)(artists.get(key)/60)+" мин");}
+            ranking=new java.util.ArrayList<>(tracks.keySet());ranking.sort((x,y)->Double.compare(tracks.get(y),tracks.get(x)));LinearLayout topTracks=premiumCard(content,"Любимые треки");for(int i=0;i<Math.min(10,ranking.size());i++){String key=ranking.get(i);JSONObject item=metadata.get(key);identityMetric(topTracks,item.optString("title")+" · "+item.optString("artist"),(int)(tracks.get(key)/60)+" мин");}
+            LinearLayout awards=premiumCard(content,"Достижения");identityMetric(awards,"Первый час",seconds>=3600?"Открыто":"Закрыто");identityMetric(awards,"100 треков",tracks.size()>=100?"Открыто":"Закрыто");
+            TextView note=text("История этого устройства, включая офлайн. Не суммируется с историей аккаунта.",12);note.setTextColor(0x99ffffff);content.addView(note);
+        };
+        if(!user.isEmpty()){for(int i=0;i<2;i++){final boolean selected=i==1;TextView b=sheetAction(i==0?"На устройстве":"Аккаунт",()->{account[0]=selected;render[0].run();});b.setGravity(Gravity.CENTER);scope.addView(b,new LinearLayout.LayoutParams(0,dp(44),1));}}
+        String[] periods={"Всё время","Месяц","Год"};for(int i=0;i<periods.length;i++){final int index=i;TextView b=sheetAction(periods[i],()->{period[0]=index;render[0].run();});b.setGravity(Gravity.CENTER);periodRow.addView(b,new LinearLayout.LayoutParams(0,dp(44),1));}
+        render[0].run();featureDialog("Music Identity",outer);
+    }
+    void statisticsPanel(){String owner=user;task(()->api.request("api/premium/statistics"),data->{if(!owner.equals(user))return;LinearLayout outer=column(),panel=premiumCard(outer,"Последние 90 дней");panel.addView(text("Прослушано: "+Math.round(data.optDouble("seconds")/60)+" мин. · Сессий: "+data.optInt("sessions")+"\nПоследние 90 дней. Месяцы по UTC.",17));String[] keys={"months","artists","tracks"},titles={"По месяцам","Любимые исполнители","Любимые треки"},labels={"month","artist","title"};for(int i=0;i<3;i++){panel=premiumCard(outer,titles[i]);JSONArray rows=data.optJSONArray(keys[i]);for(int k=0;rows!=null&&k<rows.length();k++){JSONObject row=rows.optJSONObject(k);panel.addView(text(row.optString(labels[i])+" · "+Math.round(row.optDouble("seconds")/60)+" мин.",15));}}featureDialog("Music Identity",outer);});}
 
     private Runnable premiumRefresh;
     void premium(){
         LinearLayout panel=column();panel.setPadding(dp(20),dp(14),dp(20),dp(20));
-        TextView summary=text("150 ₽ за 30 дней. Автопродление зависит от условий Lava.\nМузыку можно слушать бесплатно. Premium открывает скачивания, эквалайзер с пресетами, оформление, умные плейлисты и статистику. Эквалайзер — в трёх точках плеера; оформление — в настройках; умные подборки — в плейлистах; статистика — в меню.",16);panel.addView(summary);
+        TextView summary=text("150 ₽ за 30 дней. Автопродление зависит от условий Lava.\nМузыку можно слушать бесплатно. Premium открывает скачивания, эквалайзер с пресетами, оформление, умные плейлисты и статистику. Эквалайзер — в настройках воспроизведения; оформление — в настройках; умные подборки — в плейлистах; статистика — в меню.",16);panel.addView(summary);
         LinearLayout active=column();active.setGravity(Gravity.CENTER_HORIZONTAL);active.setVisibility(View.GONE);panel.addView(active);
         TextView checkmark=text("✓",56);checkmark.setTextColor(0xff101d13);checkmark.setGravity(Gravity.CENTER);GradientDrawable medallion=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff90ffc0,0xff29c76c});medallion.setShape(GradientDrawable.OVAL);checkmark.setBackground(medallion);checkmark.setElevation(dp(10));LinearLayout.LayoutParams checkParams=new LinearLayout.LayoutParams(dp(80),dp(80));checkParams.gravity=Gravity.CENTER_HORIZONTAL;checkParams.bottomMargin=dp(10);active.addView(checkmark,checkParams);
         TextView activeTitle=text("Подписка активна",27);activeTitle.setGravity(Gravity.CENTER);active.addView(activeTitle);
         TextView activeDate=text("",17);activeDate.setGravity(Gravity.CENTER);active.addView(activeDate);
         LinearLayout hints=column();hints.setVisibility(View.GONE);
         TextView features=premiumAction("Функции Premium  ▾",()->{android.animation.LayoutTransition transition=new android.animation.LayoutTransition();transition.setDuration(260);active.setLayoutTransition(transition);hints.setVisibility(hints.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);});active.addView(features);active.addView(hints);
-        String[][] items={{"Скачивания","Меню трека → Скачать"},{"Эквалайзер","Три точки в большом плеере"},{"Оформление","Меню приложения → Настройки"},{"Умные плейлисты","Плейлисты → Умные плейлисты"},{"Статистика","Меню приложения → Моя статистика"}};
+        String[][] items={{"Скачивания","Меню трека → Скачать"},{"Эквалайзер","Настройки → Воспроизведение"},{"Оформление","Меню приложения → Настройки"},{"Умные плейлисты","Плейлисты → Умные плейлисты"},{"Music Identity","Меню приложения → Music Identity"}};
         for(String[] item:items){LinearLayout itemView=premiumCard(hints,item[0]);TextView hint=text(item[1],14);hint.setTextColor(0xffaab4c7);itemView.addView(hint);}
         TextView renewalNote=text("",14);active.addView(renewalNote);
         TextView renewalCancel=premiumAction("Отключить автопродление",()->{});renewalCancel.setVisibility(View.GONE);active.addView(renewalCancel);
