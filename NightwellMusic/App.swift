@@ -1344,20 +1344,18 @@ struct NativeRoot: View {
             Group {
                 if icon == "nightwell.library" {
                     Path { path in
-                        // The rear record is visible only outside the front disc.
-                        path.move(to: CGPoint(x: 3.8, y: 15.1))
-                        path.addCurve(to: CGPoint(x: 5.5, y: 3.5),
-                                      control1: CGPoint(x: 1.0, y: 11.6),
-                                      control2: CGPoint(x: 1.8, y: 6.1))
-                        path.addCurve(to: CGPoint(x: 16.4, y: 3.7),
-                                      control1: CGPoint(x: 8.6, y: 1.3),
-                                      control2: CGPoint(x: 13.1, y: 1.2))
-
-                        path.addEllipse(in: CGRect(x: 6, y: 6, width: 16.5, height: 16.5))
-                        path.addEllipse(in: CGRect(x: 12.7, y: 12.7, width: 3.1, height: 3.1))
-                        path.move(to: CGPoint(x: 14.25, y: 9.6))
-                        path.addQuadCurve(to: CGPoint(x: 18.9, y: 14.25),
-                                          control: CGPoint(x: 18.9, y: 9.6))
+                        // Two upright volumes and a third leaning to the right.
+                        path.addRoundedRect(in: CGRect(x: 2.0, y: 2.4, width: 3.8, height: 19.2),
+                                            cornerSize: CGSize(width: 0.6, height: 0.6))
+                        path.addRoundedRect(in: CGRect(x: 9.0, y: 2.4, width: 3.8, height: 19.2),
+                                            cornerSize: CGSize(width: 0.6, height: 0.6))
+                        let leaningVolume = Path(roundedRect: CGRect(x: 0, y: 0, width: 3.8, height: 16.3),
+                                                 cornerRadius: 0.6)
+                        let angle = -CGFloat.pi / 12
+                        let transform = CGAffineTransform(a: cos(angle), b: sin(angle),
+                                                          c: -sin(angle), d: cos(angle),
+                                                          tx: 15.0, ty: 5.85)
+                        path.addPath(leaningVolume, transform: transform)
                     }
                     .stroke(style: StrokeStyle(lineWidth: selected ? 1.8 : 1.55,
                                                lineCap: .round, lineJoin: .round))
