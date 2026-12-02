@@ -275,6 +275,7 @@ public final class MainActivity extends Activity {
     private NightwellThemeView themeBackdrop;
     private TextView headerSearchButton;
     private int trackTransitionDirection=1;
+    private TrackSwipeCarousel miniSwipe,fullSwipe;
     private volatile int generation;
     private final LatestRequest waveRequest=new LatestRequest(),accountRequest=new LatestRequest();
     private JSONArray catalog=new JSONArray(),shown=new JSONArray(),playlists=new JSONArray(),queue=new JSONArray();
@@ -1258,8 +1259,10 @@ public final class MainActivity extends Activity {
         glassDock.setCornerRadius(dp(34));
         glassDock.setStroke(dp(1),0x38ffffff);
         dock.setBackground(null);
-        miniCover=new android.widget.ImageView(this);miniCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);GradientDrawable coverShape=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff53565c,0xff24262c});coverShape.setCornerRadius(dp(14));miniCover.setBackground(coverShape);miniCover.setClipToOutline(true);miniCover.setOnClickListener(v->openPlayer());LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));coverParams.rightMargin=dp(7);dock.addView(miniCover,coverParams);
-        LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(miniTitle);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());dock.addView(labels,new LinearLayout.LayoutParams(0,-2,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(0xffeeeeee);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        LinearLayout miniPage=row();miniPage.setGravity(Gravity.CENTER_VERTICAL);miniPage.setClickable(true);miniPage.setOnClickListener(v->openPlayer());
+        miniCover=new android.widget.ImageView(this);miniCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);GradientDrawable coverShape=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff53565c,0xff24262c});coverShape.setCornerRadius(dp(14));miniCover.setBackground(coverShape);miniCover.setClipToOutline(true);miniCover.setOnClickListener(v->openPlayer());LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));coverParams.rightMargin=dp(7);miniPage.addView(miniCover,coverParams);
+        LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(miniTitle);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());miniPage.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(0xffeeeeee);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(48),dp(48)));
         FrameLayout dockContainer=new FrameLayout(this);
         dockContainer.setBackground(glassDock);
         dockContainer.setClipToOutline(true);
@@ -1281,7 +1284,7 @@ public final class MainActivity extends Activity {
             premiumTabButton.setVisibility(shouldShowPremiumTab()?View.VISIBLE:View.GONE);
             root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(44)));
         }
-        android.view.GestureDetector miniGestures=gestures(false);labels.setOnTouchListener((v,event)->miniGestures.onTouchEvent(event));dock.setOnTouchListener((v,event)->miniGestures.onTouchEvent(event));
+        fullSwipe=null;
         showScreen();updatePlayback();loadMiniCover(current());updateCoverBackdrop();
     }
     private TextView addBottomNavigationTab(LinearLayout container,String icon,String label,Runnable click){
@@ -3652,7 +3655,7 @@ public final class MainActivity extends Activity {
                 "Подготовка следующего трека"):
             buffering?"Подготовка аудио":
                 (state.optBoolean("playing")?"Пауза":"Воспроизвести"));
-    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(ribbon!=null)ribbon.playing(state.optBoolean("playing"));if(trackChanged){currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));seek.setMax(duration);seek.setProgress((int)state.optDouble("position"));seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(fullTime!=null)setLabel(fullTime,time(state.optDouble("position"))+"     /     "+time(state.optDouble("duration")));if(full&&fullRepeat!=null)updateRepeatControl();String playbackError=state.optString("error");
+    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(ribbon!=null)ribbon.playing(state.optBoolean("playing"));if(trackChanged){boolean swipeTransition=(miniSwipe!=null&&miniSwipe.isCommitting())||(fullSwipe!=null&&fullSwipe.isCommitting());if(miniSwipe!=null)miniSwipe.resetForTrackChange();if(fullSwipe!=null)fullSwipe.resetForTrackChange();currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();if(!swipeTransition)animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));seek.setMax(duration);seek.setProgress((int)state.optDouble("position"));seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(fullTime!=null)setLabel(fullTime,time(state.optDouble("position"))+"     /     "+time(state.optDouble("duration")));if(full&&fullRepeat!=null)updateRepeatControl();String playbackError=state.optString("error");
         if(!playbackError.isEmpty()&&status!=null){
             status.setText(playbackError);
             lastDisplayedPlayerError=playbackError;
@@ -3685,7 +3688,7 @@ public final class MainActivity extends Activity {
     JSONObject current(){for(int i=0;i<queue.length();i++)if(queue.optJSONObject(i).optString("id").equals(currentID))return queue.optJSONObject(i);return null;}
     String iconLabel(String icon){switch(icon){case "⌕":return "Поиск музыки";case "☰":return "Открыть меню";case "⋯":return "Действия с треком";case "⌄":return "Свернуть плеер";case "×":return "Закрыть";case "|‹":return "Предыдущий трек";case "›|":return "Следующий трек";case "♡":case "♥":return "Избранное";case "⇄":return "Перемешать";case "↻":return "Повтор";default:return "Воспроизведение";}}
     void openPlayer(){
-        JSONObject track=current();if(track==null)return;full=true;updateCoverBackdrop();
+        JSONObject track=current();if(track==null)return;boolean opening=!full;full=true;updateCoverBackdrop();
         if(landscapeRail!=null)landscapeRail.setVisibility(View.GONE);if(atmosphere!=null)atmosphere.setVisibility(View.GONE);if(ribbon!=null){ribbon.running(false);ribbon.setVisibility(View.GONE);}dock.setVisibility(View.GONE);if(dock.getParent() instanceof View)((View)dock.getParent()).setVisibility(View.GONE);if(homeTabButton!=null&&homeTabButton.getParent() instanceof View)((View)homeTabButton.getParent()).setVisibility(View.GONE);if(navigationGlassArtwork!=null&&navigationGlassArtwork.getParent() instanceof View)((View)navigationGlassArtwork.getParent()).setVisibility(View.GONE);headerHost.setVisibility(View.GONE);body.removeAllViews();
         LinearLayout top=row();
         TextView close=iconButton("⌄",()->{
@@ -3718,7 +3721,7 @@ public final class MainActivity extends Activity {
         top.addView(center,new LinearLayout.LayoutParams(0,dp(50),1));
         top.addView(iconButton("⋯",()->fullPlayerMenu(track)),new LinearLayout.LayoutParams(dp(48),dp(48)));
         body.addView(top);
-        if(android.animation.ValueAnimator.areAnimatorsEnabled()){
+        if(opening&&android.animation.ValueAnimator.areAnimatorsEnabled()){
             body.animate().cancel();
             body.setAlpha(.45f);
             body.setTranslationY(dp(36));
@@ -3902,34 +3905,49 @@ public final class MainActivity extends Activity {
         int side=landscape?Math.min(width/2-36,height-116):
             Math.min(preferred,availableHeight);
         side=Math.max(145,Math.min(side,landscape?380:560));
-        android.widget.FrameLayout artwork=new android.widget.FrameLayout(this);
-        GradientDrawable backdrop=new GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            new int[]{0xff4b4e55,0xff292b31,0xff131418});
-        backdrop.setCornerRadius(dp(classic?23:8));
-        backdrop.setStroke(dp(1),0x4cffffff);
-        artwork.setBackground(backdrop);
-        artwork.setClipToOutline(true);
-        artwork.setElevation(dp(7));
-        TextView placeholder=text("N",94);
-        placeholder.setGravity(Gravity.CENTER);
-        placeholder.setTypeface(android.graphics.Typeface.create("sans-serif-black",0));
-        placeholder.setTextColor(0x25ffffff);
-        placeholder.setContentDescription("Обложка Nightwell Music");
-        artwork.addView(placeholder,new android.widget.FrameLayout.LayoutParams(-1,-1));
-        android.widget.ImageView cover=classic
-            ?new android.widget.ImageView(this):new NightwellMotionCover(this);
-        cover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
-        cover.setBackgroundColor(Color.TRANSPARENT);
-        android.view.GestureDetector detector=gestures(true);
-        cover.setOnTouchListener((view,event)->detector.onTouchEvent(event));
-        artwork.addView(cover,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        FrameLayout artwork=swipeArtwork(track,classic?23:8,true);
+        fullSwipe=newTrackCarousel(true,artwork,landscape,classic?23:8);
         LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(dp(side),dp(side));
-        layout.gravity=Gravity.CENTER_HORIZONTAL;
-        layout.topMargin=dp(classic?7:0);
-        layout.bottomMargin=dp(classic?13:6);
-        parent.addView(artwork,layout);
-        if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));
+        layout.gravity=Gravity.CENTER_HORIZONTAL;layout.topMargin=dp(classic?7:0);layout.bottomMargin=dp(classic?13:6);
+        parent.addView(fullSwipe,layout);
+    }
+    private JSONObject adjacentSwipeTrack(int direction){
+        if(playback==null||playback.player==null)return null;
+        int index=playback.player.getCurrentMediaItemIndex()+direction;
+        if(index<0||index>=playback.player.getMediaItemCount())return null;
+        androidx.media3.common.MediaItem item=playback.player.getMediaItemAt(index);
+        if(!ChildPlaybackPolicy.read(this).allows(origin,user,item.mediaId))return null;
+        android.os.Bundle extras=item.mediaMetadata.extras;
+        if(extras!=null)try{return new JSONObject(extras.getString("track","{}"));}catch(Exception ignored){}
+        for(int i=0;i<queue.length();i++){JSONObject t=queue.optJSONObject(i);if(t!=null&&item.mediaId.equals(t.optString("id")))return t;}
+        return null;
+    }
+    private String swipeActiveId(){return playback==null||playback.player==null||playback.player.getCurrentMediaItem()==null?currentID:playback.player.getCurrentMediaItem().mediaId;}
+    private TrackSwipeCarousel newTrackCarousel(boolean expanded,View currentPage,boolean landscape,int radius){
+        TrackSwipeCarousel carousel=new TrackSwipeCarousel(this,currentPage,new TrackSwipeCarousel.Source(){
+            public String active(){return swipeActiveId();}
+            public JSONObject adjacent(int direction){return adjacentSwipeTrack(direction);}
+            public View page(JSONObject track){return expanded?swipeArtwork(track,radius,false):swipeMiniPage(track,landscape);}
+            public boolean commit(String from,String to,int direction){
+                if(playback==null||!from.equals(swipeActiveId()))return false;
+                JSONObject adjacent=adjacentSwipeTrack(direction);if(adjacent==null||!to.equals(adjacent.optString("id")))return false;
+                trackTransitionDirection=direction;cancelMix();playback.selectTrack(to);return true;
+            }
+            public void tap(){if(!expanded)openPlayer();}
+            public void dismiss(){if(expanded&&full){full=false;build();}}
+        },expanded);
+        carousel.setContentDescription("Проведи влево или вправо, чтобы выбрать соседний трек");return carousel;
+    }
+    private FrameLayout swipeArtwork(JSONObject track,int radius,boolean animate){
+        FrameLayout artwork=new FrameLayout(this);
+        GradientDrawable backdrop=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff4b4e55,0xff292b31,0xff131418});backdrop.setCornerRadius(dp(radius));backdrop.setStroke(dp(1),0x4cffffff);artwork.setBackground(backdrop);artwork.setClipToOutline(true);
+        TextView placeholder=text("N",94);placeholder.setGravity(Gravity.CENTER);placeholder.setTypeface(android.graphics.Typeface.create("sans-serif-black",0));placeholder.setTextColor(0x25ffffff);placeholder.setContentDescription("Обложка Nightwell Music");artwork.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));
+        ImageView cover=animate&&radius!=23?new NightwellMotionCover(this):new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);artwork.addView(cover,new FrameLayout.LayoutParams(-1,-1));if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));return artwork;
+    }
+    private View swipeMiniPage(JSONObject track,boolean landscape){
+        LinearLayout page=row();page.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);cover.setBackground(fieldSurface(0x33ffffff,14));cover.setClipToOutline(true);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));cp.rightMargin=dp(7);page.addView(cover,cp);if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));
+        LinearLayout names=column();TextView title=text(track.optString("title"),14);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(title);TextView artist=text(track.optString("artist"),12);artist.setTextColor(0xa6ffffff);artist.setSingleLine(true);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(artist);page.addView(names,new LinearLayout.LayoutParams(0,-2,1));return page;
     }
     String[] trackNames(JSONArray items){String[] names=new String[items.length()];for(int i=0;i<names.length;i++)names[i]=items.optJSONObject(i).optString("title");return names;}
     JSONObject cachedLyrics(String id)throws Exception {
