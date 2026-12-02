@@ -82,7 +82,7 @@ public final class PlaybackService extends MediaSessionService {
     // Manual queue selections must use a stable media ID, not the artwork
     // deck's index which may have moved while recommendations were appended.
     void selectTrack(String id) {
-        if(player==null||id==null||id.isEmpty())return;
+        if(player==null||id==null||id.isEmpty()||!ChildPlaybackPolicy.read(this).allows(origin,offlineAccount,id))return;
         failedNext.clear();
         for(int i=0;i<player.getMediaItemCount();i++) {
             if(id.equals(player.getMediaItemAt(i).mediaId)) {
@@ -481,6 +481,7 @@ public final class PlaybackService extends MediaSessionService {
         player.setWakeMode(C.WAKE_MODE_NETWORK);
         player.addListener(new Player.Listener() {
             @Override public void onMediaItemTransition(MediaItem item,int reason) {
+                if(item!=null&&!ChildPlaybackPolicy.read(PlaybackService.this).allows(origin,offlineAccount,item.mediaId)){player.pause();error="Трек не одобрен в детском режиме.";return;}
                 if(!momentID.isEmpty()&&(item==null||!momentID.equals(item.mediaId)))clearMoment(momentID);
                 if(smartRepeat.active()){
                     String id=item==null?"":item.mediaId;
@@ -568,6 +569,7 @@ public final class PlaybackService extends MediaSessionService {
         // Apply the same one-shot Next behavior to notification, headset and car controls.
         androidx.media3.common.ForwardingPlayer remotePlayer =
             new androidx.media3.common.ForwardingPlayer(player) {
+                @Override public void play(){PlaybackService.this.play();}
                 @Override public void seekToNextMediaItem() { requestPreparedNext(); }
                 @Override public void seekToNext() { requestPreparedNext(); }
             };
@@ -578,7 +580,7 @@ public final class PlaybackService extends MediaSessionService {
                     @Override public MediaSession.ConnectionResult onConnect(MediaSession session,MediaSession.ControllerInfo controller) {
                         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                                 .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
-                                        .remove(Player.COMMAND_SEEK_BACK).remove(Player.COMMAND_SEEK_FORWARD).build()).build();
+                                        .remove(Player.COMMAND_SEEK_BACK).remove(Player.COMMAND_SEEK_FORWARD).remove(Player.COMMAND_CHANGE_MEDIA_ITEMS).remove(Player.COMMAND_SET_MEDIA_ITEM).build()).build();
                     }
                 }).build();
         addSession(session);
@@ -685,7 +687,7 @@ public final class PlaybackService extends MediaSessionService {
             int selected = -1;
             for (int i=0;i<queue.length() && i<1000;i++) {
                 JSONObject track=queue.getJSONObject(i);String trackId=track.getString("id");
-                if (!trackId.matches("[A-Za-z0-9_-]+")) continue;
+                if (!trackId.matches("[A-Za-z0-9_-]+")||!ChildPlaybackPolicy.read(this).allows(nextOrigin,offlineAccount,trackId)) continue;
                 try {
                     MediaSource source=mediaSource(mediaItem(track,nextOrigin));
                     if (trackId.equals(id)) selected=items.size();
@@ -697,7 +699,7 @@ public final class PlaybackService extends MediaSessionService {
                 }
             }
             if(selected<0){
-                error="Этот аудиофайл недоступен. Открой «Офлайн» и скачай его снова.";
+                error=ChildPlaybackPolicy.read(this).enabled?"Трек не одобрен в детском режиме.":"Этот аудиофайл недоступен. Открой «Офлайн» и скачай его снова.";
                 return;
             }
             waveActive=false;cancelWaveRequest();
@@ -707,7 +709,7 @@ public final class PlaybackService extends MediaSessionService {
             byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest((nextOrigin+"|"+account).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder scope=new StringBuilder();for(byte value:digest)scope.append(String.format("%02x",value&255));
             cacheScope=scope.toString();origin=nextOrigin;error="";
-            boolean nextWave=data.optBoolean("wave",false);
+            boolean nextWave=data.optBoolean("wave",false)&&!ChildPlaybackPolicy.read(this).enabled;
             waveSettings=new WaveSettings(data.optJSONObject("wave_preferences")==null?new JSONObject():data.optJSONObject("wave_preferences"));
             JSONArray seedArtists=data.optJSONArray("wave_seed_artists");
             java.util.List<String> seeds=new java.util.ArrayList<>();
@@ -726,6 +728,7 @@ public final class PlaybackService extends MediaSessionService {
         } catch (Exception ex) { error="Не удалось загрузить очередь."; }
     }
     void play() {
+        if(!ChildPlaybackPolicy.read(this).allows(origin,offlineAccount,activeMediaId())){player.pause();error="Трек не одобрен в детском режиме.";return;}
         cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; error="";
         if(player.getCurrentMediaItem()!=null && !player.getPlayWhenReady()) {
             startupAt=android.os.SystemClock.elapsedRealtime();
@@ -826,6 +829,7 @@ public final class PlaybackService extends MediaSessionService {
     private MediaItem mediaItem(JSONObject track,String base) throws Exception {
         NativeAPI.normalizeTrack(track);
         String id=track.getString("id");
+        if(!ChildPlaybackPolicy.read(this).allows(base,offlineAccount,id))throw new SecurityException("Track not approved");
         if(!id.matches("[A-Za-z0-9_-]{1,80}"))throw new IllegalArgumentException("Invalid track");
         Bundle extras=new Bundle();extras.putString("track",track.toString());
         MediaMetadata.Builder metadata=new MediaMetadata.Builder().setTitle(track.optString("title"))
@@ -873,7 +877,7 @@ public final class PlaybackService extends MediaSessionService {
         }catch(Exception ignored){}
     }
     private void refillWave() {
-        if(!waveActive||waveLoading||!player.getPlayWhenReady()||player.getCurrentMediaItem()==null||System.currentTimeMillis()<waveRetryAt)return;
+        if(ChildPlaybackPolicy.read(this).enabled||!waveActive||waveLoading||!player.getPlayWhenReady()||player.getCurrentMediaItem()==null||System.currentTimeMillis()<waveRetryAt)return;
         int index=player.getCurrentMediaItemIndex();
         // Maintain a larger cushion: find new recommendations before the
         // listener gets near the last tracks, without fetching audio in bulk.

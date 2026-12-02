@@ -26,6 +26,7 @@ final class NavigationMenuIcon extends View {
             case "settings":c.drawCircle(12,12,6.5f,paint);c.drawCircle(12,12,2.5f,paint);for(int i=0;i<8;i++){double a=i*Math.PI/4;c.drawLine(12+(float)Math.cos(a)*7,12+(float)Math.sin(a)*7,12+(float)Math.cos(a)*9.5f,12+(float)Math.sin(a)*9.5f,paint);}break;
             case "lyrics":c.drawRoundRect(3,3,21,17,4,4,paint);p.moveTo(6,17);p.lineTo(6,21);p.lineTo(11,17);c.drawLine(7,8,17,8,paint);c.drawLine(7,12,15,12,paint);break;
             case "queue":for(int y=6;y<=18;y+=6){c.drawCircle(4,y,.8f,paint);c.drawLine(8,y,21,y,paint);}break;
+            case "shield":p.moveTo(12,2);p.lineTo(21,6);p.lineTo(20,14);p.quadTo(18,19,12,22);p.quadTo(6,19,4,14);p.lineTo(3,6);p.close();c.drawRoundRect(9,10,15,16,1,1,paint);c.drawArc(10,6,14,12,180,180,false,paint);break;
             case "palette":c.drawOval(3,3,21,21,paint);c.drawCircle(8,8,1,paint);c.drawCircle(15,7,1,paint);c.drawCircle(17,12,1,paint);p.moveTo(7,17);p.cubicTo(7,13,13,14,12,20);break;
             case "info":c.drawCircle(12,12,9,paint);c.drawCircle(12,7,.6f,paint);c.drawLine(12,11,12,17,paint);break;
             case "sliders":for(int i=0;i<3;i++){float y=5+i*7,x=i==1?15:8;c.drawLine(3,y,x-2,y,paint);c.drawLine(x+2,y,21,y,paint);c.drawCircle(x,y,2,paint);}break;

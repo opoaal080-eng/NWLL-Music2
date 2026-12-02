@@ -499,7 +499,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();BackgroundDownloads.reconcile(this);if(ribbon!=null)ribbon.running(!smokeMode&&!full&&screen.equals("Главная"));ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
-    @Override protected void onPause(){super.onPause();if(redirectedToFirstRun)return;ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(ribbon!=null)ribbon.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
+    @Override protected void onPause(){super.onPause();if(redirectedToFirstRun)return;if(childEditingDialog!=null){childEditingDialog.dismiss();childEditingDialog=null;}ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(ribbon!=null)ribbon.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
     @Override protected void onDestroy(){if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     boolean isLandscapeLayout(){
@@ -1824,6 +1824,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==637){String scope=childAuthScope;childAuthScope="";if(result==RESULT_OK&&scope.equals(origin+"|"+user))childPlaybackPanel(true);else if(status!=null)status.setText("Подтверждение не получено.");return;}
         if(request==635){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null)uploadProfileAvatar(data.getData());
             return;
@@ -3538,7 +3539,7 @@ public final class MainActivity extends Activity {
     void play(JSONObject track,JSONArray tracks,boolean wave){
         play(track,tracks,wave,new JSONArray());
     }
-    void play(JSONObject track,JSONArray tracks,boolean wave,JSONArray seedArtists){if(track==null)return;if(user.isEmpty()&&!track.optBoolean("_offline")){auth();return;}if(playback==null){status.setText("Аудиоплеер запускается. Повтори через секунду.");return;}try{cancelMix();playback.prepare(new JSONObject().put("id",track.getString("id")).put("queue",tracks).put("origin",origin).put("account",user.isEmpty()?"device":user).put("wave",wave).put("wave_seed_artists",seedArtists)
+    void play(JSONObject track,JSONArray tracks,boolean wave,JSONArray seedArtists){if(track==null)return;if(!ChildPlaybackPolicy.read(this).allows(origin,user,track.optString("id"))){status.setText("Трек не одобрен в детском режиме.");return;}if(user.isEmpty()&&!track.optBoolean("_offline")){auth();return;}if(playback==null){status.setText("Аудиоплеер запускается. Повтори через секунду.");return;}try{cancelMix();playback.prepare(new JSONObject().put("id",track.getString("id")).put("queue",tracks).put("origin",origin).put("account",user.isEmpty()?"device":user).put("wave",wave).put("wave_seed_artists",seedArtists)
             .put("wave_preferences",WaveSettings.read(this,origin,user).json()).toString());if(playback.player.getCurrentMediaItem()==null||!track.getString("id").equals(playback.player.getCurrentMediaItem().mediaId)){status.setText("Аудиофайл недоступен. Открой «Офлайн» и скачай его снова.");return;}playback.play();updatePlayback();publishLive(true);}catch(Exception ex){status.setText(friendly(ex));}}
     void toggle(){cancelMix();if(playback!=null){if(playback.player.getPlayWhenReady())playback.pause();else playback.play();updatePlayback();if(liveOwner)publishLive(false);}}
     private long lastPrevious;private String previousID="";
@@ -3581,6 +3582,7 @@ public final class MainActivity extends Activity {
     }
     void cancelMix(){waveRequest.cancel();mixing=false;}
     void wave(){
+        if(ChildPlaybackPolicy.read(this).enabled){status.setText("Подборка недоступна в детском режиме. Выбери одобренный трек.");return;}
         if(mixing)return;if(user.isEmpty()){auth();return;}
         final NativeAPI client=new NativeAPI(this,origin);
         final long ticket=waveRequest.start(client::close);
@@ -4275,6 +4277,7 @@ public final class MainActivity extends Activity {
         });
     }
     void startSeededRhythm(JSONArray seeds,JSONObject selected){
+        if(ChildPlaybackPolicy.read(this).enabled){status.setText("Подборка недоступна в детском режиме.");return;}
         if(user.isEmpty()){auth();return;}
         if(mixing)return;
         final NativeAPI client=new NativeAPI(this,origin);
@@ -4966,14 +4969,15 @@ public final class MainActivity extends Activity {
         introduction.setTextColor(0xffadb0b9);
         introduction.setPadding(dp(4),0,0,dp(16));
         list.addView(introduction);
-        final String[] pages={"Темы","Кастомизация","Воспроизведение","О приложении"};
+        final String[] pages={"Темы","Кастомизация","Воспроизведение","Детский режим","О приложении"};
         final String[] captions={
             "Стандартная, Vice Nights и Winter Edition",
             "Вкладки, обложки, очередь, текст и фон",
             "Звук, буфер, громкость и офлайн",
+            "Только одобренные песни на этом устройстве",
             "Версия и сведения о сборке"
         };
-        final String[] symbols={"palette","sliders","wave","info"};
+        final String[] symbols={"palette","sliders","wave","shield","info"};
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Настройки")
             .setView(list).setPositiveButton("Готово",null).create();
         for(int i=0;i<pages.length;i++){
@@ -4994,11 +4998,51 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,dp(68));
             params.bottomMargin=dp(7);
             list.addView(item,params);
-            item.setOnClickListener(v->{dialog.dismiss();if("Темы".equals(selected))themesPanel();else settingsPage(selected);});
+            item.setOnClickListener(v->{dialog.dismiss();if("Темы".equals(selected))themesPanel();else if("Детский режим".equals(selected))childPlaybackPanel(false);else settingsPage(selected);});
         }
         styleNavigationSheet(dialog);dialog.show();
     }
 
+    private String childAuthScope="";
+    private Dialog childEditingDialog;
+    private void childPlaybackPanel(boolean unlocked){
+        ChildPlaybackPolicy policy=ChildPlaybackPolicy.read(this);String server=origin,owner=user;
+        LinearLayout outer=column(),card=premiumCard(outer,"Детский режим");
+        card.addView(text(policy.enabled?"Включён: только одобренные треки":"Выключен",16));
+        TextView info=text("Возрастной маркировки в каталоге пока нет. Режим разрешает только вручную выбранные записи. Это локальное ограничение воспроизведения, не полноценный родительский контроль.",13);info.setTextColor(0xaaffffff);card.addView(info);
+        if(!unlocked){
+            card.addView(sheetAction("Изменить настройки",()->{
+                android.app.KeyguardManager manager=(android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+                if(manager==null||!manager.isDeviceSecure()){status.setText("Настрой PIN-код или пароль устройства для защиты режима.");return;}
+                Intent confirmation=manager.createConfirmDeviceCredentialIntent("Детский режим","Изменить ограничения Nightwell Music");
+                if(confirmation==null){status.setText("Подтверждение недоступно.");return;}
+                childAuthScope=origin+"|"+user;if(featureWindow!=null)featureWindow.dismiss();startActivityForResult(confirmation,637);
+            }));
+        }else{
+            java.util.HashSet<String> selected=new java.util.HashSet<>();if(policy.sameScope(server,owner))selected.addAll(policy.approved);
+            if(policy.enabled){TextView disable=sheetAction("Выключить детский режим",()->applyChildPolicy(new ChildPlaybackPolicy(),server,owner));disable.setTextColor(0xffff7777);card.addView(disable);}
+            TextView count=text("Одобрено: "+selected.size(),14);card.addView(count);
+            EditText field=new EditText(this);field.setSingleLine(true);field.setHint("Найти трек для одобрения");styleField(field);card.addView(field);
+            LinearLayout rows=column();card.addView(rows);java.util.LinkedHashMap<String,JSONObject> candidates=new java.util.LinkedHashMap<>();
+            for(JSONArray source:new JSONArray[]{favoriteTracks.visible(likes,catalog,queue,new JSONArray()),catalog,queue,shown})if(source!=null)for(int i=0;i<source.length();i++){JSONObject item=source.optJSONObject(i);if(item!=null&&!item.optBoolean("_favoriteMissing")&&!item.optString("id").isEmpty())candidates.putIfAbsent(item.optString("id"),item);}
+            TextView save=sheetAction(policy.enabled?"Сохранить список":"Включить детский режим",()->{if(!selected.isEmpty())applyChildPolicy(new ChildPlaybackPolicy(true,server,owner,selected),server,owner);});save.setGravity(Gravity.CENTER);
+            Runnable render=()->{
+                rows.removeAllViews();String query=field.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);int displayed=0;
+                for(JSONObject item:candidates.values()){String id=item.optString("id"),hay=(item.optString("title")+" "+item.optString("artist")).toLowerCase(java.util.Locale.ROOT);boolean matches=true;for(String term:query.split("\\s+"))if(!hay.contains(term)){matches=false;break;}if(!matches)continue;if(displayed++>=60){rows.addView(text("Показано 60 треков. Уточни поиск.",12));break;}
+                    TextView choice=sheetAction((selected.contains(id)?"✓  ":"○  ")+item.optString("title")+"\n"+item.optString("artist"),()->{});choice.setOnClickListener(v->{if(selected.contains(id))selected.remove(id);else selected.add(id);choice.setText((selected.contains(id)?"✓  ":"○  ")+item.optString("title")+"\n"+item.optString("artist"));count.setText("Одобрено: "+selected.size());save.setEnabled(!selected.isEmpty());save.setAlpha(selected.isEmpty()?.4f:1f);});rows.addView(choice);
+                }
+                count.setText("Одобрено: "+selected.size());save.setEnabled(!selected.isEmpty());save.setAlpha(selected.isEmpty()?.4f:1f);
+            };
+            field.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render.run();}public void afterTextChanged(Editable e){}});render.run();card.addView(save);card.addView(sheetAction("Закрыть настройки",()->childPlaybackPanel(false)));
+        }
+        TextView note=text("Режим привязан к аккаунту и серверу на этом устройстве. Он не скрывает весь контент и не защищает другие приложения, браузеры или устройства.",12);note.setTextColor(0x99ffffff);outer.addView(note);
+        featureDialog("Детский режим",outer);if(unlocked)childEditingDialog=featureWindow;
+    }
+    private void applyChildPolicy(ChildPlaybackPolicy value,String server,String owner){
+        if(!server.equals(origin)||!owner.equals(user)||childEditingDialog==null||!childEditingDialog.isShowing())return;
+        if(!value.save(this)){status.setText("Не удалось сохранить ограничение.");return;}
+        cancelMix();if(playback!=null){playback.stop();playback.persistPlayback(true);}queue=new JSONArray();currentID="";updatePlayback();showScreen();childEditingDialog=null;childPlaybackPanel(false);
+    }
     private String appearanceTheme(){return getSharedPreferences("appearance",MODE_PRIVATE).getString("nw-appearance-theme","standard");}
     private void themesPanel(){
         LinearLayout outer=column(),card=premiumCard(outer,"Темы оформления");
