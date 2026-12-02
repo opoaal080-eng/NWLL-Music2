@@ -253,6 +253,7 @@ public final class MainActivity extends Activity {
             });}
         });
     }
+    private int playerInlineCoverSide;
     private TextView homeLyric,playerInlineLyric;private LinearLayout playerArtworkColumn;private JSONObject activeLyrics;private String homeLine="";private int homeWord=-2;
     private final java.util.ArrayList<Object> homeKineticSpans=new java.util.ArrayList<>();
     private final Runnable homeKineticTicker=new Runnable(){
@@ -3603,7 +3604,7 @@ public final class MainActivity extends Activity {
     JSONObject current(){for(int i=0;i<queue.length();i++)if(queue.optJSONObject(i).optString("id").equals(currentID))return queue.optJSONObject(i);return null;}
     String iconLabel(String icon){switch(icon){case "⌕":return "Поиск музыки";case "☰":return "Открыть меню";case "⋯":return "Действия с треком";case "⌄":return "Свернуть плеер";case "×":return "Закрыть";case "|‹":return "Предыдущий трек";case "›|":return "Следующий трек";case "♡":case "♥":return "Избранное";case "⇄":return "Перемешать";case "↻":return "Повтор";default:return "Воспроизведение";}}
     void openPlayer(){
-        JSONObject track=current();if(track==null)return;boolean opening=!full;if(opening)lyricsOpen=false;if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=true;updateCoverBackdrop();
+        JSONObject track=current();if(track==null)return;boolean opening=!full;if(opening)lyricsOpen=false;if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerInlineCoverSide=0;playerArtworkColumn=null;full=true;updateCoverBackdrop();
         if(landscapeRail!=null)landscapeRail.setVisibility(View.GONE);if(atmosphere!=null)atmosphere.setVisibility(View.GONE);if(ribbon!=null){ribbon.running(false);ribbon.setVisibility(View.GONE);}dock.setVisibility(View.GONE);if(dock.getParent() instanceof View)((View)dock.getParent()).setVisibility(View.GONE);if(homeTabButton!=null&&homeTabButton.getParent() instanceof View)((View)homeTabButton.getParent()).setVisibility(View.GONE);if(navigationGlassArtwork!=null&&navigationGlassArtwork.getParent() instanceof View)((View)navigationGlassArtwork.getParent()).setVisibility(View.GONE);headerHost.setVisibility(View.GONE);body.removeAllViews();
         LinearLayout top=row();
         TextView close=iconButton("⌄",()->{
@@ -3858,7 +3859,7 @@ public final class MainActivity extends Activity {
         FrameLayout artwork=new FrameLayout(this);
         GradientDrawable backdrop=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff4b4e55,0xff292b31,0xff131418});backdrop.setCornerRadius(dp(radius));backdrop.setStroke(dp(1),0x4cffffff);artwork.setBackground(backdrop);artwork.setClipToOutline(true);
         TextView placeholder=text("N",94);placeholder.setGravity(Gravity.CENTER);placeholder.setTypeface(android.graphics.Typeface.create("sans-serif-black",0));placeholder.setTextColor(0x25ffffff);placeholder.setContentDescription("Обложка Nightwell Music");artwork.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));
-        ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);artwork.addView(cover,new FrameLayout.LayoutParams(-1,-1));if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));return artwork;
+        ImageView cover=animate&&!"classic".equals(getSharedPreferences("appearance",MODE_PRIVATE).getString("nw-cover-style","immersive"))?new NightwellMotionCover(this,false):new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);artwork.addView(cover,new FrameLayout.LayoutParams(-1,-1));if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));return artwork;
     }
     private View swipeMiniPage(JSONObject track,boolean landscape){
         LinearLayout page=row();page.setGravity(Gravity.CENTER_VERTICAL);
@@ -4052,10 +4053,10 @@ public final class MainActivity extends Activity {
         if(playing&&getSharedPreferences("appearance",MODE_PRIVATE).getBoolean("nw-player-inline-lyrics",true)&&activeLyrics!=null&&activeLyrics.optBoolean("synced")){
             JSONArray lines=activeLyrics.optJSONArray("lines");if(lines!=null)for(int i=0;i<lines.length();i++){JSONObject item=lines.optJSONObject(i);if(item==null)continue;if(item.optDouble("time")>position)break;active=item;next=lines.optJSONObject(i+1);}if(active!=null)value=active.optString("text");
         }
-        if(value.isEmpty()){if(line.getVisibility()!=View.GONE){line.setVisibility(View.GONE);Object original=line.getTag(android.R.id.custom);if(original instanceof Integer&&fullSwipe!=null){android.view.ViewGroup.LayoutParams lp=fullSwipe.getLayoutParams();lp.width=lp.height=(Integer)original;fullSwipe.setLayoutParams(lp);line.setTag(android.R.id.custom,null);}}return;}
+        if(value.isEmpty()){if(line.getVisibility()!=View.GONE){line.setVisibility(View.GONE);if(playerInlineCoverSide>0&&fullSwipe!=null){android.view.ViewGroup.LayoutParams lp=fullSwipe.getLayoutParams();lp.width=lp.height=playerInlineCoverSide;fullSwipe.setLayoutParams(lp);playerInlineCoverSide=0;}}return;}
         int word=active==null?-1:lyricWordAt(active,next,position);String tag=value+"|"+word;
         if(!tag.equals(line.getTag())){android.text.SpannableString styled=new android.text.SpannableString(value);java.util.regex.Matcher matcher=KINETIC_TOKENS.matcher(value);int i=0;while(matcher.find()){styled.setSpan(new android.text.style.ForegroundColorSpan(i++<=word?Color.WHITE:0xffa0a2af),matcher.start(),matcher.end(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}line.setText(styled);line.setTag(tag);}
-        if(line.getVisibility()!=View.VISIBLE){if(fullSwipe!=null&&!isLandscapeLayout()){android.view.ViewGroup.LayoutParams lp=fullSwipe.getLayoutParams();if(lp instanceof LinearLayout.LayoutParams){int side=Math.min(lp.width,lp.height);if(line.getTag(android.R.id.custom)==null){line.setTag(android.R.id.custom,side);lp.width=lp.height=Math.max(dp(145),side-dp(54));fullSwipe.setLayoutParams(lp);}}}line.setVisibility(View.VISIBLE);if(android.animation.ValueAnimator.areAnimatorsEnabled()){line.setAlpha(0f);line.animate().alpha(1).setDuration(280).start();}}
+        if(line.getVisibility()!=View.VISIBLE){if(fullSwipe!=null&&!isLandscapeLayout()){android.view.ViewGroup.LayoutParams lp=fullSwipe.getLayoutParams();if(lp instanceof LinearLayout.LayoutParams){int side=Math.min(lp.width,lp.height);if(playerInlineCoverSide==0){playerInlineCoverSide=side;lp.width=lp.height=Math.max(dp(145),side-dp(54));fullSwipe.setLayoutParams(lp);}}}line.setVisibility(View.VISIBLE);if(android.animation.ValueAnimator.areAnimatorsEnabled()){line.setAlpha(0f);line.animate().alpha(1).setDuration(280).start();}}
     }
     private void findLyricLine(){
         if(!full||!lyricsOpen)return;final String id=currentID;JSONArray entries=lyricLines;
