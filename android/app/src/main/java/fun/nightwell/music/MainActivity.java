@@ -1225,7 +1225,7 @@ public final class MainActivity extends Activity {
         compactHandoff.setContentDescription("Продолжить на этом устройстве");
         compactHandoff.setVisibility(View.GONE);
         head.addView(compactHandoff,new LinearLayout.LayoutParams(dp(42),dp(44)));
-        android.widget.ImageView menuButton=new android.widget.ImageView(this);menuButton.setImageResource(android.R.drawable.ic_menu_myplaces);menuButton.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);menuButton.setPadding(dp(8),dp(8),dp(8),dp(8));menuButton.setBackground(touchSurface(0x40202228,22));menuButton.setOnClickListener(v->{if(user.isEmpty())auth();else profile();});menuButton.setContentDescription("Открыть профиль");profileAvatarButton=menuButton;
+        android.widget.ImageView menuButton=new android.widget.ImageView(this);menuButton.setImageResource(R.drawable.nw_profile_outline);menuButton.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);menuButton.setPadding(dp(8),dp(8),dp(8),dp(8));menuButton.setBackground(touchSurface(0x40202228,22));menuButton.setOnClickListener(v->{if(user.isEmpty())auth();else profile();});menuButton.setContentDescription("Открыть профиль");profileAvatarButton=menuButton;
         head.setLayoutTransition(new android.animation.LayoutTransition());
         head.addView(menuButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
         libraryExtraButton=iconButton("☰",()->menu(true));
@@ -1236,8 +1236,8 @@ public final class MainActivity extends Activity {
         refreshProfileAvatar();
         headerHost=new FrameLayout(this);
         headerHost.addView(head,new FrameLayout.LayoutParams(-1,-1));
-        headerCollectionTitle=text("",landscape?15:17);
-        headerCollectionTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        headerCollectionTitle=text("",landscape?15:20);
+        headerCollectionTitle.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
         headerCollectionTitle.setTextColor(Color.WHITE);
         headerCollectionTitle.setGravity(Gravity.CENTER);
         headerCollectionTitle.setSingleLine(true);
@@ -1293,49 +1293,34 @@ public final class MainActivity extends Activity {
         if(!backgroundOnly){
             LinearLayout navigation=row();
             navigation.setGravity(Gravity.CENTER);
-            navigation.setPadding(0,dp(1),0,dp(2));
+            navigation.setPadding(dp(8),0,dp(8),0);
             navigation.setBackgroundColor(Color.TRANSPARENT);
-            homeTabButton=addBottomNavigationTab(navigation,"⌂","Главная",()->navigate("Главная"));
-            searchTabButton=addBottomNavigationTab(navigation,"⌕","Поиск",()->navigate("Поиск"));
-            libraryTabButton=addBottomNavigationTab(navigation,"▤","Медиатека",()->navigate("Избранное"));
-            premiumTabButton=addBottomNavigationTab(navigation,"✧","Premium",this::premium);
+            homeTabButton=addBottomNavigationTab(navigation,"home","Главная",()->navigate("Главная"));
+            searchTabButton=addBottomNavigationTab(navigation,"search","Поиск",()->navigate("Поиск"));
+            libraryTabButton=addBottomNavigationTab(navigation,"library","Медиатека",()->navigate("Избранное"));
+            premiumTabButton=addBottomNavigationTab(navigation,"star","Premium",this::premium);
             premiumTabButton.setVisibility(shouldShowPremiumTab()?View.VISIBLE:View.GONE);
-            root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(58)));
+            root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(44)));
         }
         android.view.GestureDetector miniGestures=gestures(false);labels.setOnTouchListener((v,event)->miniGestures.onTouchEvent(event));dock.setOnTouchListener((v,event)->miniGestures.onTouchEvent(event));
         showScreen();updatePlayback();loadMiniCover(current());updateCoverBackdrop();
     }
     private TextView addBottomNavigationTab(LinearLayout container,String icon,String label,Runnable click){
-        // Labels remain available to accessibility and talkback but no longer
-        // consume space on screen. Larger glyphs match the iOS icon-only dock.
-        TextView tab=text(icon,30);
-        tab.setSingleLine(true);
-        tab.setIncludeFontPadding(false);
+        TextView tab=new NightwellTabGlyph(this,icon);
         tab.setGravity(Gravity.CENTER);
-        tab.setTextSize(30);
         boolean selected=label.equals(screen)||label.equals("Медиатека")&&isCollectionScreen();
         styleNavigationTab(tab,selected);
         tab.setBackground(null);
-        // A subtle touch ripple is visible only while pressed; no per-tab
-        // pills, borders or permanent rectangular darkening.
-        GradientDrawable rippleMask=new GradientDrawable();
-        rippleMask.setColor(Color.WHITE);
-        rippleMask.setCornerRadius(dp(16));
-        tab.setForeground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x1effffff),null,rippleMask));
-        tab.setSelected(selected);
         tab.setOnClickListener(v->click.run());
         tab.setContentDescription(label);
-        tab.setTooltipText(label);
         container.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
         return tab;
     }
     private void styleNavigationTab(TextView tab,boolean selected){
         if(tab==null)return;
         tab.setSelected(selected);
-        tab.setTextColor(selected?Color.WHITE:0xffa6a9b1);
-        tab.setTypeface(android.graphics.Typeface.create(
-            "sans-serif",selected?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL));
+        tab.setTextColor(selected?Color.WHITE:0x75ffffff);
+        tab.invalidate();
     }
     private void refreshNavigationTabSelection(){
         // Tab selection must follow screen changes without rebuilding the
@@ -1679,7 +1664,7 @@ public final class MainActivity extends Activity {
             avatar.setImageBitmap(cachedProfileAvatar);
             avatar.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         }else{
-            avatar.setImageResource(android.R.drawable.ic_menu_myplaces);
+            avatar.setImageResource(R.drawable.nw_profile_outline);
             avatar.setPadding(dp(13),dp(13),dp(13),dp(13));
         }
         avatar.setBackground(fieldSurface(0xff292b30,34));
