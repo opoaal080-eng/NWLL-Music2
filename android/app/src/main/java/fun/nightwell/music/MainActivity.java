@@ -259,7 +259,7 @@ public final class MainActivity extends Activity {
         @Override public void run(){
             if(isDestroyed()||!visible)return;
             boolean playing=playback!=null&&playback.player.getPlayWhenReady();
-            if(homeLyric!=null&&homeLyric.isAttachedToWindow()&&
+            if(playback!=null&&homeLyric!=null&&homeLyric.isAttachedToWindow()&&
                 (screen.equals("Главная")||backgroundOnly)&&!full){
                 syncHomeLyrics(playback.player.getCurrentPosition()/1000.0);
             }
@@ -1798,7 +1798,7 @@ public final class MainActivity extends Activity {
         EditText subject=new EditText(this),body=new EditText(this);
         subject.setHint("Тема");body.setHint("Описание обращения");body.setMinLines(4);styleField(subject);styleField(body);
         form.addView(subject);
-        Spinner kindPicker=new Spinner(this);
+        Spinner kindPicker=new NightwellPicker(this);
         String[] labels={"Вопрос","Ошибка","Предложение","Аккаунт","Другое"};
         String[] values={"question","bug","suggestion","account","other"};
         kindPicker.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));kindPicker.setBackground(fieldSurface(0x88262a33,18));
@@ -3746,7 +3746,7 @@ public final class MainActivity extends Activity {
         FrameLayout repeatFrame=new FrameLayout(this);repeatFrame.addView(repeatButton,new FrameLayout.LayoutParams(-1,-1));repeatBadge=text("",10);repeatBadge.setGravity(Gravity.CENTER);repeatBadge.setTextColor(0xff17171a);GradientDrawable badgeShape=new GradientDrawable();badgeShape.setColor(Color.WHITE);badgeShape.setCornerRadius(dp(8));repeatBadge.setBackground(badgeShape);repeatBadge.setPadding(dp(4),0,dp(4),0);repeatBadge.setVisibility(View.GONE);FrameLayout.LayoutParams badgeParams=new FrameLayout.LayoutParams(-2,dp(15),Gravity.TOP|Gravity.RIGHT);badgeParams.topMargin=dp(4);badgeParams.rightMargin=dp(10);repeatFrame.addView(repeatBadge,badgeParams);controls.addView(repeatFrame,new LinearLayout.LayoutParams(0,dp(56),1));updateRepeatControl();
         transport.addView(controls);
         LinearLayout quick=row();quick.setGravity(Gravity.CENTER);quick.setBackground(touchSurface(0x50ffffff,32));
-        String[] glyphs=lyricsOpen?new String[]{"lyrics","search","queue","sliders"}:new String[]{"lyrics","queue","sliders"};String[] captions=lyricsOpen?new String[]{"Текст песни","Найти строку","Очередь","Звук трека"}:new String[]{"Текст песни","Очередь","Звук трека"};
+        String[] glyphs=lyricsOpen?new String[]{"lyrics","search","queue","sound"}:new String[]{"lyrics","queue","sound"};String[] captions=lyricsOpen?new String[]{"Текст песни","Найти строку","Очередь","Звук трека"}:new String[]{"Текст песни","Очередь","Звук трека"};
         Runnable[] actions=lyricsOpen?new Runnable[]{this::togglePlayerLyrics,this::findLyricLine,this::showQueue,()->trackSoundPanel(track)}:new Runnable[]{this::togglePlayerLyrics,this::showQueue,()->trackSoundPanel(track)};
         for(int i=0;i<glyphs.length;i++){NavigationMenuIcon glyph=new NavigationMenuIcon(this,glyphs[i],Color.WHITE);FrameLayout hit=new FrameLayout(this);final Runnable action=actions[i];hit.setContentDescription(captions[i]);hit.setOnClickListener(v->action.run());FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);hit.addView(glyph,gp);quick.addView(hit,new LinearLayout.LayoutParams(0,dp(50),1));}
         LinearLayout.LayoutParams queueParams=new LinearLayout.LayoutParams(-1,dp(50));queueParams.topMargin=dp(10);transport.addView(quick,queueParams);
@@ -5404,7 +5404,7 @@ public final class MainActivity extends Activity {
         });
     }
     void smartPanel(){String owner=user;task(()->api.request("api/premium/smart-playlists"),data->{if(!owner.equals(user))return;LinearLayout outer=column(),panel=premiumCard(outer,"Ваши подборки");panel.addView(text("Состав пересчитывается при открытии. История — за последние 90 дней.",14));JSONArray rules=data.optJSONArray("playlists");for(int i=0;rules!=null&&i<rules.length();i++){JSONObject rule=rules.optJSONObject(i);String id=rule.optString("id");panel.addView(sheetAction("▶ "+rule.optString("name"),()->task(()->api.request("api/premium/smart-playlists/"+Uri.encode(id)+"/tracks"),result->{if(!owner.equals(user))return;JSONArray items=result.optJSONArray("tracks");if(items!=null&&items.length()>0){play(items.optJSONObject(0),items,false);}else status.setText("Пока нет подходящих треков");})));panel.addView(sheetAction("Удалить «"+rule.optString("name")+"»",()->task(()->api.request("api/premium/smart-playlists/"+Uri.encode(id),"DELETE",null),v->smartPanel())));}
-        EditText name=new EditText(this);name.setHint("Название подборки");name.setTextColor(Color.WHITE);name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});panel.addView(name);Spinner kind=new Spinner(this);kind.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Избранное","Недавно добавленные","Не слушал 14 дней"}));panel.addView(kind);panel.addView(sheetAction("Создать умный плейлист",()->{if(name.getText().toString().trim().isEmpty())return;String ruleTitle=name.getText().toString().trim(),ruleType=new String[]{"favorites","recently_added","long_unheard"}[kind.getSelectedItemPosition()];task(()->api.request("api/premium/smart-playlists","POST",new JSONObject().put("name",ruleTitle).put("kind",ruleType).put("days",14).put("track_limit",50)),v->smartPanel());}));featureDialog("Умные плейлисты",outer);});}
+        EditText name=new EditText(this);name.setHint("Название подборки");name.setTextColor(Color.WHITE);name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});panel.addView(name);Spinner kind=new NightwellPicker(this);kind.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Избранное","Недавно добавленные","Не слушал 14 дней"}));panel.addView(kind);panel.addView(sheetAction("Создать умный плейлист",()->{if(name.getText().toString().trim().isEmpty())return;String ruleTitle=name.getText().toString().trim(),ruleType=new String[]{"favorites","recently_added","long_unheard"}[kind.getSelectedItemPosition()];task(()->api.request("api/premium/smart-playlists","POST",new JSONObject().put("name",ruleTitle).put("kind",ruleType).put("days",14).put("track_limit",50)),v->smartPanel());}));featureDialog("Умные плейлисты",outer);});}
     private void identityMetric(LinearLayout panel,String label,String value){
         LinearLayout line=row();line.setMinimumHeight(dp(34));TextView key=text(label,14);key.setMaxLines(2);line.addView(key,new LinearLayout.LayoutParams(0,-2,1));TextView amount=text(value,14);amount.setTextColor(0xaaffffff);amount.setGravity(Gravity.RIGHT);line.addView(amount);panel.addView(line);
     }
@@ -5430,16 +5430,18 @@ public final class MainActivity extends Activity {
         for(int i=0;i<4;i++){final int index=i;rows[i]=sheetAction("",()->{selected[index]=!selected[index];refresh.run();});panel.addView(rows[i]);}
         send[0]=sheetAction("Поделиться",()->{if(!owner.equals(user)||!server.equals(origin))return;boolean[] copy=selected.clone();dialog.dismiss();exportIdentityCards(data,copy,appearanceTheme(),owner,server);});send[0].setGravity(Gravity.CENTER);panel.addView(send[0]);panel.addView(text("Каждая карточка отправляется отдельным изображением.",12));refresh.run();dialog.show();
     }
+    private static void deleteIdentityExport(java.io.File directory){java.io.File[] files=directory.listFiles();if(files!=null)for(java.io.File file:files)if(file.isFile())file.delete();directory.delete();}
+    private static void pruneIdentityExports(java.io.File parent){if(parent==null)return;java.io.File[] files=parent.listFiles();if(files!=null)for(java.io.File file:files)if(file.isDirectory()&&System.currentTimeMillis()-file.lastModified()>24L*60*60*1000)deleteIdentityExport(file);}
     private void exportIdentityCards(IdentityStoryCard.Data data,boolean[] selected,String theme,String owner,String server){
         io.execute(()->{java.io.File directory=new java.io.File(getCacheDir(),"identity-stories/"+java.util.UUID.randomUUID());try{
-            if(!directory.mkdirs())throw new java.io.IOException("cache");java.util.ArrayList<android.net.Uri> uris=new java.util.ArrayList<>();
+            pruneIdentityExports(directory.getParentFile());if(!directory.mkdirs())throw new java.io.IOException("cache");java.util.ArrayList<android.net.Uri> uris=new java.util.ArrayList<>();
             for(int i=0;i<4;i++)if(selected[i]){
                 java.io.File file=new java.io.File(directory,"Nightwell-Music-Identity-"+(i+1)+".png");Bitmap bitmap=Bitmap.createBitmap(1080,1920,Bitmap.Config.ARGB_8888);
                 try(java.io.FileOutputStream stream=new java.io.FileOutputStream(file)){IdentityStoryCard.drawCard(new android.graphics.Canvas(bitmap),1080,1920,data,i,theme);if(!bitmap.compress(Bitmap.CompressFormat.PNG,100,stream))throw new java.io.IOException("png");}finally{bitmap.recycle();}
                 uris.add(androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".storyfiles",file));
             }
             ui.post(()->{if(isDestroyed()||!owner.equals(user)||!server.equals(origin)||uris.isEmpty())return;Intent share=new Intent(uris.size()==1?Intent.ACTION_SEND:Intent.ACTION_SEND_MULTIPLE);share.setType("image/png");if(uris.size()==1)share.putExtra(Intent.EXTRA_STREAM,uris.get(0));else share.putParcelableArrayListExtra(Intent.EXTRA_STREAM,uris);android.content.ClipData clips=android.content.ClipData.newUri(getContentResolver(),"Music Identity",uris.get(0));for(int i=1;i<uris.size();i++)clips.addItem(new android.content.ClipData.Item(uris.get(i)));share.setClipData(clips);share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(share,"Music Identity"));});
-        }catch(Exception e){ui.post(()->status.setText("Не удалось создать изображения Music Identity."));}
+        }catch(Exception e){deleteIdentityExport(directory);ui.post(()->{if(!isDestroyed())status.setText("Не удалось создать изображения Music Identity.");});}
         });
     }
     private void musicIdentity(){
@@ -5723,7 +5725,7 @@ public final class MainActivity extends Activity {
         LinearLayout panel=column();panel.setPadding(dp(16),dp(10),dp(16),dp(8));
         EditText title=new EditText(this);title.setSingleLine(true);title.setText("Перенос музыки");title.setHint("Название плейлиста");title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});styleField(title);panel.addView(title);transferTitle=title;
         TextView methodLabel=text("Способ переноса",14);methodLabel.setPadding(0,dp(12),0,dp(4));panel.addView(methodLabel);
-        Spinner method=new Spinner(this);
+        Spinner method=new NightwellPicker(this);
         method.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,
             new String[]{"Обычный, экономит заряд","С нейросетью на устройстве"}));
         method.setSelection(0);panel.addView(method);transferMethod=method;
@@ -5737,7 +5739,7 @@ public final class MainActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent){}
         });
         TextView searchLabel=text("Точность совпадений",13);searchLabel.setPadding(0,dp(8),0,dp(4));panel.addView(searchLabel);
-        Spinner modes=new Spinner(this);String[] modeNames={"Точный","Умный","Максимальный"};modes.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,modeNames));modes.setSelection(2);panel.addView(modes);transferMode=modes;
+        Spinner modes=new NightwellPicker(this);String[] modeNames={"Точный","Умный","Максимальный"};modes.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,modeNames));modes.setSelection(2);panel.addView(modes);transferMode=modes;
         TextView info=text("JSON, CSV или TXT до 1 МБ. Поиск и оценка совпадений проходят на устройстве, сервер ищет кандидатов и сохраняет плейлист.",12);
         info.setPadding(0,dp(8),0,dp(8));panel.addView(info);panel.addView(sheetAction("Выбрать файл",this::choosePlaylistDocument));
         EditText input=new EditText(this);input.setMinLines(3);input.setMaxLines(5);input.setGravity(Gravity.TOP);input.setHint("Список треков");styleField(input);input.setSaveEnabled(false);panel.addView(input);transferInput=input;

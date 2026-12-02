@@ -29,6 +29,7 @@ final class NavigationMenuIcon extends View {
             case "shield":p.moveTo(12,2);p.lineTo(21,6);p.lineTo(20,14);p.quadTo(18,19,12,22);p.quadTo(6,19,4,14);p.lineTo(3,6);p.close();c.drawRoundRect(9,10,15,16,1,1,paint);c.drawArc(10,6,14,12,180,180,false,paint);break;
             case "palette":c.drawOval(3,3,21,21,paint);c.drawCircle(8,8,1,paint);c.drawCircle(15,7,1,paint);c.drawCircle(17,12,1,paint);p.moveTo(7,17);p.cubicTo(7,13,13,14,12,20);break;
             case "info":c.drawCircle(12,12,9,paint);c.drawCircle(12,7,.6f,paint);c.drawLine(12,11,12,17,paint);break;
+            case "sound":for(int i=0;i<3;i++){float x=5+i*7,y=i==1?8:15;c.drawLine(x,3,x,y-2,paint);c.drawLine(x,y+2,x,21,paint);c.drawCircle(x,y,2,paint);}break;
             case "sliders":for(int i=0;i<3;i++){float y=5+i*7,x=i==1?15:8;c.drawLine(3,y,x-2,y,paint);c.drawLine(x+2,y,21,y,paint);c.drawCircle(x,y,2,paint);}break;
             case "mail":c.drawRoundRect(3,5,21,19,2,2,paint);p.moveTo(3,6);p.lineTo(12,13);p.lineTo(21,6);break;
             default:c.drawCircle(12,7,4,paint);p.moveTo(4,21);p.cubicTo(4,11,20,11,20,21);break;

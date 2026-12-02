@@ -30,7 +30,9 @@ final class ArtworkCache {
     // recycles its row. Use monotonic time so clock changes cannot extend it.
     private final ConcurrentHashMap<String,Long> retryAfter = new ConcurrentHashMap<>();
     private static final long FAILURE_BACKOFF_MS = 8000;
-    private int savedCount;
+    private final java.util.concurrent.atomic.AtomicInteger savedCount=new java.util.concurrent.atomic.AtomicInteger();
+    private volatile boolean closed;
+    private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
 
     private boolean temporarilyUnavailable(String identity) {
         Long until = retryAfter.get(identity);
@@ -57,6 +59,7 @@ final class ArtworkCache {
     private boolean valid(String path) { return path != null && path.startsWith("/api/covers/"); }
     private String key(String origin, String path) { return origin + path; }
     void load(ImageView target, String origin, String path) {
+        if(closed)return;
         if (!valid(path)) { target.setTag(null); target.setImageDrawable(null); return; }
         String identity = key(origin,path);
         if(identity.equals(target.getTag())&&target.getDrawable()!=null)return;
@@ -66,15 +69,14 @@ final class ArtworkCache {
         if (cached != null) { target.setImageBitmap(cached); return; }
         if (temporarilyUnavailable(identity)) return;
         CompletableFuture<Bitmap> job = request(origin,path);
-        job.thenAccept(bitmap -> {
-            if (bitmap == null) return;
-            target.post(() -> {
-                if (identity.equals(target.getTag()) && target.isAttachedToWindow())
-                    target.setImageBitmap(bitmap);
-            });
-        });
+        deliver(target,identity,job);
+    }
+    private void deliver(ImageView target,String identity,CompletableFuture<Bitmap> job){
+        java.lang.ref.WeakReference<ImageView> ref=new java.lang.ref.WeakReference<>(target);
+        job.thenAccept(bitmap->{if(bitmap==null||closed)return;main.post(()->{ImageView view=ref.get();if(!closed&&view!=null&&identity.equals(view.getTag()))view.setImageBitmap(bitmap);});});
     }
     void prefetch(String origin, String path) {
+        if(closed)return;
         if (valid(path) && memory.get(key(origin,path)) == null) request(origin,path);
     }
     private CompletableFuture<Bitmap> request(String origin, String path) {
@@ -118,7 +120,7 @@ final class ArtworkCache {
                 File tmp = new File(folder,digest(identity)+"."+java.util.UUID.randomUUID()+".tmp");
                 try (FileOutputStream out=new FileOutputStream(tmp)) {out.write(bytes);}
                 if (!tmp.renameTo(saved)) tmp.delete();
-                if (++savedCount%20==0) prune(folder);
+                if (savedCount.incrementAndGet()%20==0) prune(folder);
             }
             return bitmap;
         } catch (Exception ignored) {
@@ -159,6 +161,7 @@ final class ArtworkCache {
     }
     /** Load a server-approved HTTPS artist portrait, never track cover art. */
     void loadArtist(ImageView target, String imageUrl) {
+        if(closed)return;
         if (imageUrl == null || imageUrl.length() > 2048 || !imageUrl.startsWith("https://")) {
             target.setTag(null);
             target.setImageDrawable(null);
@@ -183,11 +186,8 @@ final class ArtworkCache {
                 return;
             }
             retryAfter.remove(identity);
-            target.post(() -> {
-                if (identity.equals(target.getTag()) && target.isAttachedToWindow())
-                    target.setImageBitmap(bitmap);
-            });
         });
+        deliver(target,identity,job);
     }
     private Bitmap fetchArtistImage(String address) {
         HttpURLConnection connection = null;
@@ -208,5 +208,5 @@ final class ArtworkCache {
         } catch (Exception ignored) { return null; }
         finally { if (connection != null) connection.disconnect(); }
     }
-    void close() { io.shutdownNow(); inFlight.clear(); retryAfter.clear(); memory.evictAll(); }
+    void close() { closed=true;main.removeCallbacksAndMessages(null);io.shutdownNow(); inFlight.clear(); retryAfter.clear(); memory.evictAll(); }
 }

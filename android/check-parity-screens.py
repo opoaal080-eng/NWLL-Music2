@@ -1,0 +1,54 @@
+"""Capture and assert app-owned screen hierarchies at phone and compact sizes."""
+import pathlib, subprocess, time, xml.etree.ElementTree as ET
+OUT=pathlib.Path("android/screenshots")
+OUT.mkdir(parents=True,exist_ok=True)
+APP="fun.nightwell.music"
+def adb(*args, binary=False):
+    return subprocess.check_output(["adb",*args],timeout=45,text=not binary)
+SCREENS={
+ "Главная": ["Твой ритм"],
+ "Поиск": ["Поиск"],
+ "Медиатека": ["Избранное","Ещё в медиатеке"],
+ "Избранное": ["Избранное"],
+ "Плейлисты": ["Плейлисты"],
+ "player": ["СЕЙЧАС ИГРАЕТ","Звук трека","Текст песни"],
+ "player-lyrics": ["Найти строку","Текст песни"],
+ "queue": ["Очередь"],
+ "settings": ["Настройки","Темы","Кастомизация"],
+ "settings-playback": ["Воспроизведение","Эквалайзер"],
+ "identity-stories": ["Music Identity Stories","Время с музыкой"],
+ "themes": ["Темы","Стандартная","Vice Nights"],
+ "child-mode": ["Детский режим","Изменить настройки"],
+ "auth": ["Вход","Войти"],
+}
+def capture(screen,suffix,expected):
+    adb("shell","am","force-stop",APP)
+    adb("shell","am","start","-W","-n",APP+"/.MainActivity","--ez","nativeSmoke","true","--es","screen",screen)
+    last=""
+    for attempt in range(6):
+        try:
+            time.sleep(1.5)
+            adb("shell","uiautomator","dump","/sdcard/nightwell-window.xml")
+            xml=adb("shell","cat","/sdcard/nightwell-window.xml")
+            nodes=list(ET.fromstring(xml).iter("node"))
+            assert any(n.get("package")==APP for n in nodes),"app not visible"
+            values=" ".join((n.get("text","")+" "+n.get("content-desc","")) for n in nodes)
+            assert "isn't responding" not in values and "keeps stopping" not in values,"app crashed"
+            assert all(value.casefold() in values.casefold() for value in expected),(screen,expected,values[:1200])
+            (OUT/(screen+"-"+suffix+".xml")).write_text(xml,encoding="utf-8")
+            (OUT/(screen+"-"+suffix+".png")).write_bytes(adb("exec-out","screencap","-p",binary=True))
+            print("Verified",screen,suffix,flush=True)
+            return
+        except (AssertionError,ET.ParseError,subprocess.SubprocessError) as error:last=str(error)
+    (OUT/(screen+"-"+suffix+"-FAILED.png")).write_bytes(adb("exec-out","screencap","-p",binary=True))
+    raise RuntimeError(last)
+try:
+    adb("shell","wm","size","1080x2400");adb("shell","wm","density","420")
+    for screen,expected in SCREENS.items():capture(screen,"1080",expected)
+    adb("shell","wm","size","720x1280");adb("shell","wm","density","320")
+    for screen in ["Главная","Поиск","player","player-lyrics","settings","themes"]:capture(screen,"720",SCREENS[screen])
+    adb("shell","settings","put","system","accelerometer_rotation","0")
+    adb("shell","settings","put","system","user_rotation","1")
+    capture("player","landscape",SCREENS["player"])
+finally:
+    adb("shell","wm","size","reset");adb("shell","wm","density","reset");adb("shell","settings","put","system","user_rotation","0")

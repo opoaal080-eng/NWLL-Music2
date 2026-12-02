@@ -46,8 +46,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
+      - name: Build debug APK and run native unit tests
+        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
       - name: Record APK checksum and commit
         run: python3 ../scripts/build-provenance.py --platform android --directory app/build/outputs/apk/debug --output ../android-build-provenance.json
       - uses: actions/upload-artifact@v4
@@ -129,12 +129,12 @@ jobs:
             mkdir -p android/screenshots
             # Keep each shell compound statement on one line: the runner
             # executes individual script lines in separate /usr/bin/sh calls.
-            for screen in 'Главная' 'Поиск' 'Избранное' 'Плейлисты' 'player' 'queue' 'menu' 'settings'; do adb shell am force-stop fun.nightwell.music; adb shell am start -W -n fun.nightwell.music/.MainActivity --ez nativeSmoke true --es screen "$screen"; sleep 2; adb shell am force-stop com.google.android.apps.nexuslauncher || true; adb shell uiautomator dump /sdcard/nightwell-window.xml >/dev/null 2>&1 || true; if adb shell cat /sdcard/nightwell-window.xml 2>/dev/null | grep -qi "isn't responding"; then adb shell input tap 320 1230; sleep 1; fi; safe=$(printf '%s' "$screen" | tr ' ' '_'); adb exec-out screencap -p > "android/screenshots/$safe.png"; test -s "android/screenshots/$safe.png"; done
+            python3 android/check-parity-screens.py
       - name: Upload original Android screen captures
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Nightwell-Music-Android-actual-screenshots
-          path: android/screenshots/*.png
+          path: android/screenshots/
           if-no-files-found: warn
           retention-days: 7
