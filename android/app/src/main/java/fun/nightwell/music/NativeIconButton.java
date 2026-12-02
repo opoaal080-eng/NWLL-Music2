@@ -7,7 +7,7 @@ import android.widget.TextView;
 final class NativeIconButton extends TextView {
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
     NativeIconButton(Context c){super(c);setSingleLine(true);setHorizontallyScrolling(false);setIncludeFontPadding(false);setWillNotDraw(false);}
-    static boolean isIcon(String s){return s.matches("[▶Ⅱ⌕☰⋯♡♥⇄↻⌄×]|\\|‹|›\\|");}
+    static boolean isIcon(String s){return s.matches("[▶Ⅱ⌕☰⋯♡♥⇄↻⌄×‹›⚙⊖]|\\|‹|›\\|")||s.equals("⇄✦");}
     @Override protected void onDraw(Canvas canvas){
         String symbol=getText().toString();if(!isIcon(symbol)){super.onDraw(canvas);return;}
         float size=Math.min(getWidth(),getHeight())*.44f;size=Math.min(size,Math.max(24*getResources().getDisplayMetrics().density,getTextSize()));
@@ -20,12 +20,17 @@ final class NativeIconButton extends TextView {
             case "⌕":canvas.drawCircle(10,10,7,ink);canvas.drawLine(15,15,22,22,ink);break;
             case "☰":for(int y=5;y<=19;y+=7)canvas.drawLine(3,y,21,y,ink);break;
             case "⋯":ink.setStyle(Paint.Style.FILL);for(int x=5;x<=19;x+=7)canvas.drawCircle(x,12,1.5f,ink);break;
+            case "‹":canvas.drawLine(15,4,7,12,ink);canvas.drawLine(7,12,15,20,ink);break;
+            case "›":canvas.drawLine(9,4,17,12,ink);canvas.drawLine(17,12,9,20,ink);break;
+            case "⚙":canvas.drawCircle(12,12,3,ink);for(int i=0;i<8;i++){double angle=i*Math.PI/4;float x=(float)Math.cos(angle),y=(float)Math.sin(angle);canvas.drawLine(12+x*7,12+y*7,12+x*10,12+y*10,ink);}canvas.drawCircle(12,12,7,ink);break;
+            case "⊖":p.moveTo(6,4);p.lineTo(3,4);p.lineTo(3,14);p.lineTo(6,14);p.close();p.moveTo(6,5);p.lineTo(16,3);p.quadTo(19,3,19,6);p.lineTo(21,12);p.quadTo(21,15,18,15);p.lineTo(13,15);p.lineTo(14,19);p.quadTo(14,23,11,21);p.lineTo(6,14);canvas.drawPath(p,ink);break;
             case "⌄":canvas.drawLine(4,8,12,16,ink);canvas.drawLine(12,16,20,8,ink);break;
             case "×":canvas.drawLine(5,5,19,19,ink);canvas.drawLine(5,19,19,5,ink);break;
             case "♡":case "♥":p.moveTo(12,21);p.cubicTo(-8,9,6,-4,12,6);p.cubicTo(18,-4,32,9,12,21);if(symbol.equals("♥"))ink.setStyle(Paint.Style.FILL);canvas.drawPath(p,ink);break;
             case "|‹":canvas.drawLine(4,4,4,20,ink);p.moveTo(20,4);p.lineTo(6,12);p.lineTo(20,20);p.close();canvas.drawPath(p,ink);break;
             case "›|":canvas.drawLine(20,4,20,20,ink);p.moveTo(4,4);p.lineTo(18,12);p.lineTo(4,20);p.close();canvas.drawPath(p,ink);break;
             case "↻":p.moveTo(4,8);p.cubicTo(7,1,19,1,21,10);p.lineTo(21,4);p.moveTo(21,10);p.lineTo(15,10);p.moveTo(20,16);p.cubicTo(17,23,5,23,3,14);p.lineTo(3,20);p.moveTo(3,14);p.lineTo(9,14);canvas.drawPath(p,ink);break;
+            case "⇄✦":canvas.drawCircle(12,12,11,ink);ink.setStrokeWidth(1.3f);
             case "⇄":p.moveTo(3,5);p.cubicTo(12,5,12,19,21,19);p.moveTo(17,15);p.lineTo(21,19);p.lineTo(17,23);p.moveTo(3,19);p.cubicTo(12,19,12,5,21,5);p.moveTo(17,1);p.lineTo(21,5);p.lineTo(17,9);canvas.drawPath(p,ink);break;
         }
         canvas.restore();
