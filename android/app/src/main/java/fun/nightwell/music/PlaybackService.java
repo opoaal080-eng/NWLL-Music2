@@ -649,7 +649,7 @@ public final class PlaybackService extends MediaSessionService {
         try{
             MediaSource source=mediaSource(mediaItem(track,origin));boolean wasCurrent=original==player.getCurrentMediaItemIndex(),playing=player.getPlayWhenReady();
             cancelPreparedNext();failedNext.clear();
-            if(duplicate>=0){if(duplicate==player.getCurrentMediaItemIndex()&&!wasCurrent){player.moveMediaItem(duplicate,original);int shifted=duplicate<original?original-1:original+1;player.removeMediaItem(shifted);persistPlayback(true);return true;}player.removeMediaItem(duplicate);if(duplicate<original)original--;}
+            if(duplicate>=0){if(duplicate==player.getCurrentMediaItemIndex()&&!wasCurrent){player.moveMediaItem(duplicate,original);int shifted=duplicate<original?original-1:original+1;player.removeMediaItem(shifted);queueArtists=new java.util.ArrayList<>();for(int k=0;k<player.getMediaItemCount();k++)queueArtists.add(String.valueOf(player.getMediaItemAt(k).mediaMetadata.artist).toLowerCase(java.util.Locale.ROOT));persistPlayback(true);return true;}player.removeMediaItem(duplicate);if(duplicate<original)original--;}
             player.addMediaSource(original,source);if(wasCurrent){clearMoment(momentID);clearSmartRepeat();player.seekTo(original,0);}player.removeMediaItem(original+1);
             if(wasCurrent){if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();player.setPlayWhenReady(playing);}
             queueArtists=new java.util.ArrayList<>();for(int i=0;i<player.getMediaItemCount();i++)queueArtists.add(String.valueOf(player.getMediaItemAt(i).mediaMetadata.artist).toLowerCase(java.util.Locale.ROOT));persistPlayback(true);return true;

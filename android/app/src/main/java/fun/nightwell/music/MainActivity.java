@@ -1,4 +1,5 @@
 package fun.nightwell.music;
+import android.graphics.Bitmap;
 
 import android.app.*;
 import android.os.*;
@@ -4517,7 +4518,7 @@ public final class MainActivity extends Activity {
             ui.post(()->{if(isDestroyed()||!window.isShowing()||!owner.equals(user)||!server.equals(origin)||client!=api)return;note.setText(found.isEmpty()?"Подходящих записей пока нет.":"Выбери подходящий вариант.");
                 for(int i=0;i<Math.min(12,found.size());i++){JSONObject candidate=found.get(i);LinearLayout card=premiumCard(results,"");LinearLayout header=row();ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setBackground(fieldSurface(0x20ffffff,9));art.setClipToOutline(true);if(artworkCache!=null)artworkCache.load(art,server,candidate.optString("cover_url"));header.addView(art,new LinearLayout.LayoutParams(dp(44),dp(44)));
                     LinearLayout info=column();info.setPadding(dp(10),0,0,0);info.addView(text(candidate.optString("title"),15));TextView sub=text(candidate.optString("artist")+" · "+candidate.optString("source","Каталог"),12);sub.setTextColor(0xaaffffff);info.addView(sub);header.addView(info,new LinearLayout.LayoutParams(0,-2,1));
-                    TextView audition=action("▶",()->{if(playback!=null&&owner.equals(user)&&server.equals(origin)){if(playback.previewReplacement(candidate)){queue=new JSONObjectSafe(playback.snapshot(true)).tracks();updatePlayback();}else note.setText("Не удалось открыть запись.");}});audition.setContentDescription("Послушать");header.addView(audition,new LinearLayout.LayoutParams(dp(44),dp(44)));card.addView(header);
+                    TextView audition=action("▶",()->{if(playback!=null&&owner.equals(user)&&server.equals(origin)){if(queue.length()==0){play(candidate,new JSONArray().put(candidate),false);return;}if(playback.previewReplacement(candidate)){queue=new JSONObjectSafe(playback.snapshot(true)).tracks();updatePlayback();}else note.setText("Не удалось открыть запись.");}});audition.setContentDescription("Послушать");header.addView(audition,new LinearLayout.LayoutParams(dp(44),dp(44)));card.addView(header);
                     TextView replace=sheetAction("Заменить",()->{
                         java.util.ArrayList<String> labels=new java.util.ArrayList<>(),targets=new java.util.ArrayList<>();
                         if(containsTrack(queue,old)){labels.add("В очереди воспроизведения");targets.add("queue");}
@@ -4673,7 +4674,7 @@ public final class MainActivity extends Activity {
         final String id=p.optString("id");
         screen=p.optString("name");selectedPlaylist=id;
         String cached=getSharedPreferences("playlist-snapshots",MODE_PRIVATE).getString(playlistSnapshotKey(id),null);
-        try{shown=cached==null?new JSONArray():new JSONArray(cached);}catch(Exception ignored){shown=new JSONArray();}
+        try{shown=cached==null?new JSONArray():orderedPlaylistReplacement(new JSONArray(cached),id);}catch(Exception ignored){shown=new JSONArray();}
         showScreen();updateList();
         task(()->api.request("api/playlists/"+id+"/tracks"),v->{
             if(gen!=generation||!id.equals(selectedPlaylist))return;
@@ -4681,7 +4682,7 @@ public final class MainActivity extends Activity {
             shown=orderedPlaylistReplacement(tracks,id);updateList();
             if(tracks.toString().length()<750000){
                 getSharedPreferences("playlist-snapshots",MODE_PRIVATE)
-                    .edit().putString(playlistSnapshotKey(id),tracks.toString()).apply();
+                    .edit().putString(playlistSnapshotKey(id),shown.toString()).apply();
                 ownedSearchIndex=null;
             }
         });
