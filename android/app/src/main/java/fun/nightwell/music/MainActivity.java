@@ -2152,11 +2152,11 @@ public final class MainActivity extends Activity {
             search=entry;
             search.setTextColor(Color.WHITE);
             search.setSingleLine(true);
-            search.setTextSize(15);
-            search.setHintTextColor(0xff999ca8);
+            search.setTextSize(17);search.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);search.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            search.setHintTextColor(0x70ffffff);
             search.setPadding(dp(2),dp(7),dp(2),dp(7));
             search.setBackgroundColor(Color.TRANSPARENT);
-            search.setHint("Поиск треков, артистов и плейлистов");
+            search.setHint("Трек или исполнитель");
             search.setSelectAllOnFocus(false);
             TextView searchGlyph=action("⌕",()->{search.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(search,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);});searchGlyph.setTextColor(0xdcffffff);searchGlyph.setBackground(null);searchGlyph.setPadding(0,0,0,0);FrameLayout.LayoutParams searchGlyphParams=new FrameLayout.LayoutParams(dp(46),dp(54),Gravity.LEFT|Gravity.CENTER_VERTICAL);searchBox.addView(searchGlyph,searchGlyphParams);
             FrameLayout.LayoutParams entryParams=new FrameLayout.LayoutParams(-1,dp(54),Gravity.CENTER_VERTICAL);entryParams.leftMargin=dp(46);entryParams.rightMargin=dp(46);searchBox.addView(search,entryParams);
@@ -3135,15 +3135,16 @@ public final class MainActivity extends Activity {
         String term=value==null?"":value.trim().toLowerCase(java.util.Locale.ROOT);
         if(term.length()<2)return;
         java.util.LinkedHashSet<String> choices=new java.util.LinkedHashSet<>();
+        java.util.HashSet<String> seen=new java.util.HashSet<>();
         for(JSONArray source:new JSONArray[]{shown,catalog,queue}){
             if(source==null)continue;
-            for(int i=0;i<source.length()&&choices.size()<3;i++){
+            for(int i=0;i<Math.min(80,source.length())&&choices.size()<3;i++){
                 JSONObject track=source.optJSONObject(i);
                 if(track==null)continue;
                 for(String candidate:new String[]{track.optString("title"),
                         track.optString("artist")}){
                     if(candidate.toLowerCase(java.util.Locale.ROOT).contains(term)
-                        &&!candidate.equalsIgnoreCase(value)&&!candidate.isEmpty())
+                        &&!candidate.equalsIgnoreCase(value.trim())&&!candidate.isEmpty()&&seen.add(java.text.Normalizer.normalize(candidate,java.text.Normalizer.Form.NFD).replaceAll("\\p{M}","").toLowerCase(java.util.Locale.ROOT)))
                         choices.add(candidate);
                     if(choices.size()>=3)break;
                 }
@@ -3151,23 +3152,15 @@ public final class MainActivity extends Activity {
             if(choices.size()>=3)break;
         }
         for(String suggestion:choices){
-            TextView option=text("⌕   "+suggestion,13);
-            option.setTextColor(0xffd1d2db);
-            option.setSingleLine(true);
-            option.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            option.setPadding(dp(13),dp(7),dp(10),dp(7));
-            option.setBackground(touchSurface(0x4425272e,12));
-            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(35));
-            p.bottomMargin=dp(3);
-            searchSuggestions.addView(option,p);
-            option.setOnClickListener(v->{
-                if(search!=null){
-                    search.setText(suggestion);
-                    search.setSelection(search.length());
-                }
-            });
+            LinearLayout option=row();option.setPadding(dp(12),0,dp(12),0);option.setBackground(touchSurface(0x18ffffff,12));
+            NativeIconButton glyph=new NativeIconButton(this);glyph.setText("⌕");glyph.setTextColor(0xa6ffffff);glyph.setTextSize(13);option.addView(glyph,new LinearLayout.LayoutParams(dp(24),dp(26)));
+            TextView label=text(suggestion,14);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setPadding(dp(6),0,0,0);option.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            TextView arrow=text("↖",11);arrow.setTextColor(0x73ffffff);option.addView(arrow);
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(36));p.bottomMargin=dp(5);searchSuggestions.addView(option,p);
+            option.setOnClickListener(view->{if(search!=null){search.setText(suggestion);search.setSelection(search.length());}});
         }
     }
+
     void search(String value) { search(value,0); }
     void search(String value,int attempt) {
         final int gen=++generation;
@@ -3338,24 +3331,23 @@ public final class MainActivity extends Activity {
             // such a directory entry unless a normalized track really credits that name.
             LinearLayout chip=row();chip.setGravity(Gravity.CENTER_VERTICAL);
             chip.setPadding(dp(10),dp(6),dp(12),dp(6));
-            chip.setBackground(touchSurface(0x553a3a42,22));
+            chip.setBackground(touchSurface(0x20ffffff,24));
             TextView initial=text(name.substring(0,1).toUpperCase(java.util.Locale.ROOT),14);
             initial.setGravity(Gravity.CENTER);
             initial.setBackground(touchSurface(0x6635353c,14));
-            chip.addView(initial,new LinearLayout.LayoutParams(dp(29),dp(29)));
+            chip.addView(initial,new LinearLayout.LayoutParams(dp(30),dp(30)));
             if(url.startsWith("https://")&&artworkCache!=null) {
                 ImageView image=new ImageView(this);
                 image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 image.setBackground(touchSurface(0x6635353c,14));
                 image.setClipToOutline(true);
                 chip.removeView(initial);
-                chip.addView(image,new LinearLayout.LayoutParams(dp(29),dp(29)));
+                chip.addView(image,new LinearLayout.LayoutParams(dp(30),dp(30)));
                 artworkCache.loadArtist(image,url);
             }
             TextView label=text(name,13);label.setSingleLine(true);label.setMaxWidth(dp(145));
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            label.setPadding(dp(8),0,0,0);
-            chip.addView(label);
+            LinearLayout labels=column();labels.setPadding(dp(8),0,0,0);labels.addView(label);if(item.has("track_count")&&!item.isNull("track_count")){TextView count=text(item.optInt("track_count")+" треков",10);count.setTextColor(0x99ffffff);labels.addView(count);}chip.addView(labels);
             chip.setOnClickListener(v->openArtistProfile(name));
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,dp(42));
             params.rightMargin=dp(8);
@@ -3780,7 +3772,7 @@ public final class MainActivity extends Activity {
         LinearLayout panel=column();panel.setPadding(dp(14),dp(12),dp(14),dp(12));panel.setBackground(glass(24));
         TextView heading=text("Умный повтор",17);heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);heading.setGravity(Gravity.CENTER);panel.addView(heading);
         LinearLayout controls=row();controls.setGravity(Gravity.CENTER);
-        EditText count=new EditText(this);count.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);count.setSingleLine(true);count.setGravity(Gravity.CENTER);count.setTextSize(24);count.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});styleField(count);
+        EditText count=new EditText(this);count.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);count.setSingleLine(true);count.setGravity(Gravity.CENTER);count.setTextSize(24);count.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});styleField(count);count.setTextSize(24);
         count.setText(String.valueOf(playback.smartRepeatCount()>0?playback.smartRepeatCount():3));count.setSelectAllOnFocus(true);
         java.util.function.IntSupplier value=()->{try{return Math.max(1,Math.min(999,Integer.parseInt(count.getText().toString())));}catch(Exception e){return 1;}};
         controls.addView(action("−",()->count.setText(String.valueOf(Math.max(1,value.getAsInt()-1)))),new LinearLayout.LayoutParams(dp(42),dp(48)));
@@ -3792,6 +3784,7 @@ public final class MainActivity extends Activity {
     }
     void updateCoverBackdrop(){
         if(coverBackdrop==null)return;
+        if(themeBackdrop!=null)themeBackdrop.setPlayer(full);
         boolean visibleCover=full||"Главная".equals(screen);
         coverBackdrop.setVisibility(visibleCover&&(full||"standard".equals(appearanceTheme()))?View.VISIBLE:View.GONE);
         if(coverBackdropShade!=null)
