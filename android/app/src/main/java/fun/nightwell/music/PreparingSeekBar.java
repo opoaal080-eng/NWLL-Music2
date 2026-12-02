@@ -11,7 +11,8 @@ import android.widget.SeekBar;
 /** iOS GlassSlider counterpart: custom drawing with Android seek semantics retained. */
 final class PreparingSeekBar extends SeekBar {
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private boolean preparing;
+    private boolean preparing,playerKnob;
+    void setPlayerKnob(boolean value){playerKnob=value;invalidate();}
     private float prepared;
 
     PreparingSeekBar(Context context) {
@@ -53,6 +54,6 @@ final class PreparingSeekBar extends SeekBar {
             c.drawRoundRect(left,y-h,left+width*position,y+h,h,h,ink);ink.setShader(null);
         }
         ink.setColor(NightwellMaterial.progress(getContext()));
-        c.drawCircle(left+position*width,y,(isPressed()?5.75f:5f)*d,ink);
+        c.drawCircle(left+position*width,y,(playerKnob?(isPressed()?4.6f:4f):(isPressed()?5.75f:5f))*d,ink);
     }
 }
