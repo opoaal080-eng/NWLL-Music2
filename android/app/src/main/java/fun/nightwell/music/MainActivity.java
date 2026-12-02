@@ -570,7 +570,7 @@ public final class MainActivity extends Activity {
     TextView sectionLabel(String label){TextView v=text(label.toUpperCase(java.util.Locale.ROOT),11);v.setLetterSpacing(.095f);v.setTextColor(0xffadb0b8);v.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));v.setPadding(dp(5),dp(12),dp(5),dp(7));return v;}
     void styleField(EditText view){view.setTextColor(0xfff4f4f7);view.setHintTextColor(0xff8f95a5);view.setTextSize(15);view.setMinHeight(dp(50));view.setBackground(fieldSurface(0x88262a33,16));view.setPadding(dp(14),dp(10),dp(14),dp(10));}
     void styleSwitch(android.widget.Switch view){
-        view.setTextColor(0xfff0f1f6);view.setTextSize(15);view.setPadding(dp(2),dp(10),dp(2),dp(10));
+        view.setTextColor(0xfff0f1f6);view.setTextSize(15);view.setPadding(0,dp(9),0,dp(9));view.setMinHeight(dp(48));view.setMaxLines(3);
         android.graphics.drawable.StateListDrawable track=new android.graphics.drawable.StateListDrawable();
         for(boolean checked:new boolean[]{true,false}){
             GradientDrawable shape=new GradientDrawable();shape.setColor(checked?0xff34c759:0xff39393d);shape.setCornerRadius(dp(16));shape.setSize(dp(51),dp(31));
@@ -586,6 +586,7 @@ public final class MainActivity extends Activity {
 
     // Wrap each logical setting in a quiet surface instead of stacking a
     // wall of loose controls, hints and sliders.
+    private GradientDrawable settingsCardSurface(int radius){GradientDrawable d=new GradientDrawable();d.setColor(0xff29292e);d.setCornerRadius(dp(radius));return d;}
     void arrangeSettingsControls(LinearLayout panel){
         java.util.List<View> old=new java.util.ArrayList<>();
         for(int i=0;i<panel.getChildCount();i++)old.add(panel.getChildAt(i));
@@ -593,8 +594,8 @@ public final class MainActivity extends Activity {
         for(int i=0;i<old.size();i++){
             View v=old.get(i);
             LinearLayout card=column();
-            card.setPadding(dp(12),dp(9),dp(12),dp(9));card.setBackground(fieldSurface(0xff26282d,16));
-            card.addView(v,new LinearLayout.LayoutParams(-1,-2));
+            card.setPadding(dp(16),dp(10),dp(16),dp(10));card.setBackground(settingsCardSurface(20));
+            if(v instanceof android.widget.Switch){v.setMinimumHeight(dp(48));}else if(v instanceof TextView&&v.isClickable()){v.setBackground(null);v.setPadding(0,dp(8),0,dp(8));}card.addView(v,new LinearLayout.LayoutParams(-1,-2));
             if(i+1<old.size()){
                 View next=old.get(i+1);
                 boolean hint=next instanceof TextView &&
@@ -609,7 +610,7 @@ public final class MainActivity extends Activity {
                 }
             }
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-            lp.bottomMargin=dp(8);panel.addView(card,lp);
+            lp.bottomMargin=dp(10);panel.addView(card,lp);
         }
     }
 
@@ -3657,12 +3658,9 @@ public final class MainActivity extends Activity {
             details.setPadding(dp(8),0,dp(8),0);
             split.addView(details,new LinearLayout.LayoutParams(0,-2,0.54f));
             addPlayerArtwork(track,artworkColumn);
-        }else addPlayerArtwork(track,content);
-        // Consume spare vertical space above the controls instead of
-        // allowing the transport row to float upward on taller displays.
+        }else {View topSpace=new View(this);content.addView(topSpace,new LinearLayout.LayoutParams(1,0,.60f));addPlayerArtwork(track,content);}
         View verticalSpacer=new View(this);
-        details.addView(verticalSpacer,new LinearLayout.LayoutParams(
-            1,0,1f));
+        details.addView(verticalSpacer,new LinearLayout.LayoutParams(1,0,landscapePlayer?1f:.40f));
         LinearLayout metadata=row();metadata.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout names=column();
         TextView title=text(track.optString("title"),20);title.setMaxLines(2);title.setLetterSpacing(-.025f);title.setLineSpacing(dp(2),1f);title.setAutoSizeTextTypeUniformWithConfiguration(17,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setPadding(dp(2),dp(12),dp(4),dp(6));names.addView(title);
@@ -3818,14 +3816,15 @@ public final class MainActivity extends Activity {
         // A cover must not push playback controls outside the viewport.
         // Immersive remains broad, while classic has wider side margins.
         int preferred=classic?width-54:width-40;
-        int availableHeight=Math.max(145,height-(landscape?115:345));
+        int availableHeight=Math.max(145,height-(landscape?115:380));
         int side=landscape?Math.min(width/2-36,height-116):
             Math.min(preferred,availableHeight);
         side=Math.max(145,Math.min(side,landscape?380:560));
-        FrameLayout artwork=swipeArtwork(track,24,true);
-        fullSwipe=newTrackCarousel(true,artwork,landscape,24);
+        int rounding=Math.max(36,Math.min(52,Math.round(side*.145f)));
+        FrameLayout artwork=swipeArtwork(track,rounding,true);
+        fullSwipe=newTrackCarousel(true,artwork,landscape,rounding);fullSwipe.setContentDescription("Обложка трека");
         LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(dp(side),dp(side));
-        layout.gravity=Gravity.CENTER_HORIZONTAL;layout.topMargin=dp(classic?7:0);layout.bottomMargin=dp(classic?13:6);
+        layout.gravity=Gravity.CENTER_HORIZONTAL;layout.topMargin=dp(landscape?8:height>=760?38:height>=650?26:14);layout.bottomMargin=dp(landscape?8:20);
         parent.addView(fullSwipe,layout);
     }
     private JSONObject adjacentSwipeTrack(int direction){
@@ -3857,7 +3856,7 @@ public final class MainActivity extends Activity {
     }
     private FrameLayout swipeArtwork(JSONObject track,int radius,boolean animate){
         FrameLayout artwork=new FrameLayout(this);
-        GradientDrawable backdrop=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff4b4e55,0xff292b31,0xff131418});backdrop.setCornerRadius(dp(radius));backdrop.setStroke(dp(1),0x4cffffff);artwork.setBackground(backdrop);artwork.setClipToOutline(true);
+        GradientDrawable backdrop=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff4b4e55,0xff292b31,0xff131418});backdrop.setCornerRadius(dp(radius));artwork.setBackground(backdrop);artwork.setClipToOutline(true);artwork.setOutlineProvider(new ViewOutlineProvider(){@Override public void getOutline(View view,android.graphics.Outline outline){outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),dp(radius));}});
         TextView placeholder=text("N",94);placeholder.setGravity(Gravity.CENTER);placeholder.setTypeface(android.graphics.Typeface.create("sans-serif-black",0));placeholder.setTextColor(0x25ffffff);placeholder.setContentDescription("Обложка Nightwell Music");artwork.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));
         ImageView cover=animate&&!"classic".equals(getSharedPreferences("appearance",MODE_PRIVATE).getString("nw-cover-style","immersive"))?new NightwellMotionCover(this,false):new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);artwork.addView(cover,new FrameLayout.LayoutParams(-1,-1));if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));return artwork;
     }
@@ -4934,10 +4933,10 @@ public final class MainActivity extends Activity {
 
     void settings(){
         LinearLayout list=column();
-        list.setPadding(dp(19),dp(6),dp(19),dp(13));
+        list.setPadding(0,dp(4),0,dp(12));
         TextView introduction=text("Настрой музыку под себя",13);
         introduction.setTextColor(0xffadb0b9);
-        introduction.setPadding(dp(4),0,0,dp(16));
+        introduction.setPadding(dp(4),0,0,dp(18));introduction.setTextSize(14);
         list.addView(introduction);
         final String[] pages={"Темы","Кастомизация","Воспроизведение","Детский режим","О приложении"};
         final String[] captions={
@@ -4949,24 +4948,24 @@ public final class MainActivity extends Activity {
         };
         final String[] symbols={"palette","sliders","wave","shield","info"};
         NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Настройки")
-            .setView(list).setPositiveButton("Готово",null).create();
+            .setView(list).create().tall();
         for(int i=0;i<pages.length;i++){
             final String selected=pages[i];
             LinearLayout item=row();
-            item.setPadding(dp(12),0,dp(10),0);
-            item.setBackground(touchSurface(0xff282a30,15));
+            item.setPadding(dp(12),dp(10),dp(12),dp(10));
+            item.setBackground(settingsCardSurface(22));
             FrameLayout iconBox=new FrameLayout(this);iconBox.setBackground(fieldSurface(0xff33353a,12));NavigationMenuIcon symbol=new NavigationMenuIcon(this,symbols[i],0xffe6e6e6);iconBox.addView(symbol,new FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER));item.addView(iconBox,new LinearLayout.LayoutParams(dp(40),dp(40)));
             LinearLayout names=column();names.setPadding(dp(11),0,0,0);
-            TextView title=text(selected,15);
+            TextView title=text(selected,16);
             title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
-            TextView subtitle=text(captions[i],11);
+            TextView subtitle=text(captions[i],13);subtitle.setMaxLines(2);
             subtitle.setTextColor(0xffa7aab4);subtitle.setPadding(0,dp(4),0,0);
             names.addView(title);names.addView(subtitle);
             item.addView(names,new LinearLayout.LayoutParams(0,-2,1));
             TextView chevron=text("›",21);chevron.setTextColor(0xff9b9da6);
             item.addView(chevron,new LinearLayout.LayoutParams(dp(18),-2));
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,dp(68));
-            params.bottomMargin=dp(7);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+            item.setMinimumHeight(dp(78));params.bottomMargin=dp(10);
             list.addView(item,params);
             item.setOnClickListener(v->{dialog.dismiss();if("Темы".equals(selected))themesPanel();else if("Детский режим".equals(selected))childPlaybackPanel(false);else settingsPage(selected);});
         }
@@ -5043,7 +5042,7 @@ public final class MainActivity extends Activity {
     }
     void settingsPage(String page){
         LinearLayout panel=column();
-        panel.setPadding(dp(14),dp(12),dp(14),dp(14));
+        panel.setPadding(0,dp(4),0,dp(12));
         ScrollView scroll=new ScrollView(this);
         scroll.setFillViewport(false);
         scroll.setVerticalScrollBarEnabled(false);
@@ -5195,9 +5194,7 @@ public final class MainActivity extends Activity {
         version.setTextColor(0xff9696a1);version.setPadding(0,dp(12),0,0);panel.addView(version);
         }
         arrangeSettingsControls(panel);
-        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(page).setView(scroll)
-            .setPositiveButton("Назад",(d,w)->settings())
-            .setNegativeButton("Закрыть",null).create();
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(page).setView(scroll).create().tall().back(this::settings);
         styleNavigationSheet(dialog);dialog.show();
     }
 
@@ -5296,16 +5293,9 @@ public final class MainActivity extends Activity {
     TextView premiumAction(String label,Runnable action){TextView button=sheetAction(label,action);button.setMinHeight(dp(48));button.setPadding(dp(14),dp(10),dp(14),dp(10));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);button.setLayoutParams(lp);if(label.startsWith("Сохранить")||label.equals("Проверить оплату")){button.setGravity(Gravity.CENTER);button.setTypeface(null,android.graphics.Typeface.BOLD);button.setTextColor(0xff191a20);button.setBackground(touchSurface(0xffeeeeee,24));}return button;}
     EditText premiumInput(String hint,int limit){EditText input=new EditText(this);input.setHint(hint);input.setTextColor(Color.WHITE);input.setHintTextColor(0xff999ca8);input.setSingleLine(true);input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(limit)});input.setPadding(dp(12),dp(12),dp(12),dp(12));input.setBackground(touchSurface(0xff292c33,22));return input;}
     Dialog premiumSheet(String title,LinearLayout panel,boolean compact,Runnable extra){
-        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_Dialog_NoActionBar);LinearLayout shell=column();shell.setPadding(dp(14),dp(8),dp(14),dp(10));
-        View handle=new View(this);GradientDrawable bar=new GradientDrawable();bar.setColor(0xff454852);bar.setCornerRadius(dp(3));handle.setBackground(bar);LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);shell.addView(handle,hp);
-        LinearLayout header=row();TextView heading=text(title,21);heading.setTypeface(null,android.graphics.Typeface.BOLD);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        if(extra!=null){TextView more=iconButton("⋯",extra);more.setContentDescription("Дополнительные настройки эквалайзера");header.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));}
-        TextView close=iconButton("×",dialog::dismiss);close.setContentDescription("Готово");header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));shell.addView(header);
-        panel.setPadding(dp(2),dp(8),dp(2),dp(2));ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setClipToPadding(false);scroll.addView(panel);shell.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
-        dialog.setContentView(shell);Window w=dialog.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.65f);w.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);NightwellGlass.install(w,shell,30);}
-        shell.getViewTreeObserver().addOnGlobalLayoutListener(()->{int max=(int)(getResources().getDisplayMetrics().heightPixels*.82)-header.getHeight()-dp(55);if(panel.getHeight()>max&&scroll.getLayoutParams().height!=max){scroll.getLayoutParams().height=max;scroll.requestLayout();}else if(panel.getHeight()<max&&scroll.getLayoutParams().height!=-2){scroll.getLayoutParams().height=-2;scroll.requestLayout();}});
-        dialog.setOnShowListener(d->{Window win=dialog.getWindow();if(win==null)return;int width=Math.min(dp(520),getResources().getDisplayMetrics().widthPixels-dp(24));win.setLayout(width,-2);WindowManager.LayoutParams attrs=win.getAttributes();attrs.y=dp(6);win.setAttributes(attrs);shell.post(()->{int limit=(int)(getResources().getDisplayMetrics().heightPixels*.88);if(shell.getHeight()>limit)scroll.getLayoutParams().height=Math.max(dp(120),limit-header.getHeight()-dp(55));scroll.requestLayout();});if(android.animation.ValueAnimator.areAnimatorsEnabled()){shell.setAlpha(0);shell.setScaleX(.94f);shell.setScaleY(.94f);shell.setTranslationY(dp(22));shell.animate().alpha(1).scaleX(1).scaleY(1).translationY(0).setDuration(340).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();}});
-        return dialog;
+        panel.setPadding(0,dp(4),0,dp(4));
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(title).setView(panel).create();
+        dialog.presentation(!compact);if(extra!=null)dialog.extra(extra);return dialog;
     }
     void featureDialog(String title,LinearLayout panel){if(featureWindow!=null)featureWindow.dismiss();Dialog dialog=premiumSheet(title,panel,false,title.equals("Эквалайзер")?presetAction:null);featureWindow=dialog;dialog.setOnDismissListener(d->{if(featureWindow==dialog)featureWindow=null;});dialog.show();}
     void equalizerPanel(){

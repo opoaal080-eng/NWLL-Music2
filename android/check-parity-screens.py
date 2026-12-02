@@ -38,7 +38,7 @@ def capture(screen,suffix,expected):
             if screen=="Поиск":
                 field=next((n for n in nodes if n.get("class","").endswith("EditText")),None)
                 assert field is not None,"search field missing"
-                bounds=list(map(int,re.findall(r"\\d+",field.get("bounds",""))))
+                bounds=list(map(int,re.findall(r"\d+",field.get("bounds",""))))
                 assert len(bounds)==4 and 35 <= (bounds[3]-bounds[1])/(420/160 if suffix=="1080" else 320/160) <= 64,("search field height",bounds)
             (OUT/(screen+"-"+suffix+".xml")).write_text(xml,encoding="utf-8")
             (OUT/(screen+"-"+suffix+".png")).write_bytes(adb("exec-out","screencap","-p",binary=True))
@@ -47,13 +47,19 @@ def capture(screen,suffix,expected):
         except (AssertionError,ET.ParseError,subprocess.SubprocessError) as error:last=str(error)
     (OUT/(screen+"-"+suffix+"-FAILED.png")).write_bytes(adb("exec-out","screencap","-p",binary=True))
     raise RuntimeError(last)
+errors=[]
+def checked(screen,suffix,expected):
+    try:capture(screen,suffix,expected)
+    except Exception as error:errors.append(f"{screen}-{suffix}: {error}");print(errors[-1],flush=True)
 try:
     adb("shell","wm","size","1080x2400");adb("shell","wm","density","420")
-    for screen,expected in SCREENS.items():capture(screen,"1080",expected)
+    for screen,expected in SCREENS.items():checked(screen,"1080",expected)
     adb("shell","wm","size","720x1280");adb("shell","wm","density","320")
-    for screen in ["Главная","Поиск","player","player-lyrics","settings","themes"]:capture(screen,"720",SCREENS[screen])
+    for screen in ["Главная","Поиск","player","player-lyrics","settings","themes"]:checked(screen,"720",SCREENS[screen])
     adb("shell","settings","put","system","accelerometer_rotation","0")
     adb("shell","settings","put","system","user_rotation","1")
-    capture("player","landscape",SCREENS["player"])
+    checked("player","landscape",SCREENS["player"])
 finally:
     adb("shell","wm","size","reset");adb("shell","wm","density","reset");adb("shell","settings","put","system","user_rotation","0")
+
+if errors:raise RuntimeError("\n".join(errors))
