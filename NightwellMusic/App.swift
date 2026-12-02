@@ -1346,6 +1346,7 @@ struct NativeRoot: View {
                 .foregroundStyle(.white.opacity(selected ? 1 : 0.46))
                 .scaleEffect(selected && !reducedMotion ? 1.055 : 1)
                 .animation(reducedMotion ? nil : .easeOut(duration: 0.2), value: selected)
+                .offset(y: landscape ? 2 : 4)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
                 .contentShape(Rectangle())
         }
