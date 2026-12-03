@@ -307,8 +307,7 @@ public partial class MainWindow
         catch (Exception ex) { SetFamilyMessage(ex.Message); }
     }
 
-    bool ConfirmFamily(string question) => MessageBox.Show(this, question, "Nightwell Music",
-        MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+    bool ConfirmFamily(string question) => NightwellChrome.Confirm(this, question);
 
     void SetFamilyMessage(string text)
     {

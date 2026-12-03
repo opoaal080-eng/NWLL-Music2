@@ -59,6 +59,7 @@ public partial class MainWindow {
   togetherWindow=new Window{Title="Nightwell Together",Owner=this,Width=520,Height=650,
    WindowStartupLocation=WindowStartupLocation.CenterOwner,
    Background=new SolidColorBrush(Color.FromRgb(22,22,30)),Content=scroll};
+  NightwellChrome.Attach(togetherWindow);
   togetherWindow.Closed+=(_,_)=>{togetherWindow=null;togetherPanel=null;togetherNotice=null;togetherInput=null;};
   RenderTogether();togetherWindow.Show();
  }
