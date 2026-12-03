@@ -3448,7 +3448,8 @@ public final class MainActivity extends Activity {
     void play(JSONObject track,JSONArray tracks,boolean wave){
         play(track,tracks,wave,new JSONArray());
     }
-    void play(JSONObject track,JSONArray tracks,boolean wave,JSONArray seedArtists){if(track==null)return;if(!ChildPlaybackPolicy.read(this).allows(origin,user,track.optString("id"))){status.setText("Трек не одобрен в детском режиме.");return;}if(user.isEmpty()&&!track.optBoolean("_offline")){auth();return;}if(playback==null){status.setText("Аудиоплеер запускается. Повтори через секунду.");return;}try{cancelMix();playback.prepare(new JSONObject().put("id",track.getString("id")).put("queue",tracks).put("origin",origin).put("account",user.isEmpty()?"device":user).put("wave",wave).put("wave_seed_artists",seedArtists)
+    void play(JSONObject track,JSONArray tracks,boolean wave,JSONArray seedArtists){play(track,tracks,wave,seedArtists,false);}
+    void play(JSONObject track,JSONArray tracks,boolean wave,JSONArray seedArtists,boolean holiday){if(track==null)return;if(!ChildPlaybackPolicy.read(this).allows(origin,user,track.optString("id"))){status.setText("Трек не одобрен в детском режиме.");return;}if(user.isEmpty()&&!track.optBoolean("_offline")){auth();return;}if(playback==null){status.setText("Аудиоплеер запускается. Повтори через секунду.");return;}try{cancelMix();playback.prepare(new JSONObject().put("id",track.getString("id")).put("queue",tracks).put("origin",origin).put("account",user.isEmpty()?"device":user).put("wave",wave).put("holiday_wave",holiday).put("wave_seed_artists",seedArtists)
             .put("wave_preferences",WaveSettings.read(this,origin,user).json()).toString());if(playback.player.getCurrentMediaItem()==null||!track.getString("id").equals(playback.player.getCurrentMediaItem().mediaId)){status.setText("Аудиофайл недоступен. Открой «Офлайн» и скачай его снова.");return;}playback.play();updatePlayback();publishLive(true);}catch(Exception ex){status.setText(friendly(ex));}}
     void toggle(){cancelMix();if(playback!=null){if(playback.player.getPlayWhenReady())playback.pause();else playback.play();updatePlayback();if(liveOwner)publishLive(false);}}
     private long lastPrevious;private String previousID="";
@@ -3460,10 +3461,17 @@ public final class MainActivity extends Activity {
         WaveSettings draft=WaveSettings.read(this,origin,account);
         LinearLayout panel=column();panel.setPadding(dp(20),dp(10),dp(20),dp(14));
         TextView hint=text("Выбери, что хочется услышать сейчас",15);hint.setTextColor(0xffd0d0d0);hint.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);panel.addView(hint);
-        TextView caption=text("Удерживай «Новая подборка», чтобы быстро открыть это окно прямо с главного экрана.",13);caption.setTextColor(0xff9ea6b9);caption.setPadding(0,dp(4),0,dp(8));panel.addView(caption);
+        TextView caption=text("Свайпни вверх на главном экране, чтобы настроить подборку.",13);caption.setTextColor(0xff9ea6b9);caption.setPadding(0,dp(4),0,dp(8));panel.addView(caption);
         final Runnable[] render={null};
         render[0]=()->{
             while(panel.getChildCount()>2)panel.removeViewAt(2);
+            LinearLayout holidayCard=row();holidayCard.setGravity(Gravity.CENTER_VERTICAL);holidayCard.setPadding(dp(13),dp(13),dp(13),dp(13));
+            GradientDrawable holidayFill=new GradientDrawable();holidayFill.setColor(draft.holiday?0x20ffffff:0x0dffffff);holidayFill.setCornerRadius(dp(22));holidayFill.setStroke(dp(1),draft.holiday?NightwellMaterial.accent(this):0x20ffffff);holidayCard.setBackground(holidayFill);
+            TextView snow=text("❄",25);snow.setGravity(Gravity.CENTER);snow.setTextColor(NightwellMaterial.accent(this));holidayCard.addView(snow,new LinearLayout.LayoutParams(dp(44),dp(44)));
+            LinearLayout holidayLabels=column();TextView holidayTitle=text("Новогодняя подборка",16);holidayTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);holidayLabels.addView(holidayTitle);TextView holidayDetail=text("Только новогодние и рождественские треки",12);holidayDetail.setTextColor(0xffaaaaaa);holidayDetail.setPadding(0,dp(4),0,0);holidayLabels.addView(holidayDetail);
+            LinearLayout.LayoutParams holidayLabelsParams=new LinearLayout.LayoutParams(0,-2,1);holidayLabelsParams.setMargins(dp(10),0,dp(8),0);holidayCard.addView(holidayLabels,holidayLabelsParams);
+            TextView holidayCheck=text(draft.holiday?"●":"○",24);holidayCheck.setTextColor(draft.holiday?NightwellMaterial.accent(this):0x59ffffff);holidayCard.addView(holidayCheck,new LinearLayout.LayoutParams(dp(26),-2));holidayCard.setSelected(draft.holiday);holidayCard.setContentDescription("Новогодняя подборка, "+(draft.holiday?"включена":"выключена"));holidayCard.setOnClickListener(v->{draft.holiday=!draft.holiday;render[0].run();});panel.addView(holidayCard,new LinearLayout.LayoutParams(-1,-2));
+            if(draft.holiday)return;
             for(int group=0;group<3;group++){
                 final int section=group;TextView title=text(WaveSettings.TITLES[group],15);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setTextColor(0xfff2f2f6);title.setPadding(0,dp(10),0,dp(5));panel.addView(title);
                 for(int start=0;start<WaveSettings.VALUES[group].length;start+=2){LinearLayout line=row();
@@ -3480,8 +3488,13 @@ public final class MainActivity extends Activity {
         android.widget.ScrollView scroll=new android.widget.ScrollView(this);scroll.addView(panel);
         NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Настроить подборку").setView(scroll).setPositiveButton("Применить",null).setNeutralButton("Сбросить",null).setNegativeButton("Отмена",null).create();
         styleSheet(dialog);dialog.show();
-        dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setOnClickListener(v->{java.util.Arrays.fill(draft.selected,0);render[0].run();});
+        dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setOnClickListener(v->{java.util.Arrays.fill(draft.selected,0);draft.holiday=false;render[0].run();});
         dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(draft.holiday||!hasNetwork()){
+                if(!account.equals(user)||isDestroyed())return;
+                WaveSettings previous=WaveSettings.read(this,origin,account);
+                cancelMix();draft.save(this,origin,account);dialog.dismiss();wave(previous);return;
+            }
             dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(false);
             task(()->{try{JSONObject result=api.request("api/wave-options");if(result.optInt("version")<1)throw new java.io.IOException();return result;}catch(Exception error){ui.post(()->{if(dialog.isShowing())dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(true);});throw new java.io.IOException("Для настроек подборки нужно обновить сервер Nightwell Music.");}},value->{
                 if(!account.equals(user)||isDestroyed())return;
@@ -3490,7 +3503,8 @@ public final class MainActivity extends Activity {
         });
     }
     void cancelMix(){waveRequest.cancel();mixing=false;}
-    void wave(){
+    void wave(){wave(null);}
+    private void wave(WaveSettings previous){
         if(ChildPlaybackPolicy.read(this).enabled){status.setText("Подборка недоступна в детском режиме. Выбери одобренный трек.");return;}
         if(mixing)return;if(user.isEmpty()){auth();return;}
         final NativeAPI client=new NativeAPI(this,origin);
@@ -3500,7 +3514,7 @@ public final class MainActivity extends Activity {
         final java.util.Set<String> hidden=hiddenRecommendations();
         hidden.addAll(SkipFeedback.recentIDs(this,origin,account));
         final java.util.Set<String> blockedArtists=hiddenArtists();
-        mixing=true;status.setText("Подбираем…");
+        mixing=true;status.setText(settings.holiday?"Подбираем новогодние треки…":"Подбираем…");
         final java.util.LinkedHashSet<String> excluded=new java.util.LinkedHashSet<>(mixRecent);
         for(int i=0;i<Math.min(8,queue.length());i++)excluded.add(queue.optJSONObject(i).optString("id"));
         if(!playingID.isEmpty())excluded.add(playingID);
@@ -3511,12 +3525,18 @@ public final class MainActivity extends Activity {
         waveIO.execute(()->{
             try{
                 if(!waveRequest.pending(ticket))return;
-                String nonce=UUID.randomUUID().toString();
-                JSONObject value=client.search("api/wave?mix="+nonce+settings.query()+"&exclude="+java.net.URLEncoder.encode(limitedExclusions(excluded),"UTF-8"));
-                JSONArray raw=value.optJSONArray("tracks");
-                if((raw==null||raw.length()==0)&&!playingID.isEmpty())raw=client.search("api/wave?mix="+nonce+settings.query()+"&exclude="+playingID).optJSONArray("tracks");
+                JSONArray raw;
+                if(settings.holiday){
+                    Set<String> banned=new HashSet<>(hidden);banned.add(playingID);
+                    raw=HolidayWave.candidates(this,origin,account,client,concatTracks(catalog,cachedOwnedTracks(),queue),banned,blockedArtists,()->waveRequest.pending(ticket));
+                }else{
+                    String nonce=UUID.randomUUID().toString();
+                    JSONObject value=client.search("api/wave?mix="+nonce+settings.query()+"&exclude="+java.net.URLEncoder.encode(limitedExclusions(excluded),"UTF-8"));
+                    raw=value.optJSONArray("tracks");
+                    if((raw==null||raw.length()==0)&&!playingID.isEmpty())raw=client.search("api/wave?mix="+nonce+settings.query()+"&exclude="+playingID).optJSONArray("tracks");
+                }
                 final JSONArray fresh=new JSONArray();
-                if(raw!=null)for(int i=0;i<raw.length();i++)if(!playingID.equals(raw.optJSONObject(i).optString("id"))&&!hidden.contains(raw.optJSONObject(i).optString("id")))fresh.put(raw.optJSONObject(i));
+                if(raw!=null)for(int i=0;i<raw.length();i++){JSONObject item=raw.optJSONObject(i);if(item!=null&&(!settings.holiday||HolidayWave.matches(item))&&!playingID.equals(item.optString("id"))&&!hidden.contains(item.optString("id")))fresh.put(item);}
                 // Sort and deduplicate on the recommendation worker.
                 final JSONArray ordered=new JSONArray();
                 if(fresh.length()>0){
@@ -3532,12 +3552,13 @@ public final class MainActivity extends Activity {
                     mixing=false;
                     if(!account.equals(user))return;
                     if(ordered.length()>0){
-                        status.setText("");play(ordered.optJSONObject(0),ordered,true);
-                    }else status.setText(fresh.length()>0
+                        status.setText("");play(ordered.optJSONObject(0),ordered,true,new JSONArray(),settings.holiday);
+                    }else if(settings.holiday){if(previous!=null)previous.save(this,origin,account);status.setText(HolidayWave.online(this)?"Новогодние треки пока не найдены. Попробуй ещё раз.":"Нет скачанных новогодних треков.");}
+                    else status.setText(fresh.length()>0
                         ?"Все найденные треки скрыты фильтрами рекомендаций."
                         :"Новых треков пока нет. Попробуй чуть позже.");
                 });
-            }catch(Exception e){ui.post(()->{if(isDestroyed()||!waveRequest.complete(ticket))return;mixing=false;status.setText(friendly(e));});}
+            }catch(Exception e){ui.post(()->{if(isDestroyed()||!waveRequest.complete(ticket))return;mixing=false;if(!account.equals(user))return;if(settings.holiday&&previous!=null)previous.save(this,origin,account);status.setText(friendly(e));});}
             finally{client.close();}
         });
     }

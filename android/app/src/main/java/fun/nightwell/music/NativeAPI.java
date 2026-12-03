@@ -100,6 +100,11 @@ final class NativeAPI {
             finally{synchronized(this){if(activeSearch==c)activeSearch=null;}c.disconnect();}
         });
     }
+    JSONObject seasonalSearch(String path,int timeout)throws Exception {
+        HttpURLConnection c=connection(path);
+        c.setConnectTimeout(timeout);c.setReadTimeout(timeout);
+        try{return response(c);}finally{c.disconnect();}
+    }
     JSONObject request(String path,String method,JSONObject body) throws Exception {
         return NetworkRetry.run(method.equals("GET"),()->closed,()->requestOnce(path,method,body));
     }
