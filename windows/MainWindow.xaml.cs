@@ -156,13 +156,14 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
  async void WaveClick(object sender,RoutedEventArgs e)=>await NewWave();
  async Task NewWave(){
   if(mixing)return;
-  if(account.Length==0){Login();return;}
+  if(account.Length==0&&!holidayEnabled){Login();return;}
   mixing=true;
   HomeWaveButton.IsEnabled=false;
   HomeWaveButton.Content="Подбираем…";
-  HomeWaveNote.Text="";
-  HomeWaveNote.Visibility=Visibility.Collapsed;
+  HomeWaveNote.Text="Подбираем…";
+  HomeWaveNote.Visibility=Visibility.Visible;
   try{
+   if(holidayEnabled){var festive=await SeasonalTracks(new[]{currentID},true);if(festive.Count==0){HomeWaveNote.Text="Новогодние треки пока не найдены.";return;}holidayWaveActive=true;queue=festive;index=0;wave=true;TakePlaybackHere();PlayCurrent();HomeWaveNote.Visibility=Visibility.Collapsed;return;}
    var exclude=mixRecent.Concat(queue.Take(8).Select(t=>t.id)).Append(currentID)
      .Where(id=>id.Length>0).Distinct().TakeLast(200);
    string nonce=Guid.NewGuid().ToString("N");
@@ -179,7 +180,7 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
     HomeWaveNote.Visibility=Visibility.Visible;
     return;
    }
-   queue=next;index=0;wave=true;TakePlaybackHere();PlayCurrent();
+   holidayWaveActive=false;queue=next;index=0;wave=true;TakePlaybackHere();PlayCurrent();HomeWaveNote.Visibility=Visibility.Collapsed;
   }catch(Exception ex){
    HomeWaveNote.Text=ex.Message;
    HomeWaveNote.Visibility=Visibility.Visible;
@@ -265,7 +266,7 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
  async void NextClick(object sender,RoutedEventArgs e){if(nextRequestBusy)return;nextRequestBusy=true;try{await Guard(SafeNext);}finally{nextRequestBusy=false;}}
  async void PreviousClick(object sender,RoutedEventArgs e){if(roomCode.Length>0){await Guard(()=>RoomCommand("previous"));return;}if(Current==null)return;long now=Environment.TickCount64;if(audioTime>3000&&!(previousID==currentID&&now-lastPrevious<3000)){lastPrevious=now;previousID=currentID;_=AudioCommand(()=>player.Time=0);return;}previousID="";index=(index-1+queue.Count)%queue.Count;PlayCurrent();}
  void Advance(){if(nextPreparing||queue.Count==0)return;if(repeat==2){PlayCurrent();return;}if(wave&&index+1>=queue.Count){_=Refill();return;}if(shuffle&&queue.Count>1)index=(index+Random.Shared.Next(1,queue.Count))%queue.Count;else if(index+1<queue.Count)index++;else if(repeat==1)index=0;else return;PlayCurrent();}
- async Task Refill(){if(refilling||!wave||account.Length==0)return;refilling=true;await Guard(async()=>{var exclude=string.Join(',',queue.TakeLast(150).Select(t=>t.id));var value=await api.Request(WaveRoute+"?"+WaveQuery.TrimStart('&')+"&exclude="+Uri.EscapeDataString(exclude));var ids=queue.Select(t=>t.id).ToHashSet();var fresh=ParseTracks(value).Where(t=>!ids.Contains(t.id)).ToList();queue.AddRange(fresh);if(!audioPlaying&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}});refilling=false;}
+ async Task Refill(){if(refilling||!wave||(account.Length==0&&!holidayWaveActive))return;refilling=true;await Guard(async()=>{if(holidayWaveActive){var fresh=await SeasonalTracks(queue.Select(t=>t.id),false);queue.AddRange(fresh);if(!audioPlaying&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}else if(fresh.Count==0)Status.Text="Новые новогодние треки пока не найдены.";return;}var exclude=string.Join(',',queue.TakeLast(150).Select(t=>t.id));var value=await api.Request(WaveRoute+"?"+WaveQuery.TrimStart('&')+"&exclude="+Uri.EscapeDataString(exclude));var ids=queue.Select(t=>t.id).ToHashSet();var fresh=ParseTracks(value).Where(t=>!ids.Contains(t.id)).ToList();queue.AddRange(fresh);if(!audioPlaying&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}});refilling=false;}
  async void Tick(){
   if(Current==null||sampleBusy || !await audioGate.WaitAsync(0))return;
   sampleBusy=true;

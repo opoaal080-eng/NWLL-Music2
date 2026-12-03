@@ -102,7 +102,7 @@ public partial class MainWindow {
   StartDeviceSync();
   try{var json=await File.ReadAllTextAsync(Path.Combine(NativeAPI.Storage,"mobile-settings.json"));using var doc=JsonDocument.Parse(json);var d=doc.RootElement;
    quality=d.GetProperty("quality").GetString()??"auto";character=d.GetProperty("character").GetString()??"balanced";mood=d.GetProperty("mood").GetString()??"any";language=d.GetProperty("language").GetString()??"any";
-   hiddenTracks=d.GetProperty("hidden").Deserialize<HashSet<string>>()??[];autoDownload=d.GetProperty("autoDownload").GetBoolean();syncLyrics=d.GetProperty("syncLyrics").GetBoolean();
+   hiddenTracks=d.GetProperty("hidden").Deserialize<HashSet<string>>()??[];autoDownload=d.GetProperty("autoDownload").GetBoolean();syncLyrics=d.GetProperty("syncLyrics").GetBoolean();holidayEnabled=d.TryGetProperty("holidayEnabled",out var holiday)&&holiday.GetBoolean();
   }catch{}
   if(account.Length==0)return;
   try{await api.Request("api/audio-quality/options",cancellation:lifetime.Token);qualityReady=true;}catch{qualityReady=false;}
@@ -112,7 +112,7 @@ public partial class MainWindow {
  }
  readonly SemaphoreSlim settingsGate=new(1,1);
  void SaveMobileSettings(){
-  string text=JsonSerializer.Serialize(new{quality,character,mood,language,hidden=hiddenTracks,autoDownload,syncLyrics});
+  string text=JsonSerializer.Serialize(new{quality,character,mood,language,hidden=hiddenTracks,autoDownload,syncLyrics,holidayEnabled});
   _=Task.Run(async()=>{await settingsGate.WaitAsync();try{Directory.CreateDirectory(NativeAPI.Storage);await File.WriteAllTextAsync(Path.Combine(NativeAPI.Storage,"mobile-settings.json"),text);}catch{}finally{settingsGate.Release();}});
  }
  Window Sheet(string title,StackPanel panel,int height=570,bool show=true){
@@ -124,8 +124,8 @@ public partial class MainWindow {
  }
  static TextBlock Label(string text)=>new(){Text=text,FontSize=14,FontWeight=FontWeights.Medium,Margin=new Thickness(0,16,0,8),TextWrapping=TextWrapping.Wrap};
  async Task TasteSettings(){
-  if(account.Length==0){Login();return;}
   var panel=new StackPanel{Margin=new Thickness(24)};panel.Children.Add(Label("Настроить подборку"));
+  var holiday=new CheckBox{Content="Новогодняя подборка · только праздничные треки",IsChecked=holidayEnabled};panel.Children.Add(holiday);
   panel.Children.Add(Label("Любимые артисты, по одному в строке"));var artists=new TextBox{Text=string.Join("\n",tasteArtists),AcceptsReturn=true,VerticalContentAlignment=VerticalAlignment.Top,Height=120,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};panel.Children.Add(artists);
   var search=new TextBox{Tag="Имя исполнителя",Margin=new Thickness(0,10,0,4)};panel.Children.Add(search);var results=new WrapPanel();
   var find=new Button{Content="Найти артистов"};panel.Children.Add(find);panel.Children.Add(results);
@@ -136,8 +136,8 @@ public partial class MainWindow {
    var combo=new ComboBox{ItemsSource=labels,SelectedIndex=Array.IndexOf(group,selected.Count==0?character:selected.Count==1?mood:language)-1,Tag=group.Skip(1).ToArray()};if(combo.SelectedIndex<0)combo.SelectedIndex=0;selected.Add(combo);panel.Children.Add(combo);
   }
   var note=Label("");panel.Children.Add(note);var save=new Button{Content="Сохранить"};panel.Children.Add(save);var window=Sheet("Твой вкус",panel,650);
-  save.Click+=async(_,_)=>{save.IsEnabled=false;try{var names=artists.Text.Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).Take(50).ToArray();await api.Request("api/wave-artists/preferences","PUT",new{artists=names});tasteArtists=names.ToList();tasteLoaded=true;
-   character=((string[])selected[0].Tag)[selected[0].SelectedIndex];mood=((string[])selected[1].Tag)[selected[1].SelectedIndex];language=((string[])selected[2].Tag)[selected[2].SelectedIndex];SaveMobileSettings();window.Close();
+  save.Click+=async(_,_)=>{save.IsEnabled=false;try{holidayEnabled=holiday.IsChecked==true;if(holidayEnabled){SaveMobileSettings();window.Close();await NewWave();return;}if(account.Length==0){window.Close();Login();return;}var names=artists.Text.Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).Take(50).ToArray();await api.Request("api/wave-artists/preferences","PUT",new{artists=names});tasteArtists=names.ToList();tasteLoaded=true;
+   character=((string[])selected[0].Tag)[selected[0].SelectedIndex];mood=((string[])selected[1].Tag)[selected[1].SelectedIndex];language=((string[])selected[2].Tag)[selected[2].SelectedIndex];SaveMobileSettings();window.Close();await NewWave();
   }catch(Exception ex){note.Text=ex.Message;}finally{save.IsEnabled=true;}};await Task.CompletedTask;
  }
  void QualityMenu(UIElement owner){var menu=new ContextMenu();foreach(var option in new[]{("Авто","auto"),("Низкое","economy"),("Среднее","standard"),("Высокое","high")}){var item=new MenuItem{Header=option.Item1};item.Click+=(_,_)=>{quality=option.Item2;SaveMobileSettings();Status.Text="Качество: "+option.Item1+". Применится к следующему треку.";};menu.Items.Add(item);}menu.PlacementTarget=owner;menu.IsOpen=true;}
