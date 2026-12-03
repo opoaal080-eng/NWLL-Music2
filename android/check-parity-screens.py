@@ -8,6 +8,9 @@ def adb(*args, binary=False):
     return subprocess.check_output(["adb",*args],timeout=45,text=not binary)
 SCREENS={
  "Главная": ["Твой ритм"],
+ "home-coach-1": ["Новая подборка","Зажми кнопку воспроизведения","Далее"],
+ "home-coach-2": ["Настройки подборки","Свайпни вверх по главной","Понятно"],
+ "home-coach-3": ["Больше не показывать?","Показывать снова"],
  "Поиск": ["Поиск"],
  "Медиатека": ["Избранное","Ещё в медиатеке"],
  "Избранное": ["Избранное"],
@@ -92,7 +95,7 @@ try:
     adb("shell","wm","size","1080x2400");adb("shell","wm","density","420")
     for screen,expected in SCREENS.items():checked(screen,"1080",expected)
     adb("shell","wm","size","720x1280");adb("shell","wm","density","320")
-    for screen in ["Главная","Поиск","playlist-tracks","player","player-lyrics","settings","history","identity","settings-customization","wave-settings","themes"]:checked(screen,"720",SCREENS[screen])
+    for screen in ["Главная","Поиск","home-coach-1","home-coach-2","home-coach-3","playlist-tracks","player","player-lyrics","settings","history","identity","settings-customization","wave-settings","themes"]:checked(screen,"720",SCREENS[screen])
     adb("shell","settings","put","system","accelerometer_rotation","0")
     adb("shell","settings","put","system","user_rotation","1")
     checked("player","landscape",SCREENS["player"])
