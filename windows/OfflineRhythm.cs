@@ -63,7 +63,7 @@ public partial class MainWindow
                     reachable=response.IsSuccessStatusCode;
                 }catch{}
             }
-            if(!wave||roomCode.Length>0||mixing||nextPreparing)return;
+            if(!wave||roomCode.Length>0||mixing||nextPreparing||lifetime.IsCancellationRequested)return;
             if(!reachable){
                 networkFailures++;
                 if(!offlineRhythm&&networkFailures>=2&&Environment.TickCount64-lastOfflineAttempt>15000){

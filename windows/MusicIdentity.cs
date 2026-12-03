@@ -71,7 +71,7 @@ public partial class MainWindow
                 var button=new Button{Content=entry.Track.title+"  ·  "+entry.Track.artist,Style=(Style)FindResource("QuietButton"),HorizontalAlignment=HorizontalAlignment.Stretch};
                 button.Click+=(_,_)=>{
                     if(!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()&&LocalAudioPath(entry.Track)==null){Status.Text="Трек не скачан";return;}
-                    ClearSmartRepeat();queue=new(){entry.Track};index=0;wave=false;TakePlaybackHere();PlayCurrent();window.Close();
+                    ClearSmartRepeat();ResetOfflineRhythm();holidayWaveActive=false;queue=new(){entry.Track};index=0;wave=false;TakePlaybackHere();PlayCurrent();window.Close();
                 };panel.Children.Add(button);
             }
         }
