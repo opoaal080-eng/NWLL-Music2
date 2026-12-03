@@ -152,7 +152,7 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
   window.Show();
  }
 
- void MenuClick(object sender,RoutedEventArgs e)=>ToggleDesktopSidebar();
+ void MenuClick(object sender,RoutedEventArgs e){if(ActualWidth<1040)OpenCompactNavigationMenu();else ToggleDesktopSidebar();}
  async void WaveClick(object sender,RoutedEventArgs e)=>await NewWave();
  async Task NewWave(){
   if(mixing)return;

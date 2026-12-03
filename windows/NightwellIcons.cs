@@ -12,21 +12,22 @@ internal static class NightwellIcons
     static readonly Brush DefaultStroke = new SolidColorBrush(Color.FromRgb(231, 232, 235));
     internal static Path Draw(string kind, double size = 20, Brush? stroke = null, bool filled = false)
     {
-        var geometry = GeometryFor(kind);
+        var geometry = new GeometryGroup { Transform = new ScaleTransform(size/24.0,size/24.0), Children = new GeometryCollection { GeometryFor(kind) } };
         var path = new Path
         {
             Data = geometry,
             Stroke = stroke ?? DefaultStroke,
-            StrokeThickness = kind == "more" ? 2.8 : kind is "play" or "pause" ? 1.4 : 1.7,
+            StrokeThickness = (kind == "more" ? 3.2 : kind is "play" or "pause" ? 1.4 : 1.9) * size/24.0,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
-            Stretch = Stretch.Uniform,
+            Stretch = Stretch.None,
             Width = size,
             Height = size,
             Fill = filled || kind == "pause" ? (stroke ?? DefaultStroke) : Brushes.Transparent,
             SnapsToDevicePixels = true
         };
+        if(stroke==null){path.SetResourceReference(Shape.StrokeProperty,"TextBrush");if(filled||kind=="pause")path.SetResourceReference(Shape.FillProperty,"TextBrush");}
         return path;
     }
 
@@ -34,12 +35,13 @@ internal static class NightwellIcons
     {
         string data=kind switch
         {
+            "brand" => "M4,20 V4 H7 L17,15 V4 H20 V20 H17 L7,9 V20 Z",
             "minimize" => "M5,15 H19",
             "maximize" => "M6,6 H18 V18 H6 Z",
             "restore" => "M9,5 H19 V15 M5,9 H15 V19 H5 Z",
             "close" => "M6,6 L18,18 M18,6 L6,18",
             "home" => "M4,11 L12,4 L20,11 V19 Q20,20 19,20 H15 V14 H9 V20 H5 Q4,20 4,19 Z",
-            "search" => "M16.2,16.2 L20,20 M10.5,4.5 A6,6 0 1 1 10.49,4.5 Z",
+            "search" => "M16.2,16.2 L20,20 M10.5,4.5 A6,6 0 1 1 10.5,16.5 A6,6 0 1 1 10.5,4.5 Z",
             "library" => "M4,5 H8 V19 H4 Z M11,5 H15 V19 H11 Z M18,5 L21,18",
             "history" => "M5,8 A8,8 0 1 1 4,15 M5,3 V8 H10 M12,7 V12 L16,14",
             "identity" => "M4,18 V14 M8,18 V9 M12,18 V5 M16,18 V11 M20,18 V7",
@@ -53,7 +55,7 @@ internal static class NightwellIcons
             "upload" => "M12,16 V4 M7,9 L12,4 L17,9 M4,15 V20 H20 V15",
             "premium" => "M4,8 L8,12 L12,5 L16,12 L20,8 L18,19 H6 Z",
             "settings" => "M9,4 H15 L16,7 L19,8 L21,12 L19,16 L16,17 L15,20 H9 L8,17 L5,16 L3,12 L5,8 L8,7 Z M12,9 A3,3 0 1 0 12.01,9 Z",
-            "user" => "M12,4 A4,4 0 1 0 12.01,4 Z M4,20 V18 Q4,13 12,13 Q20,13 20,18 V20",
+            "user" => "M12,4 A4,4 0 1 0 12,12 A4,4 0 1 0 12,4 Z M4,20 V18 Q4,13 12,13 Q20,13 20,18 V20",
             "devices" => "M3,5 H16 V15 H3 Z M6,19 H13 M9.5,15 V19 M17,9 H21 V20 H17 Z",
             "sidebar" => "M4,5 H20 V19 H4 Z M9,5 V19 M6,8 H7 M6,11 H7 M6,14 H7",
             "family" => "M7,4 A3,3 0 1 0 7.01,4 Z M17,4 A3,3 0 1 0 17.01,4 Z M2,19 V17 Q2,12 7,12 Q12,12 12,17 V19 M12,19 V17 Q12,12 17,12 Q22,12 22,17 V19",

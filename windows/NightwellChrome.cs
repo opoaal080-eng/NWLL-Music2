@@ -85,7 +85,7 @@ internal static class NightwellChrome
         return window.ShowDialog() == true;
     }
 
-    sealed record FileEntry(string Name, string FullPath, bool Directory);
+    sealed record FileEntry(string Name, string FullPath, bool Directory) { public Geometry Icon => NightwellIcons.GeometryFor(Directory?"folder":"file"); }
     internal static string[] PickFiles(Window owner, bool multiple, params string[] extensions)
     {
         var panel = new Grid { Margin = new Thickness(20) };
@@ -101,7 +101,10 @@ internal static class NightwellChrome
         var address = new TextBox { MinWidth = 160 }; toolbar.Children.Add(address); panel.Children.Add(toolbar);
         var notice = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4,8,4,8) };
         notice.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryBrush"); Grid.SetRow(notice,1); panel.Children.Add(notice);
-        var list = new ListBox { SelectionMode = multiple ? SelectionMode.Extended : SelectionMode.Single, DisplayMemberPath = "Name" };
+        var list = new ListBox { SelectionMode = multiple ? SelectionMode.Extended : SelectionMode.Single };
+        var row=new FrameworkElementFactory(typeof(StackPanel));row.SetValue(StackPanel.OrientationProperty,Orientation.Horizontal);
+        var glyph=new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));glyph.SetBinding(System.Windows.Shapes.Path.DataProperty,new System.Windows.Data.Binding("Icon"));glyph.SetValue(FrameworkElement.WidthProperty,18d);glyph.SetValue(FrameworkElement.HeightProperty,18d);glyph.SetValue(FrameworkElement.MarginProperty,new Thickness(0,0,10,0));glyph.SetValue(System.Windows.Shapes.Path.StretchProperty,Stretch.Uniform);glyph.SetValue(System.Windows.Shapes.Path.StrokeProperty,Brushes.White);glyph.SetValue(System.Windows.Shapes.Path.StrokeThicknessProperty,1.5d);row.AppendChild(glyph);
+        var name=new FrameworkElementFactory(typeof(TextBlock));name.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Name"));name.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);row.AppendChild(name);list.ItemTemplate=new DataTemplate{VisualTree=row};
         Grid.SetRow(list,2); panel.Children.Add(list);
         var choose = new Button { Content = "Открыть", Style = (Style)Application.Current.FindResource("PrimaryButton"), IsEnabled = false, IsDefault = true };
         Grid.SetRow(choose,3); panel.Children.Add(choose);

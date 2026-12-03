@@ -85,9 +85,7 @@ public partial class MainWindow
         }
 
         // Keep one compact home control in the title bar; the wordmark lives in the rail.
-        LogoHome.Content = new TextBlock { Text = "N", FontSize = 31,
-            FontWeight = FontWeights.Black, Foreground = Brushes.White,
-            VerticalAlignment = VerticalAlignment.Center };
+        LogoHome.Content = NightwellIcons.Draw("brand",28,Brushes.White,true);
 
         // Keep the player's blurred artwork continuous behind its top toolbar and controls.
         PlayerPage.IsVisibleChanged += (_, _) =>
@@ -126,7 +124,7 @@ public partial class MainWindow
         rail.Child = dock;
 
         var brand = new StackPanel { Margin = new Thickness(8, 0, 0, 16) };
-        brand.Children.Add(new TextBlock { Text = "N", FontSize = 30, FontWeight = FontWeights.Black });
+        var mark=NightwellIcons.Draw("brand",32,Brushes.White,true);mark.HorizontalAlignment=HorizontalAlignment.Left;brand.Children.Add(mark);
         brand.Children.Add(new TextBlock { Text = "NIGHTWELL MUSIC", FontSize = 10, FontWeight = FontWeights.SemiBold,
             Foreground = SecondaryText, Margin = new Thickness(0, 2, 0, 0) });
         DockPanel.SetDock(brand, System.Windows.Controls.Dock.Top);
@@ -668,13 +666,7 @@ public partial class MainWindow
             });
         };
         content.Children.Add(signOutButton);
-        var familyButton = RailButton("◉", "Устройства и семья");
-        familyButton.Content = new StackPanel { Orientation = Orientation.Horizontal, Children =
-        {
-            NightwellIcons.Draw("devices", 22),
-            new TextBlock { Text = "Устройства и семья", Margin = new Thickness(14, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center, FontSize = 14 }
-        } };
+        var familyButton = RailButton("devices", "Устройства и семья");
         familyButton.Click += (_, _) => OpenFamilyPane();
         content.Children.Add(familyButton);
         var identity=RailButton("identity","Music Identity");identity.Click+=(_,_)=>OpenMusicIdentity();content.Children.Add(identity);
