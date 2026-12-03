@@ -1900,10 +1900,9 @@ struct NightwellAccountDevicesResponse: Decodable {
         if previous.holidayEnabled != value.holidayEnabled { lastWave = [] }
         value.save(origin, id)
         cancelWavePreparation()
-        error = ""
+        error = nil
         await wave()
-        if value.holidayEnabled && !error.isEmpty {
-            let failure = error
+        if value.holidayEnabled, let failure = error, !failure.isEmpty {
             previous.save(origin, id)
             cancelWavePreparation()
             throw APIError(message: failure)
