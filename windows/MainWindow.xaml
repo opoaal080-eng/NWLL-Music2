@@ -2,7 +2,7 @@
  Title="Nightwell Music" Width="1120" Height="800" MinWidth="800" MinHeight="620" WindowStartupLocation="CenterScreen" Style="{StaticResource {x:Type Window}}" PreviewKeyDown="InterfaceKeyDown">
  <Window.Resources><local:TrackMatchConverter x:Key="TrackMatch"/><local:DownloadBadgeConverter x:Key="DownloadBadge"/><local:CurrentArtworkConverter x:Key="CurrentCover"/><local:TrackCountConverter x:Key="TrackCount"/></Window.Resources>
  <Grid Background="{DynamicResource WindowBrush}" ClipToBounds="True">
-  <Grid.RowDefinitions><RowDefinition x:Name="HeaderRow" Height="58"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid.RowDefinitions><RowDefinition x:Name="HeaderRow" Height="56"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <!-- Continuous ambient scene behind the header and the mini player. -->
 
    <!-- Android Vice Nights sunset: same asset as the shipped Android APK. -->
@@ -40,21 +40,21 @@
      </Grid>
    <local:RibbonScene x:Name="Ribbon" Grid.RowSpan="4" IsHitTestVisible="False" Opacity="1"/>
    <local:WinterSnow x:Name="SnowScene" Grid.RowSpan="4" IsHitTestVisible="False" Visibility="Collapsed"/>
-  <Grid x:Name="Header" Margin="24,8,24,4">
-   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Grid x:Name="Header" Margin="24,4,24,4">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <Button x:Name="LogoHome" Click="LogoHomeClick" Style="{StaticResource QuietButton}" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="4,0" Margin="-4,0,0,0" ToolTip="На главную" AutomationProperties.Name="Nightwell Music, на главную">
     <StackPanel Orientation="Horizontal">
      <Border Width="42" Height="42" Background="#DDDDDD" Margin="0,0,12,0"><Border.OpacityMask><ImageBrush ImageSource="/logo.png" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/></Border.OpacityMask></Border>
      <StackPanel VerticalAlignment="Center"><TextBlock Text="Nightwell" FontSize="21" FontWeight="SemiBold"/><TextBlock Text="M U S I C" Style="{StaticResource Caption}" FontSize="9" Margin="1,2,0,0"/></StackPanel>
     </StackPanel>
    </Button>
-   <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+   <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
     <Button Click="SearchClick" Visibility="Collapsed" Height="40" MinHeight="0" Margin="0,0,8,0" Style="{StaticResource QuietButton}" ToolTip="Поиск музыки">
-     <StackPanel Orientation="Horizontal"><Path Data="M 8,0 A 8,8 0 1 1 7.99,0 M 14,14 L 20,20" Stroke="#B4B4B4" StrokeThickness="1.8" Width="16" Height="16" Stretch="Uniform" Margin="0,0,9,0"/><TextBlock Text="Поиск" Foreground="{DynamicResource SecondaryBrush}"/></StackPanel>
+     <StackPanel Orientation="Horizontal"><Path Data="M16.2,16.2 L20,20 M10.5,4.5 A6,6 0 1 1 10.49,4.5 Z" Stroke="#B4B4B4" StrokeThickness="1.8" Width="16" Height="16" Stretch="Uniform" Margin="0,0,9,0"/><TextBlock Text="Поиск" Foreground="{DynamicResource SecondaryBrush}"/></StackPanel>
     </Button>
-    <Button x:Name="ProfileHeaderButton" Style="{StaticResource IconButton}" ToolTip="Профиль" Click="ProfileHeaderClick" AutomationProperties.Name="Профиль"><Path Data="M12,3 A4,4 0 1 0 12,11 A4,4 0 1 0 12,3 M4,21 V18 C4,13 20,13 20,18 V21" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="22" Height="22" Stretch="Uniform"/></Button>
+    <Button x:Name="ProfileHeaderButton" Style="{StaticResource IconButton}" ToolTip="Профиль" Click="ProfileHeaderClick" AutomationProperties.Name="Профиль"><Path Data="M12,4 A4,4 0 1 0 12.01,4 Z M4,20 V18 Q4,13 12,13 Q20,13 20,18 V20" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="22" Height="22" Stretch="Uniform"/></Button>
     <Button x:Name="NavigationMenu" Click="MenuClick" Style="{StaticResource IconButton}" ToolTip="Скрыть медиатеку" AutomationProperties.Name="Показать или скрыть боковую панель">
-     <Path Data="M 0,0 H 18 M 0,6 H 18 M 0,12 H 18" Stroke="#BEBEBE" StrokeThickness="1.6" Width="18" Height="12" Stretch="Uniform"/>
+     <Path Data="M4,5 H20 V19 H4 Z M9,5 V19 M6,8 H7 M6,11 H7 M6,14 H7" Stroke="#BEBEBE" StrokeThickness="1.6" Width="18" Height="12" Stretch="Uniform"/>
     </Button>
    </StackPanel>
   </Grid>
@@ -65,7 +65,7 @@
 
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 
-     <Border x:Name="PlaybackBadge" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="24,28" Background="#801F1F1F" BorderBrush="#404040" BorderThickness="1" CornerRadius="14" Padding="12,8">
+     <Border x:Name="PlaybackBadge" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16" Grid.Row="1" Panel.ZIndex="2" Background="#801F1F1F" BorderBrush="#404040" BorderThickness="1" CornerRadius="14" Padding="12,8">
       <StackPanel Orientation="Horizontal"><Ellipse x:Name="PlaybackDot" Width="5" Height="5" Fill="#B6B6B6" Opacity="0.4" Margin="0,0,8,0"/><TextBlock x:Name="PlaybackBadgeText" Text="ТВОЙ ПОТОК" FontSize="9" Foreground="#BFBFBF" FontWeight="SemiBold"/></StackPanel>
      </Border>
      <StackPanel x:Name="HomeHeading" Margin="32,28,32,0">
@@ -81,10 +81,10 @@
      </StackPanel></Viewbox>
     </Grid>
 
-    <Grid x:Name="Library" Visibility="Collapsed" Margin="24">
+    <Grid x:Name="Library" Visibility="Collapsed" Margin="24,12,24,12" MaxWidth="1400">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
      <Grid Margin="0,0,0,16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <StackPanel><TextBlock x:Name="LibraryEyebrow" Text="ТВОЯ МУЗЫКА" Style="{StaticResource Caption}"/><TextBlock x:Name="Heading" Text="Поиск" FontSize="28" FontWeight="SemiBold" Margin="0,6,0,0"/><TextBlock x:Name="LibraryCount" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,6,0,0" Text="{Binding Items.Count,ElementName=Tracks,Converter={StaticResource TrackCount}}"/></StackPanel>
+      <StackPanel><TextBlock x:Name="LibraryEyebrow" Text="ТВОЯ МУЗЫКА" Style="{StaticResource Caption}"/><TextBlock x:Name="Heading" Text="Поиск" FontSize="30" FontWeight="SemiBold" Margin="0,4,0,0"/><TextBlock x:Name="LibraryCount" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,6,0,0" Text="{Binding Items.Count,ElementName=Tracks,Converter={StaticResource TrackCount}}"/></StackPanel>
       <Button x:Name="CollectionActions" Grid.Column="1" Style="{StaticResource IconButton}" Click="CollectionClick" VerticalAlignment="Bottom" ToolTip="Действия с коллекцией"/>
      </Grid>
      <StackPanel x:Name="SearchOptions" Grid.Row="1" Margin="0,0,0,16">
@@ -93,34 +93,34 @@
      </StackPanel>
      <Grid Grid.Row="2"><ListBox x:Name="Tracks" MouseDoubleClick="TrackDoubleClick" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
       <ListBox.ItemTemplate><DataTemplate><Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-       <Border Grid.ColumnSpan="4" CornerRadius="15" Margin="-5,-4,-5,-4" BorderThickness="1.5" IsHitTestVisible="False">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
+       <Border Grid.ColumnSpan="4" CornerRadius="10" Margin="0" BorderThickness="1.5" IsHitTestVisible="False">
         <Border.BorderBrush><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#44FFFFFF" Offset="0"/><GradientStop Color="#B0FFFFFF" Offset=".45"/><GradientStop Color="#18FFFFFF" Offset="1"/></LinearGradientBrush></Border.BorderBrush>
         <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Value="True"><DataTrigger.Binding><MultiBinding Converter="{StaticResource TrackMatch}"><Binding Path="id"/><Binding Path="MainWindow.PlayingTrackId" Source="{x:Static Application.Current}"/></MultiBinding></DataTrigger.Binding><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style>
        </Border>
-       <Border Width="38" Height="38" CornerRadius="10" Background="#282828" BorderBrush="#3E3E3E" BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Center" ClipToBounds="True">
-        <Grid><Path Data="M 7,4 L 7,18 M 7,6 L 17,3 L 17,15 M 7,10 L 17,7 M 7,18 C 4,16 1,18 2,21 C 3,24 8,23 8,20 M 17,15 C 14,13 11,15 12,18 C 13,21 18,20 18,17" Stroke="#999999" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="19" Height="23" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-         <local:NativeArtworkView Width="36" Height="36" Stretch="UniformToFill"><Image.Clip><RectangleGeometry Rect="0,0,36,36" RadiusX="9" RadiusY="9"/></Image.Clip></local:NativeArtworkView>
+       <Border Width="44" Height="44" CornerRadius="8" Background="#282828" BorderBrush="#3E3E3E" BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Center" ClipToBounds="True">
+        <Grid><Path Data="M10,17 V5 L20,3 V14 M10,8 L20,6 M10,17 A3,2 0 1 0 10,20 A3,2 0 0 0 10,17 M20,14 A3,2 0 1 0 20,17 A3,2 0 0 0 20,14" Stroke="#999999" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="19" Height="23" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+         <local:NativeArtworkView Width="42" Height="42" Stretch="UniformToFill"><Image.Clip><RectangleGeometry Rect="0,0,42,42" RadiusX="7" RadiusY="7"/></Image.Clip></local:NativeArtworkView>
         </Grid>
        </Border>
-       <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,12,0">
-        <TextBlock Text="{Binding title}" FontSize="15" FontWeight="Medium"><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><DataTrigger Value="True"><DataTrigger.Binding><MultiBinding Converter="{StaticResource TrackMatch}"><Binding Path="id"/><Binding Path="MainWindow.PlayingTrackId" Source="{x:Static Application.Current}"/></MultiBinding></DataTrigger.Binding><Setter Property="Foreground" Value="#CACACA"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
-        <StackPanel Orientation="Horizontal" Margin="0,5,0,0"><Path Data="M12,3 V15 M7,10 L12,15 L17,10 M5,19 H19" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0" ToolTip="Скачан"><Path.Visibility><MultiBinding Converter="{StaticResource DownloadBadge}"><Binding Path="id"/><Binding Path="MainWindow.DownloadRevision" Source="{x:Static Application.Current}"/></MultiBinding></Path.Visibility></Path><TextBlock Text="{Binding artist}" Foreground="{DynamicResource SecondaryBrush}" FontSize="12"/></StackPanel>
+       <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+        <TextBlock Text="{Binding title}" FontSize="14" FontWeight="Medium" TextTrimming="CharacterEllipsis"><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><DataTrigger Value="True"><DataTrigger.Binding><MultiBinding Converter="{StaticResource TrackMatch}"><Binding Path="id"/><Binding Path="MainWindow.PlayingTrackId" Source="{x:Static Application.Current}"/></MultiBinding></DataTrigger.Binding><Setter Property="Foreground" Value="#CACACA"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+        <StackPanel Orientation="Horizontal" Margin="0,4,0,0"><Path Data="M12,4 V15 M7,10 L12,15 L17,10 M4,16 V20 H20 V16" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0" ToolTip="Скачан"><Path.Visibility><MultiBinding Converter="{StaticResource DownloadBadge}"><Binding Path="id"/><Binding Path="MainWindow.DownloadRevision" Source="{x:Static Application.Current}"/></MultiBinding></Path.Visibility></Path><TextBlock Text="{Binding artist}" Foreground="{DynamicResource SecondaryBrush}" FontSize="12"/></StackPanel>
        </StackPanel>
        <TextBlock Grid.Column="2" Text="{Binding DisplayDuration}" Foreground="{DynamicResource MutedBrush}" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"/>
-       <Button Grid.Column="3" Tag="{Binding}" Click="TrackMenuClick" Style="{StaticResource IconButton}" ToolTip="Действия с треком"><Path Data="M 12,4 A 1,1 0 1 1 12,6 M 12,11 A 1,1 0 1 1 12,13 M 12,18 A 1,1 0 1 1 12,20" Stroke="#E1E1E1" StrokeThickness="2.6" Width="19" Height="20" Stretch="Uniform"/></Button>
+       <Button Grid.Column="3" Tag="{Binding}" Click="TrackMenuClick" Style="{StaticResource IconButton}" ToolTip="Действия с треком"><Path Data="M5,12 H5.1 M12,12 H12.1 M19,12 H19.1" Stroke="#E1E1E1" StrokeThickness="2.6" Width="19" Height="20" Stretch="Uniform"/></Button>
       </Grid></DataTemplate></ListBox.ItemTemplate>
      </ListBox>
      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
       <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding HasItems,ElementName=Tracks}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
-      <Path Data="M 9,18 V 5 L 20,3 V 16 M 9,9 L 20,7 M 9,18 C 6,16 2,18 3,21 C 4,24 9,23 9,20 M 20,16 C 17,14 13,16 14,19 C 15,22 20,21 20,18" Stroke="#777777" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="40" Height="40" Stretch="Uniform" HorizontalAlignment="Center" Margin="0,0,0,16"/>
+      <Path Data="M10,17 V5 L20,3 V14 M10,8 L20,6 M10,17 A3,2 0 1 0 10,20 A3,2 0 0 0 10,17 M20,14 A3,2 0 1 0 20,17 A3,2 0 0 0 20,14" Stroke="#777777" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="40" Height="40" Stretch="Uniform" HorizontalAlignment="Center" Margin="0,0,0,16"/>
       <TextBlock x:Name="EmptyStateTitle" Text="Твоя музыка будет здесь" FontSize="18" FontWeight="SemiBold" TextAlignment="Center"/>
       <TextBlock x:Name="EmptyStateBody" Text="Выбери подборку или найди любимый трек" Foreground="{DynamicResource SecondaryBrush}" FontSize="13" TextAlignment="Center" Margin="0,8,0,0"/>
      </StackPanel>
      </Grid>
     </Grid>
 
-    <Grid x:Name="PlayerPage" Visibility="Collapsed" ClipToBounds="True" Background="Transparent">
+    <Grid x:Name="PlayerPage" Visibility="Collapsed" ClipToBounds="True" MaxWidth="1400" Background="Transparent">
      <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="*"/></Grid.RowDefinitions>
      <!-- Coloured background belongs only to the full player, not the monochrome library. -->
      <Grid Margin="22,9,22,0"><Grid.ColumnDefinitions><ColumnDefinition Width="88"/><ColumnDefinition Width="*"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
@@ -128,13 +128,13 @@
       <TextBlock Grid.Column="1" Text="СЕЙЧАС ИГРАЕТ" Style="{StaticResource Caption}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="FullLike" Content="♡" FontSize="22" Style="{StaticResource IconButton}" Click="LikeClick" ToolTip="В избранное"/><Button x:Name="PlayerMoreButton" Click="CurrentMenuClick" Style="{StaticResource IconButton}" ToolTip="Меню плеера"/></StackPanel>
      </Grid>
-     <Grid Grid.Row="1" Margin="24,1,24,12">
-       <Grid.RowDefinitions><RowDefinition Height="*" MinHeight="92"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-       <Grid>
-       <Viewbox MaxWidth="340" MaxHeight="320" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
+     <Grid x:Name="PlayerLayout" Grid.Row="1" Margin="24,12,24,24">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+       <Grid x:Name="PlayerArtworkPane" Grid.Column="0">
+       <Viewbox x:Name="PlayerArtworkBox" MaxWidth="480" MaxHeight="480" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
         <Border Width="360" Height="360" CornerRadius="22" Background="{DynamicResource RaisedBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
          <Border.Clip><RectangleGeometry Rect="0,0,360,360" RadiusX="22" RadiusY="22"/></Border.Clip>
-         <Grid><Path Data="M 8,18 V5 L20,3 V16 M8,9 L20,7 M8,18 C4,16 2,19 4,21 C7,23 10,21 10,19 M20,16 C16,14 13,17 15,20 C18,22 21,20 21,18" Stroke="#727272" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="90" Height="90" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+         <Grid><Path Data="M10,17 V5 L20,3 V14 M10,8 L20,6 M10,17 A3,2 0 1 0 10,20 A3,2 0 0 0 10,17 M20,14 A3,2 0 1 0 20,17 A3,2 0 0 0 20,14" Stroke="#727272" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="90" Height="90" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           <Image x:Name="Cover" Stretch="Uniform" Width="358" Height="358" ToolTip="Обложка текущего трека без обрезки"/>
          </Grid>
         </Border>
@@ -144,12 +144,12 @@
        </Border>
        <Button x:Name="LyricsCloseButton" Style="{StaticResource IconButton}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Click="CloseLyricsClick" Visibility="{Binding Visibility,ElementName=LyricsPanel}" ToolTip="Вернуться к обложке"/>
       </Grid>
-      <Border Grid.Row="1" Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
-                CornerRadius="0" HorizontalAlignment="Center" Padding="0">
-        <Viewbox MaxWidth="495" Stretch="Uniform" StretchDirection="DownOnly">
-         <StackPanel Width="450">
-       <TextBlock x:Name="FullTitle" Text="Выбери трек" FontSize="23" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center" MaxHeight="65"/>
-       <TextBlock x:Name="FullArtist" MouseLeftButtonUp="FullArtistClick" Cursor="Hand" FontSize="14" Foreground="#D0D0D0" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,9" ToolTip="Открыть исполнителя"/>
+      <Border x:Name="PlayerControlsPane" Grid.Column="2" Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                CornerRadius="0" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="0">
+        <Viewbox MaxWidth="460" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
+         <StackPanel Width="400">
+       <TextBlock x:Name="FullTitle" Text="Выбери трек" FontSize="23" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left" MaxHeight="65"/>
+       <TextBlock x:Name="FullArtist" MouseLeftButtonUp="FullArtistClick" Cursor="Hand" FontSize="14" Foreground="#D0D0D0" HorizontalAlignment="Left" TextAlignment="Left" Margin="0,6,0,16" ToolTip="Открыть исполнителя"/>
        <Slider x:Name="FullSeek" Minimum="0" Maximum="1" PreviewMouseLeftButtonDown="SeekStart" PreviewMouseLeftButtonUp="SeekEnd" AutomationProperties.Name="Позиция воспроизведения"/>
        <Grid Margin="0,3,0,8"><TextBlock x:Name="FullTime" Text="0:00" FontSize="12" Foreground="{DynamicResource SecondaryBrush}" HorizontalAlignment="Left"/><TextBlock x:Name="FullRemaining" Text="−0:00" FontSize="12" Foreground="{DynamicResource SecondaryBrush}" HorizontalAlignment="Right"/></Grid>
        <!-- Playback is the large, far-right control in the full player. -->
@@ -159,16 +159,16 @@
         <Button x:Name="FullPrevious" Grid.Column="1" Style="{StaticResource TransportButton}" Click="PreviousClick" ToolTip="Предыдущий трек" VerticalAlignment="Center"/>
         <Button x:Name="FullNext" Grid.Column="3" Style="{StaticResource TransportButton}" Click="NextClick" ToolTip="Следующий трек" VerticalAlignment="Center"/>
         <Grid Grid.Column="4" VerticalAlignment="Center"><Button x:Name="RepeatButton" Style="{StaticResource TransportButton}" Click="RepeatClick" ToolTip="Повтор"/><TextBlock x:Name="RepeatOne" Text="1" Foreground="#CACACA" FontSize="9" Margin="0,3,5,0" HorizontalAlignment="Right" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed"/></Grid>
-        <Button Grid.Column="2" x:Name="FullPlay" Width="76" Height="76" FontSize="28" Margin="0" VerticalAlignment="Center" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу" AutomationProperties.Name="Воспроизведение или пауза"/>
+        <Button Grid.Column="2" x:Name="FullPlay" Width="64" Height="64" FontSize="28" Margin="0" VerticalAlignment="Center" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу" AutomationProperties.Name="Воспроизведение или пауза"/>
        </Grid>
-       <Grid Margin="55,8,55,0"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
-        <Path Data="M 3,9 H 7 L 12,5 V19 L7,15 H3 Z M 16,9 C18,11 18,13 16,15 M19,6 C23,9 23,15 19,18" Stroke="#A0A0A0" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center"/>
+       <Grid Margin="24,12,24,0"><Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+        <Path Data="M4,9 H8 L13,5 V19 L8,15 H4 Z M16,9 Q20,12 16,15 M19,6 Q25,12 19,18" Stroke="#A0A0A0" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center"/>
         <Slider Grid.Column="1" x:Name="FullVolumeSlider" Minimum="0" Maximum="100" Value="100" ValueChanged="VolumeChanged" AutoToolTipPlacement="TopLeft" AutoToolTipPrecision="0" AutomationProperties.Name="Громкость"/>
         <TextBlock Grid.Column="2" x:Name="FullVolumeValue" Text="100%" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center"/>
        </Grid>
        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
          <Button x:Name="FullLyricsButton" Click="LyricsButtonClick" Style="{StaticResource PlayerActionButton}" Margin="0,0,10,0" ToolTip="Текст песни" AutomationProperties.Name="Открыть текст песни"/>
-         <Button Click="TrackSoundClick" Style="{StaticResource PlayerActionButton}" Margin="0,0,10,0" ToolTip="Звук трека" AutomationProperties.Name="Звук трека"><Path Data="M4,6 H20 M4,12 H20 M4,18 H20 M9,4 V8 M15,10 V14 M11,16 V20" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" Width="22" Height="22" Stretch="Uniform"/></Button>
+         <Button x:Name="TrackSoundButton" Click="TrackSoundClick" Style="{StaticResource PlayerActionButton}" Margin="0,0,10,0" ToolTip="Звук трека" AutomationProperties.Name="Звук трека"><Path Data="M4,6 H8 M12,6 H20 M4,12 H14 M18,12 H20 M4,18 H6 M10,18 H20 M8,4 H12 V8 H8 Z M14,10 H18 V14 H14 Z M6,16 H10 V20 H6 Z" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" Width="22" Height="22" Stretch="Uniform"/></Button>
          <Button x:Name="FullQueueButton" Click="QueueClick" Style="{StaticResource PlayerActionButton}" ToolTip="Очередь воспроизведения" AutomationProperties.Name="Открыть очередь воспроизведения"/>
         </StackPanel>
       </StackPanel></Viewbox></Border>
@@ -180,35 +180,35 @@
   <TextBlock x:Name="Status" Grid.Row="2" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" MaxHeight="44" Margin="24,7,24,2">
    <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
   </TextBlock>
-  <Border x:Name="Dock" Grid.Row="3" Height="76" Margin="24,6,24,4" Background="{DynamicResource DockBrush}" BorderThickness="0" CornerRadius="23" Padding="16,10">
+  <Border x:Name="Dock" Grid.Row="3" Height="76" Margin="16,4,16,12" Background="{DynamicResource DockBrush}" BorderThickness="0" CornerRadius="16" Padding="16,8">
    <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="164"/></Grid.ColumnDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Grid MouseLeftButtonUp="OpenPlayerClick" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,16,0">
      <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
      <Border Width="44" Height="44" CornerRadius="11" Background="#2F2F2F" BorderBrush="#464646" BorderThickness="1" HorizontalAlignment="Left">
-      <Grid><Path Data="M 8,18 V5 L20,3 V16 M8,9 L20,7 M8,18 C4,16 2,19 4,21 C7,23 10,21 10,19 M20,16 C16,14 13,17 15,20 C18,22 21,20 21,18" Stroke="#C0C0C0" StrokeThickness="1.6" Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      <Grid><Path Data="M10,17 V5 L20,3 V14 M10,8 L20,6 M10,17 A3,2 0 1 0 10,20 A3,2 0 0 0 10,17 M20,14 A3,2 0 1 0 20,17 A3,2 0 0 0 20,14" Stroke="#C0C0C0" StrokeThickness="1.6" Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
        <Image x:Name="MiniCover" Width="42" Height="42" Stretch="UniformToFill"><Image.Clip><RectangleGeometry Rect="0,0,42,42" RadiusX="10" RadiusY="10"/></Image.Clip></Image>
       </Grid>
      </Border>
      <StackPanel Grid.Column="1" VerticalAlignment="Center">
-      <TextBlock x:Name="MiniTitle" Text="Выбери трек" FontSize="14" FontWeight="SemiBold"/>
-      <TextBlock x:Name="MiniArtist" Text="И начни слушать" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" Margin="0,5,0,0"/>
+      <TextBlock x:Name="MiniTitle" Text="Выбери трек" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold"/>
+      <TextBlock x:Name="MiniArtist" Text="И начни слушать" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" Margin="0,5,0,0"/>
      </StackPanel>
     </Grid>
     <!-- Mini-player: large play/pause is always at the far right of transport controls. -->
     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
      <Button x:Name="MiniLike" Content="♡" Style="{StaticResource IconButton}" FontSize="22" Margin="0,0,10,0" Click="LikeClick" ToolTip="В избранное"/>
-     <Button x:Name="MiniPrevious" Click="PreviousClick" Style="{StaticResource TransportButton}" Margin="0,0,4,0" ToolTip="Предыдущий трек"/>
-     <Button x:Name="MiniPlay" Width="60" Height="60" FontSize="24" Margin="3,0,0,0" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу"/>
-     <Button x:Name="MiniNext" Click="NextClick" Style="{StaticResource TransportButton}" Margin="0,0,8,0" ToolTip="Следующий трек"/>
+     <Button x:Name="MiniPrevious" Click="PreviousClick" Style="{StaticResource TransportButton}" Margin="0" ToolTip="Предыдущий трек"/>
+     <Button x:Name="MiniPlay" Width="48" Height="48" FontSize="24" Margin="4,0" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу"/>
+     <Button x:Name="MiniNext" Click="NextClick" Style="{StaticResource TransportButton}" Margin="0" ToolTip="Следующий трек"/>
     </StackPanel>
-    <Grid Grid.Column="2" Margin="20,0,0,0" VerticalAlignment="Center">
+    <Grid Grid.Column="2" Margin="12,0,0,0" Width="148" HorizontalAlignment="Right" VerticalAlignment="Center">
      <Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="38"/></Grid.ColumnDefinitions>
-     <Path Data="M 3,9 H7 L12,5 V19 L7,15 H3 Z M16,9 C18,11 18,13 16,15 M19,6 C23,9 23,15 19,18" Stroke="#A0A0A0" StrokeThickness="1.8" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"/>
+     <Path Data="M4,9 H8 L13,5 V19 L8,15 H4 Z M16,9 Q20,12 16,15 M19,6 Q25,12 19,18" Stroke="#A0A0A0" StrokeThickness="1.8" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"/>
      <Slider x:Name="VolumeSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="100" ValueChanged="VolumeChanged" AutoToolTipPlacement="TopLeft" AutoToolTipPrecision="0" AutomationProperties.Name="Громкость миниплеера"/>
      <TextBlock x:Name="MiniVolumeValue" Grid.Column="2" Text="100%" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" TextAlignment="Right" VerticalAlignment="Center"/>
     </Grid>
-    <Border x:Name="MiniProgress" Background="#939393" HorizontalAlignment="Left" Width="0" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-9" Grid.ColumnSpan="3" IsHitTestVisible="False" CornerRadius="1"/>
+    <Border x:Name="MiniProgress" Background="#939393" HorizontalAlignment="Left" Width="0" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-4" Grid.ColumnSpan="3" IsHitTestVisible="False" CornerRadius="1"/>
    </Grid>
   </Border>
  </Grid>

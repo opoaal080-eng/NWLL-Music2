@@ -435,7 +435,7 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
   var lyricsToggle=new CheckBox{Content="Текст в такт",IsChecked=syncLyrics};lyricsToggle.Click+=(_,_)=>{syncLyrics=lyricsToggle.IsChecked==true;renderedLyric=int.MinValue;SaveMobileSettings();};library.Children.Add(lyricsToggle);panel.Children.Add(SettingsCard(library));
   var window=Sheet("Настройки",panel,600,false);var done=new Button{Content="Готово",Style=(Style)FindResource("PrimaryButton"),MinWidth=112,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,16,0,0)};done.Click+=(_,_)=>window.Close();panel.Children.Add(done);if(show)window.Show();return window;
  }
- Border SettingsCard(UIElement content)=>new(){Background=(Brush)FindResource("InputBrush"),BorderBrush=(Brush)FindResource("LineBrush"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(18,8,18,12),Margin=new Thickness(0,8,0,0),Child=content};
+ Border SettingsCard(UIElement content)=>new(){Background=(Brush)FindResource("InputBrush"),BorderBrush=(Brush)FindResource("LineBrush"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(10),Padding=new Thickness(16,12,16,12),Margin=new Thickness(0,8,0,0),Child=content};
  CancellationTokenSource? settingsDebounce;
  void SaveSettings(){
   string data=JsonSerializer.Serialize(new{origin,transition,normalization,volume=userVolume});settingsDebounce?.Cancel();settingsDebounce=new();var token=settingsDebounce.Token;

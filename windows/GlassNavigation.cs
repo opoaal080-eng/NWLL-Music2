@@ -21,7 +21,7 @@ public partial class MainWindow
         glassScene.SetResourceReference(Panel.BackgroundProperty,"WindowBrush");
         foreach(var visual in visuals){workspace.Children.Remove(visual);Grid.SetRowSpan(visual,1);glassScene.Children.Add(visual);}
         Grid.SetRowSpan(glassScene,5);workspace.Children.Insert(0,glassScene);
-        var mini=MakeGlass(23);
+        var mini=MakeGlass(16);
         mini.Margin=Dock.Margin;
         mini.Height=Dock.Height;
         mini.SetBinding(VisibilityProperty,new Binding("Visibility"){Source=Dock});

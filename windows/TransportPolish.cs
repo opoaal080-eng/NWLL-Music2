@@ -26,7 +26,7 @@ public partial class MainWindow
         if(Current==null)return;
         var panel=new StackPanel();panel.Children.Add(Label("Сколько раз воспроизвести трек?"));
         var number=new TextBox{Text=(smartTrack==currentID&&smartRemaining>0?smartRemaining+1:2).ToString(),TextAlignment=TextAlignment.Center,FontSize=23};
-        var row=new DockPanel();var minus=new Button{Content="−",Width=50};var plus=new Button{Content="+",Width=50};
+        var row=new DockPanel();var minus=new Button{Content=NightwellIcons.Draw("minus",18),Width=44};var plus=new Button{Content=NightwellIcons.Draw("plus",18),Width=44};
         DockPanel.SetDock(minus,System.Windows.Controls.Dock.Left);DockPanel.SetDock(plus,System.Windows.Controls.Dock.Right);
         row.Children.Add(minus);row.Children.Add(plus);row.Children.Add(number);panel.Children.Add(row);
         int Value()=>int.TryParse(number.Text,out var n)?Math.Clamp(n,1,100):2;

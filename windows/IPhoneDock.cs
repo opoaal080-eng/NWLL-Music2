@@ -12,6 +12,7 @@ public partial class MainWindow
 {
     readonly Dictionary<string, Button> iphoneTabs = new();
     bool homeHoldConsumed;
+    Grid? compactNavigation;
     void ProfileHeaderClick(object sender,RoutedEventArgs e)=>OpenProfilePane();
     void SetupIPhoneGestures()
     {
@@ -35,17 +36,16 @@ public partial class MainWindow
         foreach (UIElement element in workspace.Children)
             if (Grid.GetRowSpan(element) == 4) Grid.SetRowSpan(element, 5);
         SetupGlassScene(workspace);
-        var bar = new Grid { Height = 50, MaxWidth = 460, HorizontalAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(20,0,20,10) };
-        var glass=MakeGlass(23);
-        Grid.SetColumnSpan(glass,3);bar.Children.Add(glass);
+        var bar = new Grid { Height = 40, Width = 168, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center, Margin = new Thickness(0) };
+        compactNavigation=bar;
+
         var names = new[] { "Главная", "Поиск", "Медиатека" };
         foreach (var name in names) bar.ColumnDefinitions.Add(new ColumnDefinition());
         void Add(string name, string icon, int column, Action action)
         {
-            var button = new Button { Style = (Style)FindResource("QuietButton"), MinHeight = 44,
+            var button = new Button { Style = (Style)FindResource("QuietButton"), MinHeight = 36, Height=36,
                 Padding = new Thickness(0), Margin = new Thickness(4,0,4,0),
-                Content = NightwellIcons.Draw(icon, 25), ToolTip = name };
+                Content = NightwellIcons.Draw(icon, 22), ToolTip = name };
             AutomationProperties.SetName(button, name);
             button.Click += (_, _) => action();
             Grid.SetColumn(button,column); bar.Children.Add(button); iphoneTabs[name] = button;
@@ -53,8 +53,7 @@ public partial class MainWindow
         Add("Главная","home",0,() => Show("Главная"));
         Add("Поиск","search",1,() => Show("Поиск"));
         Add("Медиатека","library",2,() => Show("Медиатека"));
-        bar.SetBinding(VisibilityProperty,new Binding("Visibility") { Source = Dock });
-        Grid.SetRow(bar,4); workspace.Children.Add(bar);
+        Grid.SetColumn(bar,1); Header.Children.Add(bar);
         UpdateIPhoneTabs();
     }
     void UpdateIPhoneTabs()

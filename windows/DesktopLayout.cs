@@ -40,13 +40,13 @@ public partial class MainWindow
         if (existing == null) return;
         Content = null;
 
-        MinWidth = 970;
-        MinHeight = 640;
-        Width = 1220;
-        Height = 810;
+        MinWidth = 800;
+        MinHeight = 620;
+        Width = 1280;
+        Height = 820;
 
         desktopShell = new Grid { Background = (Brush)FindResource("WindowBrush") };
-        sidebarColumn = new ColumnDefinition { Width = new GridLength(224) };
+        sidebarColumn = new ColumnDefinition { Width = new GridLength(208) };
         desktopShell.ColumnDefinitions.Add(sidebarColumn);
         desktopShell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         desktopSidebar = CreateSidebar();
@@ -59,11 +59,11 @@ public partial class MainWindow
         Grid.SetColumn(existing, 1);
         desktopShell.Children.Add(existing);
         Content = desktopShell;
-        ToggleDesktopSidebar(); // iPhone-style tabs by default; the rail is the additional menu.
+        SetupDesktopSizing();
 
         // The home page has only the primary listening actions.
         HomeHeading.HorizontalAlignment = HorizontalAlignment.Center;
-        HomeHeading.Margin = new Thickness(20, 54, 20, 0);
+        HomeHeading.Margin = new Thickness(0, 32, 0, 0);
         if (HomeHeading.Children.Count >= 3)
         {
             if (HomeHeading.Children[0] is TextBlock eyebrow)
@@ -73,7 +73,7 @@ public partial class MainWindow
             }
             if (HomeHeading.Children[1] is TextBlock heading)
             {
-                heading.FontSize = 49;
+                heading.FontSize = 42;
                 heading.FontWeight = FontWeights.Bold;
                 heading.TextAlignment = TextAlignment.Center;
             }
@@ -120,15 +120,15 @@ public partial class MainWindow
             Background = RailBackground,
             BorderBrush = (Brush)FindResource("LineBrush"),
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(13, 22, 13, 16)
+            Padding = new Thickness(12, 12, 12, 12)
         };
         var dock = new DockPanel { LastChildFill = true };
         rail.Child = dock;
 
-        var brand = new StackPanel { Margin = new Thickness(11, 0, 0, 24) };
-        brand.Children.Add(new TextBlock { Text = "N", FontSize = 38, FontWeight = FontWeights.Black });
+        var brand = new StackPanel { Margin = new Thickness(8, 0, 0, 16) };
+        brand.Children.Add(new TextBlock { Text = "N", FontSize = 30, FontWeight = FontWeights.Black });
         brand.Children.Add(new TextBlock { Text = "NIGHTWELL MUSIC", FontSize = 10, FontWeight = FontWeights.SemiBold,
-            Foreground = SecondaryText, Margin = new Thickness(1, -3, 0, 0) });
+            Foreground = SecondaryText, Margin = new Thickness(0, 2, 0, 0) });
         DockPanel.SetDock(brand, System.Windows.Controls.Dock.Top);
         dock.Children.Add(brand);
 
@@ -144,6 +144,7 @@ public partial class MainWindow
         AddSectionTitle(list, "МЕДИАТЕКА");
         AddSection(list, "⌂", "Главная");
         AddSection(list, "⌕", "Поиск");
+        AddSection(list, "library", "Медиатека");
         AddSection(list, "♡", "Избранное");
         AddSection(list, "♫", "Плейлисты");
         AddSection(list, "↓", "Офлайн");
@@ -175,14 +176,14 @@ public partial class MainWindow
         list.Children.Add(new TextBlock
         {
             Text = text, Foreground = SecondaryText, FontSize = 10, FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(12, 5, 0, 10)
+            Margin = new Thickness(8, 6, 0, 6)
         });
     }
 
     void AddSeparator(StackPanel list)
     {
         list.Children.Add(new Border { Height = 1,
-            Background = (Brush)FindResource("LineBrush"), Margin = new Thickness(8, 19, 8, 18) });
+            Background = (Brush)FindResource("LineBrush"), Margin = new Thickness(8, 10, 8, 10) });
     }
 
     Button RailButton(string symbol, string label)
@@ -190,10 +191,10 @@ public partial class MainWindow
         // A fixed 184px content width clipped menu labels when a scrollbar appeared.
         // The star-sized label shrinks safely while preserving the icon and all actions.
         var contents = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
-        contents.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+        contents.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
         contents.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var icon = NightwellIcons.Draw(NightwellIcons.Symbol(symbol), 21);
-        icon.Margin = new Thickness(2, 0, 8, 0);
+        icon.Margin = new Thickness(0, 0, 10, 0);
         icon.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(icon, 0);
         contents.Children.Add(icon);
@@ -206,9 +207,9 @@ public partial class MainWindow
         contents.Children.Add(text);
         return new Button
         {
-            Content = contents, Height = 44, MinHeight = 44, Padding = new Thickness(7, 5, 4, 5),
-            BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent,
-            Background = Brushes.Transparent, Margin = new Thickness(0, 2, 0, 2),
+            Content = contents, Height = 36, MinHeight = 36, Padding = new Thickness(8, 4, 8, 4), HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            BorderThickness = new Thickness(0), BorderBrush = Brushes.Transparent,
+            Background = Brushes.Transparent, Margin = new Thickness(0, 1, 0, 1),
             Style = (Style)FindResource("QuietButton"), ToolTip = label
         };
     }
@@ -243,10 +244,8 @@ public partial class MainWindow
     void ToggleDesktopSidebar()
     {
         if (desktopSidebar == null || sidebarColumn == null) return;
-        var expanded = desktopSidebar.Visibility != Visibility.Visible;
-        desktopSidebar.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        sidebarColumn.Width = new GridLength(expanded ? 224 : 0);
-        NavigationMenu.ToolTip = expanded ? "Скрыть медиатеку" : "Показать медиатеку";
+        sidebarWanted = desktopSidebar.Visibility != Visibility.Visible;
+        ApplyDesktopSizing();
     }
 
     void HideSidebarForBackground()
@@ -261,7 +260,8 @@ public partial class MainWindow
     {
         if (desktopSidebar == null || sidebarColumn == null) return;
         desktopSidebar.Visibility = sidebarBeforeBackground ? Visibility.Visible : Visibility.Collapsed;
-        sidebarColumn.Width = new GridLength(sidebarBeforeBackground ? 224 : 0);
+        sidebarColumn.Width = new GridLength(sidebarBeforeBackground ? 208 : 0);
+        ApplyDesktopSizing();
     }
 
     bool HandleDesktopEscape()
@@ -301,7 +301,7 @@ public partial class MainWindow
         badge.SetValue(Border.BackgroundProperty, SelectedBackground);
         var overlay = new FrameworkElementFactory(typeof(Grid));
         var symbol = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
-        symbol.SetValue(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M8,18 V5 L20,3 V16 M8,9 L20,7 M8,18 C4,16 2,19 4,21 C7,23 10,21 10,19 M20,16 C16,14 13,17 15,20 C18,22 21,20 21,18"));
+        symbol.SetValue(System.Windows.Shapes.Path.DataProperty, NightwellIcons.GeometryFor("playlist"));
         symbol.SetValue(System.Windows.Shapes.Path.StrokeProperty, Brushes.White);
         symbol.SetValue(System.Windows.Shapes.Path.StrokeThicknessProperty, 1.75);
         symbol.SetValue(FrameworkElement.WidthProperty, 24.0);
@@ -348,7 +348,7 @@ public partial class MainWindow
             BorderThickness = new Thickness(0),
             ItemTemplate = CreateMediaRowTemplate("name", null),
             FontSize = 17,
-            Padding = new Thickness(8),
+            Padding = new Thickness(0),
             ToolTip = "Двойной щелчок открывает плейлист"
         };
         playlistDirectory.MouseDoubleClick += async (_, _) =>
@@ -470,7 +470,7 @@ public partial class MainWindow
         panelContent.Children.Add(queueSummary);
         queuePane = new Border { Background = RailBackground, CornerRadius = new CornerRadius(22),
             BorderBrush = (Brush)FindResource("LineBrush"), BorderThickness = new Thickness(1),
-            Padding = new Thickness(16), Width = 390, HorizontalAlignment = HorizontalAlignment.Right,
+            Padding = new Thickness(16), Width = 360, Margin = new Thickness(12), HorizontalAlignment = HorizontalAlignment.Right,
             Visibility = Visibility.Collapsed };
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -499,12 +499,12 @@ public partial class MainWindow
     Border MakeWorkspacePane(string title, out StackPanel contents)
     {
         var frame = new Border { Background = PaneBackground, BorderBrush = (Brush)FindResource("LineBrush"),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(24),
-            Padding = new Thickness(34, 22, 34, 20), Visibility = Visibility.Collapsed };
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Margin=new Thickness(16,8,16,12),
+            Padding = new Thickness(24, 16, 24, 16), Visibility = Visibility.Collapsed };
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 22) };
+        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
         var done = new Button { Content = "Готово", Style = (Style)FindResource("PrimaryButton"), MinWidth = 100 };
         done.Click += (_, _) => CloseDesktopPanes();
         DockPanel.SetDock(done, System.Windows.Controls.Dock.Right);
@@ -513,7 +513,7 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center });
         grid.Children.Add(top);
 
-        contents = new StackPanel { MaxWidth = 610, HorizontalAlignment = HorizontalAlignment.Left };
+        contents = new StackPanel { MaxWidth = 800, HorizontalAlignment = HorizontalAlignment.Stretch };
         var scroll = new ScrollViewer { Content = contents, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Grid.SetRow(scroll, 1);
         grid.Children.Add(scroll);
@@ -678,8 +678,8 @@ public partial class MainWindow
         } };
         familyButton.Click += (_, _) => OpenFamilyPane();
         content.Children.Add(familyButton);
-        var identity=RailButton("◷","Music Identity");identity.Click+=(_,_)=>OpenMusicIdentity();content.Children.Add(identity);
-        var history=RailButton("◷","История");history.Click+=(_,_)=>OpenHistory();content.Children.Add(history);
+        var identity=RailButton("identity","Music Identity");identity.Click+=(_,_)=>OpenMusicIdentity();content.Children.Add(identity);
+        var history=RailButton("history","История");history.Click+=(_,_)=>OpenHistory();content.Children.Add(history);
         var continueButton = RailButton("◷", "Продолжить здесь");
         continueButton.Click += (_, _) => _ = Guard(ContinueHere);
         content.Children.Add(continueButton);

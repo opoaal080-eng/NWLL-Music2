@@ -21,13 +21,13 @@ internal static class NightwellChrome
         window.WindowStyle = WindowStyle.None;
         window.SetResourceReference(Control.BackgroundProperty, "WindowBrush");
         WindowChrome.SetWindowChrome(window, new WindowChrome {
-            CaptionHeight = 42, ResizeBorderThickness = new Thickness(6),
+            CaptionHeight = 36, ResizeBorderThickness = new Thickness(6),
             GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0),
             UseAeroCaptionButtons = false
         });
         var root = new Grid { ClipToBounds = true };
         root.SetResourceReference(Panel.BackgroundProperty, "WindowBrush");
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var bar = new Grid { Background = Brushes.Transparent, Margin = new Thickness(12, 0, 10, 0) };
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -41,7 +41,7 @@ internal static class NightwellChrome
         Grid.SetColumn(actions, 1); bar.Children.Add(actions);
         Button Action(string icon, string label, Action run) {
             var button = new Button { Style = (Style)Application.Current.FindResource("QuietButton"),
-                Content = NightwellIcons.Draw(icon, 14), Width = 36, Height = 30, MinHeight = 0,
+                Content = NightwellIcons.Draw(icon, 14), Width = 36, Height = 28, MinHeight = 0,
                 Padding = new Thickness(0), Margin = new Thickness(2,0,0,0), ToolTip = label };
             AutomationProperties.SetName(button, label);
             WindowChrome.SetIsHitTestVisibleInChrome(button, true);
@@ -72,7 +72,7 @@ internal static class NightwellChrome
 
     internal static bool Confirm(Window owner, string message, bool confirm = true)
     {
-        var panel = new StackPanel { Margin = new Thickness(24) };
+        var panel = new StackPanel { Margin = new Thickness(20) };
         panel.Children.Add(new TextBlock { Text = message, FontSize = 17, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,20) });
         var window = new Window { Owner = owner, Title = "Nightwell Music", Width = 440,
             SizeToContent = SizeToContent.Height, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
