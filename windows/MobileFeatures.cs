@@ -34,10 +34,10 @@ public partial class MainWindow {
  async Task SafeNext(){
   if(nextPreparing||queue.Count==0)return;
   if(roomCode.Length>0){await RoomCommand("next");return;}
-  if(index+1>=queue.Count&&wave)await Refill();
+  if(index+1>=queue.Count&&wave&&!offlineRhythm)await Refill();
   int next=repeat==2?index:shuffle&&queue.Count>1?(index+Random.Shared.Next(1,queue.Count))%queue.Count:index+1;
-  if(next>=queue.Count){if(repeat==1)next=0;else return;}
-  var track=queue[next];nextPreparing=true;nextCancellation?.Cancel();nextCancellation=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+  if(next>=queue.Count){if(repeat==1||offlineRhythm)next=0;else return;}
+  var track=queue[next];var downloaded=LocalAudioPath(track);if(downloaded!=null){queue[next]=track with{LocalPath=downloaded};index=next;PlayCurrent();return;}nextPreparing=true;nextCancellation?.Cancel();nextCancellation=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
   var token=nextCancellation.Token;var expected=currentID;LibVLCSharp.Shared.MediaPlayer? staged=null;
   Status.Text="Готовим следующий трек…";
   try {
@@ -79,7 +79,7 @@ public partial class MainWindow {
  async Task Prefetch(){
   // Do not compete with the startup audio stream. The server needs to focus
   // on the current track before preparing just a few upcoming tracks.
-  if(account.Length==0||!audioPlaying||audioTime<400||lifetime.IsCancellationRequested)return;
+  if(account.Length==0||offlineRhythm||!audioPlaying||audioTime<400||lifetime.IsCancellationRequested)return;
   var ids=queue.Skip(index+1).Where(t=>t.LocalPath==null)
    .Select(t=>t.id).Distinct().Take(4).ToArray();
   if(ids.Length==0)return;

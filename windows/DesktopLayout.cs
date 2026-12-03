@@ -656,7 +656,7 @@ public partial class MainWindow
                 await AudioCommand(() => player.Stop());
                 roomCode = "";
                 roomCancellation?.Cancel();
-                queue = [];
+                ResetOfflineRhythm();queue = [];
                 catalog = [];
                 likes = [];
                 playlists = [];
