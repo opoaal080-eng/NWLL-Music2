@@ -34,7 +34,10 @@ public partial class MainWindow {
   button.BorderThickness=new Thickness(0);
   button.ToolTip=button==ShuffleButton?(active?"Перемешивание включено":"Перемешивание выключено"):button.ToolTip;
  }
+ void SearchClearClick(object sender,RoutedEventArgs e){SearchBox.Clear();SearchBox.Focus();}
+ void MiniQueueClick(object sender,RoutedEventArgs e)=>ToggleDesktopQueue();
  void InterfaceKeyDown(object sender,KeyEventArgs e){
+  if(e.Key==Key.F&&Keyboard.Modifiers.HasFlag(ModifierKeys.Control)){Show("Поиск");SearchBox.Focus();e.Handled=true;return;}
   if(Keyboard.FocusedElement is TextBox or PasswordBox or ComboBox)return;
   if(e.Key==Key.Escape){if(HandleDesktopEscape()){e.Handled=true;return;}if(backgroundOnly){LeaveBackgroundMode();Show("Главная");}else if(LyricsPanel.Visibility==Visibility.Visible)CloseLyricsClick(sender,e);else if(PlayerPage.Visibility==Visibility.Visible)Show(screen);else Show("Главная");e.Handled=true;}
   else if(e.Key==Key.Space&&Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase){ToggleClick(sender,e);e.Handled=true;}

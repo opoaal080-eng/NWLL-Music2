@@ -124,6 +124,9 @@ public partial class MainWindow
         NavigationMenu.Content = NightwellIcons.Draw("sidebar", 21);
         ProfileHeaderButton.Content=NightwellIcons.Draw("user",21);
         TrackSoundButton.Content=NightwellIcons.Draw("sliders",21);
+        MiniQueueButton.Content=NightwellIcons.Draw("queue",20);
+        SearchClearButton.Content=NightwellIcons.Draw("close",16);
+        var taste=new StackPanel{Orientation=Orientation.Horizontal};var tune=NightwellIcons.Draw("sliders",17);tune.Margin=new Thickness(0,0,8,0);taste.Children.Add(tune);taste.Children.Add(new TextBlock{Text="Настроить подборку",VerticalAlignment=VerticalAlignment.Center,FontSize=13});HomeTasteButton.Content=taste;
         CollectionActions.Content = NightwellIcons.Draw("more", 20);
         FullPrevious.Content = NightwellIcons.Draw("previous", 23);
         FullNext.Content = NightwellIcons.Draw("next", 23);

@@ -50,7 +50,7 @@ public partial class MainWindow {
   catalog=demo;likes=demo.Select(t=>t.id).ToHashSet();queue=demo;index=0;currentID=demo[0].id;
   MiniTitle.Text=FullTitle.Text=demo[0].title;MiniArtist.Text=FullArtist.Text=demo[0].artist;MiniCover.Source=Cover.Source=ActiveArtwork=PreviewCover();PlayingTrackId=currentID;audioPlaying=true;shuffle=true;repeat=2;UpdatePlaybackChrome();
   Show("Избранное");Tracks.SelectedIndex=1;await PreviewWindow(this,"02-library-selection");
-  SearchOptions.Visibility=SearchBox.Visibility=Visibility.Visible;Heading.Text="Поиск";SearchBox.Text="Nightwell";await PreviewWindow(this,"03-search");
+  Show("Поиск");SearchBox.Text="Nightwell";searchCancellation?.Cancel();shown=demo.ToList();Tracks.ItemsSource=shown;await PreviewWindow(this,"03-search");
   Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=Visibility.Visible;Ribbon.Visibility=Visibility.Visible;Ribbon.Focused=true;
   FullSeek.Maximum=218;FullSeek.Value=86;FullTime.Text="1:26";FullRemaining.Text="−2:12";SetPlayVector(FullPlay,true);FullVolumeSlider.Value=VolumeSlider.Value=72;FullVolumeValue.Text=MiniVolumeValue.Text="72%";
   await PreviewWindow(this,"04-player");Width=800;Height=620;await PreviewWindow(this,"05-player-compact");
