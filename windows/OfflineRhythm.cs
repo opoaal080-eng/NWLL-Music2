@@ -30,7 +30,7 @@ public partial class MainWindow
     }
     async Task<bool> StartOfflineRhythm(bool preserveOnline)
     {
-        if(!preserveOnline)ResetOfflineRhythm();
+        if(!preserveOnline){ResetOfflineRhythm();holidayWaveActive=holidayEnabled;}
         var owner=account;var expected=currentID;var originalQueue=queue;
         var local=await Task.Run(ReadOffline);
         if(owner!=account||expected!=currentID||!ReferenceEquals(queue,originalQueue))return false;
@@ -41,7 +41,7 @@ public partial class MainWindow
         ClearSmartRepeat();nextCancellation?.Cancel();
         var current=Current;
         var matching=current==null?null:local.FirstOrDefault(x=>x.id==current.id);
-        if(preserveOnline&&matching!=null&&audioPlaying){
+        if(preserveOnline&&matching!=null&&audioPlaying&&Current?.LocalPath!=null){
             queue=new List<Track>{matching};queue.AddRange(local.Where(x=>x.id!=matching.id));index=0;
         }else{
             queue=local;index=0;PlayCurrent();

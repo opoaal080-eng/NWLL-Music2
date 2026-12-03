@@ -39,6 +39,7 @@
       </Border>
      </Grid>
    <local:RibbonScene x:Name="Ribbon" Grid.RowSpan="4" IsHitTestVisible="False" Opacity="1"/>
+   <local:WinterSnow x:Name="SnowScene" Grid.RowSpan="4" IsHitTestVisible="False" Visibility="Collapsed"/>
   <Grid x:Name="Header" Margin="24,8,24,4">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Button x:Name="LogoHome" Click="LogoHomeClick" Style="{StaticResource QuietButton}" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="4,0" Margin="-4,0,0,0" ToolTip="На главную" AutomationProperties.Name="Nightwell Music, на главную">

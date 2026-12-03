@@ -25,9 +25,9 @@ public partial class MainWindow:Window {
  string favoriteOrder="recent";bool premiumSortAllowed=false;
  string account="",screen="Главная",playlist="",currentID="";int index,repeat;bool wave,refilling,downloading,scrubbing,shuffle,mixing;readonly Queue<string> mixRecent=new();double transition=.8;long lastPrevious;string previousID="";
  CancellationTokenSource? lyricsCancellation;JsonElement? currentLyrics;string lyricsID="";int renderedLyric=int.MinValue;long savedAt;double? pendingSeek;bool restorePaused;
- sealed record PlaybackState(string Origin,string Account,List<Track> Queue,string ID,double Position,int Repeat,bool Shuffle,bool Wave);
+ sealed record PlaybackState(string Origin,string Account,List<Track> Queue,string ID,double Position,int Repeat,bool Shuffle,bool Wave,bool Holiday=false,bool Offline=false);
  string ResumeFile=>Path.Combine(NativeAPI.Storage,"resume.json");
- PlaybackState? CapturePlayback()=>Current==null?null:new PlaybackState(origin,account,queue.ToList(),currentID,Math.Max(0,audioTime/1000.0),repeat,shuffle,wave);
+ PlaybackState? CapturePlayback()=>Current==null?null:new PlaybackState(origin,account,queue.ToList(),currentID,Math.Max(0,audioTime/1000.0),repeat,shuffle,wave,holidayWaveActive,offlineRhythm);
  void WritePlayback(PlaybackState state){try{
    var directory=Path.GetDirectoryName(ResumeFile)!;
    Directory.CreateDirectory(directory);
@@ -56,7 +56,7 @@ public partial class MainWindow:Window {
     queue=state.Queue.Where(t=>state.Account==account&&account.Length>0||restored.local.ContainsKey(t.id))
        .Select(t=>restored.local.GetValueOrDefault(t.id,t)).ToList();
     index=queue.FindIndex(t=>t.id==state.ID);if(index<0){queue=[];return;}
-    repeat=state.Repeat;shuffle=state.Shuffle;wave=state.Wave;
+    repeat=state.Repeat;shuffle=state.Shuffle;wave=state.Wave;holidayWaveActive=state.Holiday;offlineRhythm=state.Offline;
     pendingSeek=state.Position;restorePaused=true;PlayCurrent();
   }catch{}
 }
@@ -68,7 +68,7 @@ public partial class MainWindow:Window {
  if(prefs.TryGetProperty("normalization",out var nl))normalization=Math.Clamp(nl.GetInt32(),0,100);
  if(prefs.TryGetProperty("volume",out var vu)&&vu.TryGetDouble(out var v))userVolume=Math.Clamp(v,0,1);
 }catch{}
-Loaded+=async(_,_)=>{try{if(IsDesignPreview){IsEnabled=true;await CaptureDesignPreviews();Close();return;}await Task.Run(()=>{api=new NativeAPI(origin);proxy=new StreamProxy(api);Core.Initialize();
+Loaded+=async(_,_)=>{try{if(IsDesignPreview){IsEnabled=true;await CaptureDesignPreviews();Close();return;}_=StudioSplash();await Task.Run(()=>{api=new NativeAPI(origin);proxy=new StreamProxy(api);Core.Initialize();
 var audioArgs=new List<string>{"--no-video","--no-xlib"};
 if(normalization>0){
  // VLC's native PCM volume normalizer avoids a second decoder and works on HLS and files.
@@ -84,8 +84,8 @@ volumeSettingReady=true;
 player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatcher.InvokeAsync(()=>Advance());player.EncounteredError+=(_,_)=>Dispatcher.InvokeAsync(()=>Status.Text="Не удалось воспроизвести трек. Проверь подключение и повтори попытку.");timer.Tick+=(_,_)=>Tick();timer.Start();StartResponsivenessMonitor();StartOfflineRhythmMonitor();
  if(Environment.GetCommandLineArgs().Contains("--native-smoke")){
   await Task.Delay(1200);var bitmap=new RenderTargetBitmap((int)ActualWidth,(int)ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(this);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using(var file=File.Create("windows-native-smoke.png"))encoder.Save(file);Close();
- }else {await LoadAccount();await RestorePlaybackAsync();await InitializeMobileFeatures();}
-}catch(Exception ex){Status.Text="Не удалось запустить плеер: "+ex.Message;if(IsDesignPreview||Environment.GetCommandLineArgs().Contains("--native-smoke")){File.WriteAllText("ui-preview-error.txt",ex.ToString());Environment.ExitCode=1;Close();}}};Closed+=(_,_)=>{if(!IsDesignPreview)QueueSavePlayback();timer.Stop();searchCancellation?.Cancel();lyricsCancellation?.Cancel();lifetime.Cancel();_ = Task.Run(()=>{player?.Stop();player?.Dispose();vlc?.Dispose();proxy?.Dispose();api?.Dispose();});};}
+ }else {await LoadAccount();await RestorePlaybackAsync();await InitializeMobileFeatures();if(!Application.Current.Windows.OfType<Window>().Any(w=>w!=this&&w.IsVisible))ShowStartupHints();}
+}catch(Exception ex){Status.Text="Не удалось запустить плеер: "+ex.Message;if(IsDesignPreview||Environment.GetCommandLineArgs().Contains("--native-smoke")){File.WriteAllText("ui-preview-error.txt",ex.ToString());Environment.ExitCode=1;Close();}}};Closed+=(_,_)=>{if(!IsDesignPreview){CaptureIdentity();QueueSavePlayback();}timer.Stop();searchCancellation?.Cancel();lyricsCancellation?.Cancel();lifetime.Cancel();_ = Task.Run(()=>{player?.Stop();player?.Dispose();vlc?.Dispose();proxy?.Dispose();api?.Dispose();});};}
  async Task Guard(Func<Task> action){try{await action();}catch(OperationCanceledException){}catch(Exception e){Status.Text=e.Message;}}
  List<Track> ParseTracks(JsonElement json)=>json.GetProperty("tracks").Deserialize<List<Track>>()??[];
  async Task LoadAccount(){await Guard(async()=>{var me=await api.Request("api/me");api.Csrf=me.GetProperty("csrf").GetString()??"";account=me.GetProperty("user").ValueKind==JsonValueKind.Object?me.GetProperty("user").GetProperty("id").GetString()??"":"";api.SetDeviceAccount(account);if(account.Length==0){Status.Text="Войди в аккаунт или открой офлайн-файлы";return;}await api.RegisterWindowsDevice();var tasks=await Task.WhenAll(api.Request("api/tracks"),api.Request("api/likes"),api.Request("api/playlists"));catalog=ParseTracks(tasks[0]);likeOrder=tasks[1].GetProperty("ids").Deserialize<List<string>>()??[];likes=likeOrder.ToHashSet();playlists=tasks[2].GetProperty("playlists").Deserialize<List<Playlist>>()??[];Status.Text="";if(screen!="Поиск")Show(screen);});}
@@ -202,7 +202,7 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
  }
 
  async void ToggleClick(object sender,RoutedEventArgs e){if(ReferenceEquals(sender,HomePlay)&&homeHoldConsumed){homeHoldConsumed=false;return;}if(Current==null){await NewWave();return;}if(roomCode.Length>0){await Guard(()=>RoomCommand(audioPlaying?"pause":"play"));return;}TakePlaybackHere();await ToggleWithFade();}
- async void TrackDoubleClick(object sender,MouseButtonEventArgs e){if(Tracks.SelectedItem is Track t){if(roomCode.Length>0){await Guard(()=>RoomCommand("track",t.id));return;}ClearSmartRepeat();ResetOfflineRhythm();TakePlaybackHere();queue=shown.ToList();index=queue.FindIndex(v=>v.id==t.id);wave=false;PlayCurrent();}}
+ async void TrackDoubleClick(object sender,MouseButtonEventArgs e){if(Tracks.SelectedItem is Track t){if(roomCode.Length>0){await Guard(()=>RoomCommand("track",t.id));return;}ClearSmartRepeat();ResetOfflineRhythm();holidayWaveActive=false;TakePlaybackHere();queue=shown.ToList();index=queue.FindIndex(v=>v.id==t.id);wave=false;PlayCurrent();}}
  void PlayCurrent(){ResetTransportRamp();nextCancellation?.Cancel();var t=Current;if(t==null)return;pausedAtMs=0;var local=LocalAudioPath(t);if(local==null&&account.Length==0){Login();return;}string path=local??StreamPath(t);var sound=EqualizerFor(t.id);_=AudioCommand(()=>{ApplyEqualizer(player,sound);using var media=new Media(vlc,path,local==null?FromType.FromLocation:FromType.FromPath);player.Play(media);});lyricsCancellation?.Cancel();currentLyrics=null;lyricsID="";renderedLyric=int.MinValue;currentID=t.id;ActiveArtwork=null;PlayingTrackId=t.id;UpdatePlaybackChrome();mixRecent.Enqueue(t.id);while(mixRecent.Count>120)mixRecent.Dequeue();MiniTitle.Text=FullTitle.Text=t.title;MiniArtist.Text=FullArtist.Text=t.artist;LyricsText.Text="";LyricsPanel.Visibility=Visibility.Collapsed;Cover.Visibility=Visibility.Visible;if(Uri.TryCreate(api.Origin,t.cover_url??("api/covers/"+t.id),out var coverURI)&&coverURI.Scheme=="https")_=LoadCover(coverURI,t.id);else {Cover.Source=MiniCover.Source=null;SetPlayerAmbient(null);}RecordTrackStart();Dock.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.6,1,TimeSpan.FromSeconds(.7)));}
  // Make an iPhone-like 6x6 artwork colour map, off the UI thread.
  static BitmapSource ArtworkAmbient(BitmapSource source){
@@ -265,8 +265,9 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
  }
  async void NextClick(object sender,RoutedEventArgs e){if(nextRequestBusy)return;ClearSmartRepeat();ResetTransportRamp();nextRequestBusy=true;try{await Guard(SafeNext);}finally{nextRequestBusy=false;}}
  async void PreviousClick(object sender,RoutedEventArgs e){ClearSmartRepeat();ResetTransportRamp();if(roomCode.Length>0){await Guard(()=>RoomCommand("previous"));return;}if(Current==null)return;long now=Environment.TickCount64;if(audioTime>3000&&!(previousID==currentID&&now-lastPrevious<3000)){lastPrevious=now;previousID=currentID;_=AudioCommand(()=>player.Time=0);return;}previousID="";index=(index-1+queue.Count)%queue.Count;PlayCurrent();}
- void Advance(){if(nextPreparing||queue.Count==0)return;if(ConsumeSmartRepeat()||repeat==2){PlayCurrent();return;}if(offlineRhythm&&index+1>=queue.Count){index=0;PlayCurrent();return;}if(wave&&index+1>=queue.Count){_=Refill();return;}if(shuffle&&queue.Count>1)index=(index+Random.Shared.Next(1,queue.Count))%queue.Count;else if(index+1<queue.Count)index++;else if(repeat==1)index=0;else return;PlayCurrent();}
- async Task Refill(){if(refilling||!wave||offlineRhythm||(account.Length==0&&!holidayWaveActive))return;refilling=true;await Guard(async()=>{if(holidayWaveActive){var festiveFresh=await SeasonalTracks(queue.Select(t=>t.id),false);queue.AddRange(festiveFresh);if(!audioPlaying&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}else if(festiveFresh.Count==0)Status.Text="Новые новогодние треки пока не найдены.";return;}var exclude=string.Join(',',queue.TakeLast(150).Select(t=>t.id));var value=await api.Request(WaveRoute+"?"+WaveQuery.TrimStart('&')+"&exclude="+Uri.EscapeDataString(exclude));var ids=queue.Select(t=>t.id).ToHashSet();var fresh=ParseTracks(value).Where(t=>!ids.Contains(t.id)).ToList();queue.AddRange(fresh);if(!audioPlaying&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}});refilling=false;}
+ void Advance(){if(nextPreparing||queue.Count==0)return;if(ConsumeSmartRepeat()||repeat==2){PlayCurrent();return;}if(offlineRhythm&&index+1>=queue.Count){index=0;PlayCurrent();return;}if(wave&&index+1>=queue.Count){_=Refill(true);return;}if(shuffle&&queue.Count>1)index=(index+Random.Shared.Next(1,queue.Count))%queue.Count;else if(index+1<queue.Count)index++;else if(repeat==1)index=0;else return;PlayCurrent();}
+ long lastRefillAt;
+ async Task Refill(bool advanceIfWaiting=false){if(!advanceIfWaiting&&Environment.TickCount64-lastRefillAt<6000)return;if(refilling||!wave||offlineRhythm||(account.Length==0&&!holidayWaveActive))return;refilling=true;lastRefillAt=Environment.TickCount64;var expectedQueue=queue;await Guard(async()=>{if(holidayWaveActive){var festiveFresh=await SeasonalTracks(queue.Select(t=>t.id),false);if(!ReferenceEquals(queue,expectedQueue)||!wave||offlineRhythm)return;queue.AddRange(festiveFresh);if(advanceIfWaiting&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}else if(festiveFresh.Count==0)Status.Text="Новые новогодние треки пока не найдены.";return;}var exclude=string.Join(',',queue.TakeLast(150).Select(t=>t.id));var value=await api.Request(WaveRoute+"?"+WaveQuery.TrimStart('&')+"&exclude="+Uri.EscapeDataString(exclude));var ids=queue.Select(t=>t.id).ToHashSet();var fresh=ParseTracks(value).Where(t=>!ids.Contains(t.id)).ToList();if(!ReferenceEquals(queue,expectedQueue)||!wave||offlineRhythm)return;queue.AddRange(fresh);if(advanceIfWaiting&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}});refilling=false;}
  async void Tick(){
   if(Current==null||sampleBusy || !await audioGate.WaitAsync(0))return;
   sampleBusy=true;
