@@ -729,6 +729,14 @@ final class NativePlayer {
     }
     private var fadeObserver: Any?
     private var baseVolume: Float = 1
+    // Separate transport envelope preserves the user, EQ and track gains.
+    private var transportGain: Float = 0
+    private var transportRampTimer: Timer?
+    private var transportRampID = UUID()
+    private var transportPausePending = false
+    private var awaitingTransportResume = false
+    private let pauseFadeDuration: TimeInterval = 0.20
+    private let resumeFadeDuration: TimeInterval = 0.30
     private var loudnessStrength = UserDefaults.standard.object(forKey: "nw-equal-volume") == nil ? 1.0 : min(1, max(0, UserDefaults.standard.double(forKey: "nw-equal-volume") / 100))
     private var loudnessAverage = 0.0
     private var loudnessGain = 1.0
@@ -766,6 +774,7 @@ final class NativePlayer {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if player.timeControlStatus == .playing {
+                    self.beginTransportResumeIfReady()
                     // Start with a small forward buffer, then restore the user's
                     // full jitter-resistance preference after audio begins.
                     if self.current?.offline != true, let item = player.currentItem {
@@ -795,6 +804,7 @@ final class NativePlayer {
             // complete playback/UI pipeline run twice for the same audio source.
             guard let self, !self.enginePlayback.ready else { return }
             if self.checkSleepTimer() { return }
+            self.beginTransportResumeIfReady()
             if self.wantsPlay && !self.waitingForReady && self.player.currentItem?.status == .readyToPlay {
                 let position = self.playbackPosition
                 if position.isFinite && position >= 0 { self.lastPosition = position }
@@ -835,7 +845,15 @@ final class NativePlayer {
             object: nil, queue: .main) { [weak self] _ in
                 // Refresh playback position on background transition without
                 // recreating or withdrawing the system media session.
-                self?.publish()
+                if let self {
+                    if self.transportPausePending { self.finishTransportPause() }
+                    else if self.transportRampTimer != nil {
+                        self.cancelTransportRamp()
+                        self.transportGain = self.wantsPlay ? 1 : 0
+                        self.updateFade()
+                    }
+                    self.publish()
+                }
             })
         fadeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.04, preferredTimescale: 600), queue: .main) { [weak self] _ in
             guard let self, self.transitionSeconds > 0, self.wantsPlay,
@@ -891,6 +909,7 @@ final class NativePlayer {
             if self.checkSleepTimer() { return }
             self.enginePlayback.apply()
             if self.enginePlayback.ready {
+                self.beginTransportResumeIfReady()
                 if self.wantsPlay && self.enginePlayback.playing {
                     let position = self.enginePlayback.position
                     if position.isFinite && position >= 0 { self.lastPosition = position }
@@ -1137,6 +1156,14 @@ final class NativePlayer {
     }
 
     private func load(position: Double = 0, recovering: Bool = false) {
+        let resumeOnReady = wantsPlay && awaitingTransportResume
+        if transportPausePending {
+            enginePlayback.pause()
+            player.pause()
+        }
+        cancelTransportRamp()
+        transportGain = wantsPlay && !resumeOnReady ? 1 : 0
+        awaitingTransportResume = resumeOnReady
         startupTimeout?.cancel(); startupTimeout = nil
         meterActivation?.cancel(); meterActivation = nil
         warmupGeneration = UUID()
@@ -1208,7 +1235,7 @@ final class NativePlayer {
         beginBackgroundHandoff()
         if waveActive && !recovering { waveSeen.append(current.id); waveSeen = Array(waveSeen.suffix(120)) }
         fadeInActive = appIsActive && fadeNextAutomatically && transitionSeconds > 0; fadeNextAutomatically = false
-        player.volume = fadeInActive ? 0 : baseVolume
+        player.volume = (fadeInActive ? 0 : baseVolume) * transportGain
         requestedPosition = position; lastPosition = position; waitingForReady = true
         ended = false; error = ""; artworkLoadTask?.cancel()
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -1299,6 +1326,7 @@ final class NativePlayer {
 
     private func playbackFailed(_ failure: Error?, generation: UUID) {
         guard generation == itemGeneration, !enginePlayback.ready else { return }
+        if transportPausePending { finishTransportPause() }
         let failedDuringStartup = waitingForReady || audibleAfterSeconds == nil
         startupTimeout?.cancel(); startupTimeout = nil
         if !waitingForReady {
@@ -1351,12 +1379,20 @@ final class NativePlayer {
         if checkSleepTimer() { return }
         guard let current else { return }
         guard childAllows(current.id) else {
-            pause()
+            pause(smooth: false)
             error = "Трек не одобрен для детского режима."
             publish()
             return
         }
         playbackRequested = true
+        let resuming = !wantsPlay
+        if resuming {
+            let reversing = transportPausePending && audible
+            cancelTransportRamp()
+            if !reversing { transportGain = 0 }
+            awaitingTransportResume = true
+            updateFade()
+        }
         if enginePlayback.ready {
             do {
                 try AVAudioSession.sharedInstance().setActive(true)
@@ -1366,7 +1402,9 @@ final class NativePlayer {
                 // The local EQ engine now owns the audible stream. Do not keep
                 // a second network decoder running silently alongside it.
                 player.isMuted = true; player.pause()
-                updateFade(); publish(); return
+                updateFade()
+                beginTransportResumeIfReady()
+                publish(); return
             } catch { fallbackFromEngine() }
         }
         do {
@@ -1377,23 +1415,36 @@ final class NativePlayer {
             try session.setActive(true)
             // The audio tap is attached after playback starts, not here.
         }
-        catch { wantsPlay = false; self.error = "Не удалось включить аудиосессию."; publish(); return }
+        catch {
+            wantsPlay = false
+            finishTransportPause()
+            self.error = "Не удалось включить аудиосессию."
+            publish(); return
+        }
         let rebuild = player.currentItem == nil || player.currentItem?.status == .failed || recovery.pending || !error.isEmpty
         recovery.cancel(resetBudget: true)
         resumeAfterInterruption = false
         wantsPlay = true; ended = false; error = ""
         if rebuild { load(position: lastPosition) }
         guard wantsPlay else { return }
+        if resuming && rebuild {
+            transportGain = 0
+            awaitingTransportResume = true
+        }
         updateFade()
         // Queue AVPlayer playback before a zero-position stream is ready.
         // Waiting for status KVO can strand the app after a background transition.
         if !waitingForReady || requestedPosition <= 0 { player.play() }
         if waitingForReady { monitorStartup(generation: itemGeneration) }
+        beginTransportResumeIfReady()
         refreshIndependentMeter()
         refillWave(); publish()
     }
-    func pause(clearIntent: Bool = true) {
+    func pause(clearIntent: Bool = true, smooth: Bool = true) {
         if clearIntent { playbackRequested = false }
+        if transportPausePending && smooth { return }
+        let shouldFade = smooth && wantsPlay && audible && transportGain > 0.001
+        cancelTransportRamp()
         meterActivation?.cancel(); meterActivation = nil
         cancelPendingNext()
         warmupGeneration = UUID()
@@ -1414,8 +1465,74 @@ final class NativePlayer {
         resumeAfterInterruption = false; recovery.cancel()
         independentMeter.cancel(keepingEnvelope: true)
         wantsPlay = false; waveWaiting = false
-        enginePlayback.pause(); player.pause(); publish()
+        if shouldFade {
+            // Publish paused intent immediately; only the audio renderer
+            // continues for the short, cancellable fade tail.
+            transportPausePending = true
+            rampTransport(to: 0, duration: pauseFadeDuration)
+            publish()
+        } else {
+            finishTransportPause()
+        }
     }
+
+    private func cancelTransportRamp() {
+        transportRampTimer?.invalidate()
+        transportRampTimer = nil
+        transportRampID = UUID()
+        transportPausePending = false
+        awaitingTransportResume = false
+    }
+
+    private func finishTransportPause() {
+        guard !wantsPlay else { return }
+        // Capture the last audible sample before stopping either decoder.
+        if !waitingForReady, audible {
+            let position = enginePlayback.ready ? enginePlayback.position : player.currentTime().seconds
+            if position.isFinite && position >= 0 { lastPosition = max(lastPosition, position) }
+        }
+        cancelTransportRamp()
+        transportGain = 0
+        updateFade()
+        enginePlayback.pause()
+        player.pause()
+        publish()
+    }
+
+    private func beginTransportResumeIfReady() {
+        guard awaitingTransportResume, wantsPlay, audible else { return }
+        awaitingTransportResume = false
+        rampTransport(to: 1, duration: resumeFadeDuration)
+    }
+
+    private func rampTransport(to target: Float, duration: TimeInterval) {
+        transportRampTimer?.invalidate()
+        transportRampTimer = nil
+        let ticket = UUID()
+        transportRampID = ticket
+        let initial = transportGain
+        let span = max(0.04, duration * Double(abs(target - initial)))
+        let began = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 0.01, repeats: true) { [weak self] timer in
+            guard let self, self.transportRampID == ticket else {
+                timer.invalidate()
+                return
+            }
+            let t = min(1, max(0, (ProcessInfo.processInfo.systemUptime - began) / span))
+            let eased = Float(t * t * (3 - 2 * t))
+            self.transportGain = initial + (target - initial) * eased
+            self.updateFade()
+            guard t >= 1 else { return }
+            timer.invalidate()
+            self.transportRampTimer = nil
+            if target == 0 && self.transportPausePending {
+                self.finishTransportPause()
+            }
+        }
+        transportRampTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     func setStreamBufferDuration(_ value: Double) {
         guard value.isFinite else { return }
         streamBufferSeconds = min(12, max(0, value))
@@ -1438,7 +1555,7 @@ final class NativePlayer {
         waveActive = false; holidayWaveActive = false; waveSeedArtists = []
         waveTask?.cancel(); waveTask = nil; waveGeneration = UUID(); waveSeen = []
         invalidateNextAudioWarmup()
-        pause(); stallCheck?.cancel(); stallCheck = nil; itemGeneration = UUID(); itemObservation = nil; artworkLoadTask?.cancel()
+        pause(smooth: false); stallCheck?.cancel(); stallCheck = nil; itemGeneration = UUID(); itemObservation = nil; artworkLoadTask?.cancel()
         if let endObserver { NotificationCenter.default.removeObserver(endObserver); self.endObserver = nil }
         if let failureObserver { NotificationCenter.default.removeObserver(failureObserver); self.failureObserver = nil }
         independentMeter.cancel()
@@ -1455,8 +1572,9 @@ final class NativePlayer {
     }
     func seek(_ seconds: Double) {
         guard seconds.isFinite else { return }
+        if transportPausePending { finishTransportPause() }
         cancelPendingNext()
-        fadeInActive = false; fadeNextAutomatically = false; player.volume = baseVolume
+        fadeInActive = false; fadeNextAutomatically = false; updateFade()
         ended = false; requestedPosition = max(0, seconds); lastPosition = requestedPosition
         if enginePlayback.ready {
             do { try enginePlayback.seek(requestedPosition, playing: wantsPlay) }
@@ -1515,7 +1633,7 @@ final class NativePlayer {
             if enginePlayback.ready { enginePlayback.volume = player.volume; player.isMuted = true }
             else { player.isMuted = false }
         }
-        let leveledVolume = baseVolume * Float(loudnessGain) * Float(trackSound.enabled ? trackSound.volume : 1)
+        let leveledVolume = baseVolume * Float(loudnessGain) * Float(trackSound.enabled ? trackSound.volume : 1) * transportGain
         // Foreground animations may pause in the background. Never depend on
         // a periodic timer to lift a new track from zero volume.
         guard appIsActive else {
@@ -1536,7 +1654,10 @@ final class NativePlayer {
         let exit = known && hasNext && pendingNextIndex == nil ? max(0, min(1, (duration - position) / span)) : 1
         player.volume = leveledVolume * Float(min(entry, exit))
     }
-    deinit { if let fadeObserver { player.removeTimeObserver(fadeObserver) } }
+    deinit {
+        transportRampTimer?.invalidate()
+        if let fadeObserver { player.removeTimeObserver(fadeObserver) }
+    }
 
     // Changes only future tracks. The currently playing track keeps its
     // decoder, position and playback state.
@@ -1759,7 +1880,7 @@ final class NativePlayer {
     }
     private func restartSmoothly() {
         if enginePlayback.ready { seek(0); return }
-        fadeInActive = transitionSeconds > 0; requestedPosition = 0; lastPosition = 0; ended = false; player.volume = fadeInActive ? 0 : baseVolume
+        fadeInActive = transitionSeconds > 0; requestedPosition = 0; lastPosition = 0; ended = false; player.volume = (fadeInActive ? 0 : baseVolume) * transportGain
         seekCurrentItem(to: 0)
     }
     private func finishTrack() {
@@ -2008,18 +2129,22 @@ final class NativePlayer {
     }
     private func activateEqualizerFile(_ file: URL, temporary: Bool, generation: UUID) {
         guard itemGeneration == generation else { if temporary { try? FileManager.default.removeItem(at: file) }; return }
+        if transportPausePending { finishTransportPause() }
         let position = waitingForReady ? requestedPosition : playbackPosition
         do {
             // Keep AVPlayer audible until the EQ engine has actually started.
             // Muting it before loading the file caused a short silence at the
             // moment the downloaded EQ file became available.
+            enginePlayback.volume = player.volume
             try enginePlayback.load(file, temporary: temporary, position: position.isFinite ? position : lastPosition, playing: wantsPlay)
             applyTrackSound()
             player.isMuted = true
             player.pause()
             waitingForReady = false
             premiumSoundStatus = "Эквалайзер подключён к аудиовыходу."
-            updateFade(); if enginePlayback.playing { endBackgroundHandoff() }; publish()
+            updateFade()
+            beginTransportResumeIfReady()
+            if enginePlayback.playing { endBackgroundHandoff() }; publish()
         } catch {
             if temporary { try? FileManager.default.removeItem(at: file) }
             player.isMuted = false
@@ -2099,7 +2224,7 @@ final class NativePlayer {
             let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType }
             let nowOnSpeaker = outputs.contains(.builtInSpeaker) || outputs.contains(.builtInReceiver)
             if wasHeadphones && nowOnSpeaker {
-                pause()
+                pause(smooth: false)
                 return
             }
         }
@@ -2128,7 +2253,7 @@ final class NativePlayer {
             let wasPlaying = wantsPlay || resumeAfterInterruption
             let saved = playbackPosition
             callResumeRetry?.cancel(); callResumeRetry = nil
-            pause()
+            pause(smooth: false)
             if saved.isFinite && saved >= 0 { lastPosition = max(lastPosition, saved) }
             resumeAfterInterruption = wasPlaying
             callInterruptionEnded = false
