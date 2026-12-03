@@ -34,7 +34,7 @@ final class NightwellDialog extends Dialog {
     private LinearLayout column(){LinearLayout v=new LinearLayout(getContext());v.setOrientation(LinearLayout.VERTICAL);return v;}
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);requestWindowFeature(Window.FEATURE_NO_TITLE);
-        shell=new BoundedColumn(getContext());shell.setOrientation(LinearLayout.VERTICAL);shell.setPadding(dp(20),dp(11),dp(20),dp(18));shell.setClipToPadding(false);
+        shell=new BoundedColumn(getContext());shell.setOrientation(LinearLayout.VERTICAL);shell.setPadding(dp(20),dp(12),dp(20),dp(16));shell.setClipToPadding(false);
         shell.setBackground(NightwellMaterial.sheet(getContext(),40));
         View handle=new View(getContext());handle.setBackground(shape(0xff56575c,3));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);shell.addView(handle,hp);
         if(spec.title!=null&&spec.title.length()>0){
@@ -46,6 +46,8 @@ final class NightwellDialog extends Dialog {
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);shell.addView(header,p);
         }
         LinearLayout content=column();
+        // The sheet already owns horizontal insets. Avoid double padding on unstyled custom form roots.
+        normalizeContentInsets(spec.view);
         if(spec.message!=null&&spec.message.length()>0){TextView message=text(spec.message,15);message.setTextColor(NightwellMaterial.secondary(getContext()));message.setLineSpacing(dp(3),1f);message.setPadding(dp(2),dp(3),dp(2),dp(13));content.addView(message,new LinearLayout.LayoutParams(-1,-2));}
         if(spec.items!=null){for(int i=0;i<spec.items.length;i++){final int index=i;TextView item=text(spec.items[i],16);item.setPadding(dp(14),dp(12),dp(14),dp(12));item.setMinHeight(dp(48));item.setBackground(touch(0x12ffffff,15));item.setOnClickListener(v->{dismiss();if(spec.itemListener!=null)spec.itemListener.onClick(this,index);});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);content.addView(item,lp);}}
         if(spec.view instanceof ScrollView&&content.getChildCount()==0){shell.addView(spec.view,new LinearLayout.LayoutParams(-1,tall?0:-2,1));}
@@ -59,11 +61,15 @@ final class NightwellDialog extends Dialog {
                 Action action=spec.actions.get(which);if(action==null)continue;Button button=new Button(getContext());button.setAllCaps(false);button.setText(action.label);button.setTextSize(15);button.setTypeface(Typeface.DEFAULT,Typeface.BOLD);button.setIncludeFontPadding(false);button.setGravity(Gravity.CENTER);button.setPadding(dp(12),dp(8),dp(12),dp(8));button.setMinHeight(dp(46));button.setMinimumHeight(dp(46));button.setElevation(0);button.setStateListAnimator(null);
                 int accent=NightwellThemeView.accent(getContext().getSharedPreferences("appearance",Context.MODE_PRIVATE).getString("nw-appearance-theme","standard"));
                 button.setTextColor(which==BUTTON_POSITIVE?Color.BLACK:0xffe5e5ea);button.setBackground(touch(which==BUTTON_POSITIVE?accent:0x18ffffff,23));
-                button.setOnClickListener(v->{dismiss();if(action.listener!=null)action.listener.onClick(this,which);});buttons.put(which,button);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(5);actions.addView(button,lp);
+                button.setOnClickListener(v->{dismiss();if(action.listener!=null)action.listener.onClick(this,which);});buttons.put(which,button);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);if(actions.getChildCount()>0)lp.topMargin=dp(8);actions.addView(button,lp);
             }shell.addView(actions,new LinearLayout.LayoutParams(-1,-2));
         }
         setContentView(shell);
         Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.40f);window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.setNavigationBarColor(0xff111216);NightwellGlass.install(window,shell,40);}
+    }
+    private void normalizeContentInsets(View view){
+        if(view instanceof ScrollView){ScrollView scroll=(ScrollView)view;scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);if(scroll.getChildCount()==1)normalizeContentInsets(scroll.getChildAt(0));return;}
+        if(view instanceof LinearLayout&&view.getBackground()==null){view.setPadding(0,Math.min(view.getPaddingTop(),dp(8)),0,Math.min(view.getPaddingBottom(),dp(8)));}
     }
     @Override protected void onStart(){super.onStart();Window w=getWindow();if(w==null)return;int screen=getContext().getResources().getDisplayMetrics().widthPixels;boolean landscape=getContext().getResources().getConfiguration().orientation==2;int width=Math.max(dp(240),Math.min(dp(landscape?600:520),screen-dp(16)));int height=tall?(int)(getContext().getResources().getDisplayMetrics().heightPixels*(landscape?.88f:.82f)):-2;w.setLayout(width,height);WindowManager.LayoutParams lp=w.getAttributes();lp.y=dp(8);lp.windowAnimations=0;w.setAttributes(lp);
         if(android.animation.ValueAnimator.areAnimatorsEnabled()){shell.setAlpha(1f);shell.setTranslationY(dp(26));shell.animate().translationY(0).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();}

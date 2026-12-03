@@ -18,6 +18,10 @@ SCREENS={
  "queue": ["Очередь"],
  "settings": ["Настройки","Темы","Кастомизация"],
  "settings-playback": ["Воспроизведение","Эквалайзер"],
+ "history": ["История","Недавнее","7 дней","30 дней","Трек или исполнитель","Недавние прослушивания"],
+ "identity": ["Music Identity","Твоя музыка"],
+ "settings-customization": ["Кастомизация","Объёмная очередь"],
+ "wave-settings": ["Настроить подборку","Новогодняя подборка"],
  "identity-stories": ["Music Identity Stories","Время с музыкой"],
  "themes": ["Темы","Стандартная","Vice Nights"],
  "child-mode": ["Детский режим","Изменить настройки"],
@@ -42,6 +46,15 @@ def capture(screen,suffix,expected):
                 assert not any(n.get("text")=="⌕" for n in nodes),"obsolete top search button"
             if screen=="settings-playback":
                 assert "Быстрый (1 с)" not in values,"obsolete buffer label"
+            if screen=="history":
+                labels={}
+                for name in ("Недавнее","7 дней","30 дней"):
+                    node=next((n for n in nodes if n.get("text")==name),None)
+                    assert node is not None,("missing history segment",name)
+                    labels[name]=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
+                density=420/160 if suffix=="1080" else 320/160
+                for left,right in zip(("Недавнее","7 дней"),("7 дней","30 дней")):
+                    assert labels[right][0]-labels[left][2]>=6*density,("history segments too close",labels)
             if screen=="Поиск":
                 field=next((n for n in nodes if n.get("class","").endswith("EditText")),None)
                 assert field is not None,"search field missing"
@@ -79,7 +92,7 @@ try:
     adb("shell","wm","size","1080x2400");adb("shell","wm","density","420")
     for screen,expected in SCREENS.items():checked(screen,"1080",expected)
     adb("shell","wm","size","720x1280");adb("shell","wm","density","320")
-    for screen in ["Главная","Поиск","playlist-tracks","player","player-lyrics","settings","themes"]:checked(screen,"720",SCREENS[screen])
+    for screen in ["Главная","Поиск","playlist-tracks","player","player-lyrics","settings","history","identity","settings-customization","wave-settings","themes"]:checked(screen,"720",SCREENS[screen])
     adb("shell","settings","put","system","accelerometer_rotation","0")
     adb("shell","settings","put","system","user_rotation","1")
     checked("player","landscape",SCREENS["player"])

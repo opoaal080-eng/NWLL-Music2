@@ -578,7 +578,7 @@ public final class MainActivity extends Activity {
         for(int i=0;i<old.size();i++){
             View v=old.get(i);
             LinearLayout card=column();
-            card.setPadding(dp(16),dp(10),dp(16),dp(10));card.setBackground(settingsCardSurface(20));
+            card.setPadding(dp(14),dp(10),dp(14),dp(10));card.setBackground(settingsCardSurface(20));
             if(v instanceof android.widget.Switch){v.setMinimumHeight(dp(48));}else if(v instanceof TextView&&v.isClickable()){v.setBackground(null);v.setPadding(0,dp(8),0,dp(8));}card.addView(v,new LinearLayout.LayoutParams(-1,-2));
             if(i+1<old.size()){
                 View next=old.get(i+1);
@@ -589,7 +589,7 @@ public final class MainActivity extends Activity {
                 if(hint||seek){
                     i++;
                     LinearLayout.LayoutParams child=new LinearLayout.LayoutParams(-1,-2);
-                    child.topMargin=dp(5);
+                    child.topMargin=dp(8);
                     card.addView(next,child);
                 }
             }
@@ -2442,11 +2442,22 @@ public final class MainActivity extends Activity {
             pair.addView(tiles[i],left);if(i+1<tiles.length)pair.addView(tiles[i+1],new LinearLayout.LayoutParams(0,-2,1));else pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));content.addView(pair,new LinearLayout.LayoutParams(-1,-2));
         }
     }
+    private void addWindowBlock(LinearLayout parent,View child,int height,int bottom){
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));
+        lp.bottomMargin=dp(bottom);parent.addView(child,lp);
+    }
+    private void addWindowSegment(LinearLayout parent,TextView button,int height){
+        button.setPadding(dp(6),dp(4),dp(6),dp(4));button.setTextSize(13);button.setMaxLines(2);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(height),1);
+        if(parent.getChildCount()>0)lp.leftMargin=dp(8);
+        parent.addView(button,lp);
+    }
     private void showRecentLibrary(){
-        LinearLayout outer=column(),segments=row(),entries=column();outer.addView(segments);
-        EditText searchField=new EditText(this);searchField.setSingleLine(true);searchField.setHint("Трек или исполнитель");styleField(searchField);outer.addView(searchField);outer.addView(entries);
+        LinearLayout outer=column(),segments=row(),entries=column();addWindowBlock(outer,segments,-2,12);
+        EditText searchField=new EditText(this);searchField.setSingleLine(true);searchField.setHint("Трек или исполнитель");styleField(searchField);addWindowBlock(outer,searchField,50,12);outer.addView(entries,new LinearLayout.LayoutParams(-1,-2));
         final String server=origin,owner=user;int[] mode={0};
         JSONArray history=MusicIdentityHistory.snapshot(this,server,owner);
+        if(smokeMode){for(int i=0;i<8;i++){JSONObject t=catalog.optJSONObject(i);if(t!=null)try{history.put(new JSONObject().put("trackID",t.optString("id")).put("title",t.optString("title")).put("artist",t.optString("artist")).put("day",MusicIdentityHistory.dayStart(System.currentTimeMillis())).put("lastPlayed",System.currentTimeMillis()-i*60000L).put("seconds",120+i*30).put("plays",i+1));}catch(JSONException ignored){}}}
         java.util.HashMap<String,JSONObject> known=new java.util.HashMap<>();
         for(JSONArray source:new JSONArray[]{catalog,queue,favoriteTracks.visible(likes,catalog,queue,new JSONArray())}){
             for(int i=0;i<source.length();i++){JSONObject t=source.optJSONObject(i);if(t!=null)known.put(t.optString("id"),t);}
@@ -2473,24 +2484,24 @@ public final class MainActivity extends Activity {
             for(int i=0;i<Math.min(mode[0]==0?150:50,ranking.size());i++){String id=ranking.get(i);JSONObject item=known.get(id);if(item==null)continue;available.put(id,item);playable.put(item);}
             if(playable.length()>0){
                 LinearLayout actions=row();
-                TextView all=sheetAction(mode[0]==0?"Слушать историю":"Слушать на повторе",()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(playable.optJSONObject(0),playable,false);});all.setGravity(Gravity.CENTER);actions.addView(all,new LinearLayout.LayoutParams(0,dp(48),1));
-                TextView shuffle=sheetAction("Перемешать",()->{if(!owner.equals(user)||!server.equals(origin))return;java.util.ArrayList<JSONObject> copy=new java.util.ArrayList<>();for(int i=0;i<playable.length();i++)copy.add(playable.optJSONObject(i));java.util.Collections.shuffle(copy);JSONArray q=new JSONArray(copy);if(featureWindow!=null)featureWindow.dismiss();play(q.optJSONObject(0),q,false);});shuffle.setGravity(Gravity.CENTER);actions.addView(shuffle,new LinearLayout.LayoutParams(0,dp(48),1));entries.addView(actions);
+                TextView all=sheetAction(mode[0]==0?"Слушать историю":"Слушать на повторе",()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(playable.optJSONObject(0),playable,false);});all.setGravity(Gravity.CENTER);addWindowSegment(actions,all,48);
+                TextView shuffle=sheetAction("Перемешать",()->{if(!owner.equals(user)||!server.equals(origin))return;java.util.ArrayList<JSONObject> copy=new java.util.ArrayList<>();for(int i=0;i<playable.length();i++)copy.add(playable.optJSONObject(i));java.util.Collections.shuffle(copy);JSONArray q=new JSONArray(copy);if(featureWindow!=null)featureWindow.dismiss();play(q.optJSONObject(0),q,false);});shuffle.setGravity(Gravity.CENTER);addWindowSegment(actions,shuffle,48);addWindowBlock(entries,actions,-2,12);
             }
             LinearLayout panel=premiumCard(entries,mode[0]==0?"Недавние прослушивания":"На повторе");
             if(ranking.isEmpty())panel.addView(text(query.isEmpty()?"Пока нет прослушиваний за этот период.":"Ничего не найдено.",14));
             for(int i=0;i<Math.min(mode[0]==0?150:50,ranking.size());i++){
                 String id=ranking.get(i);JSONObject item=latest.get(id),track=available.get(id);
-                LinearLayout line=row();line.setMinimumHeight(dp(58));LinearLayout labels=column();
-                TextView title=text(item.optString("title"),15);title.setMaxLines(1);labels.addView(title);
-                TextView artist=text(item.optString("artist"),12);artist.setTextColor(0xaaffffff);labels.addView(artist);
-                TextView detail=text(mode[0]==0?new java.text.SimpleDateFormat("d MMM",new java.util.Locale("ru","RU")).format(new java.util.Date(item.optLong("lastPlayed"))):(int)(seconds.get(id)/60)+" мин · "+plays.get(id)+" просл.",11);detail.setTextColor(0x88ffffff);labels.addView(detail);line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-                if(track!=null){TextView playButton=action("▶",()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(track,playable,false);});line.addView(playButton,new LinearLayout.LayoutParams(dp(42),dp(44)));}
-                else{TextView unavailable=text("Недоступен",11);unavailable.setTextColor(0x88ffffff);line.addView(unavailable);}panel.addView(line);
+                LinearLayout line=row();line.setMinimumHeight(dp(64));line.setPadding(0,dp(7),0,dp(7));LinearLayout labels=column();labels.setPadding(0,0,dp(8),0);
+                TextView title=text(item.optString("title"),15);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(title);
+                TextView artist=text(item.optString("artist"),12);artist.setTextColor(0xaaffffff);artist.setMaxLines(2);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);artist.setPadding(0,dp(4),0,0);labels.addView(artist);
+                TextView detail=text(mode[0]==0?new java.text.SimpleDateFormat("d MMM",new java.util.Locale("ru","RU")).format(new java.util.Date(item.optLong("lastPlayed"))):(int)(seconds.get(id)/60)+" мин · "+plays.get(id)+" просл.",11);detail.setTextColor(0x88ffffff);detail.setPadding(0,dp(4),0,0);labels.addView(detail);line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+                if(track!=null){TextView playButton=action("▶",()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(track,playable,false);});playButton.setBackground(null);playButton.setPadding(0,0,0,0);line.addView(playButton,new LinearLayout.LayoutParams(dp(44),dp(44)));}
+                else{TextView unavailable=text("Недоступен",11);unavailable.setTextColor(0x88ffffff);line.addView(unavailable);}addWindowBlock(panel,line,-2,6);
             }
-            TextView note=text("История этого устройства, включая офлайн. Старые записи сгруппированы по дням.",12);note.setTextColor(0x99ffffff);entries.addView(note);
+            TextView note=text("История этого устройства, включая офлайн. Старые записи сгруппированы по дням.",12);note.setTextColor(0x99ffffff);note.setPadding(0,dp(4),0,dp(4));entries.addView(note);
         };
         String[] names={"Недавнее","7 дней","30 дней"};
-        for(int i=0;i<3;i++){final int index=i;tabs[i]=sheetAction(names[i],()->{mode[0]=index;render[0].run();});tabs[i].setGravity(Gravity.CENTER);segments.addView(tabs[i],new LinearLayout.LayoutParams(0,dp(44),1));}
+        for(int i=0;i<3;i++){final int index=i;tabs[i]=sheetAction(names[i],()->{mode[0]=index;render[0].run();});tabs[i].setGravity(Gravity.CENTER);addWindowSegment(segments,tabs[i],44);}
         searchField.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render[0].run();}public void afterTextChanged(Editable e){}});
         render[0].run();featureDialog("История",outer);
     }
@@ -2918,7 +2929,7 @@ public final class MainActivity extends Activity {
             });}
         });
     }
-    void smokeFixture(String page){try{user="smoke";catalog=new JSONArray();for(int i=0;i<24;i++)catalog.put(new JSONObject().put("id",String.format(java.util.Locale.ROOT,"%032x",i+1)).put("title",i==0?"Очень длинное название трека, которое должно аккуратно поместиться":"Трек "+(i+1)).put("artist","Nightwell Music · Исполнитель"));queue=catalog;playlists=new JSONArray();for(int i=0;i<16;i++)playlists.put(new JSONObject().put("id","fixture"+i).put("name","Мой плейлист "+(i+1)));for(int i=0;i<catalog.length();i++)likes.add(catalog.getJSONObject(i).getString("id"));currentID=catalog.getJSONObject(0).getString("id");miniTitle.setText(catalog.getJSONObject(0).getString("title"));miniArtist.setText("Nightwell Music");if("transfer".equals(page)){nativeTransfer();}else if("menu".equals(page)){head.post(this::menu);}else if("profile".equals(page))profile();else if("player".equals(page))openPlayer();else if("player-lyrics".equals(page)){activeLyrics=new JSONObject().put("synced",true).put("lines",new JSONArray().put(new JSONObject().put("time",0).put("text","Nightwell Music")).put(new JSONObject().put("time",12).put("text","Синхронный текст песни")));openPlayer();togglePlayerLyrics();}else if("identity-stories".equals(page))showIdentityStories();else if("themes".equals(page))themesPanel();else if("child-mode".equals(page))childPlaybackPanel(false);else if("settings".equals(page))settings();else if("settings-playback".equals(page))settingsPage("Воспроизведение");else if("premium-sound".equals(page)||"premium-appearance".equals(page)){premiumOwner=user;premiumUntil=System.currentTimeMillis()+3600000;premiumChecked=System.currentTimeMillis();premiumPrefs=new JSONObject().put("bands",new JSONArray("[0,0,0,0,0]")).put("presets",new JSONObject()).put("theme","nightwell").put("ribbon_speed",1).put("ribbon_intensity",1);if("premium-sound".equals(page))equalizerPanel();else appearancePanel();}else if("wave-settings".equals(page))waveSettings();else if("auth".equals(page))auth();else if("queue".equals(page))showQueue();else if("playlist-tracks".equals(page))openPlaylist(playlists.getJSONObject(0));else if("favorites-outside-catalog".equals(page)){
+    void smokeFixture(String page){try{user="smoke";catalog=new JSONArray();for(int i=0;i<24;i++)catalog.put(new JSONObject().put("id",String.format(java.util.Locale.ROOT,"%032x",i+1)).put("title",i==0?"Очень длинное название трека, которое должно аккуратно поместиться":"Трек "+(i+1)).put("artist","Nightwell Music · Исполнитель"));queue=catalog;playlists=new JSONArray();for(int i=0;i<16;i++)playlists.put(new JSONObject().put("id","fixture"+i).put("name","Мой плейлист "+(i+1)));for(int i=0;i<catalog.length();i++)likes.add(catalog.getJSONObject(i).getString("id"));currentID=catalog.getJSONObject(0).getString("id");miniTitle.setText(catalog.getJSONObject(0).getString("title"));miniArtist.setText("Nightwell Music");if("transfer".equals(page)){nativeTransfer();}else if("menu".equals(page)){head.post(this::menu);}else if("profile".equals(page))profile();else if("player".equals(page))openPlayer();else if("player-lyrics".equals(page)){activeLyrics=new JSONObject().put("synced",true).put("lines",new JSONArray().put(new JSONObject().put("time",0).put("text","Nightwell Music")).put(new JSONObject().put("time",12).put("text","Синхронный текст песни")));openPlayer();togglePlayerLyrics();}else if("history".equals(page))showRecentLibrary();else if("identity".equals(page))musicIdentity();else if("settings-customization".equals(page))settingsPage("Кастомизация");else if("identity-stories".equals(page))showIdentityStories();else if("themes".equals(page))themesPanel();else if("child-mode".equals(page))childPlaybackPanel(false);else if("settings".equals(page))settings();else if("settings-playback".equals(page))settingsPage("Воспроизведение");else if("premium-sound".equals(page)||"premium-appearance".equals(page)){premiumOwner=user;premiumUntil=System.currentTimeMillis()+3600000;premiumChecked=System.currentTimeMillis();premiumPrefs=new JSONObject().put("bands",new JSONArray("[0,0,0,0,0]")).put("presets",new JSONObject()).put("theme","nightwell").put("ribbon_speed",1).put("ribbon_intensity",1);if("premium-sound".equals(page))equalizerPanel();else appearancePanel();}else if("wave-settings".equals(page))waveSettings();else if("auth".equals(page))auth();else if("queue".equals(page))showQueue();else if("playlist-tracks".equals(page))openPlaylist(playlists.getJSONObject(0));else if("favorites-outside-catalog".equals(page)){
                 JSONObject external=new JSONObject().put("id","external_test_9999").put("title","Трек из поиска, которого нет в каталоге").put("artist","Nightwell QA");
                 likes.add(external.optString("id"));favoriteTracks.remember(external);favoriteTracks.promote(external.optString("id"));
                 navigate("Избранное");
@@ -5315,7 +5326,7 @@ public final class MainActivity extends Activity {
     private Runnable presetAction;
     LinearLayout premiumCard(LinearLayout parent,String title){
         LinearLayout card=column();card.setPadding(dp(14),dp(12),dp(14),dp(12));card.setBackground(new NativeSurfaceDrawable(card,26));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(9);parent.addView(card,lp);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(12);parent.addView(card,lp);
         if(!title.isEmpty()){TextView label=text(title,17);label.setTextColor(0xfff3f3f5);label.setTypeface(null,android.graphics.Typeface.BOLD);label.setPadding(0,0,0,dp(8));card.addView(label);}return card;
     }
     TextView premiumAction(String label,Runnable action){TextView button=sheetAction(label,action);button.setMinHeight(dp(48));button.setPadding(dp(14),dp(10),dp(14),dp(10));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);button.setLayoutParams(lp);if(label.startsWith("Сохранить")||label.equals("Проверить оплату")){button.setGravity(Gravity.CENTER);button.setTypeface(null,android.graphics.Typeface.BOLD);button.setTextColor(0xff191a20);button.setBackground(touchSurface(0xffeeeeee,24));}return button;}
@@ -5402,19 +5413,19 @@ public final class MainActivity extends Activity {
     void smartPanel(){String owner=user;task(()->api.request("api/premium/smart-playlists"),data->{if(!owner.equals(user))return;LinearLayout outer=column(),panel=premiumCard(outer,"Ваши подборки");panel.addView(text("Состав пересчитывается при открытии. История — за последние 90 дней.",14));JSONArray rules=data.optJSONArray("playlists");for(int i=0;rules!=null&&i<rules.length();i++){JSONObject rule=rules.optJSONObject(i);String id=rule.optString("id");panel.addView(sheetAction("▶ "+rule.optString("name"),()->task(()->api.request("api/premium/smart-playlists/"+Uri.encode(id)+"/tracks"),result->{if(!owner.equals(user))return;JSONArray items=result.optJSONArray("tracks");if(items!=null&&items.length()>0){play(items.optJSONObject(0),items,false);}else status.setText("Пока нет подходящих треков");})));panel.addView(sheetAction("Удалить «"+rule.optString("name")+"»",()->task(()->api.request("api/premium/smart-playlists/"+Uri.encode(id),"DELETE",null),v->smartPanel())));}
         EditText name=new EditText(this);name.setHint("Название подборки");name.setTextColor(Color.WHITE);name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});panel.addView(name);Spinner kind=new NightwellPicker(this);kind.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Избранное","Недавно добавленные","Не слушал 14 дней"}));panel.addView(kind);panel.addView(sheetAction("Создать умный плейлист",()->{if(name.getText().toString().trim().isEmpty())return;String ruleTitle=name.getText().toString().trim(),ruleType=new String[]{"favorites","recently_added","long_unheard"}[kind.getSelectedItemPosition()];task(()->api.request("api/premium/smart-playlists","POST",new JSONObject().put("name",ruleTitle).put("kind",ruleType).put("days",14).put("track_limit",50)),v->smartPanel());}));featureDialog("Умные плейлисты",outer);});}
     private void identityMetric(LinearLayout panel,String label,String value){
-        LinearLayout line=row();line.setMinimumHeight(dp(34));TextView key=text(label,14);key.setMaxLines(2);line.addView(key,new LinearLayout.LayoutParams(0,-2,1));TextView amount=text(value,14);amount.setTextColor(0xaaffffff);amount.setGravity(Gravity.RIGHT);line.addView(amount);panel.addView(line);
+        LinearLayout line=row();line.setMinimumHeight(dp(34));TextView key=text(label,14);key.setMaxLines(2);key.setPadding(0,dp(4),dp(10),dp(4));line.addView(key,new LinearLayout.LayoutParams(0,-2,1));TextView amount=text(value,14);amount.setTextColor(0xaaffffff);amount.setGravity(Gravity.RIGHT);line.addView(amount);panel.addView(line);
     }
     private void showIdentityStories(){
         String owner=user,server=origin;JSONArray history=MusicIdentityHistory.snapshot(this,server,owner);
         LinearLayout outer=column(),periods=row(),progress=row(),controls=row();int[] days={7},page={0};IdentityStoryCard[] cards={null};TextView[] periodButtons=new TextView[3];View[] bars=new View[4];
-        outer.addView(periods);outer.addView(progress,new LinearLayout.LayoutParams(-1,dp(9)));
-        IdentityStoryCard card=new IdentityStoryCard(this);cards[0]=card;card.setContentDescription("Music Identity Stories");card.setMinimumHeight(dp(280));int h=Math.max(dp(280),Math.min(dp(510),getResources().getDisplayMetrics().heightPixels-dp(330)));outer.addView(card,new LinearLayout.LayoutParams(-1,h));
+        addWindowBlock(outer,periods,-2,10);addWindowBlock(outer,progress,9,8);
+        IdentityStoryCard card=new IdentityStoryCard(this);cards[0]=card;card.setContentDescription("Music Identity Stories");card.setMinimumHeight(dp(280));int h=Math.max(dp(280),Math.min(dp(510),getResources().getDisplayMetrics().heightPixels-dp(330)));LinearLayout.LayoutParams storyParams=new LinearLayout.LayoutParams(-1,h);storyParams.bottomMargin=dp(10);outer.addView(card,storyParams);
         String[] periodNames={"Неделя","Месяц","Год"};int[] values={7,30,365};Runnable[] render={null};
         TextView back=action("‹",()->{page[0]=Math.max(0,page[0]-1);render[0].run();}),next=action("›",()->{page[0]=Math.min(3,page[0]+1);render[0].run();});
         render[0]=()->{IdentityStoryCard.Data data=IdentityStoryCard.summarize(history,days[0]);card.setData(data,page[0],appearanceTheme());for(int i=0;i<bars.length;i++){GradientDrawable line=new GradientDrawable();line.setCornerRadius(dp(3));line.setColor(i<=page[0]?NightwellThemeView.progress(appearanceTheme()):0x40ffffff);bars[i].setBackground(line);}for(int i=0;i<3;i++){periodButtons[i].setTextColor(values[i]==days[0]?NightwellThemeView.accent(appearanceTheme()):0x99ffffff);periodButtons[i].setBackground(fieldSurface(values[i]==days[0]?0x40ffffff:0x10ffffff,18));}back.setEnabled(page[0]>0);back.setAlpha(page[0]>0?1:.35f);next.setEnabled(page[0]<3);next.setAlpha(page[0]<3?1:.35f);};
-        for(int i=0;i<3;i++){final int index=i;periodButtons[i]=sheetAction(periodNames[i],()->{days[0]=values[index];page[0]=0;render[0].run();});periodButtons[i].setGravity(Gravity.CENTER);periods.addView(periodButtons[i],new LinearLayout.LayoutParams(0,dp(44),1));}
+        for(int i=0;i<3;i++){final int index=i;periodButtons[i]=sheetAction(periodNames[i],()->{days[0]=values[index];page[0]=0;render[0].run();});periodButtons[i].setGravity(Gravity.CENTER);addWindowSegment(periods,periodButtons[i],44);}
         for(int i=0;i<4;i++){bars[i]=new View(this);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(3),1);lp.setMargins(dp(2),dp(3),dp(2),0);progress.addView(bars[i],lp);}
-        controls.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));TextView shareButton=sheetAction("Поделиться",()->chooseIdentityCards(IdentityStoryCard.summarize(history,days[0]),page[0],owner,server));shareButton.setGravity(Gravity.CENTER);controls.addView(shareButton,new LinearLayout.LayoutParams(0,dp(48),1));controls.addView(next,new LinearLayout.LayoutParams(dp(48),dp(48)));outer.addView(controls);
+        controls.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));TextView shareButton=sheetAction("Поделиться",()->chooseIdentityCards(IdentityStoryCard.summarize(history,days[0]),page[0],owner,server));shareButton.setGravity(Gravity.CENTER);addWindowSegment(controls,shareButton,48);LinearLayout.LayoutParams nextParams=new LinearLayout.LayoutParams(dp(48),dp(48));nextParams.leftMargin=dp(8);controls.addView(next,nextParams);addWindowBlock(outer,controls,-2,10);
         final float[] touch={0};card.setOnTouchListener((v,event)->{if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN){touch[0]=event.getX();return true;}if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP){float delta=event.getX()-touch[0];if(Math.abs(delta)>dp(35)){page[0]=Math.max(0,Math.min(3,page[0]+(delta<0?1:-1)));render[0].run();}return true;}return true;});
         TextView note=text("По истории прослушиваний этого устройства",12);note.setGravity(Gravity.CENTER);note.setTextColor(0x99ffffff);outer.addView(note);render[0].run();featureDialog("Music Identity Stories",outer);
     }
@@ -5441,7 +5452,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void musicIdentity(){
-        LinearLayout outer=column(),scope=row(),periodRow=row(),content=column();outer.addView(scope);outer.addView(periodRow);outer.addView(content);
+        LinearLayout outer=column(),scope=row(),periodRow=row(),content=column();addWindowBlock(outer,scope,-2,10);addWindowBlock(outer,periodRow,-2,12);outer.addView(content);if(user.isEmpty())scope.setVisibility(View.GONE);
         int[] period={0};boolean[] account={false};int[] generation={0};final String owner=user,server=origin;
         Runnable[] render={null};
         render[0]=()->{
@@ -5477,8 +5488,8 @@ public final class MainActivity extends Activity {
             LinearLayout awards=premiumCard(content,"Достижения");identityMetric(awards,"Первый час",seconds>=3600?"Открыто":"Закрыто");identityMetric(awards,"100 треков",tracks.size()>=100?"Открыто":"Закрыто");
             TextView note=text("История этого устройства, включая офлайн. Не суммируется с историей аккаунта.",12);note.setTextColor(0x99ffffff);content.addView(note);
         };
-        if(!user.isEmpty()){for(int i=0;i<2;i++){final boolean selected=i==1;TextView b=sheetAction(i==0?"На устройстве":"Аккаунт",()->{account[0]=selected;render[0].run();});b.setGravity(Gravity.CENTER);scope.addView(b,new LinearLayout.LayoutParams(0,dp(44),1));}}
-        String[] periods={"Всё время","Месяц","Год"};for(int i=0;i<periods.length;i++){final int index=i;TextView b=sheetAction(periods[i],()->{period[0]=index;render[0].run();});b.setGravity(Gravity.CENTER);periodRow.addView(b,new LinearLayout.LayoutParams(0,dp(44),1));}
+        if(!user.isEmpty()){for(int i=0;i<2;i++){final boolean selected=i==1;TextView b=sheetAction(i==0?"На устройстве":"Аккаунт",()->{account[0]=selected;render[0].run();});b.setGravity(Gravity.CENTER);addWindowSegment(scope,b,44);}}
+        String[] periods={"Всё время","Месяц","Год"};for(int i=0;i<periods.length;i++){final int index=i;TextView b=sheetAction(periods[i],()->{period[0]=index;render[0].run();});b.setGravity(Gravity.CENTER);addWindowSegment(periodRow,b,44);}
         render[0].run();featureDialog("Music Identity",outer);
     }
     void statisticsPanel(){String owner=user;task(()->api.request("api/premium/statistics"),data->{if(!owner.equals(user))return;LinearLayout outer=column(),panel=premiumCard(outer,"Последние 90 дней");panel.addView(text("Прослушано: "+Math.round(data.optDouble("seconds")/60)+" мин. · Сессий: "+data.optInt("sessions")+"\nПоследние 90 дней. Месяцы по UTC.",17));String[] keys={"months","artists","tracks"},titles={"По месяцам","Любимые исполнители","Любимые треки"},labels={"month","artist","title"};for(int i=0;i<3;i++){panel=premiumCard(outer,titles[i]);JSONArray rows=data.optJSONArray(keys[i]);for(int k=0;rows!=null&&k<rows.length();k++){JSONObject row=rows.optJSONObject(k);panel.addView(text(row.optString(labels[i])+" · "+Math.round(row.optDouble("seconds")/60)+" мин.",15));}}featureDialog("Music Identity",outer);});}
