@@ -70,6 +70,7 @@ final class NightwellArtworkPalette: ObservableObject {
     private var previous: NightwellArtworkColors
     private var transitionBegan: TimeInterval = 0
     private var requestedTrackKey = ""
+    private var requestTicket = UUID()
     private static let cacheKey = "nw-last-artwork-palette-v1"
 
     init() {
@@ -109,6 +110,12 @@ final class NightwellArtworkPalette: ObservableObject {
         let key = origin.absoluteString + "|" + track.id
         guard key != requestedTrackKey else { return }
         requestedTrackKey = key
+        let ticket = UUID()
+        requestTicket = ticket
+        var completed = false
+        defer {
+            if requestTicket == ticket && !completed { requestedTrackKey = "" }
+        }
         guard let url = CoverImagePipeline.coverURL(for: track, origin: origin) else {
             requestedTrackKey = ""
             return
@@ -118,7 +125,7 @@ final class NightwellArtworkPalette: ObservableObject {
         for attempt in 0..<3 {
             let artwork = await CoverImagePipeline.shared.image(
                 for: url, maxPixel: 192, retryFailure: attempt > 0)
-            guard !Task.isCancelled, requestedTrackKey == key else { return }
+            guard !Task.isCancelled, requestTicket == ticket else { return }
             if let artwork {
                 // Decode and sample cover pixels off the main actor.
                 // Track changes must not block gestures or the player controls.
@@ -130,11 +137,12 @@ final class NightwellArtworkPalette: ObservableObject {
                 } else {
                     palette = .fallback
                 }
-                guard !Task.isCancelled, requestedTrackKey == key else { return }
+                guard !Task.isCancelled, requestTicket == ticket else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 previous = at(now)
                 transitionBegan = now
                 colors = palette
+                completed = true
                 if let data = try? JSONEncoder().encode(palette) {
                     UserDefaults.standard.set(data, forKey: Self.cacheKey)
                 }
@@ -323,6 +331,7 @@ struct NightwellArtworkEdgeGlow: View {
     private struct FrameRequest: Equatable {
         let foreground: Bool
         let active: Bool
+        let playing: Bool
         let reduced: Bool
         let flows: Bool
         let speed: Double
@@ -331,7 +340,7 @@ struct NightwellArtworkEdgeGlow: View {
     }
 
     private var frameRequest: FrameRequest {
-        FrameRequest(foreground: scene == .active, active: active,
+        FrameRequest(foreground: scene == .active, active: active, playing: playing,
                      reduced: reduceMotion, flows: flows, speed: speed,
                      colors: palette.colors, placement: palette.glowTarget)
     }
@@ -371,7 +380,9 @@ struct NightwellArtworkEdgeGlow: View {
         // On static screens the loop exits, and backgrounding cancels it.
         let transitionDeadline = now + 1.35
         while !Task.isCancelled {
-            do { try await Task.sleep(nanoseconds: 50_000_000) }
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let interval: UInt64 = (!request.active || lowPower || !request.playing) ? 100_000_000 : 50_000_000
+            do { try await Task.sleep(nanoseconds: interval) }
             catch { return }
             guard !Task.isCancelled else { return }
             let tick = ProcessInfo.processInfo.systemUptime

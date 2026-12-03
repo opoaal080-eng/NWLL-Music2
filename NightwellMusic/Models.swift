@@ -232,7 +232,7 @@ actor MusicAPI: LyricsService {
             deviceToken = ""
         }
     }
-    func request<T: Decodable>(_ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil) async throws -> T {
+    func request<T: Decodable>(_ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil, retry: Bool = true) async throws -> T {
         guard let url = URL(string: path, relativeTo: origin), url.host == origin.host, url.scheme == "https" else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -250,7 +250,7 @@ actor MusicAPI: LyricsService {
             request.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token")
             request.httpBody = try JSONSerialization.data(withJSONObject: body ?? [:])
         }
-        return try await RequestRetry.run(readOnly: method == "GET") {
+        return try await RequestRetry.run(readOnly: method == "GET" && retry) {
             let (data, response) = try await self.session.data(for: request)
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }

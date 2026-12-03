@@ -14,6 +14,7 @@ struct PlaybackMemory: Codable {
     var holidayWave: Bool? = nil
     var savedAt: Date? = nil
 
+    private static let writeLock = NSLock()
     private struct PositionCheckpoint: Codable {
         let id: String
         let position: Double
@@ -41,15 +42,25 @@ struct PlaybackMemory: Codable {
     func save(_ origin: URL, _ account: String) {
         guard !id.isEmpty, !tracks.isEmpty else { return }
         var latest = self
-        latest.savedAt = Date()
+        latest.savedAt = savedAt ?? Date()
         guard let bytes = try? JSONEncoder().encode(latest) else { return }
-        UserDefaults.standard.set(bytes, forKey: Self.key(origin, account))
+        let key = Self.key(origin, account)
+        Self.writeLock.lock(); defer { Self.writeLock.unlock() }
+        if let existing = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode(Self.self, from: existing),
+           (saved.savedAt ?? .distantPast) > (latest.savedAt ?? .distantPast) { return }
+        UserDefaults.standard.set(bytes, forKey: key)
     }
-    static func savePosition(id: String, position: Double, origin: URL, account: String) {
+    static func savePosition(id: String, position: Double, origin: URL, account: String, capturedAt: Date = Date()) {
         guard !id.isEmpty, position.isFinite else { return }
-        let latest = PositionCheckpoint(id: id, position: max(0, position), savedAt: Date())
+        let latest = PositionCheckpoint(id: id, position: max(0, position), savedAt: capturedAt)
         guard let data = try? JSONEncoder().encode(latest) else { return }
-        UserDefaults.standard.set(data, forKey: positionKey(origin, account))
+        let key = positionKey(origin, account)
+        writeLock.lock(); defer { writeLock.unlock() }
+        if let existing = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode(PositionCheckpoint.self, from: existing),
+           saved.savedAt > capturedAt { return }
+        UserDefaults.standard.set(data, forKey: key)
     }
 }
 
