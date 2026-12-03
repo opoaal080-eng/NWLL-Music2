@@ -12,20 +12,20 @@ public partial class MainWindow
 {
     // Keep theme selection local to this Windows device, separate from server
     // account settings and the debounced playback settings file.
-    string visualTheme = "vice";
+    string visualTheme = "standard";
     readonly List<ComboBox> visualThemeSelectors = new();
     string ThemeSettingsPath => Path.Combine(NativeAPI.Storage, "windows-appearance.json");
 
     void InitializeVisualTheme()
     {
-        string preferred = "vice";
+        string preferred = "standard";
         try
         {
             using var json = JsonDocument.Parse(File.ReadAllText(ThemeSettingsPath));
             if (json.RootElement.TryGetProperty("theme", out var value))
                 preferred = value.GetString() == "standard" ? "standard" : "vice";
         }
-        catch { /* First run uses the existing Vice Nights look. */ }
+        catch { /* First run uses the same standard theme as iOS. */ }
         ApplyVisualTheme(preferred, false);
     }
 

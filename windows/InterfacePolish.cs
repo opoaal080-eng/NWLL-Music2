@@ -27,10 +27,11 @@ public partial class MainWindow {
   if(button.Tag is bool previous && previous==active)return;
   button.Tag=active;
   // Neutral transport buttons: no purple state chip on the artwork-based player.
-  button.Background=(Brush)FindResource(active ? "PlayerActiveBrush" : "PlayerButtonBrush");
+  button.Background=Brushes.Transparent;
   button.Foreground=Brushes.White;
-  button.BorderBrush=(Brush)FindResource(active ? "PlayerHoverOutlineBrush" : "PlayerOutlineBrush");
-  button.BorderThickness=new Thickness(1);
+  button.Opacity=active?1:.48;
+  button.BorderBrush=Brushes.Transparent;
+  button.BorderThickness=new Thickness(0);
   button.ToolTip=button==ShuffleButton?(active?"Перемешивание включено":"Перемешивание выключено"):button.ToolTip;
  }
  void InterfaceKeyDown(object sender,KeyEventArgs e){

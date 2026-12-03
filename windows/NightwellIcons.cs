@@ -14,6 +14,10 @@ internal static class NightwellIcons
     {
         string data = kind switch
         {
+            "minimize" => "M5,12 H19",
+            "maximize" => "M5,5 H19 V19 H5 Z",
+            "restore" => "M5,9 H15 V19 H5 Z M9,9 V5 H19 V15 H15",
+            "library" => "M5,4 V20 M11,4 V20 M17,5 L21,19",
             "home" => "M3,10 L12,3 L21,10 V21 H14 V15 H10 V21 H3 Z",
             "search" => "M11,3 A8,8 0 1 0 11,19 A8,8 0 1 0 11,3 M17,17 L22,22",
             "heart" => "M12,21 L4,13 C-3,5 7,-1 12,6 C17,-1 27,5 20,13 Z",

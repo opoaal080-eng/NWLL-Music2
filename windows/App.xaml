@@ -55,7 +55,7 @@
   <Style TargetType="Window">
    <Setter Property="Background" Value="{DynamicResource WindowBrush}"/>
    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
-   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontFamily" Value="Segoe UI Variable, Segoe UI"/>
    <Setter Property="FontSize" Value="14"/>
    <Setter Property="UseLayoutRounding" Value="True"/>
    <Setter Property="SnapsToDevicePixels" Value="True"/>
@@ -139,14 +139,13 @@
    <Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/><Setter Property="FontSize" Value="18"/>
   </Style>
   <Style x:Key="TransportButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
-   <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
   </Style>
   <Style x:Key="PlayerActionButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
    <Setter Property="Width" Value="46"/><Setter Property="Height" Value="46"/>
-   <Setter Property="Background" Value="{DynamicResource PlayerActionBrush}"/>
-   <Setter Property="BorderBrush" Value="{DynamicResource PlayerActionOutlineBrush}"/>
-   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="BorderThickness" Value="0"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
     <Border x:Name="Surface" CornerRadius="23" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -264,10 +263,10 @@
   </Style>
   <Style TargetType="ListBoxItem">
    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="Transparent"/>
-   <Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Padding" Value="12,10"/><Setter Property="Margin" Value="0,2"/>
+   <Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0,1"/>
    <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="FocusVisualStyle" Value="{StaticResource ControlFocus}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
-    <Border x:Name="Row" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="{TemplateBinding Padding}">
+    <Border x:Name="Row" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="{TemplateBinding Padding}">
      <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
     </Border>
     <ControlTemplate.Triggers>

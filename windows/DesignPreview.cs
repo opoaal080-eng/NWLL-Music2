@@ -25,10 +25,10 @@ public partial class MainWindow {
       throw new InvalidOperationException("Desktop palm fronds are larger than the intended decorative size");
   }
   // Fail CI before packaging if either player's play button becomes small or moves left.
-  if (Grid.GetColumn(FullPlay)!=4 || FullPlay.Width<=FullNext.Width ||
+  if (Grid.GetColumn(FullPlay)!=2 || FullPlay.Width<=FullNext.Width ||
       MiniPlay.Width<=MiniNext.Width || MiniPlay.Height<=MiniNext.Height ||
-      ((Panel)MiniPlay.Parent).Children.IndexOf(MiniPlay)<=((Panel)MiniNext.Parent).Children.IndexOf(MiniNext))
-    throw new InvalidOperationException("Play must be right-most and larger than skip in both players");
+      ((Panel)MiniPlay.Parent).Children.IndexOf(MiniPlay)>=((Panel)MiniNext.Parent).Children.IndexOf(MiniNext))
+    throw new InvalidOperationException("Play must be centered and larger than skip in both players");
   if (FullLyricsButton.Content is not System.Windows.Shapes.Path ||
       FullQueueButton.Content is not System.Windows.Shapes.Path)
     throw new InvalidOperationException("Player action buttons must use vector icons");
@@ -101,7 +101,7 @@ public partial class MainWindow {
   if (monoAccent == BrushHex("AccentBrush"))
     throw new InvalidOperationException("Theme palettes did not switch");
   Show("Главная");
-  File.WriteAllText("ui-previews/checks.json",JsonSerializer.Serialize(new{theme="vice-and-standard",bothThemes=true,themeSwitch=true,playRightAndLarge=true,states=25,logoNavigation=true,hiddenBackgroundStopped=true,networkRequests=0,compactWidth=800,compactHeight=620,primaryContrast=Contrast(BrushHex("TextBrush"),BrushHex("SurfaceBrush")),secondaryContrast=Contrast(BrushHex("SecondaryBrush"),BrushHex("InputBrush"))}));
+  File.WriteAllText("ui-previews/checks.json",JsonSerializer.Serialize(new{theme="vice-and-standard",bothThemes=true,themeSwitch=true,playCenteredAndLarge=true,states=25,logoNavigation=true,hiddenBackgroundStopped=true,networkRequests=0,compactWidth=800,compactHeight=620,primaryContrast=Contrast(BrushHex("TextBrush"),BrushHex("SurfaceBrush")),secondaryContrast=Contrast(BrushHex("SecondaryBrush"),BrushHex("InputBrush"))}));
  }
  string BrushHex(string key){var color=((SolidColorBrush)FindResource(key)).Color;return $"{color.R:X2}{color.G:X2}{color.B:X2}";}
  async Task PreviewWindow(Window window,string name){await Task.Delay(120);window.UpdateLayout();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Render);await PreviewElement(window,name);}

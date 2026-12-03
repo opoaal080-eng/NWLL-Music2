@@ -55,9 +55,11 @@ public partial class MainWindow
         // The ambient scene owns the whole workspace, including header and mini-player.
         existing.Margin = new Thickness(0);
         desktopWorkspace = existing;
+        SetupIPhoneDock(existing);
         Grid.SetColumn(existing, 1);
         desktopShell.Children.Add(existing);
         Content = desktopShell;
+        ToggleDesktopSidebar(); // iPhone-style tabs by default; the rail is the additional menu.
 
         // The home page has only the primary listening actions.
         HomeHeading.HorizontalAlignment = HorizontalAlignment.Center;
@@ -113,7 +115,7 @@ public partial class MainWindow
         {
             Background = RailBackground,
             BorderBrush = (Brush)FindResource("LineBrush"),
-            BorderThickness = new Thickness(0, 0, 1, 0),
+            BorderThickness = new Thickness(0),
             Padding = new Thickness(13, 22, 13, 16)
         };
         var dock = new DockPanel { LastChildFill = true };
@@ -224,12 +226,13 @@ public partial class MainWindow
 
     void UpdateSidebarSelection()
     {
+        UpdateIPhoneTabs();
         foreach (var pair in sectionButtons)
         {
             bool active = pair.Key == screen || (pair.Key == "Плейлисты" && playlist.Length > 0);
             pair.Value.Background = active ? SelectedBackground : Brushes.Transparent;
             pair.Value.Foreground = active ? Brushes.White : SecondaryText;
-            pair.Value.BorderBrush = active ? (Brush)FindResource("LineBrush") : Brushes.Transparent;
+            pair.Value.BorderBrush = Brushes.Transparent;
         }
     }
 
