@@ -237,8 +237,8 @@ struct NativeWaveSettingsView: View {
             }
         }
         .onAppear { reloadPresets() }
-        .onChange(of: store.account?.id) { _ in reloadPresets() }
-        .onChange(of: store.origin) { _ in reloadPresets() }
+        .onChange(of: store.account?.id) { _, _ in reloadPresets() }
+        .onChange(of: store.origin) { _, _ in reloadPresets() }
         .alert("Сохранить настройки ритма", isPresented: $namingPreset) {
             TextField("Название", text: $presetName)
             Button("Отмена", role: .cancel) {}

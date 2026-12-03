@@ -336,7 +336,7 @@ struct NightwellQueueDeck: View {
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
-        .onChange(of: currentIndex) { _ in position = -1 }
+        .onChange(of: currentIndex) { _, _ in position = -1 }
         .task(id: safePosition) {
             // Warm only adjacent, not the whole playlist, and only after
             // the swipe settles. Visible cards use the exact same cache size.

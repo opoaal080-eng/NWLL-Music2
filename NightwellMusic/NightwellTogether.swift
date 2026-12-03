@@ -500,7 +500,7 @@ struct NightwellTogetherSheet: View {
                             Label("Совместный ритм", systemImage: "waveform.path")
                                 .font(.headline).foregroundStyle(appearance.accent)
                         }.padding(16).nightwellFeatureCard(16)
-                        .onChange(of: session.code) { _ in
+                        .onChange(of: session.code) { _, _ in
                             tasteCandidates = []; tasteSelected = []; tasteExpanded = false
                         }
                         action("Добавить текущий трек в общую очередь", icon: "text.badge.plus") {

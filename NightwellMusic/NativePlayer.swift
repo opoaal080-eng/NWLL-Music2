@@ -2117,7 +2117,7 @@ final class NativePlayer {
                 premiumSoundStatus = "Готовим локальный файл для эквалайзера. Музыка продолжает играть."
                 Task.detached(priority: .utility) { [weak self] in
                     let file = try? NWZ.compatibilityFile(local)
-                    await MainActor.run {
+                    await MainActor.run { [weak self] in
                         guard let self, self.itemGeneration == generation,
                               self.eqGeneration == requestGeneration, self.eqRequested else {
                             if let file { try? FileManager.default.removeItem(at: file) }
@@ -2363,7 +2363,7 @@ final class NativePlayer {
                 return LockScreenArtworkCache.load(origin: origin, track: track)
             }.value
             if let cached = image, !Task.isCancelled {
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, self.itemGeneration == generation else { return }
                     guard self.current?.id == track.id else { return }
                     self.installSystemArtwork(cached, track: track, origin: origin)
@@ -2375,7 +2375,7 @@ final class NativePlayer {
             }
             if let url = trustedURL {
                 if let cached = await CoverImagePipeline.shared.cachedArtwork(for: url) {
-                    await MainActor.run {
+                    await MainActor.run { [weak self] in
                         guard let self, self.itemGeneration == generation, self.current?.id == track.id else { return }
                         self.installSystemArtwork(cached, track: track, origin: origin)
                     }
@@ -2408,7 +2408,7 @@ final class NativePlayer {
             guard !Task.isCancelled else { return }
             if let image {
                 // Publish the cover before any JPEG encoding or disk cleanup.
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, self.itemGeneration == generation, self.current?.id == track.id else { return }
                     self.installSystemArtwork(image, track: track, origin: origin)
                 }
@@ -2424,7 +2424,7 @@ final class NativePlayer {
                 // previously cached CDN artwork if connectivity returns.
                 try? await Task.sleep(nanoseconds: attempt == 0 ? 750_000_000 : 2_000_000_000)
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, self.itemGeneration == generation, self.systemArtwork == nil,
                           let current = self.current, let activeOrigin = self.origin,
                           DisplayedSystemArtwork.key(origin: activeOrigin, id: current.id, cover: current.cover) == identity else { return }

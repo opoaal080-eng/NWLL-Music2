@@ -91,7 +91,7 @@ struct ChildPlaybackSettings: View {
             Text("Режим действует на этом iPhone и привязан к текущему аккаунту и серверу. Он не скрывает весь контент интерфейса и не защищает другие приложения, браузеры или устройства. Не сообщай ребёнку код устройства.")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(16).nightwellFeatureCard(24)
-        .onChange(of: scope) { _ in unlocked = false; selected = []; query = "" }
+        .onChange(of: scope) { _, _ in unlocked = false; selected = []; query = "" }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { unlocked = false; selected = []; query = "" }
         }
