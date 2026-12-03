@@ -46,7 +46,7 @@ public partial class MainWindow
         if(renderedLyric==active)return;
         renderedLyric=active;
         for(int i=0;i<lyricRuns.Count;i++){
-            var run=lyricRuns[i];var target=i==active?Colors.White:Color.FromArgb(i<active?145:90,255,255,255);
+            var run=lyricRuns[i];var target=i==active?Colors.White:Color.FromArgb((byte)(i<active?145:90),255,255,255);
             if(run.Foreground is SolidColorBrush brush){
                 brush.BeginAnimation(SolidColorBrush.ColorProperty,new ColorAnimation(target,TimeSpan.FromMilliseconds(180)));
             }
