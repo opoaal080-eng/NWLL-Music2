@@ -2442,7 +2442,7 @@ struct NativeSettings: View {
                     HStack { Text("Переход между треками"); Spacer(minLength: 4); Text(transition == 0 ? "Выкл." : String(format: "%.1f с", transition)).foregroundStyle(Color.white) }
                     GlassSlider(value: $transition, range: 0...5, step: 0.1, accessibilityStep: 0.1, label: "Переход между треками", valueText: String(format: "%.1f с", transition))
                         .padding(.vertical, 2)
-                        .onChange(of: transition) { NativePlayer.shared.transitionDuration($0) }
+                        .onChange(of: transition) { _, value in NativePlayer.shared.transitionDuration(value) }
                     Text("Плавное затухание и нарастание громкости.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.43))
                     HStack {
                         Text("Буфер потока")
@@ -2453,7 +2453,7 @@ struct NativeSettings: View {
                     GlassSlider(value: $streamBufferSeconds, range: 0...12, step: 4,
                                 accessibilityStep: 4, label: "Буфер потока",
                                 valueText: String(format: "%.0f с", streamBufferSeconds))
-                        .onChange(of: streamBufferSeconds) { NativePlayer.shared.setStreamBufferDuration($0) }
+                        .onChange(of: streamBufferSeconds) { _, value in NativePlayer.shared.setStreamBufferDuration(value) }
                     Text("Меньше буфер: быстрее старт, но выше риск пауз на слабой сети. При обрывах выбери 8 или 12 секунд.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.43))
                     HStack {
@@ -2465,7 +2465,7 @@ struct NativeSettings: View {
                     GlassSlider(value: $equalVolume, range: 0...100, step: 10,
                                 accessibilityStep: 10, label: "Одинаковая громкость",
                                 valueText: String(format: "%.0f%%", equalVolume))
-                        .onChange(of: equalVolume) { NativePlayer.shared.setEqualVolume($0) }
+                        .onChange(of: equalVolume) { _, value in NativePlayer.shared.setEqualVolume(value) }
                     Text("Мягко уменьшает громкость более громких треков. На Bluetooth выравнивание становится доступно после анализа записи.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.43))
                     Text("Диагностика: " + playbackDiagnostics)

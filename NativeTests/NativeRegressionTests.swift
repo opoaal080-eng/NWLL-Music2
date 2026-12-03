@@ -268,6 +268,46 @@ private actor LyricsStub: LyricsService {
         XCTAssertEqual(restored?.repeatMode, 2); XCTAssertEqual(restored?.shuffle, true)
         XCTAssertNil(PlaybackMemory.read(origin, account + "_other"))
     }
+    func testOlderPlaybackSnapshotCannotOverwriteNewerQueueOrCheckpoint() {
+        let account = "resume_order_" + UUID().uuidString
+        let key = PlaybackMemory.key(origin, account)
+        defer {
+            UserDefaults.standard.removeObject(forKey: key)
+            UserDefaults.standard.removeObject(forKey: key + ".position")
+        }
+        let now = Date()
+        let newer = PlaybackMemory(id: "new", tracks: [track("new")], position: 40,
+                                   repeatMode: 0, shuffle: false, wave: true,
+                                   holidayWave: true, savedAt: now)
+        let older = PlaybackMemory(id: "old", tracks: [track("old")], position: 12,
+                                   repeatMode: 0, shuffle: false, wave: false,
+                                   savedAt: now.addingTimeInterval(-2))
+        newer.save(origin, account)
+        older.save(origin, account)
+        PlaybackMemory.savePosition(id: "new", position: 51, origin: origin, account: account,
+                                    capturedAt: now.addingTimeInterval(2))
+        PlaybackMemory.savePosition(id: "new", position: 13, origin: origin, account: account,
+                                    capturedAt: now.addingTimeInterval(1))
+        let restored = PlaybackMemory.read(origin, account)
+        XCTAssertEqual(restored?.id, "new")
+        XCTAssertEqual(restored?.position, 51)
+        XCTAssertEqual(restored?.holidayWave, true)
+    }
+
+    func testSeasonalSelectionRejectsOrdinaryTracksAndPersistsMode() {
+        let account = "holiday_" + UUID().uuidString
+        defer { UserDefaults.standard.removeObject(forKey: WaveSettings.key(origin, account)) }
+        let settings = WaveSettings(["holiday": "true"])
+        settings.save(origin, account)
+        XCTAssertTrue(WaveSettings.read(origin, account).holidayEnabled)
+        for title in ["Last Christmas", "Новый год к нам мчится", "Frosty the Snowman", "В лесу родилась ёлочка"] {
+            XCTAssertTrue(HolidayWave.matches(title: title), title)
+        }
+        for title in ["Blinding Lights", "Летний дождь", "November Rain", "Love Song"] {
+            XCTAssertFalse(HolidayWave.matches(title: title), title)
+        }
+    }
+
     func testIncompleteDownloadCannotBecomeOfflineTrack() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

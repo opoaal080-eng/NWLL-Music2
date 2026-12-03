@@ -123,6 +123,7 @@ jobs:
             output/Nightwell-Music-${{ env.NW_IOS_VARIANT }}.ipa
             output/build-provenance.json
       - name: Verify system pause and interface responsiveness
+        timeout-minutes: 18
         run: |
           NIGHTWELL_SIMULATOR_ID="$(python3 - <<'PYCODE'
           import json, subprocess
@@ -130,10 +131,20 @@ jobs:
           phones = [device for runtime, group in devices['devices'].items() if 'iOS-27-' in runtime for device in group if 'iPhone' in device['name']]
           if not phones:
               raise SystemExit('An iOS 27 iPhone simulator is required for NowPlaying tests')
+          phones.sort(key=lambda d: (d.get('state') != 'Booted', 'Pro' in d['name'], d['name']))
           print(phones[0]['udid'])
           PYCODE
           )"
-          xcodebuild -project NightwellMusic.xcodeproj -scheme NightwellMusic -configuration Debug -destination "platform=iOS Simulator,id=$NIGHTWELL_SIMULATOR_ID" -derivedDataPath build-transport -resultBundlePath transport.xcresult -only-testing:NightwellMusicTests/NowPlayingTransportTests -only-testing:NightwellMusicTests/NativeEQPlaybackTests/testPauseStopsRenderingAndResumeContinuesTheScheduledFile -only-testing:NightwellMusicTests/LibraryNavigationSessionTests -only-testing:NightwellMusicTests/PlaybackProgressPresentationTests -only-testing:NightwellMusicTests/PlaybackPresentationTests -only-testing:NightwellMusicTests/TrackSwipeInteractionTests -only-testing:NightwellMusicTests/OfflineDownloadPolicyTests -only-testing:NightwellMusicTests/DownloadLiveActivityTests -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+          xcrun simctl boot "$NIGHTWELL_SIMULATOR_ID" || true
+          xcrun simctl bootstatus "$NIGHTWELL_SIMULATOR_ID" -b
+          xcodebuild -project NightwellMusic.xcodeproj -scheme NightwellMusic -configuration Debug -destination "platform=iOS Simulator,id=$NIGHTWELL_SIMULATOR_ID" -derivedDataPath build-transport -resultBundlePath transport.xcresult -only-testing:NightwellMusicTests/NowPlayingTransportTests -only-testing:NightwellMusicTests/NativeEQPlaybackTests/testPauseStopsRenderingAndResumeContinuesTheScheduledFile -only-testing:NightwellMusicTests/LibraryNavigationSessionTests -only-testing:NightwellMusicTests/PlaybackProgressPresentationTests -only-testing:NightwellMusicTests/PlaybackPresentationTests -only-testing:NightwellMusicTests/TrackSwipeInteractionTests -only-testing:NightwellMusicTests/OfflineDownloadPolicyTests -only-testing:NightwellMusicTests/DownloadLiveActivityTests -only-testing:NightwellMusicTests/NativeRegressionTests/testOlderPlaybackSnapshotCannotOverwriteNewerQueueOrCheckpoint -only-testing:NightwellMusicTests/NativeRegressionTests/testSeasonalSelectionRejectsOrdinaryTracksAndPersistsMode -only-testing:NightwellMusicTests/NativeRegressionTests/testExplicitPauseDuringInterruptionPreventsAutomaticResume -only-testing:NightwellMusicTests/NativeRegressionTests/testRapidSeekKeepsLatestPositionWithoutStartingPausedPlayer -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+      - name: Preserve transport test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-transport-regression-results-${{ env.NW_IOS_VARIANT }}
+          path: transport.xcresult
+          if-no-files-found: ignore
 
   presentation-regression:
     name: Artist and search regression

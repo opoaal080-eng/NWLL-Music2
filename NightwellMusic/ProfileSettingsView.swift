@@ -369,7 +369,7 @@ struct ProfileSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .nightwellMonochromeGlass(radius: 25)
         .task { await store.refreshProfile(); nickname = store.profileNickname }
-        .onChange(of:selectedPhoto) { next in
+        .onChange(of: selectedPhoto) { _, next in
             guard let next, !busy else { return }
             busy=true
             Task {

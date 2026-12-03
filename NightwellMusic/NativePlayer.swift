@@ -950,6 +950,7 @@ final class NativePlayer {
             policy.allows(id: $0.id, origin: origin, owner: owner) &&
             (!seasonal || HolidayWave.matches(title: $0.title, artist: $0.artist))
         }
+        guard let selectedIndex = queue.firstIndex(where: { $0.id == selected }) else { return }
         cancelPendingNext()
         invalidateNextAudioWarmup()
         directForwardTrackID = nil
@@ -957,7 +958,6 @@ final class NativePlayer {
         attemptedTrackID = ""; attemptedTrackLoads = 0
         startupTimeout?.cancel(); startupTimeout = nil
         fadeInActive = false; fadeNextAutomatically = false
-        guard let selectedIndex = queue.firstIndex(where: { $0.id == selected }) else { return }
         offlineSwitchWork?.cancel(); offlineSwitchWork = nil
         onlineQueueBeforeOutage = nil
         resumeOriginalQueueAfterSong = false
@@ -1809,6 +1809,7 @@ final class NativePlayer {
     private var previousRestartAt: TimeInterval = -Double.infinity
     func step(_ direction: Int, restartCurrent: Bool = true) {
         guard !tracks.isEmpty, tracks.indices.contains(index) else { return }
+        if transportPausePending { finishTransportPause() }
          // Repeated Next is ignored while loading. It can skip only after
         // the player has shown the actual loading-failure message.
         if direction > 0, pendingNextIndex == nil, !waveWaiting,
@@ -1921,6 +1922,7 @@ final class NativePlayer {
         if repeatMode == 2 && !resumeFollowing {
             restartSmoothly()
         } else if waveActive && index + 1 >= tracks.count {
+            waveRefillFailures = 0
             waveWaiting = true
             enginePlayback.pause(); player.pause()
             refillWave(force: true)
