@@ -60,7 +60,7 @@ struct SmartRepeatPopover: View {
                     .padding(.vertical, 4)
                     .nightwellFeatureCard(13, selected: editing)
                     .accessibilityLabel("Количество воспроизведений")
-                    .onChange(of: countText) { value in
+                    .onChange(of: countText) { _, value in
                         let cleaned = String(value.filter { $0.isASCII && $0.isNumber }.prefix(2))
                         if cleaned != value { countText = cleaned }
                     }
@@ -295,9 +295,9 @@ struct TrackPersonalizationView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(spacing: 8) {
                 parameter("Начало", formatTime(start), value: $start, range: 0...max(0.1, duration - 1), step: 0.1)
-                    .onChange(of: start) { value in end = min(duration, max(end, value + 1)) }
+                    .onChange(of: start) { _, value in end = min(duration, max(end, value + 1)) }
                 parameter("Конец", formatTime(end), value: $end, range: 1...max(1.1, duration), step: 0.1)
-                    .onChange(of: end) { value in start = max(0, min(start, value - 1)) }
+                    .onChange(of: end) { _, value in start = max(0, min(start, value - 1)) }
                 HStack {
                     Text("Фрагмент").foregroundStyle(.secondary)
                     Spacer()
@@ -578,7 +578,7 @@ struct MusicIdentityView: View {
                 if store.account == nil { showAccountHistory = false }
                 else if showAccountHistory { await loadAccountHistory() }
             }
-            .onChange(of: showAccountHistory) { value in
+            .onChange(of: showAccountHistory) { _, value in
                 if value && accountHistory == nil { Task { await loadAccountHistory() } }
             }
         }
@@ -729,7 +729,7 @@ private struct MusicIdentityStories: View {
             }
             Text("По истории прослушиваний этого устройства").font(.caption).foregroundStyle(.secondary)
         }.padding(22).nightwellFeatureBackdrop().preferredColorScheme(.dark)
-        .onChange(of: period) { _ in page = 0 }
+        .onChange(of: period) { _, _ in page = 0 }
         .sheet(isPresented: $choosingCards, onDismiss: {
             guard let selection = pendingExport else { return }
             pendingExport = nil

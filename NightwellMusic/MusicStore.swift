@@ -15,8 +15,8 @@ import Network
 }
 // Metadata-only observers do not need to rebuild when the playhead advances.
 @MainActor final class PlaybackPresentation: ObservableObject {
-    let objectWillChange = ObservableObjectPublisher()
-    func invalidate() { objectWillChange.send() }
+    @Published private var revision = 0
+    func invalidate() { revision &+= 1 }
 }
 @MainActor final class PlaybackClock: ObservableObject {
     let status = TrackStatus()
@@ -930,25 +930,27 @@ struct NightwellAccountDevicesResponse: Decodable {
         NightwellWidgetBridge.shared.update(track: clock.current, playing: clock.playing,
                                             origin: origin, force: true)
         observers.append(NotificationCenter.default.addObserver(forName: BackgroundDownloads.changed, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            let progress = BackgroundDownloads.shared.progress
-            let statusChanged = self.downloadMessage != progress.message
-            let completedChanged = self.completedDownloadKeys != progress.completedKeys
-            let finished = self.downloading && !progress.active
-            if self.downloading != progress.active { self.downloading = progress.active }
-            if statusChanged { self.downloadMessage = progress.message }
-            if self.downloadFractions != progress.fractions { self.downloadFractions = progress.fractions }
-            if self.pendingDownloadKeys != progress.pendingKeys { self.pendingDownloadKeys = progress.pendingKeys }
-            if self.completedDownloadKeys != progress.completedKeys { self.completedDownloadKeys = progress.completedKeys }
-            // Updating a progress bar must not rescan offline storage each percent.
-            if completedChanged || finished {
-                self.downloadRefreshTask?.cancel()
-                self.downloadRefreshTask = Task {
-                    if !finished {
-                        do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let progress = BackgroundDownloads.shared.progress
+                let statusChanged = self.downloadMessage != progress.message
+                let completedChanged = self.completedDownloadKeys != progress.completedKeys
+                let finished = self.downloading && !progress.active
+                if self.downloading != progress.active { self.downloading = progress.active }
+                if statusChanged { self.downloadMessage = progress.message }
+                if self.downloadFractions != progress.fractions { self.downloadFractions = progress.fractions }
+                if self.pendingDownloadKeys != progress.pendingKeys { self.pendingDownloadKeys = progress.pendingKeys }
+                if self.completedDownloadKeys != progress.completedKeys { self.completedDownloadKeys = progress.completedKeys }
+                // Updating a progress bar must not rescan offline storage each percent.
+                if completedChanged || finished {
+                    self.downloadRefreshTask?.cancel()
+                    self.downloadRefreshTask = Task {
+                        if !finished {
+                            do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
+                        }
+                        guard !Task.isCancelled else { return }
+                        await self.refreshOffline()
                     }
-                    guard !Task.isCancelled else { return }
-                    await self.refreshOffline()
                 }
             }
         })
@@ -959,40 +961,46 @@ struct NightwellAccountDevicesResponse: Decodable {
         pendingDownloadKeys = progress.pendingKeys; completedDownloadKeys = progress.completedKeys
 
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.applicationIsActive = false
-            BackgroundDownloads.shared.setForeground(false)
-            self.cancelWavePreparation(keepPrepared: true)
-            self.connectionCheck?.cancel(); self.connectionCheck = nil
-            self.connectionCheckGeneration = UUID()
-            self.savePlayback(force: true)
-            MusicIdentityHistory.shared.flush()
-            // Final sync before the home screen becomes visible. The
-            // publisher will reload the WidgetKit timeline after POST succeeds.
-            NWWidgetServerPublisher.shared.update(
-                track: self.clock.current, playing: self.clock.playing,
-                account: self.account?.id, api: self.api, origin: self.origin)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.applicationIsActive = false
+                BackgroundDownloads.shared.setForeground(false)
+                self.cancelWavePreparation(keepPrepared: true)
+                self.connectionCheck?.cancel(); self.connectionCheck = nil
+                self.connectionCheckGeneration = UUID()
+                self.savePlayback(force: true)
+                MusicIdentityHistory.shared.flush()
+                // Final sync before the home screen becomes visible. The
+                // publisher will reload the WidgetKit timeline after POST succeeds.
+                NWWidgetServerPublisher.shared.update(
+                    track: self.clock.current, playing: self.clock.playing,
+                    account: self.account?.id, api: self.api, origin: self.origin)
+            }
         })
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.applicationIsActive = true
-            BackgroundDownloads.shared.setForeground(true)
-            self.prepareNextWaveIfNeeded()
-            self.checkConnection()
-            self.clock.sync()
-            // WidgetKit may have discarded a reload while the app was asleep.
-            NightwellWidgetBridge.shared.update(track: self.clock.current,
-                                                playing: self.clock.playing,
-                                                origin: self.origin, force: true)
-            NWWidgetServerPublisher.shared.update(track: self.clock.current,
-                playing: self.clock.playing, account: self.account?.id,
-                api: self.api, origin: self.origin, force: true)
-            // Restore orphaned background transfers when returning to the app.
-            BackgroundDownloads.shared.reconnect()
-            // A transfer may have finished while the UI was suspended.
-            Task { await self.refreshOffline() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.applicationIsActive = true
+                BackgroundDownloads.shared.setForeground(true)
+                self.prepareNextWaveIfNeeded()
+                self.checkConnection()
+                self.clock.sync()
+                // WidgetKit may have discarded a reload while the app was asleep.
+                NightwellWidgetBridge.shared.update(track: self.clock.current,
+                                                    playing: self.clock.playing,
+                                                    origin: self.origin, force: true)
+                NWWidgetServerPublisher.shared.update(track: self.clock.current,
+                    playing: self.clock.playing, account: self.account?.id,
+                    api: self.api, origin: self.origin, force: true)
+                // Restore orphaned background transfers when returning to the app.
+                BackgroundDownloads.shared.reconnect()
+                // A transfer may have finished while the UI was suspended.
+                Task { await self.refreshOffline() }
+            }
         })
-        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.savePlayback(force: true) })
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.savePlayback(force: true) }
+        })
     }
     private var sessionReady = false
     func start() async {

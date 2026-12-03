@@ -59,13 +59,13 @@ struct RibbonScene: View {
                 draw(context: context, size: size, colors: colors, time: smoothTime, energy: energy)
             }
         }
-        .onChange(of: playing) { value in
+        .onChange(of: playing) { _, value in
             if !value { frozenTime = Date().timeIntervalSinceReferenceDate }
         }
-        .onChange(of: animatePaused) { value in
+        .onChange(of: animatePaused) { _, value in
             if !value { frozenTime = Date().timeIntervalSinceReferenceDate }
         }
-        .onChange(of: active) { value in
+        .onChange(of: active) { _, value in
             if !value { frozenTime = Date().timeIntervalSinceReferenceDate }
         }
         .onAppear { updatePhaseSpeed() }
@@ -704,7 +704,7 @@ private struct ArtworkColorBackground: View {
                                      blue: 0.55 + Double(pixels[offset + 2]) / 255 * 0.45)
                     }
                 }
-            } catch { }
+            }
         }
     }
 }
@@ -871,8 +871,8 @@ struct FullPlayer: View {
 
     private var playerSearchAndUpdates: some View {
         playerClipUpdates
-            .onChange(of: coverStyle) { _ in refreshNativeMenu() }
-            .onChange(of: togetherSession.joined) { _ in refreshNativeMenu() }
+            .onChange(of: coverStyle) { _, _ in refreshNativeMenu() }
+            .onChange(of: togetherSession.joined) { _, _ in refreshNativeMenu() }
     }
 
     private var playerClipUpdates: some View {
@@ -888,7 +888,7 @@ struct FullPlayer: View {
                 availableClipURL = result
                 refreshNativeMenu()
             }
-            .onChange(of: availableClipURL) { _ in refreshNativeMenu() }
+            .onChange(of: availableClipURL) { _, _ in refreshNativeMenu() }
     }
 
     private var playerClipAlerts: some View {
@@ -914,11 +914,11 @@ struct FullPlayer: View {
 
     private var playerPlaybackUpdates: some View {
         playerWithSheets
-            .onChange(of: clock.displayCurrent?.id) { _ in refreshNativeMenu() }
-            .onChange(of: clock.id) { _ in
+            .onChange(of: clock.displayCurrent?.id) { _, _ in refreshNativeMenu() }
+            .onChange(of: clock.id) { _, _ in
                 showSmartRepeat = false; smartRepeatTrack = nil; showLyricSearch = false
             }
-            .onChange(of: store.likes) { _ in refreshNativeMenu() }
+            .onChange(of: store.likes) { _, _ in refreshNativeMenu() }
     }
 
     private var playerWithSheets: some View {
@@ -953,7 +953,7 @@ struct FullPlayer: View {
         .onReceive(store.lyrics.$value) { lyrics in
             if !showQueue { updateInlineLyricVisibility(lyrics: lyrics, position: clock.displayPosition) }
         }
-        .onChange(of: showQueue) { open in
+        .onChange(of: showQueue) { _, open in
             if !open { updateInlineLyricVisibility(lyrics: store.lyrics.value, position: clock.displayPosition) }
         }
         .onAppear {
@@ -2006,11 +2006,11 @@ struct LyricsView: View {
                 }
             }
             .onAppear { if active >= 0 { DispatchQueue.main.async { reader.scrollTo(active, anchor: .center) } } }
-            .onChange(of: followingPlayback) { following in
+            .onChange(of: followingPlayback) { _, following in
                 guard following, active >= 0 else { return }
                 withAnimation(.easeInOut(duration: 0.4)) { reader.scrollTo(active, anchor: .center) }
             }
-            .onChange(of: active) { next in
+            .onChange(of: active) { _, next in
                 guard next >= 0, followingPlayback else { return }
                 withAnimation(.easeInOut(duration: 0.3)) { reader.scrollTo(next, anchor: .center) }
             }
@@ -2311,7 +2311,7 @@ struct NativeSettings: View {
                     Text("Плавная подсветка слов и строк. Если точных таймкодов слов нет, движение рассчитывается по времени строки.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                     Toggle("Текст на главном экране", isOn: $ambientLyrics)
-                        .onChange(of: ambientLyrics) { enabled in
+                        .onChange(of: ambientLyrics) { _, enabled in
                             if enabled {
                                 store.lyrics.select(store.clock.current, api: store.api,
                                                     origin: store.origin, online: store.account != nil)
@@ -2320,7 +2320,7 @@ struct NativeSettings: View {
                     Text("Показывать строки песни на главной. По умолчанию включено.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                     Toggle("Текст под обложкой в плеере", isOn: $playerInlineLyrics)
-                        .onChange(of: playerInlineLyrics) { enabled in
+                        .onChange(of: playerInlineLyrics) { _, enabled in
                             if enabled {
                                 store.lyrics.select(store.clock.current, api: store.api,
                                                     origin: store.origin, online: store.account != nil)
@@ -2424,7 +2424,7 @@ struct NativeSettings: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }.padding(12).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16))
                     Toggle("Играть текущий трек до готовности следующего", isOn: $keepCurrentUntilNextReady)
-                        .onChange(of: keepCurrentUntilNextReady) { enabled in
+                        .onChange(of: keepCurrentUntilNextReady) { _, enabled in
                             NativePlayer.shared.setKeepCurrentUntilNextReady(enabled)
                         }
                     Text("При переключении название, исполнитель и обложка меняются сразу. Пока новый трек готовится, предыдущий продолжает звучать. Если выключить, переключение прервёт его сразу.")

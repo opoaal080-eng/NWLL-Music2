@@ -46,7 +46,7 @@ struct NightwellSearchScreen: View {
                                 )
                             }
                         }
-                        .onChange(of: store.query) { _ in store.scheduleSearch() }
+                        .onChange(of: store.query) { _, _ in store.scheduleSearch() }
 
                         if !store.query.isEmpty {
                             Button { store.query = "" } label: {

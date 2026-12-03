@@ -4,7 +4,7 @@ import Combine
 // Publishing each visible row rebuilt the full library while it was scrolling.
 @MainActor
 final class LibraryNavigationSession<Destination: Hashable>: ObservableObject {
-    let objectWillChange = ObservableObjectPublisher()
+    @Published private var presentationRevision = 0
     private var state: LibrarySessionState<Destination>
 
     init(overview: Destination) {
@@ -23,7 +23,7 @@ final class LibraryNavigationSession<Destination: Hashable>: ObservableObject {
 
     func remember(_ destination: Destination) {
         guard destination != state.lastVisited else { return }
-        objectWillChange.send()
+        presentationRevision &+= 1
         state.remember(destination)
     }
 
@@ -34,7 +34,7 @@ final class LibraryNavigationSession<Destination: Hashable>: ObservableObject {
     }
 
     func resetScroll(for destination: Destination) {
-        objectWillChange.send()
+        presentationRevision &+= 1
         state.resetScroll(for: destination)
     }
 }

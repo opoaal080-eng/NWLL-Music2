@@ -33,7 +33,7 @@ final class IndependentAudioMeter {
         worker = Task.detached(priority: .utility) { [weak self] in
             let cached = EnvelopeCache.read(key)
             guard !Task.isCancelled else { return }
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self, self.generation == expected else { return }
                 self.worker = nil
                 if let cached { self.accept(cached, key: key); return }
@@ -64,18 +64,18 @@ final class IndependentAudioMeter {
             let input: URL
             if NWZResourceLoader.compressed(file) {
                 guard let decoded = try? NWZ.compatibilityFile(file, cancelled: { Task.isCancelled }) else {
-                    await MainActor.run { self?.failed(expected: expected) }
+                    await MainActor.run { [weak self] in self?.failed(expected: expected) }
                     return
                 }
                 input = decoded
             } else { input = file }
             defer { if input != file { try? FileManager.default.removeItem(at: input) } }
             guard let value = try? TrackEnvelope.analyse(input, cancelled: { Task.isCancelled }), !Task.isCancelled else {
-                await MainActor.run { self?.failed(expected: expected) }
+                await MainActor.run { [weak self] in self?.failed(expected: expected) }
                 return
             }
             EnvelopeCache.write(value, key: currentKey)
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self, self.generation == expected else { return }
                 self.worker = nil; self.accept(value, key: currentKey)
             }

@@ -65,7 +65,7 @@ struct NightwellTrackSwipeCarousel<Content: View>: View {
             .contentShape(Rectangle())
             .highPriorityGesture(horizontalSwipe(width: width))
         }
-        .onChange(of: clock.displayID) { _ in
+        .onChange(of: clock.displayID) { _, _ in
             // A remote change, prepared-next handoff or manual button skips
             // any unfinished gesture so the carousel can never get stranded.
             if !committing {
