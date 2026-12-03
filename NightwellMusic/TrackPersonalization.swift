@@ -18,6 +18,14 @@ struct TrackSoundProfile: Codable, Equatable {
         return p
     }
     var needsEngine: Bool { enabled && (pitch != 0 || bands.contains { $0 != 0 }) }
+    // Acoustic emphasizes natural bass, instrument detail and vocal presence
+    // without modifying the playback speed, pitch or listener's volume.
+    static let acousticBands: [Double] = [2, -1.5, 1, 2.5, 2]
+    var acousticSelected: Bool { bands == Self.acousticBands }
+    mutating func applyAcoustic() {
+        bands = Self.acousticBands
+        enabled = true
+    }
 }
 
 struct TrackMoment: Codable, Identifiable, Equatable {
