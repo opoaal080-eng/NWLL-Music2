@@ -12,6 +12,7 @@ SCREENS={
  "Медиатека": ["Избранное","Ещё в медиатеке"],
  "Избранное": ["Избранное"],
  "Плейлисты": ["Плейлисты"],
+ "playlist-tracks": ["Мой плейлист 1","Воспроизвести","Nightwell Music · Исполнитель"],
  "player": ["СЕЙЧАС ИГРАЕТ","Звук трека","Текст песни","Прошедшее время","Оставшееся время"],
  "player-lyrics": ["Найти строку","Текст песни","Звук трека","Прошедшее время","Оставшееся время"],
  "queue": ["Очередь"],
@@ -74,7 +75,7 @@ try:
     adb("shell","wm","size","1080x2400");adb("shell","wm","density","420")
     for screen,expected in SCREENS.items():checked(screen,"1080",expected)
     adb("shell","wm","size","720x1280");adb("shell","wm","density","320")
-    for screen in ["Главная","Поиск","player","player-lyrics","settings","themes"]:checked(screen,"720",SCREENS[screen])
+    for screen in ["Главная","Поиск","playlist-tracks","player","player-lyrics","settings","themes"]:checked(screen,"720",SCREENS[screen])
     adb("shell","settings","put","system","accelerometer_rotation","0")
     adb("shell","settings","put","system","user_rotation","1")
     checked("player","landscape",SCREENS["player"])
