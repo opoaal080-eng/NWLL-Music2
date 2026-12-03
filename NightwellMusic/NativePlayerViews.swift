@@ -242,6 +242,9 @@ struct NativeHome: View {
         .accessibilityAction { togglePlayback() }
         .accessibilityAction(named: "Новая подборка") { requestNewWave() }
         .accessibilityAction(named: "Настроить подборку") { configureWave() }
+        .anchorPreference(key: HomeCoachAnchors.self, value: .bounds) {
+            HomeCoachAnchors.Value(play: $0)
+        }
     }
 
     private var loadingCaption: some View {
@@ -289,6 +292,9 @@ struct NativeHome: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transformAnchorPreference(key: HomeCoachAnchors.self, value: .bounds) {
+                $0.home = $1
+            }
             .padding(.bottom, bottomContentInset)
             .background { if appearance == .standard { HomeSparkles().allowsHitTesting(false) } }
             .contentShape(Rectangle())
