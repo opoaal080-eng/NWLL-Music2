@@ -1122,7 +1122,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             tracks: Array(clock.queue.prefix(1000)),
             position: clock.position, repeatMode: state["repeat"] as? Int ?? 0,
             shuffle: state["shuffle"] as? Bool ?? false, wave: state["wave"] as? Bool ?? false,
-            queuedIDs: state["queuedIds"] as? [String])
+            queuedIDs: state["queuedIds"] as? [String],
+            holidayWave: state["holidayWave"] as? Bool)
         if force { memory.save(origin, owner) }
         else { Task.detached(priority: .utility) { memory.save(origin, owner) } }
     }
@@ -1133,7 +1134,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             if offlineOnly { return local[track.id] }; return track
         }
         guard items.contains(where: { $0.id == memory.id }) else { return }
-        NativePlayer.shared.prepare(["id": memory.id, "queue": items.map(\.dictionary), "account": account?.id ?? "device", "position": memory.position * 1000, "wave": memory.wave, "queued_ids": memory.queuedIDs ?? [], "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [])
+        NativePlayer.shared.prepare(["id": memory.id, "queue": items.map(\.dictionary), "account": account?.id ?? "device", "position": memory.position * 1000, "wave": memory.wave, "holiday_wave": memory.holidayWave == true, "queued_ids": memory.queuedIDs ?? [], "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [])
         NativePlayer.shared.modes(repeatMode: memory.repeatMode, shuffle: memory.shuffle)
     }
     private func reportListening(skipped: Bool = false) {
@@ -1768,7 +1769,8 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     func play(_ track: Track, in queue: [Track], wave: Bool = false,
-              seedArtists: [String] = [], waveAudio: WaveStartupAudio? = nil) {
+              seedArtists: [String] = [], waveAudio: WaveStartupAudio? = nil,
+              holidayWave: Bool = false) {
         // Reuse the downloaded audio for tracks listed in favorites or playlists.
         let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard let selected = playbackSelection(track, downloaded: downloaded) else { return }
@@ -1785,7 +1787,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
             return remote
         }
-        NativePlayer.shared.prepare(["id": selected.id, "account": account?.id ?? "device", "wave": wave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [], typedQueue: localQueue, waveAudio: waveAudio)
+        NativePlayer.shared.prepare(["id": selected.id, "account": account?.id ?? "device", "wave": wave, "holiday_wave": holidayWave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [], typedQueue: localQueue, waveAudio: waveAudio)
         NativePlayer.shared.play()
         Task { await publishLiveSync(takeover: true) }
     }
@@ -1884,15 +1886,28 @@ struct NightwellAccountDevicesResponse: Decodable {
     func applyWaveSettings(_ value: WaveSettings) async throws {
         guard let id = account?.id else { authPresented = true; throw APIError(message: "Войди в аккаунт") }
         guard !loading else { throw APIError(message: "Дождись завершения текущей подборки") }
-        do {
-            let capabilities: WaveOptionsResponse = try await api.request("/api/wave-options")
-            guard capabilities.version >= 1 else { throw URLError(.unsupportedURL) }
-        } catch { throw APIError(message: "Для настроек подборки нужно обновить сервер Nightwell Music.") }
+        // Seasonal mode uses the existing search API, including cached and
+        // downloaded songs, and needs no new server-side option.
+        if !value.holidayEnabled && hasNetworkPath {
+            do {
+                let capabilities: WaveOptionsResponse = try await api.request("/api/wave-options")
+                guard capabilities.version >= 1 else { throw URLError(.unsupportedURL) }
+            } catch { throw APIError(message: "Для настроек подборки нужно обновить сервер Nightwell Music.") }
+        }
         guard account?.id == id else { throw CancellationError() }
         guard !loading else { throw APIError(message: "Дождись завершения текущей подборки") }
+        let previous = WaveSettings.read(origin, id)
+        if previous.holidayEnabled != value.holidayEnabled { lastWave = [] }
         value.save(origin, id)
         cancelWavePreparation()
+        error = ""
         await wave()
+        if value.holidayEnabled && !error.isEmpty {
+            let failure = error
+            previous.save(origin, id)
+            cancelWavePreparation()
+            throw APIError(message: failure)
+        }
     }
     private struct WaveScope: Equatable {
         let owner: String
@@ -1937,7 +1952,8 @@ struct NightwellAccountDevicesResponse: Decodable {
     private func usableWave(_ value: PreparedWave, scope: WaveScope) -> [Track] {
         guard value.scope == scope, Date().timeIntervalSince(value.created) < 180 else { return [] }
         let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
-        return WavePreparationPolicy.candidates(value.tracks, current: clock.id,
+        let candidates = scope.settings.holidayEnabled ? value.tracks.filter(HolidayWave.matches) : value.tracks
+        return WavePreparationPolicy.candidates(candidates, current: clock.id,
             previousStarter: waveStarterHistory.last, hidden: hidden, blockedArtists: blockedArtists)
     }
 
@@ -1964,11 +1980,42 @@ struct NightwellAccountDevicesResponse: Decodable {
         let excluded = WavePreparationPolicy.exclusions(recent: mixRecentIDs, queued: queued,
             hidden: hidden, starters: starters, current: currentID)
         let nonce = UUID().uuidString
+        let holidayLocal = scope.settings.holidayEnabled
+            ? (catalog + offline + favoriteTrackDetails + indexedPlaylistTracks + lastWave).filter(HolidayWave.matches)
+            : []
         wavePreparationScope = scope
         wavePreparationTask = Task(priority: force ? .userInitiated : .utility) { [weak self] in
             guard let self else { return nil }
             var prepared: PreparedWave?
             do {
+                if scope.settings.holidayEnabled {
+                    var found = holidayLocal
+                    var plan = NightwellSearch.RequestPlan(queries: Array(HolidayWave.queries.shuffled().prefix(6)), maxCalls: 12)
+                    var seen = Set(found.map(\.id))
+                    while found.count < 45, let request = plan.next(now: ProcessInfo.processInfo.systemUptime) {
+                        try Task.checkCancellation()
+                        if request.delay > 0 {
+                            try await Task.sleep(nanoseconds: UInt64(request.delay * 1_000_000_000))
+                        }
+                        do {
+                            let result: TrackResult = try await client.request(request.path, timeout: 10)
+                            try Task.checkCancellation()
+                            let matching = result.tracks.filter(HolidayWave.matches)
+                            found.append(contentsOf: matching.filter { seen.insert($0.id).inserted })
+                            plan.received(request, pending: result.search_pending == true,
+                                retryAfter: result.search_retry_after, relevant: !matching.isEmpty,
+                                now: ProcessInfo.processInfo.systemUptime)
+                        } catch is CancellationError { throw CancellationError() }
+                        catch { plan.failed(request, now: ProcessInfo.processInfo.systemUptime) }
+                    }
+                    let shuffled = found.shuffled()
+                    let fresh = await Task.detached(priority: .utility) {
+                        WavePreparationPolicy.candidates(shuffled, current: currentID,
+                            previousStarter: starters.last, hidden: hidden, blockedArtists: artists)
+                    }.value
+                    prepared = PreparedWave(scope: scope, tracks: fresh, created: Date(),
+                        message: fresh.isEmpty ? "Новогодние треки пока не найдены." : nil)
+                } else {
                 func path(_ ids: [String]) -> String {
                     let query = ids.joined(separator: ",").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
                     return "/api/wave?mix=" + nonce + scope.settings.query + "&exclude=" + query
@@ -1990,6 +2037,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                         previousStarter: starters.last, hidden: hidden, blockedArtists: artists)
                 }.value
                 prepared = PreparedWave(scope: scope, tracks: fresh, created: Date(), message: result.message)
+                }
             } catch {
                 if !Task.isCancelled {
                     prepared = PreparedWave(scope: scope, tracks: [], created: Date(), message: error.localizedDescription)
@@ -2079,11 +2127,14 @@ struct NightwellAccountDevicesResponse: Decodable {
             // Preserve existing cached-wave fallback, but never replay the
             // immediately previous starter or the currently playing track.
             let cached = hasNetworkPath ? lastWave : offline
-            tracks = WavePreparationPolicy.candidates(cached, current: clock.id,
+            let eligible = scope.settings.holidayEnabled ? cached.filter(HolidayWave.matches) : cached
+            tracks = WavePreparationPolicy.candidates(eligible, current: clock.id,
                 previousStarter: waveStarterHistory.last, hidden: hidden, blockedArtists: blockedArtists)
         }
         guard let first = tracks.first else {
-            error = ready?.message ?? "Нет подходящих треков. Измени настройки или попробуй позже."
+            error = scope.settings.holidayEnabled
+                ? (hasNetworkPath ? "Новогодние треки пока не найдены. Попробуй ещё раз." : "Нет скачанных новогодних треков.")
+                : (ready?.message ?? "Нет подходящих треков. Измени настройки или попробуй позже.")
             return
         }
         let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
@@ -2095,7 +2146,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         waveStarterHistory = Array(waveStarterHistory.suffix(16))
         lastWave = tracks
         saveSessionSnapshot()
-        play(first, in: tracks, wave: true, waveAudio: warmAudio)
+        play(first, in: tracks, wave: true, waveAudio: warmAudio, holidayWave: scope.settings.holidayEnabled)
         // Consuming a prepared wave immediately schedules a different one.
         // This task cannot start playback itself and never modifies the queue.
         prepareNextWaveIfNeeded()

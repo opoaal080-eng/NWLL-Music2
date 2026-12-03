@@ -11,6 +11,7 @@ struct PlaybackMemory: Codable {
     var shuffle: Bool
     var wave: Bool
     var queuedIDs: [String]? = nil
+    var holidayWave: Bool? = nil
     var savedAt: Date? = nil
 
     private struct PositionCheckpoint: Codable {
