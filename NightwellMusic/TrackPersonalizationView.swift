@@ -260,6 +260,32 @@ struct TrackPersonalizationView: View {
                 }
                 Divider().overlay(.white.opacity(0.08))
                 Text("Эквалайзер").font(.subheadline.weight(.semibold))
+                HStack(spacing: 8) {
+                    Button {
+                        sound.bands = [0, 0, 0, 0, 0]
+                    } label: {
+                        Text("Нейтральный").font(.caption.weight(.medium))
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .nightwellFeatureCard(20, selected: sound.bands == [0, 0, 0, 0, 0])
+                    }.buttonStyle(.plain)
+                    Button {
+                        sound.applyAcoustic()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "guitars")
+                            Text("Acoustic")
+                        }
+                        .font(.caption.weight(.medium))
+                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .nightwellFeatureCard(20, selected: sound.acousticSelected)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(sound.acousticSelected ? .isSelected : [])
+                }
+                if sound.acousticSelected {
+                    Text("Мягкий бас, выразительный вокал и детали живых инструментов.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 ForEach(0..<5, id: \.self) { i in
                     HStack(spacing: 12) {
                         Text(["60", "250", "1k", "4k", "12k"][i]).font(.caption.monospacedDigit())

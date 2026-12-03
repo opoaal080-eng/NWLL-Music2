@@ -21,6 +21,24 @@ private actor LyricsStub: LyricsService {
         }
         XCTFail("Client stopped waiting before the lyrics search completed")
     }
+    func testAcousticTrackPresetPreservesTransportAndPersists() throws {
+        var profile = TrackSoundProfile()
+        profile.speed = 0.8
+        profile.pitch = -2
+        profile.volume = 0.7
+        profile.applyAcoustic()
+        XCTAssertTrue(profile.enabled)
+        XCTAssertTrue(profile.needsEngine)
+        XCTAssertTrue(profile.acousticSelected)
+        XCTAssertEqual(profile.safe.bands, [2, -1.5, 1, 2.5, 2])
+        XCTAssertEqual(profile.speed, 0.8)
+        XCTAssertEqual(profile.pitch, -2)
+        XCTAssertEqual(profile.volume, 0.7)
+        let restored = try JSONDecoder().decode(TrackSoundProfile.self, from: JSONEncoder().encode(profile))
+        XCTAssertEqual(restored.safe, profile.safe)
+        profile.bands[0] = 0
+        XCTAssertFalse(profile.acousticSelected)
+    }
     func testWaveSettingsAreValidatedAndScopedToAccount() {
         let account = "wave_test_" + UUID().uuidString
         defer { UserDefaults.standard.removeObject(forKey: WaveSettings.key(origin, account)) }
