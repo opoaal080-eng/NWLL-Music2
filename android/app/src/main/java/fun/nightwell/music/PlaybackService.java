@@ -52,6 +52,10 @@ public final class PlaybackService extends MediaSessionService {
     private CacheDataSource.Factory cachedSources;
     private final ExecutorService audioPrefetchIO = Executors.newSingleThreadExecutor();
     private volatile int audioPrefetchGeneration = 0;
+    private long queueRevision;
+    long queueRevision(){return queueRevision;}
+    private long cachedQueueRevision=-1;
+    private JSONArray cachedQueueTracks=new JSONArray(),cachedQueueIds=new JSONArray();
     private int bufferChoiceSeconds = 0; // 0 means the existing fast 1-second initial buffer
 
     // Stage the next item on a silent ExoPlayer. The live queue remains untouched
@@ -480,6 +484,7 @@ public final class PlaybackService extends MediaSessionService {
         player.setHandleAudioBecomingNoisy(true);
         player.setWakeMode(C.WAKE_MODE_NETWORK);
         player.addListener(new Player.Listener() {
+            @Override public void onTimelineChanged(androidx.media3.common.Timeline timeline,int reason){if(reason==Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)queueRevision++;}
             @Override public void onMediaItemTransition(MediaItem item,int reason) {
                 if(item!=null&&!ChildPlaybackPolicy.read(PlaybackService.this).allows(origin,offlineAccount,item.mediaId)){player.pause();error="Трек не одобрен в детском режиме.";return;}
                 if(!momentID.isEmpty()&&(item==null||!momentID.equals(item.mediaId)))clearMoment(momentID);
@@ -679,17 +684,21 @@ public final class PlaybackService extends MediaSessionService {
             JSONObject data = new JSONObject(json);
             String nextOrigin = ServerAddress.normalize(data.getString("origin"));
             if (nextOrigin == null) return;
-            offlineAccount=data.optString("account","");
+            String nextAccount=data.optString("account","");
+            ChildPlaybackPolicy policy=ChildPlaybackPolicy.read(this);
             JSONArray queue = data.getJSONArray("queue");
             String id = data.getString("id");
             ArrayList<MediaSource> items = new ArrayList<>();
             java.util.ArrayList<String> selectedArtists=new java.util.ArrayList<>();
             int selected = -1;
-            for (int i=0;i<queue.length() && i<1000;i++) {
-                JSONObject track=queue.getJSONObject(i);String trackId=track.getString("id");
-                if (!trackId.matches("[A-Za-z0-9_-]+")||!ChildPlaybackPolicy.read(this).allows(nextOrigin,offlineAccount,trackId)) continue;
+            int requested=-1;
+            for(int i=0;i<queue.length();i++){JSONObject item=queue.optJSONObject(i);if(item!=null&&id.equals(item.optString("id"))){requested=i;break;}}
+            int start=requested<1000?0:Math.min(Math.max(0,requested-100),Math.max(0,queue.length()-1000));
+            for (int i=start;i<queue.length() && i<start+1000;i++) {
+                JSONObject track=queue.optJSONObject(i);if(track==null)continue;String trackId=track.optString("id");
+                if (!trackId.matches("[A-Za-z0-9_-]{1,80}")||!policy.allows(nextOrigin,nextAccount,trackId)) continue;
                 try {
-                    MediaSource source=mediaSource(mediaItem(track,nextOrigin));
+                    MediaSource source=mediaSource(mediaItem(track,nextOrigin,nextAccount,policy));
                     if (trackId.equals(id)) selected=items.size();
                     items.add(source);
                     selectedArtists.add(track.optString("artist","").toLowerCase(java.util.Locale.ROOT));
@@ -704,6 +713,7 @@ public final class PlaybackService extends MediaSessionService {
             }
             waveActive=false;cancelWaveRequest();
             player.stop();player.setPlayWhenReady(false);
+            offlineAccount=nextAccount;
             String account=data.optString("account","");
             if(!account.matches("[A-Za-z0-9_-]{1,80}"))account=String.valueOf(NativeAPI.cookie(this,nextOrigin));
             byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest((nextOrigin+"|"+account).getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -826,18 +836,19 @@ public final class PlaybackService extends MediaSessionService {
         return item.localConfiguration!=null && MimeTypes.APPLICATION_M3U8.equals(item.localConfiguration.mimeType)
                 ? hlsSources.createMediaSource(item) : fileSources.createMediaSource(item);
     }
-    private MediaItem mediaItem(JSONObject track,String base) throws Exception {
+    private MediaItem mediaItem(JSONObject track,String base) throws Exception {return mediaItem(track,base,offlineAccount,ChildPlaybackPolicy.read(this));}
+    private MediaItem mediaItem(JSONObject track,String base,String account,ChildPlaybackPolicy policy) throws Exception {
         NativeAPI.normalizeTrack(track);
         String id=track.getString("id");
-        if(!ChildPlaybackPolicy.read(this).allows(base,offlineAccount,id))throw new SecurityException("Track not approved");
+        if(!policy.allows(base,account,id))throw new SecurityException("Track not approved");
         if(!id.matches("[A-Za-z0-9_-]{1,80}"))throw new IllegalArgumentException("Invalid track");
         Bundle extras=new Bundle();extras.putString("track",track.toString());
         MediaMetadata.Builder metadata=new MediaMetadata.Builder().setTitle(track.optString("title"))
                 .setArtist(track.optString("artist")).setAlbumTitle(track.optString("album")).setExtras(extras);
         String cover=track.optString("cover_url","");
         if(cover.startsWith("/api/covers/"))metadata.setArtworkUri(Uri.parse(base).buildUpon().encodedPath(cover).build());
-        if(cover.startsWith("data:image/")&&cover.contains(","))try{byte[] bytes=android.util.Base64.decode(cover.substring(cover.indexOf(',')+1),android.util.Base64.DEFAULT);if(bytes.length<2*1024*1024)metadata.setArtworkData(bytes,MediaMetadata.PICTURE_TYPE_FRONT_COVER);}catch(Exception ignored){}
-        java.io.File saved=OfflineStore.audio(this,base,track.optString("_offline_account",offlineAccount),id);
+        if(cover.length()<2800000&&cover.startsWith("data:image/")&&cover.contains(","))try{byte[] bytes=android.util.Base64.decode(cover.substring(cover.indexOf(',')+1),android.util.Base64.DEFAULT);if(bytes.length<2*1024*1024)metadata.setArtworkData(bytes,MediaMetadata.PICTURE_TYPE_FRONT_COVER);}catch(Exception ignored){}
+        java.io.File saved=OfflineStore.audio(this,base,track.optString("_offline_account",account),id);
         if(saved!=null)return new MediaItem.Builder().setMediaId(id).setUri(Uri.fromFile(saved)).setMimeType(track.optString("_mime","audio/mp4")).setMediaMetadata(metadata.build()).build();
         if(track.optBoolean("_offline",false))throw new java.io.IOException("Offline file missing");
         boolean remote=StreamPolicy.usesHls(track.optBoolean("is_remote",false),track.optString("source"),track.optString("source_url"));
@@ -943,10 +954,12 @@ public final class PlaybackService extends MediaSessionService {
     }
     double level(){return player==null?0:audioMeter.level(player.isPlaying());}
     double bandLevel(int index){return player==null?0:audioMeter.band(index,player.isPlaying());}
-    private long lastSaved;
+    private long lastSaved;private long savedPosition=-1,savedRevision=-1;private String savedTrack="";private boolean savedPlaying;
     void persistPlayback(boolean force){
         if(player==null||player.getCurrentMediaItem()==null||origin.isEmpty()||!force&&android.os.SystemClock.elapsedRealtime()-lastSaved<2000)return;
-        lastSaved=android.os.SystemClock.elapsedRealtime();
+        long position=player.getCurrentPosition();String track=activeMediaId();boolean playing=player.getPlayWhenReady();
+        if(!force&&savedRevision==queueRevision&&track.equals(savedTrack)&&playing==savedPlaying&&Math.abs(position-savedPosition)<2000)return;
+        lastSaved=android.os.SystemClock.elapsedRealtime();savedPosition=position;savedRevision=queueRevision;savedTrack=track;savedPlaying=playing;
         try{JSONObject state=new JSONObject(snapshot(true));state.put("account",offlineAccount);getSharedPreferences("native-playback",MODE_PRIVATE).edit().putString(origin+"|"+(offlineAccount.isEmpty()?"device":offlineAccount),state.toString()).apply();}catch(Exception ignored){}
     }
     void restorePlayback(String base,String account){
@@ -1026,14 +1039,17 @@ public final class PlaybackService extends MediaSessionService {
             JSONArray seeds=new JSONArray();
             if(!waveSeedArtists.isEmpty())for(String artist:waveSeedArtists.split(","))seeds.put(artist);
             state.put("wave_seed_artists",seeds);state.put("wave",waveActive);state.put("waveSupported",true);
-            JSONArray fullQueue=new JSONArray();
-            for(int i=0;includeQueue&&i<player.getMediaItemCount();i++){
-                Bundle extras=player.getMediaItemAt(i).mediaMetadata.extras;
-                if(extras!=null)fullQueue.put(new JSONObject(extras.getString("track","{}")));
+            if(includeQueue&&cachedQueueRevision!=queueRevision){
+                JSONArray tracks=new JSONArray(),ids=new JSONArray();
+                for(int i=0;i<player.getMediaItemCount();i++){
+                    MediaItem entry=player.getMediaItemAt(i);Bundle extras=entry.mediaMetadata.extras;
+                    if(extras!=null)tracks.put(new JSONObject(extras.getString("track","{}")));
+                    ids.put(entry.mediaId);
+                }
+                cachedQueueTracks=tracks;cachedQueueIds=ids;cachedQueueRevision=queueRevision;
             }
-            state.put("queueTracks",fullQueue);
-            JSONArray ids=new JSONArray();for(int i=0;includeQueue&&i<player.getMediaItemCount();i++)ids.put(player.getMediaItemAt(i).mediaId);
-            state.put("queueIds",ids);state.put("queueCount",player.getMediaItemCount());
+            state.put("queueTracks",includeQueue?cachedQueueTracks:new JSONArray());
+            state.put("queueIds",includeQueue?cachedQueueIds:new JSONArray());state.put("queueCount",player.getMediaItemCount());
             return state.toString();
         } catch(Exception ex) { return "{}"; }
     }

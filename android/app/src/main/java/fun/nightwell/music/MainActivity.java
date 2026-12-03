@@ -311,6 +311,7 @@ public final class MainActivity extends Activity {
     private int favoriteRecoveryGeneration;
     private boolean favoriteRecoveryRunning;
     private TextView favoriteCount;
+    private long displayedQueueRevision=-1;
     private final java.util.LinkedHashMap<String,JSONArray> searchCache =
         new java.util.LinkedHashMap<String,JSONArray>(24,0.75f,true) {
             @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,JSONArray> entry) {
@@ -523,6 +524,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();BackgroundDownloads.reconcile(this);if(artworkGlow!=null)artworkGlow.running(!smokeMode);ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
     @Override protected void onPause(){super.onPause();if(redirectedToFirstRun)return;if(childEditingDialog!=null){childEditingDialog.dismiss();childEditingDialog=null;}ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(artworkGlow!=null)artworkGlow.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
+    @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(artworkCache!=null)artworkCache.trimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)searchCache.clear();}
     @Override protected void onDestroy(){if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     boolean isLandscapeLayout(){
@@ -3186,6 +3188,7 @@ public final class MainActivity extends Activity {
                     if(attempt==0&&!user.isEmpty()) {
                         // Do not block audio-track search while the artist directory responds.
                         io.execute(()->{
+                            if(gen!=generation||isDestroyed())return;
                             try {
                                 JSONObject artistData=api.request("api/artists?q="+java.net.URLEncoder.encode(text,"UTF-8")+"&limit=16");
                                 JSONArray serverArtists=artistData.optJSONArray("artists");
@@ -3533,7 +3536,7 @@ public final class MainActivity extends Activity {
     }
 
     void setLabel(TextView view,String value){if(view!=null&&!android.text.TextUtils.equals(view.getText(),value))view.setText(value);}
-    void updatePlayback(){if(smokeMode||playback==null)return;try{JSONObject state=new JSONObject(playback.snapshot(false));String next=state.optString("id");boolean trackChanged=!currentID.equals(next);boolean queueChanged=trackChanged||queue==null||queue.length()!=state.optInt("queueCount");if(queueChanged){queue=new JSONObject(playback.snapshot(true)).optJSONArray("queueTracks");}if(queue==null)queue=new JSONArray();
+    void updatePlayback(){if(smokeMode||playback==null)return;try{JSONObject state=new JSONObject(playback.snapshot(false));String next=state.optString("id");boolean trackChanged=!currentID.equals(next);boolean queueChanged=trackChanged||queue==null||queue.length()!=state.optInt("queueCount")||displayedQueueRevision!=playback.queueRevision();if(queueChanged){queue=new JSONObject(playback.snapshot(true)).optJSONArray("queueTracks");displayedQueueRevision=playback.queueRevision();}if(queue==null)queue=new JSONArray();
         if(queueChanged&&!user.isEmpty()&&!smokeMode){
             if(favoriteTracks.rememberLikedAndCount(queue,likes)>0)saveFavoriteIndex();
         }

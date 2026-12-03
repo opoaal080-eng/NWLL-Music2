@@ -9,8 +9,11 @@ import android.media.MediaFormat;
 
 final class OfflineStore {
     // An artwork/title record must never be mistaken for a playable download.
-    private static final java.util.Map<String,String> checked=new java.util.HashMap<>();
-    private static synchronized boolean playable(File file) {
+    private static final java.util.Map<String,String> checked=new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Object[] locks=new Object[64];
+    static { for(int i=0;i<locks.length;i++)locks[i]=new Object(); }
+    private static Object lock(File file){return locks[(file.getAbsolutePath().hashCode()&0x7fffffff)%locks.length];}
+    private static boolean playable(File file) {
         if(!file.isFile() || file.length()<=256 || file.length()>LIMIT)return false;
         String stamp=file.length()+"|"+file.lastModified(),key=file.getAbsolutePath();
         String cached=checked.get(key);
@@ -32,31 +35,48 @@ final class OfflineStore {
     static void importFile(Context context,String origin,android.net.Uri uri)throws Exception {
         String name="Локальный трек";
         try(android.database.Cursor cursor=context.getContentResolver().query(uri,null,null,null,null)){if(cursor!=null&&cursor.moveToFirst()){int index=cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);if(index>=0)name=cursor.getString(index);}}
-        byte[] bytes=NativeAPI.read(context.getContentResolver().openInputStream(uri),LIMIT);
+        
         String id="local_"+java.util.UUID.randomUUID().toString().replace("-","");
         File root=directory(context,origin,"device");
         String mime=context.getContentResolver().getType(uri);
         JSONObject meta=new JSONObject().put("id",id).put("title",name).put("artist","На этом устройстве").put("_offline",true).put("_offline_account","device").put("_mime",mime==null?"audio/mpeg":mime);
         File audio=new File(root,id+".m4a");
-        atomic(audio,bytes);
-        if(!playable(audio)){audio.delete();throw new IOException("Неподдерживаемый или повреждённый аудиофайл");}
-        atomic(new File(root,id+".json"),meta.toString().getBytes(StandardCharsets.UTF_8));
+        File temp=File.createTempFile("import-", ".tmp",root);
+        try{
+            long size=0;
+            try(InputStream in=context.getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(temp)){
+                if(in==null)throw new IOException("Unable to open audio");
+                byte[] buffer=new byte[32768];int count;
+                while((count=in.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();size+=count;if(size>LIMIT)throw new IOException("Слишком большой файл");out.write(buffer,0,count);}
+                out.getFD().sync();
+            }
+            if(!playable(temp))throw new IOException("Неподдерживаемый или повреждённый аудиофайл");
+            meta.put("offline_bytes",size);
+            synchronized(lock(audio)){
+                java.nio.file.Files.move(temp.toPath(),audio.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                checked.put(audio.getAbsolutePath(),"1|"+audio.length()+"|"+audio.lastModified());
+                try{atomic(new File(root,id+".json"),meta.toString().getBytes(StandardCharsets.UTF_8));}
+                catch(IOException ex){audio.delete();checked.remove(audio.getAbsolutePath());throw ex;}
+            }
+        }finally{temp.delete();checked.remove(temp.getAbsolutePath());}
     }
-    static synchronized void saveStream(Context context,String origin,String account,JSONObject track,InputStream input)throws Exception {
+    static void saveStream(Context context,String origin,String account,JSONObject track,InputStream input)throws Exception {
         String id=track.getString("id");if(!valid(id))throw new IOException("Invalid track");
-        File root=directory(context,origin,account),target=new File(root,id+".m4a"),temp=new File(root,id+".download.tmp");
+        File root=directory(context,origin,account),target=new File(root,id+".m4a"),temp=File.createTempFile("download-", ".tmp",root);
         long size=0;byte[] header=new byte[8];int headerSize=0;
         try{
             try(FileOutputStream out=new FileOutputStream(temp)){
-                byte[] buffer=new byte[16384];int n;while((n=input.read(buffer))!=-1){size+=n;if(size>LIMIT)throw new IOException("Слишком большой файл");if(headerSize<8){int copy=Math.min(n,8-headerSize);System.arraycopy(buffer,0,header,headerSize,copy);headerSize+=copy;}out.write(buffer,0,n);}out.getFD().sync();
+                byte[] buffer=new byte[16384];int n;while((n=input.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();size+=n;if(size>LIMIT)throw new IOException("Слишком большой файл");if(headerSize<8){int copy=Math.min(n,8-headerSize);System.arraycopy(buffer,0,header,headerSize,copy);headerSize+=copy;}out.write(buffer,0,n);}out.getFD().sync();
             }
             if(size<=256||headerSize<8||!new String(header,4,4,StandardCharsets.US_ASCII).equals("ftyp")||!playable(temp))throw new IOException("Invalid audio");
             JSONObject meta=new JSONObject(track.toString()).put("_offline",true).put("_offline_account",account).put("offline_bytes",size);
             byte[] bytes=meta.toString().getBytes(StandardCharsets.UTF_8);if(bytes.length>2*1024*1024)throw new IOException("Metadata too large");
-            java.nio.file.Files.move(temp.toPath(),target.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            checked.remove(target.getAbsolutePath());
-            atomic(new File(root,id+".json"),bytes);
-        }finally{temp.delete();}
+            synchronized(lock(target)){
+                java.nio.file.Files.move(temp.toPath(),target.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                checked.put(target.getAbsolutePath(),"1|"+target.length()+"|"+target.lastModified());
+                atomic(new File(root,id+".json"),bytes);
+            }
+        }finally{temp.delete();checked.remove(temp.getAbsolutePath());}
     }
     static final int LIMIT=32*1024*1024;
     private static boolean valid(String s){return s!=null&&s.matches("[A-Za-z0-9_-]{1,80}");}
@@ -65,17 +85,19 @@ final class OfflineStore {
         byte[] hash=MessageDigest.getInstance("SHA-256").digest((origin.replaceAll("/+$","")+"|"+account).getBytes(StandardCharsets.UTF_8));
         StringBuilder key=new StringBuilder();for(byte b:hash)key.append(String.format("%02x",b&255));
         String scope=account.matches("local_[a-f0-9]{64}")?account.substring(6):key.toString();
-        File root=new File(new File(context.getFilesDir(),"offline"),scope);if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Storage unavailable");return root;
+        File root=new File(new File(context.getFilesDir(),"offline"),scope);if(!root.isDirectory()&&!root.mkdirs()&&!root.isDirectory())throw new IOException("Storage unavailable");return root;
     }
-    static synchronized File audio(Context context,String origin,String account,String id){
+    static File audio(Context context,String origin,String account,String id){
         try{if(!valid(id))return null;File root=directory(context,origin,account),file=new File(root,id+".m4a");return new File(root,id+".json").isFile()&&playable(file)?file:null;}catch(Exception e){return null;}
     }
     private static void atomic(File file,byte[] data) throws IOException {
-        File temp=new File(file.getParentFile(),file.getName()+".tmp");
-        try(FileOutputStream out=new FileOutputStream(temp)){out.write(data);out.getFD().sync();}
-        if(!temp.renameTo(file)){temp.delete();throw new IOException("Unable to save");}
+        File temp=File.createTempFile("metadata-", ".tmp",file.getParentFile());
+        try{
+            try(FileOutputStream out=new FileOutputStream(temp)){out.write(data);out.getFD().sync();}
+            if(!temp.renameTo(file))throw new IOException("Unable to save");
+        }finally{temp.delete();}
     }
-    static synchronized String operation(Context context,String origin,String raw){
+    static String operation(Context context,String origin,String raw){
         try{
             JSONObject body=new JSONObject(raw);String op=body.getString("op");
             if(op.equals("listAll")){
@@ -104,7 +126,7 @@ final class OfflineStore {
                 }return new JSONObject().put("tracks",tracks).toString();
             }
             String id=body.getString("id");if(!valid(id))throw new IOException("Invalid track");File audio=new File(root,id+".m4a"),meta=new File(root,id+".json");
-            if(op.equals("remove")){meta.delete();audio.delete();checked.remove(audio.getAbsolutePath());return "{\"ok\":true}";}
+            if(op.equals("remove")){synchronized(lock(audio)){if(audio.exists()&&!audio.delete())throw new IOException("Audio delete failed");if(meta.exists()&&!meta.delete())throw new IOException("Metadata delete failed");checked.remove(audio.getAbsolutePath());}return "{\"ok\":true}";}
             String encoded=body.optString("audio");if(!op.equals("save")||encoded.length()>LIMIT*4/3+4)throw new IOException("Invalid audio");
             byte[] bytes=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT);if(bytes.length<=256||bytes.length>LIMIT||!new String(bytes,4,4,StandardCharsets.US_ASCII).equals("ftyp"))throw new IOException("Invalid audio");
             JSONObject track=body.getJSONObject("track");if(!track.optString("id").equals(id))throw new IOException("Invalid metadata");track.put("_offline",true).put("_offline_account",account).put("offline_bytes",bytes.length);
@@ -113,10 +135,12 @@ final class OfflineStore {
             try{
                 atomic(staging,bytes);
                 if(!playable(staging))throw new IOException("Invalid audio");
-                java.nio.file.Files.move(staging.toPath(),audio.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                checked.remove(audio.getAbsolutePath());
-                atomic(meta,metadata);
-            }finally{staging.delete();}
+                synchronized(lock(audio)){
+                    java.nio.file.Files.move(staging.toPath(),audio.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    checked.put(audio.getAbsolutePath(),"1|"+audio.length()+"|"+audio.lastModified());
+                    atomic(meta,metadata);
+                }
+            }finally{staging.delete();checked.remove(staging.getAbsolutePath());}
             return new JSONObject().put("ok",true).put("size",bytes.length).toString();
         }catch(Exception e){return "{\"error\":\"Не удалось сохранить трек на устройстве\"}";}
     }

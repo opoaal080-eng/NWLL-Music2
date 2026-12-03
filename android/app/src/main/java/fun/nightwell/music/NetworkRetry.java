@@ -39,7 +39,7 @@ final class NetworkRetry {
     private static boolean transientFailure(Exception e) {
         if (e instanceof HttpFailure) {
             int status = ((HttpFailure)e).status;
-            return status == 408 || status == 500 || status == 502 || status == 503 || status == 504;
+            return status == 408 || status == 429 || status == 500 || status == 502 || status == 503 || status == 504;
         }
         return e instanceof SocketTimeoutException || e instanceof ConnectException ||
             e instanceof UnknownHostException || e instanceof NoRouteToHostException ||
