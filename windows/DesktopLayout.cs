@@ -101,6 +101,7 @@ public partial class MainWindow
         PlayerAmbientLayer.Visibility = PlayerPage.Visibility == Visibility.Visible
             ? Visibility.Visible : Visibility.Collapsed;
         ApplyPlayerVectorIcons();
+        SetupIPhoneGestures();
         CreatePlaylistDirectory();
         CreateIPhoneLibrary();
         CreateQueuePane();

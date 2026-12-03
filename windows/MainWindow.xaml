@@ -51,6 +51,7 @@
     <Button Click="SearchClick" Visibility="Collapsed" Height="40" MinHeight="0" Margin="0,0,8,0" Style="{StaticResource QuietButton}" ToolTip="Поиск музыки">
      <StackPanel Orientation="Horizontal"><Path Data="M 8,0 A 8,8 0 1 1 7.99,0 M 14,14 L 20,20" Stroke="#B4B4B4" StrokeThickness="1.8" Width="16" Height="16" Stretch="Uniform" Margin="0,0,9,0"/><TextBlock Text="Поиск" Foreground="{DynamicResource SecondaryBrush}"/></StackPanel>
     </Button>
+    <Button x:Name="ProfileHeaderButton" Style="{StaticResource IconButton}" ToolTip="Профиль" Click="ProfileHeaderClick" AutomationProperties.Name="Профиль"><Path Data="M12,3 A4,4 0 1 0 12,11 A4,4 0 1 0 12,3 M4,21 V18 C4,13 20,13 20,18 V21" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="22" Height="22" Stretch="Uniform"/></Button>
     <Button x:Name="NavigationMenu" Click="MenuClick" Style="{StaticResource IconButton}" ToolTip="Скрыть медиатеку" AutomationProperties.Name="Показать или скрыть боковую панель">
      <Path Data="M 0,0 H 18 M 0,6 H 18 M 0,12 H 18" Stroke="#BEBEBE" StrokeThickness="1.6" Width="18" Height="12" Stretch="Uniform"/>
     </Button>
@@ -73,7 +74,7 @@
      </StackPanel>
      <Viewbox Grid.Row="1" Stretch="Uniform" StretchDirection="DownOnly" Margin="0,12,0,24"><StackPanel x:Name="HomeControls" VerticalAlignment="Center" HorizontalAlignment="Center">
       <Button x:Name="HomePlay" Width="88" Height="88" FontSize="30" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу" AutomationProperties.Name="Воспроизведение подборки"/>
-      <Button x:Name="HomeWaveButton" Content="Новая подборка" Width="210" Height="46" Margin="0,22,0,0" Click="WaveClick" Style="{StaticResource PrimaryButton}" ToolTip="Создать персональную подборку"/>
+      <Button x:Name="HomeWaveButton" Visibility="Collapsed" Content="Новая подборка" Width="210" Height="46" Margin="0,22,0,0" Click="WaveClick" Style="{StaticResource PrimaryButton}" ToolTip="Создать персональную подборку"/>
       <TextBlock x:Name="HomeWaveNote" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="275" Margin="0,8,0,0" Visibility="Collapsed"/>
 
      </StackPanel></Viewbox>

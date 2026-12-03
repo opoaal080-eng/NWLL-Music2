@@ -11,6 +11,23 @@ namespace Nightwell.Native;
 public partial class MainWindow
 {
     readonly Dictionary<string, Button> iphoneTabs = new();
+    bool homeHoldConsumed;
+    void ProfileHeaderClick(object sender,RoutedEventArgs e)=>OpenProfilePane();
+    void SetupIPhoneGestures()
+    {
+        var hold=new System.Windows.Threading.DispatcherTimer {Interval=TimeSpan.FromMilliseconds(600)};
+        hold.Tick+=async (_,_)=>{hold.Stop();if(!HomePlay.IsPressed)return;homeHoldConsumed=true;await NewWave();};
+        HomePlay.PreviewMouseLeftButtonDown+=(_,_)=>{homeHoldConsumed=false;hold.Start();};
+        HomePlay.PreviewMouseLeftButtonUp+=(_,_)=>hold.Stop();
+        HomePlay.LostMouseCapture+=(_,_)=>hold.Stop();
+        HomePlay.MouseLeave+=(_,_)=>hold.Stop();
+        HomePlay.PreviewKeyDown+=(_,_)=>homeHoldConsumed=false;
+        HomePlay.ToolTip="Нажми для воспроизведения, удерживай для новой подборки";
+        var menu=new ContextMenu();
+        var next=new MenuItem{Header="Новая подборка"};next.Click+=async(_,_)=>await NewWave();menu.Items.Add(next);
+        var settings=new MenuItem{Header="Настроить подборку"};settings.Click+=async(_,_)=>await Guard(TasteSettings);menu.Items.Add(settings);
+        HomePlay.ContextMenu=menu;
+    }
     void SetupIPhoneDock(Grid workspace)
     {
         workspace.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
