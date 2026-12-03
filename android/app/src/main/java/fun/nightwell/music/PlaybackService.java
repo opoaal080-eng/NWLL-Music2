@@ -69,6 +69,8 @@ public final class PlaybackService extends MediaSessionService {
     private long nextWarmRetryAt;
     private static final long NEXT_PREPARE_TIMEOUT=12000;
     private final FailedNextSkipPolicy failedNext=new FailedNextSkipPolicy();
+    private long waveNextDeadline;
+    private final Runnable waveNextTimeout=()->{if(pendingWaveNext){pendingWaveNext=false;waveNextDeadline=0;error="Не удалось загрузить следующий трек. Повтори переход.";}};
 
     private String activeMediaId(){
         MediaItem item=player==null?null:player.getCurrentMediaItem();
@@ -123,7 +125,7 @@ public final class PlaybackService extends MediaSessionService {
     }
     private void cancelPreparedNext() {
         pendingNextGeneration++;
-        nextPreparing = false; pendingWaveNext = false;
+        nextPreparing = false; pendingWaveNext = false;waveNextDeadline=0;waveHandler.removeCallbacks(waveNextTimeout);
         pendingNextIndex = C.INDEX_UNSET; pendingNextId = "";
         if(pendingNextTimeout != null) {
             waveHandler.removeCallbacks(pendingNextTimeout);
@@ -142,10 +144,18 @@ public final class PlaybackService extends MediaSessionService {
         player.seekTo(previous,0);
         if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();
     }
+    private void requestWaveNext(){
+        if(!waveActive||ChildPlaybackPolicy.read(this).enabled){pendingWaveNext=false;error="Подборка недоступна.";return;}
+        pendingWaveNext=true;waveRetryAt=0;waveNextDeadline=android.os.SystemClock.elapsedRealtime()+15000;
+        waveHandler.removeCallbacks(waveNextTimeout);waveHandler.postDelayed(waveNextTimeout,15000);
+        refillWave();
+    }
     void requestPreparedNext() {
         // The first Next always attempts normal preparation. Extra presses
         // during preparation are ignored, not interpreted as skip requests.
-        if(player == null || nextPreparing || pendingWaveNext) return;
+        if(player==null||nextPreparing)return;
+        if(pendingWaveNext&&android.os.SystemClock.elapsedRealtime()<waveNextDeadline)return;
+        if(pendingWaveNext){pendingWaveNext=false;waveHandler.removeCallbacks(waveNextTimeout);}
         clearMoment(momentID);clearSmartRepeat();
         int destination=player.getNextMediaItemIndex();
         final String currentId=activeMediaId();
@@ -160,12 +170,12 @@ public final class PlaybackService extends MediaSessionService {
             if(destination==C.INDEX_UNSET||destination==player.getCurrentMediaItemIndex()){
                 error=FailedNextSkipPolicy.FAILURE_MESSAGE+
                     ". Других треков для пропуска пока нет.";
-                if(waveActive){pendingWaveNext=true;refillWave();}
+                if(waveActive)requestWaveNext();
                 return;
             }
         }
         if(destination == C.INDEX_UNSET) {
-            if(waveActive) { pendingWaveNext = true;waveRetryAt=0;refillWave(); }
+            if(waveActive)requestWaveNext();
             else error="В очереди нет следующего трека.";
             return;
         }
@@ -199,7 +209,9 @@ public final class PlaybackService extends MediaSessionService {
         if(next==C.INDEX_UNSET||next==player.getCurrentMediaItemIndex())return;
         MediaItem candidate=player.getMediaItemAt(next);
         if(candidate.localConfiguration==null||"file".equals(candidate.localConfiguration.uri.getScheme()))return;
-        prepareNextIndex(next,false);
+        // Native playlist preloading uses the actual upcoming media period.
+        // Never create a second decoder for speculative background work.
+        player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(5_000_000L));
     }
     private void armNextTimeout(int ticket){
         pendingNextTimeout=()->{
@@ -405,7 +417,7 @@ public final class PlaybackService extends MediaSessionService {
     private long waveRetryAt;
     private final ArrayDeque<String> waveSeen = new ArrayDeque<>();
     private final ExecutorService waveIO = Executors.newSingleThreadExecutor();
-    private final ExecutorService listeningIO = Executors.newSingleThreadExecutor();
+    private final ExecutorService listeningIO = new java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(64),new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
     private final com.google.common.util.concurrent.ListeningExecutorService artworkIO = com.google.common.util.concurrent.MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
     private final Handler waveHandler = new Handler(Looper.getMainLooper());
     private final Runnable waveTick = new Runnable() { public void run() {
@@ -524,6 +536,7 @@ public final class PlaybackService extends MediaSessionService {
             .setBufferDurationsMs(20000,60000,playbackBufferMs,Math.max(3000,playbackBufferMs))
             .setPrioritizeTimeOverSizeThresholds(bufferChoiceSeconds!=0).build();
         player = new ExoPlayer.Builder(this,renderers).setLoadControl(buffering).setMediaSourceFactory(fileSources).build();
+        player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(5_000_000L));
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true);
         player.setHandleAudioBecomingNoisy(true);
@@ -775,7 +788,7 @@ public final class PlaybackService extends MediaSessionService {
                 if(!artist.isEmpty()&&artist.length()<100)seeds.add(artist);
             }
             waveSeedArtists=android.text.TextUtils.join(",",seeds);
-            if(!waveActive||!nextWave)waveSeen.clear();
+            waveSeen.clear();
             waveOriginalOrder.clear();holidayWave=nextWave&&nextHoliday;waveActive=nextWave;waveGeneration++;waveLoading=false;waveRetryAt=0;
             if(waveActive){player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);shuffleMode=0;}
             queueArtists=selectedArtists;
@@ -792,6 +805,7 @@ public final class PlaybackService extends MediaSessionService {
             readyAfterMs=player.getPlaybackState()==Player.STATE_READY ? 0 : -1;
             audibleAfterMs=-1;
         }
+        bufferingRecoveries=0;
         if(player.getPlaybackState()==Player.STATE_IDLE&&player.getMediaItemCount()>0)player.prepare();
         player.play();refillWave();
     }
@@ -895,6 +909,7 @@ public final class PlaybackService extends MediaSessionService {
             if(shuffleMode==2){String last=String.valueOf(player.getCurrentMediaItem().mediaMetadata.artist);for(int i=0;i<ids.size();i++){if(last.equals(artists.get(ids.get(i))))for(int j=i+1;j<ids.size();j++)if(!last.equals(artists.get(ids.get(j)))){java.util.Collections.swap(ids,i,j);break;}last=artists.get(ids.get(i));}}
         }
         for(int i=0;i<ids.size();i++){int destination=start+i;for(int j=destination;j<count;j++)if(ids.get(i).equals(player.getMediaItemAt(j).mediaId)){if(j!=destination)player.moveMediaItem(j,destination);break;}}
+        waveOriginalOrder.keySet().retainAll(new java.util.HashSet<>(ids));
         if(shuffleMode==0)waveOriginalOrder.clear();
     }
     private MediaSource mediaSource(MediaItem item) {
@@ -915,7 +930,7 @@ public final class PlaybackService extends MediaSessionService {
         String cover=track.optString("cover_url","");
         if(cover.startsWith("/api/covers/"))metadata.setArtworkUri(Uri.parse(base).buildUpon().encodedPath(cover).build());
         if(cover.length()<2800000&&cover.startsWith("data:image/")&&cover.contains(","))try{byte[] bytes=android.util.Base64.decode(cover.substring(cover.indexOf(',')+1),android.util.Base64.DEFAULT);if(bytes.length<2*1024*1024)metadata.setArtworkData(bytes,MediaMetadata.PICTURE_TYPE_FRONT_COVER);}catch(Exception ignored){}
-        java.io.File saved=OfflineStore.audio(this,base,track.optString("_offline_account",account),id);
+        java.io.File saved=OfflineStore.audioForOwner(this,base,account,track.optString("_offline_account",account),id);
         if(saved!=null)return new MediaItem.Builder().setMediaId(id).setUri(Uri.fromFile(saved)).setMimeType(track.optString("_mime","audio/mp4")).setMediaMetadata(metadata.build()).build();
         if(track.optBoolean("_offline",false))throw new java.io.IOException("Offline file missing");
         boolean remote=StreamPolicy.usesHls(track.optBoolean("is_remote",false),track.optString("source"),track.optString("source_url"));
@@ -933,11 +948,11 @@ public final class PlaybackService extends MediaSessionService {
             base+"api/audio-quality/stream/"+id+"?quality="+quality+"&format=hls":
             base+"api/stream/"+id+"?cache=1&format="+(remote?"hls":"file");
         MediaItem.Builder item=new MediaItem.Builder().setMediaId(id).setUri(stream).setMediaMetadata(metadata.build());
-        if(remote)item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        if(remote||(supported&&soundcloud&&("economy".equals(quality)||"high".equals(quality))))item.setMimeType(MimeTypes.APPLICATION_M3U8);
         return item.build();
     }
     private void cancelWaveRequest() {
-        waveGeneration++;waveLoading=false;waveRequest.cancel();
+        waveGeneration++;waveLoading=false;pendingWaveNext=false;waveNextDeadline=0;waveHandler.removeCallbacks(waveNextTimeout);waveRequest.cancel();
     }
     private void rememberPlayed(String id) {
         if(origin.isEmpty())return;
@@ -1000,7 +1015,7 @@ public final class PlaybackService extends MediaSessionService {
             waveHandler.post(()->{
                 if(!waveRequest.complete(ticket)||generation!=waveGeneration||!waveActive)return;
                 waveLoading=false;waveRetryAt=System.currentTimeMillis()+5000;
-                if(data==null){pendingWaveNext=false;error=message;return;}
+                if(data==null){pendingWaveNext=false;waveNextDeadline=0;waveHandler.removeCallbacks(waveNextTimeout);error=message;return;}
                 try {
                     JSONArray raw=data.getJSONArray("tracks");ArrayList<MediaSource> fresh=new ArrayList<>();
                     HashSet<String> waiting=new HashSet<>(waveSeen);
@@ -1009,15 +1024,15 @@ public final class PlaybackService extends MediaSessionService {
                     for(JSONObject track:RecommendationOrder.arrange(candidates,recent,hidden,blockedArtists,player.getCurrentMediaItem()==null?"":player.getCurrentMediaItem().mediaId,t->t.optString("id"),t->t.optString("title"),t->t.optString("artist"))){
                         if(waiting.add(track.getString("id")))fresh.add(mediaSource(mediaItem(track,base)));
                     }
-                    if(fresh.isEmpty()){pendingWaveNext=false;error=seasonal?"Новогодние треки пока не найдены.":data.optString("message","Новые треки пока не найдены.");if(seasonal)waveRetryAt=System.currentTimeMillis()+30000;return;}
+                    if(fresh.isEmpty()){pendingWaveNext=false;waveNextDeadline=0;waveHandler.removeCallbacks(waveNextTimeout);error=seasonal?"Новогодние треки пока не найдены.":data.optString("message","Новые треки пока не найдены.");if(seasonal)waveRetryAt=System.currentTimeMillis()+30000;return;}
                     boolean ended=player.getPlaybackState()==Player.STATE_ENDED,continuePlaying=player.getPlayWhenReady();
                     int remove=Math.max(0,player.getCurrentMediaItemIndex()-5);
                     if(remove>0)player.removeMediaItems(0,remove);
                     int firstNew=player.getMediaItemCount();player.addMediaSources(fresh);error="";if(shuffleMode!=0&&!nextPreparing)reorderWaveUpcoming();
                     waveRetryAt=System.currentTimeMillis()+30000;
-                    if(pendingWaveNext){pendingWaveNext=false;requestPreparedNext();}
+                    if(pendingWaveNext){pendingWaveNext=false;waveNextDeadline=0;waveHandler.removeCallbacks(waveNextTimeout);requestPreparedNext();}
                     else if(ended&&continuePlaying){player.seekTo(firstNew,0);player.prepare();player.play();}
-                }catch(Exception ignored){pendingWaveNext=false;error=message;}
+                }catch(Exception failure){pendingWaveNext=false;waveNextDeadline=0;waveHandler.removeCallbacks(waveNextTimeout);error=message;android.util.Log.w("NightwellMusic","Wave refill failed",failure);}
             });
         });
     }
@@ -1049,12 +1064,13 @@ public final class PlaybackService extends MediaSessionService {
     }
     private void reportListening(){reportListening(false);}
     private void reportListening(boolean skipped){
-        reportedAt=android.os.SystemClock.elapsedRealtime();if(listenedID.isEmpty()||offlineAccount.isEmpty()||offlineAccount.equals("device")||listenedID.startsWith("local_")||listenedSeconds<=0)return;
+        reportedAt=android.os.SystemClock.elapsedRealtime();if(listenedID.isEmpty()||listenedOwner.isEmpty()||listenedOwner.equals("device")||listenedID.startsWith("local_")||listenedSeconds<=0)return;
         if(skipped&&waveActive&&listenedSeconds>=3&&listenedSeconds<30)
-            SkipFeedback.record(this,origin,offlineAccount,listenedID);
+            SkipFeedback.record(this,listenedOrigin,listenedOwner,listenedID);
         ArtistTaste.learn(this,listenedSession,listenedArtist,listenedSeconds,skipped);
-        final String id=listenedID,sid=listenedSession,base=origin;final double seconds=listenedSeconds;
+        final String id=listenedID,sid=listenedSession,base=listenedOrigin,owner=listenedOwner;final double seconds=listenedSeconds;
         listeningIO.execute(()->{
+            if(!owner.equals(getSharedPreferences("native-api",MODE_PRIVATE).getString("account","")))return;
             NativeAPI client=new NativeAPI(this,base);
             try{client.request("api/listening","POST",new JSONObject()
                 .put("session_id",sid).put("track_id",id)

@@ -16,7 +16,11 @@ final class DockBackdropView extends View {
     private final RectF output=new RectF();
     private Bitmap sample,blurred;
     private Canvas capture;
-    private int[] pixels,work;
+    private int[] pixels,work,lastSample;
+    private final java.util.concurrent.ExecutorService blurIO=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean busy;private int revision;
+    private long lastCapture;
+    private static final long FRAME_MS=125;
     private int sw,sh;
     private final int overscan;
     private final float scale;
@@ -35,10 +39,10 @@ final class DockBackdropView extends View {
         blurred=Bitmap.createBitmap(sw,sh,Bitmap.Config.ARGB_8888);
         capture=new Canvas(sample);pixels=new int[sw*sh];work=new int[pixels.length];
     }
-    private void release(){sample=null;blurred=null;capture=null;pixels=null;work=null;}
+    private void release(){revision++;sample=null;blurred=null;capture=null;pixels=null;work=null;lastSample=null;}
     private static int clamp(int x,int max){return Math.max(0,Math.min(max,x));}
     private static int color(int r,int g,int b,int n){return 0xff000000|((r/n)<<16)|((g/n)<<8)|(b/n);}
-    private void horizontal(int radius){
+    private static void horizontal(int[] pixels,int[] work,int sw,int sh,int radius){
         int span=radius*2+1;
         for(int y=0;y<sh;y++){
             int row=y*sw,r=0,g=0,b=0;
@@ -50,7 +54,7 @@ final class DockBackdropView extends View {
             }
         }
     }
-    private void vertical(int radius){
+    private static void vertical(int[] pixels,int[] work,int sw,int sh,int radius){
         int span=radius*2+1;
         for(int x=0;x<sw;x++){
             int r=0,g=0,b=0;
@@ -66,6 +70,10 @@ final class DockBackdropView extends View {
         super.onDraw(canvas);
         int w=getWidth(),h=getHeight();if(w<=0||h<=0||scene.getHeight()==0)return;
         allocate(w,h);
+        output.set(0,-overscan,w,h);if(blurred!=null)canvas.drawBitmap(blurred,null,output,ink);
+        long now=android.os.SystemClock.uptimeMillis();
+        if(busy||now-lastCapture<FRAME_MS){if(!busy&&isShown()&&hasWindowFocus())postInvalidateDelayed(Math.max(1,FRAME_MS-(now-lastCapture)));return;}
+        lastCapture=now;
         float startY=0;View current=this;
         while(current!=scene&&current.getParent() instanceof View){
             startY+=current.getTop();current=(View)current.getParent();
@@ -82,24 +90,32 @@ final class DockBackdropView extends View {
         }
         capture.restoreToCount(saved);
         sample.getPixels(pixels,0,sw,0,0,sw,sh);
-        // Two separable passes at ~4 samples per dp of downsampling.
-        int radius=Math.max(1,Math.round(20*getResources().getDisplayMetrics().density*scale));
-        for(int pass=0;pass<2;pass++){horizontal(radius);vertical(radius);}
-        // Apply the alpha mask AFTER blur. No colored overlay and no top edge.
-        for(int y=0;y<sh;y++){
-            float pos=Math.max(0,Math.min(1,((y+.5f)*(h+overscan)/sh-overscan)/h));
-            float t=Math.max(0,Math.min(1,(pos-.025f)/.72f));
-            float smooth=t*t*(3-2*t);
-            int alpha=Math.round(235*smooth);
-            for(int x=0;x<sw;x++){int i=y*sw+x;pixels[i]=(pixels[i]&0xffffff)|(alpha<<24);}
-        }
-        blurred.setPixels(pixels,0,sw,0,0,sw,sh);output.set(0,-overscan,w,h);
-        canvas.drawBitmap(blurred,null,output,ink);
-        // Blur is intentionally sampled at a low rate; it must not compete
-        // with playback, scrolling or the live artwork glow.
-        if(isShown()&&getWindowVisibility()==VISIBLE&&hasWindowFocus()&&android.animation.ValueAnimator.areAnimatorsEnabled())postInvalidateDelayed(125);
+        if(java.util.Arrays.equals(lastSample,pixels)){scheduleFrame();return;}
+        lastSample=pixels.clone();
+        final int[] input=pixels.clone();final int[] scratch=new int[input.length];
+        final int width=sw,height=sh,ticket=revision,viewHeight=h,extra=overscan;
+        final int radius=Math.max(1,Math.round(20*getResources().getDisplayMetrics().density*scale));
+        busy=true;
+        try{blurIO.execute(()->{
+            for(int pass=0;pass<2;pass++){horizontal(input,scratch,width,height,radius);vertical(input,scratch,width,height,radius);}
+            for(int y=0;y<height;y++){
+                float pos=Math.max(0,Math.min(1,((y+.5f)*(viewHeight+extra)/height-extra)/viewHeight));
+                float t=Math.max(0,Math.min(1,(pos-.025f)/.72f));
+                int alpha=Math.round(235*t*t*(3-2*t));
+                for(int x=0;x<width;x++){int i=y*width+x;input[i]=(input[i]&0xffffff)|(alpha<<24);}
+            }
+            post(()->{
+                busy=false;if(ticket==revision&&blurred!=null&&isAttachedToWindow()){
+                    blurred.setPixels(input,0,width,0,0,width,height);invalidate();
+                }
+                scheduleFrame();
+            });
+        });}catch(java.util.concurrent.RejectedExecutionException ignored){busy=false;}
+    }
+    private void scheduleFrame(){
+        if(isShown()&&getWindowVisibility()==VISIBLE&&hasWindowFocus()&&android.animation.ValueAnimator.areAnimatorsEnabled())postInvalidateDelayed(FRAME_MS);
     }
     @Override protected void onWindowVisibilityChanged(int visibility){super.onWindowVisibilityChanged(visibility);if(visibility==VISIBLE)invalidate();else release();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)invalidate();}
-    @Override protected void onDetachedFromWindow(){release();super.onDetachedFromWindow();}
+    @Override protected void onDetachedFromWindow(){release();blurIO.shutdownNow();super.onDetachedFromWindow();}
 }

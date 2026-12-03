@@ -106,7 +106,7 @@ final class ArtworkCache {
             k -> submit(() -> decodeAndFetch(origin,path,identity,size)));
         job.whenComplete((result,error) -> {
             inFlight.remove(identity,job);
-            if (error != null || result == null) markUnavailable(identity);
+            if (error != null || result == null) {if(io.getQueue().remainingCapacity()>0)markUnavailable(identity);}
             else retryAfter.remove(identity);
         });
         return job;
@@ -140,7 +140,7 @@ final class ArtworkCache {
             if (folder.exists() || folder.mkdirs()) {
                 File tmp = new File(folder,digest(origin+path)+"."+java.util.UUID.randomUUID()+".tmp");
                 try {try (FileOutputStream out=new FileOutputStream(tmp)) {out.write(bytes);}tmp.renameTo(saved);}finally{tmp.delete();}
-                if (savedCount.incrementAndGet()%20==0) prune(folder);
+                if (savedCount.incrementAndGet()%10==0) prune(folder);
             }
             return bitmap;
         } catch (Exception ignored) {
@@ -160,6 +160,7 @@ final class ArtworkCache {
         BitmapFactory.decodeByteArray(data,0,data.length,options);
         if (options.outWidth<=0||options.outHeight<=0)return null;
         int largest=Math.max(options.outWidth,options.outHeight),sample=1;
+        if(largest>32768)return null;
         while(largest/sample>size&&largest/(sample*2)>=size/2)sample*=2;
         options.inJustDecodeBounds=false;
         options.inSampleSize=sample;

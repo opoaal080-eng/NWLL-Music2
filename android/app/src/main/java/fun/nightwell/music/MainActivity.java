@@ -2315,9 +2315,10 @@ public final class MainActivity extends Activity {
             addSpacedAction(offlineActions,sheetAction("＋  Добавить аудиофайлы",this::importFiles),10);
             TextView repairNotice=text("",13);
             offlineActions.addView(repairNotice);
-            task(()->new JSONObject(OfflineStore.operation(this,origin,"{\"op\":\"listAll\"}")),v->{
-                if(!screen.equals("Офлайн"))return;
-                shown=v.optJSONArray("tracks");
+            final String offlineOwner=user.isEmpty()?"device":user;final String offlineOrigin=origin;
+            task(()->new JSONObject(OfflineStore.operation(this,offlineOrigin,new JSONObject().put("op","listAll").put("account",offlineOwner).toString())),v->{
+                if(!screen.equals("Офлайн")||!offlineOrigin.equals(origin)||!offlineOwner.equals(user.isEmpty()?"device":user))return;
+                shown=v.optJSONArray("tracks");if(shown==null)shown=new JSONArray();
                 if(favoriteTracks.rememberLikedAndCount(shown,likes)>0)saveFavoriteIndex();
                 JSONArray damaged=v.optJSONArray("damaged"),retryable=new JSONArray();
                 if(damaged!=null&&damaged.length()>0){
@@ -2959,7 +2960,7 @@ public final class MainActivity extends Activity {
             }else if(page!=null)navigate(page);}catch(JSONException e){throw new IllegalStateException(e);}}
     String friendly(Exception error){if(error instanceof java.net.UnknownHostException||error instanceof java.net.ConnectException||error instanceof java.net.SocketTimeoutException)return "Нет соединения. Офлайн-файлы доступны в меню.";String message=error.getMessage();return message!=null&&!message.startsWith("Unable")&&message.length()<180?message:"Не удалось выполнить действие. Повтори попытку.";}
     interface Work{JSONObject run()throws Exception;} interface Done{void run(JSONObject value);}
-    void task(Work work,Done done){io.execute(()->{try{JSONObject value=work.run();ui.post(()->{if(!isDestroyed())done.run(value);});}catch(Exception ex){ui.post(()->{if(!isDestroyed())status.setText(friendly(ex));});}});}
+    void task(Work work,Done done){if(isDestroyed()||io.isShutdown())return;try{io.execute(()->{try{JSONObject value=work.run();ui.post(()->{if(!isDestroyed())done.run(value);});}catch(Exception ex){ui.post(()->{if(!isDestroyed()&&status!=null)status.setText(friendly(ex));});}});}catch(java.util.concurrent.RejectedExecutionException busy){if(status!=null)status.setText("Слишком много запросов. Повтори чуть позже.");}}
     // Fill a small playlist index one by one in a separate executor.
     // Search and all playback requests continue independently.
     private void warmPlaylistSearchIndex(JSONArray list,String owner,long revision){
@@ -4648,7 +4649,7 @@ public final class MainActivity extends Activity {
         java.util.List<String> actionsList=new java.util.ArrayList<>();
         actionsList.add("Твой ритм по треку");
         actionsList.add(video?"Клип":"Найти клип");
-        boolean downloaded=OfflineStore.audio(this,origin,user,id)!=null;
+        boolean downloaded=OfflineStore.audioForOwner(this,origin,user,track.optString("_offline_account",user),id)!=null;
         actionsList.addAll(java.util.Arrays.asList(
             likes.contains(id)?"Убрать из избранного":"В избранное",
             downloaded?"Удалить загрузку":"Скачать","Поделиться","Добавить в плейлист",
@@ -4676,9 +4677,9 @@ public final class MainActivity extends Activity {
                 else if(n==1){
                     if(downloaded){
                         task(()->new JSONObject(OfflineStore.operation(this,origin,
-                            new JSONObject().put("op","remove").put("account",user)
+                            new JSONObject().put("op","remove").put("account",track.optString("_offline_account",user.isEmpty()?"device":user))
                                 .put("id",id).toString())),
-                            result->{status.setText("Загрузка удалена");if(screen.equals("Офлайн"))showScreen();});
+                            result->{status.setText(result.optBoolean("ok")?"Загрузка удалена":result.optString("error","Не удалось удалить загрузку"));if(screen.equals("Офлайн"))showScreen();});
                     }else download(new JSONArray().put(track));
                 }
                 else if(n==2)share(origin+"track/"+id);

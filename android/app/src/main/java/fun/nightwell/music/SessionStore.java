@@ -17,6 +17,8 @@ final class SessionStore {
     private static final String ALIAS="nightwell.session.v1";
     private static final long LIFETIME=7L*24*60*60*1000;
     private final SharedPreferences prefs;
+    private static JSONObject memory;
+    private static boolean loaded;
     SessionStore(Context context){prefs=context.getSharedPreferences(ALIAS,Context.MODE_PRIVATE);}
     private SecretKey key() throws Exception {
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
@@ -48,39 +50,51 @@ final class SessionStore {
         }
         return null;
     }
-    void save(String origin,String cookies){
-        String token=token(cookies);if(token==null){clear();return;}
+    private void persist(JSONObject value){
+        // No persistent plaintext fallback. On a broken Keystore a session
+        // can survive in RAM, but the next process start requires login.
+        prefs.edit().remove("fallback").apply();
         try{
-            JSONObject old=read();
-            if(old!=null&&origin.equals(old.optString("origin"))&&token.equals(old.optString("token")))return;
-            JSONObject value=new JSONObject();value.put("origin",origin);value.put("token",token);value.put("expires",System.currentTimeMillis()+LIFETIME);
             Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key());
             String sealed=Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),Base64.NO_WRAP);
-            if(!prefs.edit().putString("encrypted",sealed).commit() || read()==null)throw new IllegalStateException("Session encryption unavailable");
+            if(!prefs.edit().putString("encrypted",sealed).commit())throw new IllegalStateException("Session encryption unavailable");
+        }catch(Exception failure){
+            prefs.edit().remove("encrypted").apply();
+            android.util.Log.w("NightwellMusic","Session stored in memory only: Keystore unavailable");
+        }
+    }
+    private JSONObject cached(){
+        if(!loaded){
+            loaded=true;memory=read();
+            if(memory==null){
+                try{String legacy=prefs.getString("fallback",null);if(legacy!=null){JSONObject value=new JSONObject(legacy);if(value.optLong("expires")>System.currentTimeMillis()&&token("nw_session="+value.optString("token"))!=null){memory=value;persist(value);}}}catch(Exception ignored){}
+            }
             prefs.edit().remove("fallback").apply();
-        }catch(Exception ignored){
-            // Android emulators can lack a functional AndroidKeyStore provider.
-            // Keep the fallback inside app-private SharedPreferences.
-            try {
-                JSONObject value=new JSONObject();
-                value.put("origin",origin);
-                value.put("token",token);
-                value.put("expires",System.currentTimeMillis()+LIFETIME);
-                prefs.edit().putString("fallback",value.toString()).commit();
-            }catch(Exception failed){}
+        }
+        if(memory!=null&&memory.optLong("expires")<=System.currentTimeMillis()){memory=null;prefs.edit().remove("encrypted").apply();}
+        return memory;
+    }
+    void save(String origin,String cookies){
+        synchronized(SessionStore.class){
+            String token=token(cookies);if(token==null){clear();return;}
+            try{
+                JSONObject old=cached();
+                if(old!=null&&origin.equals(old.optString("origin"))&&token.equals(old.optString("token")))return;
+                JSONObject value=new JSONObject().put("origin",origin).put("token",token).put("expires",System.currentTimeMillis()+LIFETIME);
+                memory=value;loaded=true;persist(value);
+            }catch(Exception failure){android.util.Log.w("NightwellMusic","Session save failed");}
         }
     }
     String restore(String origin){
-        JSONObject value=read();
-        if(value==null)try{
-            String saved=prefs.getString("fallback",null);
-            if(saved!=null)value=new JSONObject(saved);
-        }catch(Exception ignored){}
-        if(value==null||!origin.equals(value.optString("origin")))return null;
-        long seconds=Math.max(0,(value.optLong("expires")-System.currentTimeMillis())/1000);
-        if(seconds==0)return null;
-        return "nw_session="+value.optString("token")+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+seconds;
+        synchronized(SessionStore.class){
+            JSONObject value=cached();
+            if(value==null||!origin.equals(value.optString("origin")))return null;
+            long seconds=Math.max(0,(value.optLong("expires")-System.currentTimeMillis())/1000);
+            if(seconds==0)return null;
+            return "nw_session="+value.optString("token")+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+seconds;
+        }
     }
-    void clear(){prefs.edit().remove("encrypted").remove("fallback").commit();}
+    void clear(){synchronized(SessionStore.class){memory=null;loaded=true;prefs.edit().remove("encrypted").remove("fallback").commit();}}
+
 }
 

@@ -88,7 +88,16 @@ final class OfflineStore {
         File root=new File(new File(context.getFilesDir(),"offline"),scope);if(!root.isDirectory()&&!root.mkdirs()&&!root.isDirectory())throw new IOException("Storage unavailable");return root;
     }
     static File audio(Context context,String origin,String account,String id){
-        try{if(!valid(id))return null;File root=directory(context,origin,account),file=new File(root,id+".m4a");return new File(root,id+".json").isFile()&&playable(file)?file:null;}catch(Exception e){return null;}
+        try{if(!valid(id))return null;File root=directory(context,origin,account),file=new File(root,id+".m4a");File meta=new File(root,id+".json");if(!meta.isFile()||!playable(file))return null;return file;}catch(Exception e){return null;}
+    }
+    static File audioForOwner(Context c,String origin,String owner,String requested,String id){
+        String account=owner==null||owner.isEmpty()?"device":owner;
+        if(requested==null||requested.isEmpty())requested=account;
+        if(requested.equals(account)||requested.equals("device"))return audio(c,origin,requested,id);
+        // Old saved playback queues used hashed directory IDs. Accept only the
+        // hash of this account or the device-local import directory.
+        try{for(String scope:new String[]{account,"device"})if(requested.equals("local_"+directory(c,origin,scope).getName()))return audio(c,origin,scope,id);}catch(Exception ignored){}
+        return null;
     }
     private static void atomic(File file,byte[] data) throws IOException {
         File temp=File.createTempFile("metadata-", ".tmp",file.getParentFile());
@@ -101,20 +110,20 @@ final class OfflineStore {
         try{
             JSONObject body=new JSONObject(raw);String op=body.getString("op");
             if(op.equals("listAll")){
-                JSONArray tracks=new JSONArray(),damaged=new JSONArray();File[] dirs=new File(context.getFilesDir(),"offline").listFiles();
-                if(dirs!=null)for(File dir:dirs)if(dir.isDirectory()&&dir.getName().matches("[a-f0-9]{64}")){
-                    File[] files=dir.listFiles();if(files==null)continue;
+                String owner=body.optString("account","device");
+                JSONArray tracks=new JSONArray(),damaged=new JSONArray();
+                for(String scope:new java.util.LinkedHashSet<>(java.util.Arrays.asList(owner,"device"))){
+                    File dir=directory(context,origin,scope);File[] files=dir.listFiles();if(files==null)continue;
                     for(File f:files)if(f.getName().endsWith(".json")&&f.length()<=2*1024*1024){
                         try{byte[] data=new byte[(int)f.length()];try(DataInputStream in=new DataInputStream(new FileInputStream(f))){in.readFully(data);}
                             JSONObject t=new JSONObject(new String(data,StandardCharsets.UTF_8));String id=t.optString("id");
                             if(valid(id)){
-                                File audio=new File(dir,id+".m4a");
-                                long expected=t.optLong("offline_bytes",0);
-                                if(playable(audio)&&(expected<=0||expected==audio.length()))
-                                    tracks.put(t.put("_offline",true).put("_offline_account","local_"+dir.getName()));
+                                File audio=new File(dir,id+".m4a");long expected=t.optLong("offline_bytes",0);
+                                t.put("_offline_account",scope);
+                                if(playable(audio)&&(expected<=0||expected==audio.length()))tracks.put(t.put("_offline",true));
                                 else damaged.put(t);
                             }
-                        }catch(Exception ignored){}
+                        }catch(Exception failure){android.util.Log.w("NightwellMusic","Invalid offline metadata");}
                     }
                 }
                 return new JSONObject().put("tracks",tracks).put("damaged",damaged).toString();
@@ -142,7 +151,7 @@ final class OfflineStore {
                 }
             }finally{staging.delete();checked.remove(staging.getAbsolutePath());}
             return new JSONObject().put("ok",true).put("size",bytes.length).toString();
-        }catch(Exception e){return "{\"error\":\"Не удалось сохранить трек на устройстве\"}";}
+        }catch(Exception e){android.util.Log.w("NightwellMusic","Offline operation failed",e);return "{\"error\":\"Не удалось выполнить операцию с офлайн-треком\"}";}
     }
 }
 

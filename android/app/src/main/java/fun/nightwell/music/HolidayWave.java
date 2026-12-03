@@ -44,14 +44,14 @@ final class HolidayWave {
         boolean online=online(c);
         collect(found,downloaded(c,origin,account),excluded,blocked);
         if(online)collect(found,local,excluded,blocked);
-        if(online&&found.isEmpty()){
+        if(online&&found.size()<8){
             long deadline=android.os.SystemClock.elapsedRealtime()+8000;
             int offset=java.util.concurrent.ThreadLocalRandom.current().nextInt(QUERIES.length);
             for(int i=0;i<QUERIES.length&&active.getAsBoolean()&&found.size()<8;i++){
                 long left=deadline-android.os.SystemClock.elapsedRealtime();if(left<500)break;
                 int index=(offset+i)%QUERIES.length;
                 try{JSONObject value=client.seasonalSearch("api/tracks?q="+URLEncoder.encode(QUERIES[index],"UTF-8")+"&provider="+(index==3?"audius":"soundcloud"),(int)Math.min(2500,left));collect(found,value.optJSONArray("tracks"),excluded,blocked);}
-                catch(java.io.IOException unavailable){if(!active.getAsBoolean())break;}
+                catch(Exception unavailable){if(!active.getAsBoolean())break;android.util.Log.d("NightwellMusic","Seasonal provider unavailable");}
             }
         }
         if(!active.getAsBoolean())throw new java.io.InterruptedIOException("Подборка отменена");
