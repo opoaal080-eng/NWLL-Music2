@@ -204,8 +204,8 @@ public final class PlaybackService extends MediaSessionService {
             return;
         }
         long duration=player.getDuration(),position=player.getCurrentPosition();
-        if(destination==player.getNextMediaItemIndex()&&duration!=C.TIME_UNSET&&duration>position&&player.getTotalBufferedDuration()>duration-position+750){
-            cancelPreparedNext();failedNext.clear();error="";player.seekTo(destination,0);player.play();return;
+        if(destination==player.getNextMediaItemIndex()||destination==player.getPreviousMediaItemIndex()){
+            cancelPreparedNext();failedNext.clear();error="";player.seekTo(destination,0);if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();player.play();return;
         }
         prepareNextIndex(destination,true);
     }
@@ -314,6 +314,7 @@ public final class PlaybackService extends MediaSessionService {
             if(player==null||!id.equals(activeMediaId())||
                player.getPlaybackState()!=Player.STATE_BUFFERING||
                !player.getPlayWhenReady())return;
+            if(waitForNetwork())return;
             if(bufferingRecoveries>=2){
                 player.pause();error="Соединение нестабильно. Нажми воспроизведение, чтобы повторить загрузку.";
                 return;
@@ -552,7 +553,7 @@ public final class PlaybackService extends MediaSessionService {
                         lastGoodPositionMs=0;pausedPositionMs=-1;
                     }
                 }
-                cancelPreparedNext();nextWarmRetryAt=0;
+                networkResume.cancel();cancelPreparedNext();nextWarmRetryAt=0;
                 failedNext.clear();
                 cancelBufferingWatchdog();
                 bufferingTrack="";
@@ -589,7 +590,7 @@ public final class PlaybackService extends MediaSessionService {
             }
             @Override public void onPlayWhenReadyChanged(boolean ready,int reason) {
                 if(!ready){
-                    cancelPreparedNext();
+                    networkResume.cancel();cancelPreparedNext();
                     cancelBufferingWatchdog();
                     capturePausePosition();
                     if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)cancelStreamRetry();
@@ -606,7 +607,7 @@ public final class PlaybackService extends MediaSessionService {
                 else {
                     cancelBufferingWatchdog();
                     if(state==Player.STATE_READY){
-                        bufferingRecoveries=0;
+                        networkResume.cancel();if(error.startsWith("Нет интернета"))error="";bufferingRecoveries=0;
                         if(error.startsWith("Долгая буферизация")||
                            error.startsWith("Соединение нестабильно"))
                             error="";
@@ -645,13 +646,39 @@ public final class PlaybackService extends MediaSessionService {
                     }
                 }).build();
         addSession(session);
-        waveHandler.post(waveTick);
+        registerConnectivity();waveHandler.post(waveTick);
     }
     @Override public IBinder onBind(Intent intent) {
         return "nightwell.local".equals(intent.getAction()) ? binder : super.onBind(intent);
     }
     @Override public MediaSession onGetSession(MediaSession.ControllerInfo info) { return session; }
 
+    private final NetworkResumePolicy networkResume=new NetworkResumePolicy();
+    private android.net.ConnectivityManager connectivity;
+    private android.net.ConnectivityManager.NetworkCallback connectivityCallback;
+    private boolean networkValidated(){
+        try{android.net.NetworkCapabilities c=connectivity==null?null:connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());return c!=null&&c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)&&c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);}catch(Exception unavailable){return true;}
+    }
+    private boolean remoteCurrent(){MediaItem item=player==null?null:player.getCurrentMediaItem();return item!=null&&item.localConfiguration!=null&&!"file".equals(item.localConfiguration.uri.getScheme());}
+    private void registerConnectivity(){
+        connectivity=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);if(connectivity==null)return;
+        connectivityCallback=new android.net.ConnectivityManager.NetworkCallback(){
+            @Override public void onAvailable(android.net.Network n){waveHandler.post(PlaybackService.this::networkChanged);}
+            @Override public void onLost(android.net.Network n){waveHandler.post(PlaybackService.this::networkChanged);}
+            @Override public void onCapabilitiesChanged(android.net.Network n,android.net.NetworkCapabilities c){waveHandler.post(PlaybackService.this::networkChanged);}
+        };try{connectivity.registerDefaultNetworkCallback(connectivityCallback);}catch(RuntimeException e){connectivityCallback=null;}
+    }
+    private boolean waitForNetwork(){
+        if(player==null||!player.getPlayWhenReady()||!remoteCurrent()||networkValidated())return false;
+        networkResume.waitFor(activeMediaId(),Math.max(player.getCurrentPosition(),lastGoodPositionMs));cancelStreamRetry();cancelBufferingWatchdog();
+        error="Нет интернета. Продолжим после восстановления сети.";return true;
+    }
+    private void networkChanged(){
+        if(player==null||!networkValidated())return;
+        String id=activeMediaId();long resume=networkResume.take(id,player.getPlayWhenReady());
+        if(resume>=0){cancelStreamRetry();bufferingRecoveries=0;streamRetryCount=0;error="";player.seekTo(player.getCurrentMediaItemIndex(),resume);player.prepare();player.play();}
+        if(waveActive&&player.getPlayWhenReady()){waveRetryAt=0;refillWave();}
+    }
     private void cancelStreamRetry() {
         if (pendingStreamRetry != null) {
             waveHandler.removeCallbacks(pendingStreamRetry);
@@ -662,7 +689,7 @@ public final class PlaybackService extends MediaSessionService {
         MediaItem item = player.getCurrentMediaItem();
         if (item == null) return false;
         if (!item.mediaId.equals(retriedTrackId)) streamRetryCount = 0;
-        if (streamRetryCount >= 3) return false;
+        if (streamRetryCount >= 3) return waitForNetwork();
         boolean temporary = false;
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof java.net.SocketTimeoutException ||
@@ -677,6 +704,8 @@ public final class PlaybackService extends MediaSessionService {
             }
         }
         if (!temporary) return false;
+        if(waitForNetwork())return true;
+        if(!player.getPlayWhenReady())return false;
         cancelStreamRetry();
         retriedTrackId = item.mediaId;
         streamRetryCount++;
@@ -688,7 +717,8 @@ public final class PlaybackService extends MediaSessionService {
         pendingStreamRetry = () -> {
             pendingStreamRetry = null;
             if (player.getCurrentMediaItem() == null || !id.equals(player.getCurrentMediaItem().mediaId) ||
-                    player.getCurrentMediaItemIndex() != retryIndex) return;
+                    player.getCurrentMediaItemIndex() != retryIndex||!player.getPlayWhenReady()) return;
+            if(waitForNetwork())return;
             error = "";
             player.seekTo(retryIndex, retryPosition);
             player.prepare();
@@ -835,8 +865,8 @@ public final class PlaybackService extends MediaSessionService {
         if(player.getPlaybackState()==Player.STATE_IDLE&&player.getMediaItemCount()>0)player.prepare();
         player.play();refillWave();
     }
-    void pause() { cancelQueueBuild();cancelPreparedNext(); cancelStreamRetry(); capturePausePosition(); player.pause(); }
-    void stop() { cancelQueueBuild();clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
+    void pause() { networkResume.cancel();cancelQueueBuild();cancelPreparedNext(); cancelStreamRetry(); capturePausePosition(); player.pause(); }
+    void stop() { networkResume.cancel();cancelQueueBuild();clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
         // The account-scoped LRU cache remains available for fast replay.
     }
     void seek(double seconds) {
@@ -1149,6 +1179,7 @@ public final class PlaybackService extends MediaSessionService {
         } catch(Exception ex) { return new JSONObject(); }
     }
     @Override public void onDestroy() {
+        networkResume.cancel();if(connectivity!=null&&connectivityCallback!=null)try{connectivity.unregisterNetworkCallback(connectivityCallback);}catch(RuntimeException ignored){}connectivityCallback=null;
         cancelQueueBuild();queueIO.shutdownNow();cancelPreparedNext();
         cancelStreamRetry();
         cancelBufferingWatchdog();

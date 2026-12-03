@@ -12,6 +12,10 @@ import android.view.ViewGroup;
 final class DockBackdropView extends View {
     private final ViewGroup scene;
     private final View[] sources;
+    private View content;private boolean includeContent;
+    private final int[] location=new int[2],sceneLocation=new int[2];
+    void content(View view){content=view;invalidate();}
+    void includeContent(boolean enabled){includeContent=enabled;invalidate();}
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF output=new RectF();
     private Bitmap sample,blurred;
@@ -74,20 +78,19 @@ final class DockBackdropView extends View {
         long now=android.os.SystemClock.uptimeMillis();
         if(busy||now-lastCapture<FRAME_MS){if(!busy&&isShown()&&hasWindowFocus())postInvalidateDelayed(Math.max(1,FRAME_MS-(now-lastCapture)));return;}
         lastCapture=now;
-        float startY=0;View current=this;
-        while(current!=scene&&current.getParent() instanceof View){
-            startY+=current.getTop();current=(View)current.getParent();
-        }
+        scene.getLocationInWindow(sceneLocation);getLocationInWindow(location);
+        float startY=location[1]-sceneLocation[1],startX=location[0]-sceneLocation[0];
         capture.drawColor(Color.BLACK);
         int saved=capture.save();
         capture.scale(sw/(float)w,sh/(float)(h+overscan));
-        capture.translate(0,-startY+overscan);
+        capture.translate(-startX,-startY+overscan);
         Drawable background=scene.getBackground();
         if(background!=null)background.draw(capture);
         for(View layer:sources){
             if(layer==null||layer.getVisibility()!=VISIBLE)continue;
-            int layerState=capture.save();capture.translate(layer.getLeft(),layer.getTop());layer.draw(capture);capture.restoreToCount(layerState);
+            drawLayer(layer);
         }
+        if(includeContent&&content!=null&&content.isShown())drawLayer(content);
         capture.restoreToCount(saved);
         sample.getPixels(pixels,0,sw,0,0,sw,sh);
         if(java.util.Arrays.equals(lastSample,pixels)){scheduleFrame();return;}
@@ -112,8 +115,11 @@ final class DockBackdropView extends View {
             });
         });}catch(java.util.concurrent.RejectedExecutionException ignored){busy=false;}
     }
+    private void drawLayer(View layer){
+        int state=capture.save();try{layer.getLocationInWindow(location);capture.translate(location[0]-sceneLocation[0],location[1]-sceneLocation[1]);layer.draw(capture);}catch(RuntimeException unsupported){/* Hardware-only content may not support software sampling. */}finally{capture.restoreToCount(state);}
+    }
     private void scheduleFrame(){
-        if(isShown()&&getWindowVisibility()==VISIBLE&&hasWindowFocus()&&android.animation.ValueAnimator.areAnimatorsEnabled())postInvalidateDelayed(FRAME_MS);
+        if(isShown()&&getWindowVisibility()==VISIBLE&&hasWindowFocus()&&(includeContent||android.animation.ValueAnimator.areAnimatorsEnabled()))postInvalidateDelayed(FRAME_MS);
     }
     @Override protected void onWindowVisibilityChanged(int visibility){super.onWindowVisibilityChanged(visibility);if(visibility==VISIBLE)invalidate();else release();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)invalidate();}

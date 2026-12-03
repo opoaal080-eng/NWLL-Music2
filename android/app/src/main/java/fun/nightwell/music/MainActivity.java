@@ -462,6 +462,7 @@ public final class MainActivity extends Activity {
     // The iOS dock uses full-width backdrop blur with a soft vertical fade.
     // Keep the glass texture behind sharp tabs, not as bordered tab buttons.
     private DockBackdropView navigationGlassArtwork;
+    private DockContentHost dockContentHost;
     private HomeSparklesView atmosphere;
     private Runnable pendingSearch;
     private Dialog navigationPopup;
@@ -1070,10 +1071,10 @@ public final class MainActivity extends Activity {
         dockGlass.addView(navigationGlassArtwork,new FrameLayout.LayoutParams(-1,-1));
         FrameLayout.LayoutParams glassParams=new FrameLayout.LayoutParams(
             -1,dp(isLandscapeLayout()?132:148),Gravity.BOTTOM);
-        scene.addView(dockGlass,glassParams);
+        // Dock glass is drawn after the scrolling content, before sharp controls.
         dockGlass.setVisibility(backgroundOnly?View.GONE:View.VISIBLE);
         boolean landscape=isLandscapeLayout();
-        root=column();root.setPadding(dp(landscape?10:20),dp(landscape?0:8),dp(landscape?10:20),0);
+        root=column();root.setClipChildren(false);root.setClipToPadding(false);root.setPadding(dp(landscape?10:20),dp(landscape?0:8),dp(landscape?10:20),0);
         collectionScrolled=false;
         displayedCollectionScreen=isCollectionScreen()&&screen.equals(savedCollectionScreen)
             ?screen:"";
@@ -1086,9 +1087,7 @@ public final class MainActivity extends Activity {
             if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());top=bars.top;systemBottom=bars.bottom;bottom=Math.max(systemBottom,insets.getInsets(WindowInsets.Type.ime()).bottom);}
             else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();systemBottom=bottom;}
             v.setPadding(dp(isLandscapeLayout()?10:20),dp(isLandscapeLayout()?0:8)+top,dp(isLandscapeLayout()?10:20),bottom);
-            FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)dockGlass.getLayoutParams();
-            int height=dp(isLandscapeLayout()?132:148)+systemBottom,margin=Math.max(0,bottom-systemBottom);
-            if(p.height!=height||p.bottomMargin!=margin){p.height=height;p.bottomMargin=margin;dockGlass.setLayoutParams(p);}
+            if(dockContentHost!=null)dockContentHost.insets(systemBottom,Math.max(0,bottom-systemBottom));
             return insets;
         });root.requestApplyInsets();
         head=row();
@@ -1160,7 +1159,9 @@ public final class MainActivity extends Activity {
         liveHandoff.setVisibility(View.GONE);root.addView(liveHandoff);
         refreshLiveHandoff();
         LinearLayout contentRow=row();
-        root.addView(contentRow,new LinearLayout.LayoutParams(-1,0,1));
+        dockContentHost=new DockContentHost(this,contentRow,dockGlass,glassParams.height,dp(landscape?100:116));
+        root.addView(dockContentHost,new LinearLayout.LayoutParams(-1,0,1));
+        navigationGlassArtwork.content(contentRow);
         // In landscape, navigation stays in the profile menu. Keep the
         // full viewport for the actual library and playback controls.
         landscapeRail=null;
@@ -2079,6 +2080,8 @@ public final class MainActivity extends Activity {
         updateCoverBackdrop();
         int direction=screenTransitionDirection;screenTransitionDirection=0;if(direction!=0&&android.animation.ValueAnimator.areAnimatorsEnabled()){body.animate().cancel();body.setAlpha(.62f);body.setTranslationX(dp(18)*direction);body.animate().alpha(1).translationX(0).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();}
         body.removeAllViews();list=null;search=null;searchSuggestions=null;artistStrip=null;adapter=null;favoriteCount=null;
+        if(dockContentHost!=null)dockContentHost.scrolling(!backgroundOnly&&!full&&!isLandscapeLayout()&&!screen.equals("Главная"));
+        if(navigationGlassArtwork!=null)navigationGlassArtwork.includeContent(!backgroundOnly&&!full&&!isLandscapeLayout()&&!screen.equals("Главная"));
         if(screen.equals("Медиатека")){showLibraryOverview();return;}
         if(!screen.equals("Главная")){
             TextView title=text(screen,isLandscapeLayout()?21:34);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
@@ -2223,7 +2226,7 @@ public final class MainActivity extends Activity {
             LinearLayout entries=column();
             scroll.addView(entries);
             body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-            playlistCollectionScroll=scroll;
+            playlistCollectionScroll=scroll;configureDockScroll(scroll);
             if(collectionLargeTitle!=null){
                 LinearLayout.LayoutParams largeTitleParams=new LinearLayout.LayoutParams(-1,-2);
                 largeTitleParams.bottomMargin=dp(isLandscapeLayout()?7:13);
@@ -2359,7 +2362,7 @@ public final class MainActivity extends Activity {
         list.setVerticalScrollBarEnabled(false);
         list.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         list.setClipToPadding(false);
-        list.setPadding(0,dp(2),0,dp(8));
+        list.setPadding(0,dp(2),0,dp(8));configureDockScroll(list);
         list.setCacheColorHint(Color.TRANSPARENT);
         adapter=new TrackAdapter();list.setAdapter(adapter);
         body.addView(list,new LinearLayout.LayoutParams(-1,0,1));
@@ -2411,6 +2414,12 @@ public final class MainActivity extends Activity {
             return true;
         });
     }
+    private void configureDockScroll(View scroll){
+        if(dockContentHost==null)return;scroll.setClipToOutline(false);
+        if(scroll instanceof ViewGroup)((ViewGroup)scroll).setClipToPadding(false);
+        scroll.setPadding(scroll.getPaddingLeft(),scroll.getPaddingTop(),scroll.getPaddingRight(),scroll.getPaddingBottom()+dockContentHost.overlap());
+        scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{if(navigationGlassArtwork!=null)navigationGlassArtwork.invalidate();});
+    }
     private String libraryCount(int count,String one,String few,String many){
         int ending=count%100;return count+" "+(ending>=11&&ending<=14?many:count%10==1?one:count%10>=2&&count%10<=4?few:many);
     }
@@ -2425,7 +2434,7 @@ public final class MainActivity extends Activity {
     }
     private void showLibraryOverview(){
         ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout content=column();content.setPadding(0,dp(4),0,dp(8));scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout content=column();content.setPadding(0,dp(4),0,dp(8));scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));configureDockScroll(scroll);
         final JSONArray favorites=sortedFavorites(favoriteTracks.visible(likes,catalog,queue,new JSONArray()));
         LinearLayout entry=row();entry.setMinimumHeight(dp(104));entry.setGravity(Gravity.CENTER_VERTICAL);
         NightwellLibraryHeart heart=new NightwellLibraryHeart(this);
@@ -3653,7 +3662,7 @@ public final class MainActivity extends Activity {
     JSONObject current(){for(int i=0;i<queue.length();i++)if(queue.optJSONObject(i).optString("id").equals(currentID))return queue.optJSONObject(i);return null;}
     String iconLabel(String icon){switch(icon){case "⌕":return "Поиск музыки";case "☰":return "Открыть меню";case "⋯":return "Действия с треком";case "⌄":return "Свернуть плеер";case "×":return "Закрыть";case "|‹":return "Предыдущий трек";case "›|":return "Следующий трек";case "♡":case "♥":return "Избранное";case "⇄":return "Перемешать";case "↻":return "Повтор";default:return "Воспроизведение";}}
     void openPlayer(){
-        JSONObject track=current();if(track==null)return;detachHomeCoach();boolean opening=!full;if(opening)lyricsOpen=false;if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=true;updateCoverBackdrop();
+        JSONObject track=current();if(track==null)return;detachHomeCoach();boolean opening=!full;if(opening)lyricsOpen=false;if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=true;if(dockContentHost!=null)dockContentHost.scrolling(false);updateCoverBackdrop();
         if(landscapeRail!=null)landscapeRail.setVisibility(View.GONE);if(atmosphere!=null)atmosphere.setVisibility(View.GONE);dock.setVisibility(View.GONE);if(dock.getParent() instanceof View)((View)dock.getParent()).setVisibility(View.GONE);if(homeTabButton!=null&&homeTabButton.getParent() instanceof View)((View)homeTabButton.getParent()).setVisibility(View.GONE);if(navigationGlassArtwork!=null&&navigationGlassArtwork.getParent() instanceof View)((View)navigationGlassArtwork.getParent()).setVisibility(View.GONE);headerHost.setVisibility(View.GONE);body.removeAllViews();
         final boolean compactPlayer=isLandscapeLayout()||getResources().getConfiguration().screenHeightDp<670;
         LinearLayout top=row();
