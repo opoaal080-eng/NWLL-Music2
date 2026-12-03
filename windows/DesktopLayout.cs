@@ -402,7 +402,7 @@ public partial class MainWindow
         {
             var result = await api.Request("api/playlists/" + chosen.id + "/tracks");
             if (playlist != chosen.id) return;
-            shown = ParseTracks(result);
+            shown = OrderedPlaylist(ParseTracks(result),chosen.id);
             Tracks.ItemsSource = shown;
         });
     }
