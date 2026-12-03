@@ -67,8 +67,8 @@ public partial class MainWindow {
     System.Threading.Volatile.Write(ref appliedVolume,-1);
     lastKnownVolume=-1;
    }finally{audioGate.Release();}
-   index=next;
-   currentID=track.id;ActiveArtwork=null;PlayingTrackId=currentID;Ribbon.ResetPalette();UpdatePlaybackChrome();TakePlaybackHere();pausedAtMs=0;MiniTitle.Text=FullTitle.Text=track.title;MiniArtist.Text=FullArtist.Text=track.artist;
+   ResetTransportRamp();index=next;
+   currentID=track.id;ActiveArtwork=null;PlayingTrackId=currentID;UpdatePlaybackChrome();TakePlaybackHere();pausedAtMs=0;MiniTitle.Text=FullTitle.Text=track.title;MiniArtist.Text=FullArtist.Text=track.artist;
    lyricsCancellation?.Cancel();currentLyrics=null;lyricsID="";renderedLyric=int.MinValue;
    Cover.Source=MiniCover.Source=null;LyricsPanel.Visibility=Visibility.Collapsed;Cover.Visibility=Visibility.Visible;
    if(Uri.TryCreate(api.Origin,track.cover_url??("api/covers/"+track.id),out var uri)&&uri.Scheme=="https")_=LoadCover(uri,track.id);

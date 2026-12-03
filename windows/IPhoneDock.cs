@@ -27,6 +27,7 @@ public partial class MainWindow
         var next=new MenuItem{Header="Новая подборка"};next.Click+=async(_,_)=>await NewWave();menu.Items.Add(next);
         var settings=new MenuItem{Header="Настроить подборку"};settings.Click+=async(_,_)=>await Guard(TasteSettings);menu.Items.Add(settings);
         HomePlay.ContextMenu=menu;
+        SetupSmartRepeat();
     }
     void SetupIPhoneDock(Grid workspace)
     {

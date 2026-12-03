@@ -20,8 +20,8 @@ public partial class MainWindow {
   FullLike.ToolTip=MiniLike.ToolTip=likes.Contains(currentID)?"Убрать из избранного":"В избранное";
   PlaybackBadgeText.Text=Current==null?"ТВОЙ ПОТОК":audioPlaying?"СЕЙЧАС ИГРАЕТ":"НА ПАУЗЕ";
   PlaybackDot.Opacity=audioPlaying?1:.4;
-  SetMode(ShuffleButton,shuffle);SetMode(RepeatButton,repeat>0);RepeatOne.Visibility=repeat==2?Visibility.Visible:Visibility.Collapsed;
-  RepeatButton.ToolTip=new[]{"Повтор выключен","Повтор очереди","Повтор трека"}[repeat];
+  SetMode(ShuffleButton,shuffle);SetMode(RepeatButton,repeat>0||smartRemaining>0);RepeatOne.Text=smartTrack==currentID&&smartRemaining>0?(smartRemaining+1).ToString():"1";RepeatOne.Visibility=repeat==2||smartRemaining>0?Visibility.Visible:Visibility.Collapsed;
+  RepeatButton.ToolTip=smartRemaining>0?$"Умный повтор: ещё {smartRemaining}":new[]{"Повтор выключен","Повтор очереди","Повтор трека"}[repeat];
  }
  void SetMode(Button button,bool active){
   if(button.Tag is bool previous && previous==active)return;

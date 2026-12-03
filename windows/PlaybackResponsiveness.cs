@@ -33,7 +33,7 @@ public partial class MainWindow
                     gain = Math.Min(gain, Math.Clamp((duration - seconds) / span, 0, 1));
             }
         }
-        var target = (int)Math.Round(100 * Math.Clamp(userVolume * gain, 0, 1));
+        var target = (int)Math.Round(100 * Math.Clamp(userVolume * gain * transportGain, 0, 1));
         Volatile.Write(ref desiredVolume, target);
         if (target == Volatile.Read(ref appliedVolume)) return;
         if (Interlocked.CompareExchange(ref volumeWorkerRunning, 1, 0) == 0)
