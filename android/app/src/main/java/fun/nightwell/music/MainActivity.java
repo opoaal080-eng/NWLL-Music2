@@ -601,7 +601,8 @@ public final class MainActivity extends Activity {
 
     TextView sheetAction(String label,Runnable run){TextView v=action(label,run);v.setTextSize(14);v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);v.setGravity(Gravity.CENTER_VERTICAL);v.setTextColor(0xfff4f4f6);v.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));v.setPadding(dp(14),dp(10),dp(14),dp(10));v.setMinHeight(dp(46));v.setBackground(touchSurface(0xff292b30,15));return v;}
     TextView action(String label,Runnable run){TextView v=NativeIconButton.isIcon(label)?new NativeIconButton(this):text(label,16);v.setText(label);v.setTextColor(0xfff3f3f5);v.setTextSize(NativeIconButton.isIcon(label)?20:16);if(NativeIconButton.isIcon(label))v.setContentDescription(iconLabel(label));v.setGravity(Gravity.CENTER);v.setPadding(dp(12),dp(9),dp(12),dp(9));v.setMinHeight(dp(48));v.setOnClickListener(x->run.run());return v;}
-    TextView iconButton(String label,Runnable run){TextView v=action(label,run);v.setPadding(0,0,0,0);v.setTextSize(19);v.setTextColor(0xfff1f1f6);v.setBackground(touchSurface(0xa52b2e34,16));return v;}
+    TextView plainIconButton(String label,Runnable run){TextView v=action(label,run);v.setPadding(0,0,0,0);v.setTextSize(19);v.setTextColor(0xfff1f1f6);v.setBackground(null);return v;}
+    TextView iconButton(String label,Runnable run){TextView v=plainIconButton(label,run);v.setBackground(touchSurface(0xa52b2e34,16));return v;}
     void toggleBackgroundOnly(){backgroundOnly=!backgroundOnly;build();}
     private int depthQueuePage = 0;
 
@@ -1078,11 +1079,11 @@ public final class MainActivity extends Activity {
         scene.addView(root,new android.widget.FrameLayout.LayoutParams(-1,-1));setContentView(scene);
         root.setOnApplyWindowInsetsListener((v,insets)->{int top,bottom;if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());top=bars.top;bottom=Math.max(bars.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom);}else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();}v.setPadding(dp(isLandscapeLayout()?10:20),dp(isLandscapeLayout()?0:8)+top,dp(isLandscapeLayout()?10:20),bottom);return insets;});root.requestApplyInsets();
         head=row();
-        libraryBackButton=iconButton("‹",this::backFromLibrary);
+        libraryBackButton=plainIconButton("‹",this::backFromLibrary);
         libraryBackButton.setContentDescription("Назад");
         libraryBackButton.setVisibility(isCollectionScreen()&&!"Медиатека".equals(screen)?View.VISIBLE:View.GONE);
         head.addView(libraryBackButton,new LinearLayout.LayoutParams(dp(40),dp(44)));
-        librarySettingsButton=iconButton("⚙",this::settings);
+        librarySettingsButton=plainIconButton("⚙",this::settings);
         librarySettingsButton.setContentDescription("Настройки");
         librarySettingsButton.setVisibility(isCollectionScreen()?View.VISIBLE:View.GONE);
         head.addView(librarySettingsButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
@@ -1112,7 +1113,7 @@ public final class MainActivity extends Activity {
         android.widget.ImageView menuButton=new android.widget.ImageView(this);menuButton.setImageResource(R.drawable.nw_profile_outline);menuButton.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);menuButton.setPadding(dp(8),dp(8),dp(8),dp(8));menuButton.setBackground(touchSurface(0x40202228,22));menuButton.setOnClickListener(v->{if(user.isEmpty())auth();else profile();});menuButton.setContentDescription("Открыть профиль");profileAvatarButton=menuButton;
         head.setLayoutTransition(new android.animation.LayoutTransition());
         head.addView(menuButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
-        libraryExtraButton=iconButton("☰",()->menu(true));
+        libraryExtraButton=plainIconButton("☰",()->menu(true));
         libraryExtraButton.setContentDescription("Дополнительно");
         head.addView(libraryExtraButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
         menuButton.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);
@@ -2192,7 +2193,7 @@ public final class MainActivity extends Activity {
             favoriteCount=count;
             count.setTextColor(0xffaeb2bc);
             actionsRow.addView(count,new LinearLayout.LayoutParams(0,-2,1));
-            TextView sort=iconButton("⇅",()->favoriteSortMenu());sort.setContentDescription("Сортировка избранного");TextView more=iconButton("⋯",()->collectionMenu("likes",""));LinearLayout.LayoutParams sortParams=new LinearLayout.LayoutParams(dp(47),dp(46));actionsRow.addView(sort,sortParams);LinearLayout.LayoutParams moreParams=new LinearLayout.LayoutParams(dp(47),dp(46));moreParams.leftMargin=dp(7);actionsRow.addView(more,moreParams);LinearLayout.LayoutParams controlsParams=new LinearLayout.LayoutParams(-1,dp(47));
+            TextView sort=plainIconButton("⇅",()->favoriteSortMenu());sort.setContentDescription("Сортировка избранного");TextView more=plainIconButton("⋯",()->collectionMenu("likes",""));LinearLayout.LayoutParams sortParams=new LinearLayout.LayoutParams(dp(47),dp(46));actionsRow.addView(sort,sortParams);LinearLayout.LayoutParams moreParams=new LinearLayout.LayoutParams(dp(47),dp(46));moreParams.leftMargin=dp(7);actionsRow.addView(more,moreParams);LinearLayout.LayoutParams controlsParams=new LinearLayout.LayoutParams(-1,dp(47));
             controlsParams.bottomMargin=dp(8);
             collectionActions=actionsRow;}
         else if(screen.equals("Плейлисты")){
@@ -3692,7 +3693,7 @@ public final class MainActivity extends Activity {
         details.addView(transport,transportParams);
         seek=new PreparingSeekBar(this);((PreparingSeekBar)seek).setPlayerKnob(true);seek.setMinimumHeight(0);seek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xfff0f0f0));seek.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0x88c6c9d0));seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x333b3d43));android.graphics.drawable.GradientDrawable tinyThumb=new android.graphics.drawable.GradientDrawable();tinyThumb.setShape(android.graphics.drawable.GradientDrawable.OVAL);tinyThumb.setColor(0xfff8f8f8);tinyThumb.setStroke(dp(1),0x88ffffff);tinyThumb.setSize(dp(8),dp(8));seek.setThumb(tinyThumb);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int p,boolean user){if(user)updatePlayerTime(p,b.getMax());}public void onStartTrackingTouch(SeekBar b){updatePlayerTime(b.getProgress(),b.getMax());}public void onStopTrackingTouch(SeekBar b){cancelMix();if(playback!=null)playback.seek(b.getProgress());updatePlayerTime(b.getProgress(),b.getMax());}});transport.addView(seek,new LinearLayout.LayoutParams(-1,dp(compactPlayer?34:40)));LinearLayout timestamps=row();timestamps.setPadding(0,0,0,0);fullTime=text("0:00",compactPlayer?11:12);fullTime.setTextColor(NightwellMaterial.secondary(this));fullTime.setFontFeatureSettings("tnum");fullTime.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);fullTime.setSingleLine(true);fullTime.setContentDescription("Прошедшее время");fullRemainingTime=text("−0:00",compactPlayer?11:12);fullRemainingTime.setTextColor(NightwellMaterial.secondary(this));fullRemainingTime.setFontFeatureSettings("tnum");fullRemainingTime.setSingleLine(true);fullRemainingTime.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);fullRemainingTime.setContentDescription("Оставшееся время");timestamps.addView(fullTime,new LinearLayout.LayoutParams(0,-2,1));timestamps.addView(fullRemainingTime,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams timeParams=new LinearLayout.LayoutParams(-1,-2);timeParams.topMargin=dp(compactPlayer?5:8);transport.addView(timestamps,timeParams);
         LinearLayout controls=row();controls.setGravity(Gravity.CENTER);
-        TextView shuffleButton=iconButton("⇄",()->{
+        TextView shuffleButton=plainIconButton("⇄",()->{
             if(playback==null)return;
             int next=(playback.shuffleMode+1)%3;
             playback.setShuffleMode(next);
@@ -3707,10 +3708,10 @@ public final class MainActivity extends Activity {
         shuffleButton.setText(activeShuffle==2?"⇄✦":"⇄");
         shuffleButton.setTextColor(activeShuffle==0?0xff999ba6:0xffeeeeee);
         shuffleButton.setContentDescription(new String[]{"Перемешивание выключено","Обычное перемешивание","Умное перемешивание"}[activeShuffle]);
-        TextView backward=iconButton("|‹",this::previous);
+        TextView backward=plainIconButton("|‹",this::previous);
         fullPlay=iconButton(playback!=null&&playback.player.getPlayWhenReady()?"Ⅱ":"▶",this::toggle);
-        TextView forward=iconButton("›|",this::nextTrack);
-        TextView repeatButton=iconButton("↻",()->{
+        TextView forward=plainIconButton("›|",this::nextTrack);
+        TextView repeatButton=plainIconButton("↻",()->{
             if(playback==null)return;
             int mode=playback.player.getRepeatMode();
             playback.setRepeat(playback.smartRepeatCount()>0?0:mode==androidx.media3.common.Player.REPEAT_MODE_ONE?0:mode==androidx.media3.common.Player.REPEAT_MODE_ALL?2:1);
