@@ -1051,7 +1051,7 @@ struct FullPlayer: View {
                 }
             }
             if clock.displayCurrent != nil || clock.current != nil {
-                NightwellArtworkEdgeGlow(playing: clock.playing, active: !showQueue)
+                NightwellArtworkEdgeGlow(clock: clock, active: !showQueue)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             }

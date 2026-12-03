@@ -294,17 +294,25 @@ struct NightwellArtworkEdgeGlow: View {
     @ObservedObject private var premium = PremiumFeatureState.shared
     @AppStorage("nw-ambient-animate-when-paused") private var animatePaused = true
     @AppStorage("nw-ambient-audio-sensitivity") private var sensitivity = 4.0
-    let playing: Bool
+    @ObservedObject private var status: TrackStatus
     var active = true
-    @State private var changingColor = false
-    @State private var changingPlacement = false
+    @State private var frameTime = ProcessInfo.processInfo.systemUptime
     @State private var phaseOffset = 0.0
     @State private var phaseAnchor: TimeInterval?
     @State private var phaseSpeed = 1.0
+    @State private var phaseInitialized = false
 
+    init(clock: PlaybackClock, active: Bool = true) {
+        _status = ObservedObject(wrappedValue: clock.status)
+        self.active = active
+    }
+
+    private var playing: Bool { status.playing }
+
+    // All placements move, not only the Home perimeter. The paused-animation
+    // preference and Reduce Motion still apply to the entire shared renderer.
     private var flows: Bool {
-        palette.glowTarget == .perimeter && active && scene == .active &&
-            !reduceMotion && (playing || animatePaused)
+        active && scene == .active && !reduceMotion && (playing || animatePaused)
     }
 
     private var speed: Double {
@@ -312,39 +320,64 @@ struct NightwellArtworkEdgeGlow: View {
         return value.isFinite ? min(1.5, max(0.5, value)) : 1.0
     }
 
+    private struct FrameRequest: Equatable {
+        let foreground: Bool
+        let active: Bool
+        let reduced: Bool
+        let flows: Bool
+        let speed: Double
+        let colors: NightwellArtworkColors
+        let placement: NightwellGlowPlacement
+    }
+
+    private var frameRequest: FrameRequest {
+        FrameRequest(foreground: scene == .active, active: active,
+                     reduced: reduceMotion, flows: flows, speed: speed,
+                     colors: palette.colors, placement: palette.glowTarget)
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0,
-                                paused: scene != .active || reduceMotion || (!flows && !changingColor && !changingPlacement))) { tick in
-            let now = ProcessInfo.processInfo.systemUptime
-            let colors = reduceMotion ? palette.colors : palette.at(now)
-            let weights = reduceMotion ? NightwellGlowWeights(palette.glowTarget) : palette.glowWeights(at: now)
-            let phase = phase(at: tick.date.timeIntervalSinceReferenceDate)
-            let energy = weights.perimeter > 0.01 && active && playing && !reduceMotion ? audioEnergy() : 0
-            let strength = intensity * (appearance == .winter ? 0.67 : 1.0)
-            Canvas(opaque: false, rendersAsynchronously: false) { context, size in
-                draw(context: context, size: size, colors: colors,
-                     weights: weights, phase: phase, strength: strength, energy: energy)
-            }
+        let request = frameRequest
+        let now = frameTime
+        let colors = reduceMotion ? palette.colors : palette.at(now)
+        let weights = reduceMotion ? NightwellGlowWeights(palette.glowTarget) : palette.glowWeights(at: now)
+        let phase = phase(at: now)
+        let energy = weights.perimeter > 0.01 && active && playing && !reduceMotion ? audioEnergy() : 0
+        let strength = intensity * (appearance == .winter ? 0.67 : 1.0)
+        Canvas(opaque: false, rendersAsynchronously: false) { context, size in
+            draw(context: context, size: size, colors: colors,
+                 weights: weights, phase: phase, strength: strength, energy: energy)
         }
-        .onAppear { updateMotion() }
-        .onChange(of: flows) { _ in updateMotion() }
-        .onChange(of: speed) { _ in updateMotion() }
-        .task(id: palette.colors) {
-            changingColor = true
-            do { try await Task.sleep(nanoseconds: 1_350_000_000) }
-            catch { return }
-            changingColor = false
+        // A view-owned cancellable task is recreated whenever foreground,
+        // placement or playback changes. It never relies on a paused
+        // TimelineView schedule being re-armed by SwiftUI.
+        .task(id: request) { await renderFrames(request) }
+        .onDisappear {
+            updateMotion(running: false, speed: speed, now: ProcessInfo.processInfo.systemUptime)
         }
-        .task(id: palette.glowTarget) {
-            changingPlacement = true
-            do { try await Task.sleep(nanoseconds: 720_000_000) }
-            catch { return }
-            changingPlacement = false
-        }
-        // A single canvas spans the entire display including safe areas. There
-        // is no separately sized blurred image, mask, or clipped stroke.
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    @MainActor
+    private func renderFrames(_ request: FrameRequest) async {
+        guard !Task.isCancelled else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        updateMotion(running: request.flows, speed: request.speed, now: now)
+        frameTime = now
+        guard request.foreground && !request.reduced else { return }
+
+        // Even when motion is disabled, finish palette/placement crossfades.
+        // On static screens the loop exits, and backgrounding cancels it.
+        let transitionDeadline = now + 1.35
+        while !Task.isCancelled {
+            do { try await Task.sleep(nanoseconds: 50_000_000) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            let tick = ProcessInfo.processInfo.systemUptime
+            frameTime = tick
+            if !request.flows && tick >= transitionDeadline { return }
+        }
     }
 
     private func phase(at time: TimeInterval) -> Double {
@@ -352,11 +385,17 @@ struct NightwellArtworkEdgeGlow: View {
         return phaseOffset + max(0, time - anchor) * 0.052 * phaseSpeed
     }
 
-    private func updateMotion() {
-        let now = Date().timeIntervalSinceReferenceDate
-        phaseOffset = phase(at: now).truncatingRemainder(dividingBy: 1)
+    private func updateMotion(running: Bool, speed: Double, now: TimeInterval) {
+        // Use the same monotonic time source for the anchor and every frame.
+        // Retain the phase on suspension and navigation instead of resetting it.
+        if !phaseInitialized {
+            phaseOffset = (now * 0.052 * speed).truncatingRemainder(dividingBy: 1)
+            phaseInitialized = true
+        } else {
+            phaseOffset = phase(at: now).truncatingRemainder(dividingBy: 1)
+        }
         phaseSpeed = speed
-        phaseAnchor = flows ? now : nil
+        phaseAnchor = running ? now : nil
     }
 
     private var intensity: Double {
@@ -394,26 +433,36 @@ struct NightwellArtworkEdgeGlow: View {
 
         if weights.top > 0.001 {
             endGlow(context, bounds: bounds, main: main, alternate: alternate,
-                    width: w, height: h, upper: true, strength: weights.top * strength)
+                    width: w, height: h, upper: true, phase: phase, strength: weights.top * strength)
         }
         if weights.bottom > 0.001 {
             endGlow(context, bounds: bounds, main: main, alternate: alternate,
-                    width: w, height: h, upper: false, strength: weights.bottom * strength)
+                    width: w, height: h, upper: false, phase: phase, strength: weights.bottom * strength)
         }
     }
 
     private func endGlow(_ context: GraphicsContext, bounds: Path, main: Color, alternate: Color,
-                         width w: Double, height h: Double, upper: Bool, strength: Double) {
+                         width w: Double, height h: Double, upper: Bool, phase: Double, strength: Double) {
         let y = upper ? 0.0 : h
         let innerY = upper ? h * 0.12 : h * 0.88
         let short = min(w, h)
-        light(context, bounds: bounds, tint: main, center: CGPoint(x: w * 0.5, y: y),
+        let angle = phase * 2 * Double.pi
+        let wave = reduceMotion ? 0.0 : sin(angle)
+        let drift = reduceMotion ? 0.0 : cos(angle)
+        let direction = upper ? 1.0 : -1.0
+        // Keep the original top/bottom falloff and brightness, moving the
+        // light centers gently within their existing edge region.
+        light(context, bounds: bounds, tint: main,
+              center: CGPoint(x: w * (0.5 + 0.25 * wave), y: y),
               radius: max(w, h) * 0.55, opacity: min(0.5, 0.30 * strength))
-        light(context, bounds: bounds, tint: main, center: CGPoint(x: 0, y: innerY),
+        light(context, bounds: bounds, tint: main,
+              center: CGPoint(x: short * 0.12 * (1 + drift), y: innerY + direction * short * 0.055 * wave),
               radius: short * 0.72, opacity: min(0.75, 0.57 * strength))
-        light(context, bounds: bounds, tint: alternate, center: CGPoint(x: w, y: innerY),
+        light(context, bounds: bounds, tint: alternate,
+              center: CGPoint(x: w - short * 0.12 * (1 - drift), y: innerY - direction * short * 0.055 * wave),
               radius: short * 0.72, opacity: min(0.65, 0.48 * strength))
-        light(context, bounds: bounds, tint: main, center: CGPoint(x: w * 0.5, y: y),
+        light(context, bounds: bounds, tint: main,
+              center: CGPoint(x: w * (0.5 - 0.21 * wave), y: y + direction * short * 0.04 * drift),
               radius: short * 0.64, opacity: min(0.65, 0.42 * strength))
     }
 
