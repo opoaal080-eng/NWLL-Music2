@@ -163,15 +163,17 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
   HomeWaveNote.Text="Подбираем…";
   HomeWaveNote.Visibility=Visibility.Visible;
   try{
-   if(holidayEnabled){var festive=await SeasonalTracks(new[]{currentID},true);if(festive.Count==0){HomeWaveNote.Text="Новогодние треки пока не найдены.";return;}ResetOfflineRhythm();holidayWaveActive=true;ClearSmartRepeat();queue=festive;index=0;wave=true;TakePlaybackHere();PlayCurrent();HomeWaveNote.Visibility=Visibility.Collapsed;return;}
+   var warmed=TakePreparedRhythm();
+   if(holidayEnabled){var festive=warmed is {Count:>0}?warmed:await SeasonalTracks(new[]{currentID},true);if(festive.Count==0){HomeWaveNote.Text="Новогодние треки пока не найдены.";return;}ResetOfflineRhythm();holidayWaveActive=true;ClearSmartRepeat();queue=festive;index=0;wave=true;TakePlaybackHere();PlayCurrent();HomeWaveNote.Visibility=Visibility.Collapsed;return;}
    var exclude=mixRecent.Concat(queue.Take(8).Select(t=>t.id)).Append(currentID)
      .Where(id=>id.Length>0).Distinct().TakeLast(200);
    string nonce=Guid.NewGuid().ToString("N");
-   var response=await api.Request(WaveRoute+"?mix="+nonce+WaveQuery+
+   var next=warmed??new List<Track>();
+   if(next.Count==0){var response=await api.Request(WaveRoute+"?mix="+nonce+WaveQuery+
       "&exclude="+Uri.EscapeDataString(string.Join(',',exclude)));
-   var next=ParseTracks(response).Where(t=>t.id!=currentID&&!hiddenTracks.Contains(t.id)).ToList();
+      next=ParseTracks(response).Where(t=>t.id!=currentID&&!hiddenTracks.Contains(t.id)).ToList();}
    if(next.Count==0 && currentID.Length>0){
-    response=await api.Request(WaveRoute+"?mix="+nonce+WaveQuery+
+    var response=await api.Request(WaveRoute+"?mix="+nonce+WaveQuery+
        "&exclude="+Uri.EscapeDataString(currentID));
     next=ParseTracks(response).Where(t=>t.id!=currentID).ToList();
    }
@@ -303,6 +305,7 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
   FullTime.Text=Time(position);FullRemaining.Text="−"+Time(Math.Max(0,duration-position));
   ScheduleVolumeUpdate();
   if(wave&&queue.Count-index<8&&!refilling)_=Refill();
+  _=PrepareRhythm();
   UpdateListening();
   if(playing&&audioTime>400&&Environment.TickCount64-lastPrefetch>12000){lastPrefetch=Environment.TickCount64;_=Prefetch();}
  }

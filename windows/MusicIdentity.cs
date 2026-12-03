@@ -76,6 +76,42 @@ public partial class MainWindow
             }
         }
     }
+    async void OpenAccountIdentity()
+    {
+        if(account.Length==0){Login();return;}
+        string owner=account,server=origin;
+        var panel=new StackPanel();
+        panel.Children.Add(Label("История аккаунта"));
+        var status=Label("Загружаем статистику…");panel.Children.Add(status);
+        var window=Sheet("Music Identity · аккаунт",panel,650);
+        using var cancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        cancel.CancelAfter(TimeSpan.FromSeconds(15));
+        window.Closed+=(_,_)=>{try{cancel.Cancel();}catch(ObjectDisposedException){}};
+        bool valid()=>window.IsVisible&&account==owner&&origin==server;
+        try{
+            var premium=await api.Request("api/premium/me",cancellation:cancel.Token);
+            if(!valid())return;
+            if(!premium.TryGetProperty("premium",out var allowed)||allowed.ValueKind!=JsonValueKind.True){
+                status.Text="История аккаунта доступна с подтверждённым Premium.";return;
+            }
+            var data=await api.Request("api/premium/statistics",cancellation:cancel.Token);
+            if(!valid())return;
+            status.Text="Последние 90 дней · данные аккаунта со всех устройств. Месяцы считаются по UTC.";
+            double number(JsonElement element,string name)=>element.TryGetProperty(name,out var value)&&value.TryGetDouble(out var n)&&double.IsFinite(n)?Math.Max(0,n):0;
+            void Metric(string title,string value){var card=new StackPanel();card.Children.Add(new TextBlock{Text=value,FontSize=30,FontWeight=FontWeights.SemiBold});card.Children.Add(Label(title));panel.Children.Add(SettingsCard(card));}
+            Metric("Минут музыки",Math.Round(number(data,"seconds")/60).ToString("N0"));
+            Metric("Сессий",number(data,"sessions").ToString("N0"));
+            foreach(var section in new[]{("По месяцам","months","month"),("Топ исполнителей","artists","artist"),("Топ треков","tracks","title")}){
+                panel.Children.Add(Label(section.Item1));
+                if(!data.TryGetProperty(section.Item2,out var items)||items.ValueKind!=JsonValueKind.Array)continue;
+                foreach(var item in items.EnumerateArray().Take(30)){
+                    if(item.TryGetProperty(section.Item3,out var name)&&name.ValueKind==JsonValueKind.String)
+                        panel.Children.Add(Label(name.GetString()+" · "+Math.Round(number(item,"seconds")/60)+" мин"));
+                }
+            }
+        }catch(Exception){if(valid())status.Text="Не удалось загрузить историю аккаунта. Локальная история остаётся доступной.";}
+    }
+
     async void OpenMusicIdentity()
     {
         CaptureIdentity();var all=await GetIdentity();var now=DateTimeOffset.Now;var rows=all.Where(x=>x.Started>=now.AddDays(-30)).ToList();
@@ -88,6 +124,8 @@ public partial class MainWindow
         foreach(var group in rows.GroupBy(x=>x.Track.artist).OrderByDescending(x=>x.Sum(v=>v.Seconds)).Take(5))panel.Children.Add(Label(group.Key+" · "+Math.Round(group.Sum(x=>x.Seconds)/60)+" мин"));
         panel.Children.Add(Label("Последние 7 дней"));
         for(int i=6;i>=0;i--){var date=now.LocalDateTime.Date.AddDays(-i);panel.Children.Add(Label(date.ToString("dddd",CultureInfo.GetCultureInfo("ru-RU"))+" · "+Math.Round(rows.Where(x=>x.Started.LocalDateTime.Date==date).Sum(x=>x.Seconds)/60)+" мин"));}
+        var accountButton=new Button{Content="История аккаунта · Premium",Style=(Style)FindResource("QuietButton"),Margin=new Thickness(0,12,0,0)};
+        accountButton.Click+=(_,_)=>OpenAccountIdentity();panel.Children.Add(accountButton);
         Sheet("Music Identity",panel,650);
     }
 }
