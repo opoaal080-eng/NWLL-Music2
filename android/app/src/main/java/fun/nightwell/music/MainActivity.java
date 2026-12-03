@@ -387,7 +387,7 @@ public final class MainActivity extends Activity {
     };
     private ListView list;
     private TrackAdapter adapter;
-    private RibbonView ribbon;
+    private ArtworkEdgeGlow artworkGlow;
     private ImageView coverBackdrop;
     private View coverBackdropShade;
     // The iOS dock uses full-width backdrop blur with a soft vertical fade.
@@ -500,8 +500,8 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(saved);
     }
 
-    @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();BackgroundDownloads.reconcile(this);if(ribbon!=null)ribbon.running(!smokeMode&&!full&&screen.equals("Главная"));ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
-    @Override protected void onPause(){super.onPause();if(redirectedToFirstRun)return;if(childEditingDialog!=null){childEditingDialog.dismiss();childEditingDialog=null;}ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(ribbon!=null)ribbon.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
+    @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();BackgroundDownloads.reconcile(this);if(artworkGlow!=null)artworkGlow.running(!smokeMode);ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
+    @Override protected void onPause(){super.onPause();if(redirectedToFirstRun)return;if(childEditingDialog!=null){childEditingDialog.dismiss();childEditingDialog=null;}ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(artworkGlow!=null)artworkGlow.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
     @Override protected void onDestroy(){if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     boolean isLandscapeLayout(){
@@ -1006,8 +1006,8 @@ public final class MainActivity extends Activity {
         // Preserve the active collection scroll position on orientation changes.
         if(root!=null&&isCollectionScreen()&&screen.equals(displayedCollectionScreen))
             retainCollectionPosition();
-        if(ribbon!=null)ribbon.running(false);if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=false;lyricsOpen=false;seek=null;fullTime=null;fullRemainingTime=null;fullPlay=null;fullLike=null;fullDislike=null;fullAudioOutput=null;
-        // Render scenery and aura across the window, outside the padded controls.
+        if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=false;lyricsOpen=false;seek=null;fullTime=null;fullRemainingTime=null;fullPlay=null;fullLike=null;fullDislike=null;fullAudioOutput=null;
+        // Full-window theme scenery and artwork edge lighting.
         android.widget.FrameLayout scene=new android.widget.FrameLayout(this);
         scene.setBackground(new NativeSceneryDrawable(this));
         themeBackdrop=new NightwellThemeView(this,appearanceTheme(),true);scene.addView(themeBackdrop,new FrameLayout.LayoutParams(-1,-1));
@@ -1022,9 +1022,7 @@ public final class MainActivity extends Activity {
         coverBackdropShade.setBackgroundColor(0x9906070b);
         scene.addView(coverBackdropShade,new FrameLayout.LayoutParams(-1,-1));
         atmosphere=new HomeSparklesView(this);scene.addView(atmosphere,new android.widget.FrameLayout.LayoutParams(-1,-1));
-        ribbon=new RibbonView(this);ui.post(this::applyPremium);ribbon.meter(()->playback==null?0:playback.level());ribbon.bands(index->playback==null?0:playback.bandLevel(index));
-        ribbon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        scene.addView(ribbon,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        if(artworkGlow==null)artworkGlow=new ArtworkEdgeGlow(this);else if(artworkGlow.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)artworkGlow.getParent()).removeView(artworkGlow);artworkGlow.running(visible&&!smokeMode);artworkGlow.energy(()->{if(playback==null)return 0;double sum=0;for(int i=0;i<4;i++){double level=playback.bandLevel(i);if(Double.isFinite(level))sum+=Math.max(0,Math.min(1,level));}double sensitivity=getSharedPreferences("appearance",MODE_PRIVATE).getFloat("nw-ambient-audio-sensitivity",4f);return Math.min(1,Math.pow(sum/4,.56)*Math.max(.5,Math.min(4,sensitivity))*.50);});ui.post(this::applyPremium);
         // This is behind the entire dock, at full screen width. No boxed
         // navigation surface or outline: the fade blends into the scenery.
         FrameLayout dockGlass=new FrameLayout(this);
@@ -1044,6 +1042,7 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams glassParams=new FrameLayout.LayoutParams(
             -1,dp(isLandscapeLayout()?142:204),Gravity.BOTTOM);
         scene.addView(dockGlass,glassParams);
+        scene.addView(artworkGlow,new FrameLayout.LayoutParams(-1,-1));
         dockGlass.setVisibility(backgroundOnly?View.GONE:View.VISIBLE);
         boolean landscape=isLandscapeLayout();
         root=column();root.setPadding(dp(landscape?10:20),dp(landscape?0:8),dp(landscape?10:20),0);
@@ -1891,7 +1890,7 @@ public final class MainActivity extends Activity {
             likes.add(id);
             favoriteTracks.remember(track);
             favoriteTracks.promote(id);
-            if(ribbon!=null)ribbon.flash();
+            
         }else{
             likes.remove(id);
             favoriteTracks.remove(id);
@@ -2028,7 +2027,7 @@ public final class MainActivity extends Activity {
         if(atmosphere!=null)atmosphere.setVisibility(screen.equals("Главная")?View.VISIBLE:View.GONE);
         updateCoverBackdrop();
         int direction=screenTransitionDirection;screenTransitionDirection=0;if(direction!=0&&android.animation.ValueAnimator.areAnimatorsEnabled()){body.animate().cancel();body.setAlpha(.62f);body.setTranslationX(dp(18)*direction);body.animate().alpha(1).translationX(0).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();}
-        if(ribbon!=null){ribbon.running(false);ribbon.setVisibility(View.GONE);}body.removeAllViews();list=null;search=null;searchSuggestions=null;artistStrip=null;adapter=null;favoriteCount=null;
+        body.removeAllViews();list=null;search=null;searchSuggestions=null;artistStrip=null;adapter=null;favoriteCount=null;
         if(screen.equals("Медиатека")){showLibraryOverview();return;}
         if(!screen.equals("Главная")){
             TextView title=text(screen,isLandscapeLayout()?21:34);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
@@ -2041,7 +2040,7 @@ public final class MainActivity extends Activity {
         if(screen.equals("Главная")){
             boolean compact=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
             android.widget.FrameLayout stage=new NightwellHomeStage(this,this::waveSettings);body.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
-            ribbon.setVisibility(View.VISIBLE);ribbon.running(visible&&!smokeMode);
+            
             LinearLayout intro=column();intro.setGravity(Gravity.CENTER);intro.setPadding(0,0,0,0);
             TextView theme=text("Твой ритм",compact?29:44);theme.setTextColor(NightwellThemeView.primary(appearanceTheme()));theme.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));theme.setLetterSpacing(-.035f);theme.setIncludeFontPadding(false);theme.setLineSpacing(0,.92f);theme.setMaxLines(1);theme.setAutoSizeTextTypeUniformWithConfiguration(29,44,1,android.util.TypedValue.COMPLEX_UNIT_SP);intro.addView(theme);theme.setGravity(Gravity.CENTER);
             android.widget.FrameLayout.LayoutParams introParams=new android.widget.FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);
@@ -3529,7 +3528,7 @@ public final class MainActivity extends Activity {
                 "Подготовка следующего трека"):
             buffering?"Подготовка аудио":
                 (state.optBoolean("playing")?"Пауза":"Воспроизвести"));
-    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(ribbon!=null)ribbon.playing(state.optBoolean("playing"));if(trackChanged){boolean swipeTransition=(miniSwipe!=null&&miniSwipe.isCommitting())||(fullSwipe!=null&&fullSwipe.isCommitting());if(miniSwipe!=null)miniSwipe.resetForTrackChange();if(fullSwipe!=null)fullSwipe.resetForTrackChange();currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();if(!swipeTransition)animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));seek.setMax(duration);seek.setProgress((int)state.optDouble("position"));seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(seek==null||!seek.isPressed())updatePlayerTime(state.optDouble("position"),state.optDouble("duration"));if(full&&fullRepeat!=null)updateRepeatControl();String playbackError=state.optString("error");
+    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(artworkGlow!=null)artworkGlow.playing(state.optBoolean("playing"));if(trackChanged){boolean swipeTransition=(miniSwipe!=null&&miniSwipe.isCommitting())||(fullSwipe!=null&&fullSwipe.isCommitting());if(miniSwipe!=null)miniSwipe.resetForTrackChange();if(fullSwipe!=null)fullSwipe.resetForTrackChange();currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();if(!swipeTransition)animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));seek.setMax(duration);seek.setProgress((int)state.optDouble("position"));seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(seek==null||!seek.isPressed())updatePlayerTime(state.optDouble("position"),state.optDouble("duration"));if(full&&fullRepeat!=null)updateRepeatControl();String playbackError=state.optString("error");
         if(!playbackError.isEmpty()&&status!=null){
             status.setText(playbackError);
             lastDisplayedPlayerError=playbackError;
@@ -3563,7 +3562,7 @@ public final class MainActivity extends Activity {
     String iconLabel(String icon){switch(icon){case "⌕":return "Поиск музыки";case "☰":return "Открыть меню";case "⋯":return "Действия с треком";case "⌄":return "Свернуть плеер";case "×":return "Закрыть";case "|‹":return "Предыдущий трек";case "›|":return "Следующий трек";case "♡":case "♥":return "Избранное";case "⇄":return "Перемешать";case "↻":return "Повтор";default:return "Воспроизведение";}}
     void openPlayer(){
         JSONObject track=current();if(track==null)return;boolean opening=!full;if(opening)lyricsOpen=false;if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerInlineCoverSide=0;playerArtworkColumn=null;full=true;updateCoverBackdrop();
-        if(landscapeRail!=null)landscapeRail.setVisibility(View.GONE);if(atmosphere!=null)atmosphere.setVisibility(View.GONE);if(ribbon!=null){ribbon.running(false);ribbon.setVisibility(View.GONE);}dock.setVisibility(View.GONE);if(dock.getParent() instanceof View)((View)dock.getParent()).setVisibility(View.GONE);if(homeTabButton!=null&&homeTabButton.getParent() instanceof View)((View)homeTabButton.getParent()).setVisibility(View.GONE);if(navigationGlassArtwork!=null&&navigationGlassArtwork.getParent() instanceof View)((View)navigationGlassArtwork.getParent()).setVisibility(View.GONE);headerHost.setVisibility(View.GONE);body.removeAllViews();
+        if(landscapeRail!=null)landscapeRail.setVisibility(View.GONE);if(atmosphere!=null)atmosphere.setVisibility(View.GONE);dock.setVisibility(View.GONE);if(dock.getParent() instanceof View)((View)dock.getParent()).setVisibility(View.GONE);if(homeTabButton!=null&&homeTabButton.getParent() instanceof View)((View)homeTabButton.getParent()).setVisibility(View.GONE);if(navigationGlassArtwork!=null&&navigationGlassArtwork.getParent() instanceof View)((View)navigationGlassArtwork.getParent()).setVisibility(View.GONE);headerHost.setVisibility(View.GONE);body.removeAllViews();
         LinearLayout top=row();
         TextView close=iconButton("⌄",()->{
             if(!android.animation.ValueAnimator.areAnimatorsEnabled()){
@@ -3743,12 +3742,12 @@ public final class MainActivity extends Activity {
     void updateCoverBackdrop(){
         if(coverBackdrop==null)return;
         if(themeBackdrop!=null)themeBackdrop.setPlayer(full);
-        boolean visibleCover=full||"Главная".equals(screen);
-        coverBackdrop.setVisibility(visibleCover&&(full||"standard".equals(appearanceTheme()))?View.VISIBLE:View.GONE);
-        if(coverBackdropShade!=null)
-            coverBackdropShade.setVisibility(visibleCover&&(full||"standard".equals(appearanceTheme()))?View.VISIBLE:View.GONE);
+        boolean visibleCover=full&&!lyricsOpen&&!"classic".equals(getSharedPreferences("appearance",MODE_PRIVATE).getString("nw-cover-style","classic"));
+        coverBackdrop.setVisibility(visibleCover?View.VISIBLE:View.GONE);
+        if(coverBackdropShade!=null)coverBackdropShade.setVisibility(visibleCover?View.VISIBLE:View.GONE);
         JSONObject selected=current();
         String url=selected==null?"":selected.optString("cover_url");
+        if(artworkGlow!=null){artworkGlow.configure(appearanceTheme(),premiumAllowed()?premiumPrefs.optDouble("ribbon_speed",1):1,premiumAllowed()?premiumPrefs.optDouble("ribbon_intensity",1):1);artworkGlow.placement(full?ArtworkEdgeGlow.BOTTOM:"Главная".equals(screen)?ArtworkEdgeGlow.PERIMETER:ArtworkEdgeGlow.TOP);if(selected!=null)artworkGlow.refresh(artworkCache,origin,selected.optString("id"),url);}
         // The dock's frosted glass tracks artwork on every screen; the full
         // player backdrop still respects its own visibility setting.
         if(navigationGlassArtwork!=null){
@@ -4981,7 +4980,7 @@ public final class MainActivity extends Activity {
             if(i+1>=ids.length)pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));card.addView(pair);
         }
         TextView note=text("Winter Edition — фирменное сезонное оформление Nightwell Music.",11);note.setTextColor(0x88ffffff);card.addView(note);
-        addSpacedAction(outer,sheetAction("Дополнительные настройки лент",()->feature("appearance")),0);featureDialog("Темы",outer);
+        featureDialog("Темы",outer);
     }
     private GradientDrawable themeTileSurface(String id,boolean selected){
         GradientDrawable d=new GradientDrawable();d.setColor(selected?((NightwellThemeView.accent(id)&0x00ffffff)|0x22000000):0x09ffffff);d.setCornerRadius(dp(20));d.setStroke(dp(1),selected?NightwellThemeView.accent(id):0x1affffff);return d;
@@ -5125,13 +5124,13 @@ public final class MainActivity extends Activity {
         TextView metrics=text("Диагностика: "+(playback==null?"Плеер запускается":playback.playbackDiagnostics()),12);
         metrics.setTextColor(0xffbcbcc3);panel.addView(metrics);
         android.widget.Switch ambient=new android.widget.Switch(this);
-        ambient.setText("Показывать текст рядом с лентами");
+        ambient.setText("Показывать текст на главной");
         styleSwitch(ambient);
         ambient.setChecked(getSharedPreferences("appearance",MODE_PRIVATE).getBoolean("ambient-lyrics",true));
         ambient.setOnCheckedChangeListener((button,checked)->getSharedPreferences("appearance",MODE_PRIVATE).edit().putBoolean("ambient-lyrics",checked).apply());
         panel.addView(ambient);
         }else if("Оформление".equals(page)){
-        TextView themes=sheetAction("Темы и ленты",this::themesPanel);
+        TextView themes=sheetAction("Темы",this::themesPanel);
         
         panel.addView(themes);
 
@@ -5156,12 +5155,8 @@ public final class MainActivity extends Activity {
     void applyPremium(){
         boolean allowed=premiumAllowed();double[] values=new double[5];JSONArray raw=premiumPrefs.optJSONArray("bands");if(allowed&&raw!=null)for(int i=0;i<5;i++)values[i]=raw.optDouble(i,0);
         if(playback!=null)playback.premiumEqualizer.set(values,allowed?premiumUntil:0);
-        if(ribbon!=null){ribbon.premiumSpeed=allowed?premiumPrefs.optDouble("ribbon_speed",1):1;ribbon.premiumIntensity=allowed?premiumPrefs.optDouble("ribbon_intensity",1):1;ribbon.premiumTheme=allowed?premiumPrefs.optString("theme","nightwell"):"nightwell";ribbon.colorSpeed=allowed?getSharedPreferences("aura-color-speed",MODE_PRIVATE).getFloat(user,1):1;}
-        if(ribbon!=null){
-            android.content.SharedPreferences aura=getSharedPreferences("aura-response",MODE_PRIVATE);
-            ribbon.setAuraResponse(aura.getBoolean(user+"|aura_voice",true),aura.getBoolean(user+"|aura_low",true),aura.getBoolean(user+"|aura_mid",true),aura.getBoolean(user+"|aura_high",true));
-        }
-        if(root!=null){String theme=allowed&&"standard".equals(appearanceTheme())?premiumPrefs.optString("theme"):"";int tint=theme.equals("aurora")?0x66105a45:theme.equals("ocean")?0x660c3f73:theme.equals("sunset")?0x6682282d:Color.TRANSPARENT;root.setBackgroundColor(tint);}
+        if(artworkGlow!=null)artworkGlow.configure(appearanceTheme(),allowed?premiumPrefs.optDouble("ribbon_speed",1):1,allowed?premiumPrefs.optDouble("ribbon_intensity",1):1);
+        if(root!=null)root.setBackgroundColor(Color.TRANSPARENT);
         if(premiumTabButton!=null)premiumTabButton.setVisibility(shouldShowPremiumTab()?View.VISIBLE:View.GONE);
         // Update labels in already-open settings panels without closing them.
         for(java.util.Map.Entry<TextView,String> entry:new java.util.ArrayList<>(premiumFeatureViews.entrySet())){
@@ -5227,7 +5222,7 @@ public final class MainActivity extends Activity {
             });
         });
     }
-    void feature(String kind){if(kind.equals("stats")){musicIdentity();return;}loadPremium(()->{if(!premiumVerified){status.setText("Не удалось проверить Premium. Проверь подключение.");return;}if(!premiumAllowed()){status.setText("Для этой функции нужен Premium. Музыку можно слушать бесплатно.");return;}if(kind.equals("sound"))equalizerPanel();else if(kind.equals("appearance"))appearancePanel();else if(kind.equals("smart"))smartPanel();else statisticsPanel();});}
+    void feature(String kind){if(kind.equals("appearance")){themesPanel();return;}if(kind.equals("stats")){musicIdentity();return;}loadPremium(()->{if(!premiumVerified){status.setText("Не удалось проверить Premium. Проверь подключение.");return;}if(!premiumAllowed()){status.setText("Для этой функции нужен Premium. Музыку можно слушать бесплатно.");return;}if(kind.equals("sound"))equalizerPanel();else if(kind.equals("appearance"))appearancePanel();else if(kind.equals("smart"))smartPanel();else statisticsPanel();});}
     void savePremium(TextView note){if(!premiumAllowed()){note.setText("Нужен действующий Premium");return;}String owner=user;try{JSONObject draft=new JSONObject(premiumPrefs.toString());draft.remove("aura_color_speed");task(()->api.request("api/premium/preferences","PUT",draft),data->{if(!owner.equals(user)){premiumUntil=0;applyPremium();return;}applyPremium();note.setText("Настройки сохранены в аккаунте.");});}catch(Exception e){note.setText("Не удалось сохранить настройки");}}
     private Dialog featureWindow;
     private Runnable presetAction;
@@ -5270,31 +5265,7 @@ public final class MainActivity extends Activity {
         };
         featureDialog("Эквалайзер",panel);
     }
-    void appearancePanel(){
-        LinearLayout panel=column(),card=premiumCard(panel,"Ваше оформление");TextView note=text("Цвет и движение музыкальной ауры",14);note.setTextColor(0xffa4a6b1);note.setPadding(0,0,0,dp(12));card.addView(note);
-        String[][] options={{"Nightwell","Северное сияние","Океан","Закат"},{"Медленно","Обычно","Быстро"},{"Мягко","Обычно","Ярко"},{"Медленно","Обычно","Быстро"}};String[] keys={"theme","ribbon_speed","ribbon_intensity","aura_color_speed"},titles={"Фон","Скорость лент","Выразительность","Смена цветов"},themes={"nightwell","aurora","ocean","sunset"};
-        for(int i=0;i<4;i++){final int key=i;int selected=i==0?Math.max(0,Arrays.asList(themes).indexOf(premiumPrefs.optString("theme"))):(i==3?getSharedPreferences("aura-color-speed",MODE_PRIVATE).getFloat(user,1):premiumPrefs.optDouble(keys[i],1))==.5?0:(i==3?getSharedPreferences("aura-color-speed",MODE_PRIVATE).getFloat(user,1):premiumPrefs.optDouble(keys[i],1))==1?1:2;
-            TextView choice=premiumAction(titles[i]+" · "+options[i][selected]+"  ▾",()->{});choice.setOnClickListener(v->nightwellOptions(titles[key],options[key],n->{try{premiumPrefs.put(keys[key],key==0?themes[n]:new double[]{.5,1,1.5}[n]);if(key==3)getSharedPreferences("aura-color-speed",MODE_PRIVATE).edit().putFloat(user,(float)new double[]{.5,1,1.5}[n]).apply();choice.setText(titles[key]+" · "+options[key][n]+"  ▾");applyPremium();}catch(Exception ignored){}}));card.addView(choice);
-        }
-        card.addView(sectionLabel("Реакция ауры"));
-        TextView explanation=text("Выбери, на какие составляющие музыки будет реагировать аура. Можно включить несколько сразу.",13);
-        explanation.setTextColor(0xffa9aec0);explanation.setPadding(0,dp(4),0,dp(8));card.addView(explanation);
-        String[] auraLabels={"Голос","Низкие частоты","Средние частоты","Высокие частоты"};
-        String[] names={"aura_voice","aura_low","aura_mid","aura_high"};
-        android.content.SharedPreferences appearance=getSharedPreferences("aura-response",MODE_PRIVATE);
-        for(int i=0;i<names.length;i++){
-            final String name=names[i];
-            android.widget.Switch toggle=new android.widget.Switch(this);
-            toggle.setText(auraLabels[i]);styleSwitch(toggle);
-            toggle.setChecked(appearance.getBoolean(user+"|"+name,true));
-            toggle.setOnCheckedChangeListener((button,enabled)->{
-                appearance.edit().putBoolean(user+"|"+name,enabled).apply();
-                if(ribbon!=null)ribbon.setAuraResponse(appearance.getBoolean(user+"|aura_voice",true),appearance.getBoolean(user+"|aura_low",true),appearance.getBoolean(user+"|aura_mid",true),appearance.getBoolean(user+"|aura_high",true));
-            });
-            card.addView(toggle);
-        }
-        card.addView(premiumAction("Сохранить оформление",()->savePremium(note)));featureDialog("Оформление",panel);
-    }
+    void appearancePanel(){themesPanel();}
     void dailyPublicPlaylists(){
         final String owner=user;
         if(owner.isEmpty()){auth();return;}

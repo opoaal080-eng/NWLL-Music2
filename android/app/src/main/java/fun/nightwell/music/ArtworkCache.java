@@ -75,6 +75,12 @@ final class ArtworkCache {
         java.lang.ref.WeakReference<ImageView> ref=new java.lang.ref.WeakReference<>(target);
         job.thenAccept(bitmap->{if(bitmap==null||closed)return;main.post(()->{ImageView view=ref.get();if(!closed&&view!=null&&identity.equals(view.getTag()))view.setImageBitmap(bitmap);});});
     }
+    void loadGlowPalette(String origin,String path,java.util.function.Consumer<ArtworkGlowPalette> callback){
+        if(closed||!valid(path)){main.post(()->callback.accept(null));return;}
+        String identity=key(origin,path);Bitmap cached=memory.get(identity);
+        CompletableFuture<Bitmap> job=cached==null?request(origin,path):CompletableFuture.completedFuture(cached);
+        job.thenApplyAsync(bitmap->bitmap==null?null:ArtworkGlowPalette.extract(bitmap),io).whenComplete((palette,error)->main.post(()->{if(!closed)callback.accept(error==null?palette:null);}));
+    }
     void prefetch(String origin, String path) {
         if(closed)return;
         if (valid(path) && memory.get(key(origin,path)) == null) request(origin,path);
