@@ -41,8 +41,8 @@ public partial class MainWindow {
   var token=nextCancellation.Token;var expected=currentID;LibVLCSharp.Shared.MediaPlayer? staged=null;
   Status.Text="Готовим следующий трек…";
   try {
-   string path=StreamPath(track);
-   staged=await Task.Run(()=>{var candidate=new LibVLCSharp.Shared.MediaPlayer(vlc){Mute=true};using var media=new Media(vlc,path,track.LocalPath==null?FromType.FromLocation:FromType.FromPath);candidate.Play(media);return candidate;},token);
+   string path=StreamPath(track);var sound=EqualizerFor(track.id);
+   staged=await Task.Run(()=>{var candidate=new LibVLCSharp.Shared.MediaPlayer(vlc){Mute=true};ApplyEqualizer(candidate,sound);using var media=new Media(vlc,path,track.LocalPath==null?FromType.FromLocation:FromType.FromPath);candidate.Play(media);return candidate;},token);
    var candidate=staged;
    await Task.Run(async()=>{
     var deadline=DateTime.UtcNow.AddSeconds(25);

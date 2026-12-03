@@ -166,6 +166,7 @@
        </Grid>
        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
          <Button x:Name="FullLyricsButton" Click="LyricsButtonClick" Style="{StaticResource PlayerActionButton}" Margin="0,0,10,0" ToolTip="Текст песни" AutomationProperties.Name="Открыть текст песни"/>
+         <Button Click="TrackSoundClick" Style="{StaticResource PlayerActionButton}" Margin="0,0,10,0" ToolTip="Звук трека" AutomationProperties.Name="Звук трека"><Path Data="M4,6 H20 M4,12 H20 M4,18 H20 M9,4 V8 M15,10 V14 M11,16 V20" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" Width="22" Height="22" Stretch="Uniform"/></Button>
          <Button x:Name="FullQueueButton" Click="QueueClick" Style="{StaticResource PlayerActionButton}" ToolTip="Очередь воспроизведения" AutomationProperties.Name="Открыть очередь воспроизведения"/>
         </StackPanel>
       </StackPanel></Viewbox></Border>
