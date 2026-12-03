@@ -1127,11 +1127,11 @@ public final class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v,insets)->{int top,bottom;if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());top=bars.top;bottom=Math.max(bars.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom);}else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();}v.setPadding(dp(isLandscapeLayout()?10:20),dp(isLandscapeLayout()?0:8)+top,dp(isLandscapeLayout()?10:20),bottom);return insets;});root.requestApplyInsets();
         head=row();
         libraryBackButton=plainIconButton("‹",this::backFromLibrary);
-        libraryBackButton.setContentDescription("Назад");
+        libraryBackButton.setTextSize(20);libraryBackButton.setTextColor(Color.WHITE);libraryBackButton.setContentDescription("Назад");
         libraryBackButton.setVisibility(isCollectionScreen()&&!"Медиатека".equals(screen)?View.VISIBLE:View.GONE);
-        head.addView(libraryBackButton,new LinearLayout.LayoutParams(dp(40),dp(44)));
+        head.addView(libraryBackButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
         librarySettingsButton=plainIconButton("⚙",this::settings);
-        librarySettingsButton.setContentDescription("Настройки");
+        librarySettingsButton.setTextSize(21);librarySettingsButton.setTextColor(Color.WHITE);librarySettingsButton.setContentDescription("Настройки");
         librarySettingsButton.setVisibility(isCollectionScreen()?View.VISIBLE:View.GONE);
         head.addView(librarySettingsButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
         TextView brand=text("N",29);
@@ -1161,7 +1161,7 @@ public final class MainActivity extends Activity {
         head.setLayoutTransition(new android.animation.LayoutTransition());
         head.addView(menuButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
         libraryExtraButton=plainIconButton("☰",()->menu(true));
-        libraryExtraButton.setContentDescription("Дополнительно");
+        libraryExtraButton.setTextSize(23);libraryExtraButton.setTextColor(Color.WHITE);libraryExtraButton.setContentDescription("Дополнительно");
         head.addView(libraryExtraButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
         menuButton.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);
         libraryExtraButton.setVisibility(isCollectionScreen()?View.VISIBLE:View.GONE);
@@ -1217,7 +1217,7 @@ public final class MainActivity extends Activity {
         LinearLayout miniPage=row();miniPage.setGravity(Gravity.CENTER_VERTICAL);miniPage.setClickable(true);miniPage.setOnClickListener(v->openPlayer());
         miniCover=new android.widget.ImageView(this);miniCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);GradientDrawable coverShape=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff53565c,0xff24262c});coverShape.setCornerRadius(dp(14));miniCover.setBackground(coverShape);miniCover.setClipToOutline(true);miniCover.setOnClickListener(v->openPlayer());LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));coverParams.rightMargin=dp(7);miniPage.addView(miniCover,coverParams);
         LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(landscape?12:14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(landscape?10:12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(miniTitle);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());miniPage.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(0xffeeeeee);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setBackground(null);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(landscape?26:29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(landscape?40:48),dp(landscape?40:48)));
+        miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(Color.WHITE);miniLike.setTextSize(19);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setBackground(null);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(landscape?26:29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(landscape?40:48),dp(landscape?40:48)));
         FrameLayout dockContainer=new FrameLayout(this);
         dockContainer.setBackground(null);
         dockContainer.setClipToOutline(false);
@@ -2055,7 +2055,7 @@ public final class MainActivity extends Activity {
         boolean liked=likes.contains(currentID);
         for(TextView button:new TextView[]{miniLike,fullLike})if(button!=null){
             setLabel(button,liked?"♥":"♡");button.setContentDescription(liked?"Убрать из избранного":"Добавить в избранное");
-            button.setTextColor(liked?0xffeeeeee:0xffa4a6b1);
+            button.setTextColor(button==fullLike&&"vice".equals(appearanceTheme())?NightwellMaterial.accent(this):Color.WHITE);
         }
     }
     private void backFromLibrary(){if(!selectedPlaylist.isEmpty())navigate("Плейлисты");else navigate("Медиатека");}
@@ -2248,7 +2248,7 @@ public final class MainActivity extends Activity {
             favoriteCount=count;
             count.setTextColor(0xffaeb2bc);
             actionsRow.addView(count,new LinearLayout.LayoutParams(0,-2,1));
-            TextView sort=plainIconButton("⇅",()->favoriteSortMenu());sort.setContentDescription("Сортировка избранного");TextView more=plainIconButton("⋯",()->collectionMenu("likes",""));LinearLayout.LayoutParams sortParams=new LinearLayout.LayoutParams(dp(47),dp(46));actionsRow.addView(sort,sortParams);LinearLayout.LayoutParams moreParams=new LinearLayout.LayoutParams(dp(47),dp(46));moreParams.leftMargin=dp(7);actionsRow.addView(more,moreParams);LinearLayout.LayoutParams controlsParams=new LinearLayout.LayoutParams(-1,dp(47));
+            TextView sort=plainIconButton("⇅",()->favoriteSortMenu());sort.setTextSize(16);sort.setTextColor(0xe6ffffff);sort.setContentDescription("Сортировка избранного");TextView more=plainIconButton("⋯",()->collectionMenu("likes",""));more.setTextSize(18);more.setTextColor(0xe6ffffff);LinearLayout.LayoutParams sortParams=new LinearLayout.LayoutParams(dp(42),dp(44));actionsRow.addView(sort,sortParams);LinearLayout.LayoutParams moreParams=new LinearLayout.LayoutParams(dp(42),dp(44));moreParams.leftMargin=dp(2);actionsRow.addView(more,moreParams);LinearLayout.LayoutParams controlsParams=new LinearLayout.LayoutParams(-1,dp(47));
             controlsParams.bottomMargin=dp(8);
             collectionActions=actionsRow;}
         else if(screen.equals("Плейлисты")){
@@ -2327,8 +2327,8 @@ public final class MainActivity extends Activity {
                 title.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 item.addView(title,new LinearLayout.LayoutParams(0,-2,1));
                 TextView playlistMore=action("⋯",()->collectionMenu("playlist",p.optString("id")));
-                playlistMore.setBackground(null);
-                item.addView(playlistMore,new LinearLayout.LayoutParams(dp(48),dp(48)));
+                playlistMore.setBackground(null);playlistMore.setTextSize(19);playlistMore.setTextColor(0xc7ffffff);playlistMore.setPadding(0,0,0,0);
+                item.addView(playlistMore,new LinearLayout.LayoutParams(dp(44),dp(60)));
                 LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-1,-2);
                 gap.bottomMargin=dp(wide?8:9);
                 (wide?(i%2==0?left:right):entries).addView(item,gap);
@@ -3694,7 +3694,7 @@ public final class MainActivity extends Activity {
                 .setInterpolator(new android.view.animation.AccelerateInterpolator())
                 .withEndAction(()->{full=false;build();}).start();
         });
-        int headerButton=compactPlayer?38:44;close.setBackground(touchSurface(0x40ffffff,headerButton/2));top.addView(close,new LinearLayout.LayoutParams(dp(headerButton),dp(headerButton)));
+        int headerButton=compactPlayer?38:44;close.setBackground(new PlayerGlassSurface(this,compactPlayer?20:24));close.setTextSize(20);top.addView(close,new LinearLayout.LayoutParams(dp(headerButton),dp(headerButton)));
         LinearLayout center=column();center.setGravity(Gravity.CENTER);
         fullAudioOutput=text("♫  "+audioOutputName()+"  ⌄",12);
         fullAudioOutput.setGravity(Gravity.CENTER);
@@ -3702,7 +3702,7 @@ public final class MainActivity extends Activity {
         fullAudioOutput.setEllipsize(android.text.TextUtils.TruncateAt.END);
         fullAudioOutput.setPadding(dp(10),0,dp(10),0);
         fullAudioOutput.setMinHeight(0);
-        fullAudioOutput.setBackground(touchSurface(0x6620222b,16));
+        fullAudioOutput.setBackground(new PlayerGlassSurface(this,16));
         fullAudioOutput.setContentDescription("Устройство вывода: "+audioOutputName()+". Изменить");
         fullAudioOutput.setOnClickListener(v->chooseAudioOutput());
         LinearLayout.LayoutParams routeParams=new LinearLayout.LayoutParams(-2,dp(30));
@@ -3713,7 +3713,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams captionParams=new LinearLayout.LayoutParams(-1,dp(24));
         center.addView(caption,captionParams);
         top.addView(center,new LinearLayout.LayoutParams(0,dp(50),1));
-        TextView playerMenu=iconButton("⋯",()->fullPlayerMenu(track));playerMenu.setBackground(touchSurface(0x40ffffff,headerButton/2));top.addView(playerMenu,new LinearLayout.LayoutParams(dp(headerButton),dp(headerButton)));
+        TextView playerMenu=iconButton("⋯",()->fullPlayerMenu(track));playerMenu.setBackground(new PlayerGlassSurface(this,compactPlayer?20:24));playerMenu.setTextSize(20);top.addView(playerMenu,new LinearLayout.LayoutParams(dp(headerButton),dp(headerButton)));
         body.addView(top);
         if(opening&&android.animation.ValueAnimator.areAnimatorsEnabled()){
             body.animate().cancel();
@@ -3748,7 +3748,7 @@ public final class MainActivity extends Activity {
         fullLike=iconButton(likes.contains(track.optString("id"))?"♥":"♡",()->toggleFavorite(current()));
         fullLike.setContentDescription(likes.contains(track.optString("id"))?"Убрать из избранного":"Добавить в избранное");
         fullLike.setTextColor(likes.contains(track.optString("id"))?0xffeeeeee:0xffa4a6b1);
-        int metadataButton=compactPlayer?38:44;fullLike.setBackground(touchSurface(0x40ffffff,metadataButton/2));fullLike.setTextColor(NightwellMaterial.accent(this));LinearLayout.LayoutParams likeParams=new LinearLayout.LayoutParams(dp(metadataButton),dp(metadataButton));
+        int metadataButton=compactPlayer?38:44;fullLike.setBackground(new PlayerGlassSurface(this,metadataButton/2));fullLike.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.accent(this):Color.WHITE);fullLike.setTextSize(compactPlayer?17:20);LinearLayout.LayoutParams likeParams=new LinearLayout.LayoutParams(dp(metadataButton),dp(metadataButton));
         likeParams.setMargins(dp(4),0,dp(0),0);
         fullDislike=iconButton("⊖",()->{
             JSONObject selected=current();
@@ -3756,16 +3756,15 @@ public final class MainActivity extends Activity {
             toggleRecommendationHidden(selected);
             if(fullDislike!=null){
                 boolean hidden=hiddenRecommendations().contains(selected.optString("id"));
-                fullDislike.setAlpha(hidden?1f:.55f);
+                fullDislike.setAlpha(1f);fullDislike.setTextColor(hidden?Color.WHITE:0xa6ffffff);setLabel(fullDislike,hidden?"⊖1":"⊖");
                 fullDislike.setContentDescription(hidden?"Вернуть в рекомендации":"Не рекомендовать");
             }
         });
         boolean hidden=hiddenRecommendations().contains(track.optString("id"));
-        fullDislike.setAlpha(hidden?1f:.55f);
-        fullDislike.setTextColor(0xffd4d5db);
-        fullDislike.setTextSize(23);
+        fullDislike.setAlpha(1f);fullDislike.setTextColor(hidden?Color.WHITE:0xa6ffffff);setLabel(fullDislike,hidden?"⊖1":"⊖");
+        fullDislike.setTextSize(compactPlayer?16:19);
         fullDislike.setContentDescription(hidden?"Вернуть в рекомендации":"Не рекомендовать");
-        fullDislike.setBackground(touchSurface(0x40ffffff,metadataButton/2));metadata.addView(fullDislike,new LinearLayout.LayoutParams(dp(metadataButton),dp(metadataButton)));
+        fullDislike.setBackground(new PlayerGlassSurface(this,metadataButton/2));metadata.addView(fullDislike,new LinearLayout.LayoutParams(dp(metadataButton),dp(metadataButton)));
         metadata.addView(fullLike,likeParams);
         LinearLayout.LayoutParams metadataParams=new LinearLayout.LayoutParams(-1,-2);
         metadataParams.bottomMargin=dp(4);
@@ -3787,14 +3786,14 @@ public final class MainActivity extends Activity {
             next=playback.shuffleMode;
             if(fullShuffle!=null){
                 fullShuffle.setText(next==2?"⇄✦":"⇄");
-                fullShuffle.setTextColor(next==0?0xff999ba6:0xffeeeeee);
+                fullShuffle.setTextColor(next==0?0x99ffffff:NightwellMaterial.progress(this));
                 fullShuffle.setContentDescription(new String[]{"Перемешивание выключено","Обычное перемешивание","Умное перемешивание"}[next]);
             }
         });
         fullShuffle=shuffleButton;
         int activeShuffle=playback==null?0:playback.shuffleMode;
         shuffleButton.setText(activeShuffle==2?"⇄✦":"⇄");
-        shuffleButton.setTextColor(activeShuffle==0?0xff999ba6:0xffeeeeee);
+        shuffleButton.setTextColor(activeShuffle==0?0x99ffffff:NightwellMaterial.progress(this));
         shuffleButton.setContentDescription(new String[]{"Перемешивание выключено","Обычное перемешивание","Умное перемешивание"}[activeShuffle]);
         TextView backward=plainIconButton("|‹",this::previous);
         fullPlay=iconButton(playback!=null&&playback.player.getPlayWhenReady()?"Ⅱ":"▶",this::toggle);
@@ -3810,7 +3809,7 @@ public final class MainActivity extends Activity {
         repeatButton.setContentDescription("Повтор. Удерживайте для умного повтора");
         for(TextView button:new TextView[]{shuffleButton,backward,forward,repeatButton}){
             // Transparent normal state, full-sized clickable area and immediate touch feedback.
-            button.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x20ffffff),null,new android.graphics.drawable.ColorDrawable(Color.WHITE)));button.setPadding(0,0,0,0);button.setTextSize(25);button.setClickable(true);button.setFocusable(true);button.setEnabled(true);
+            button.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x20ffffff),null,new android.graphics.drawable.ColorDrawable(Color.WHITE)));button.setPadding(0,0,0,0);button.setTextSize(compactPlayer?17:20);button.setClickable(true);button.setFocusable(true);button.setEnabled(true);
         }
         backward.setTextSize(compactPlayer?17:20);forward.setTextSize(compactPlayer?17:20);backward.setTextColor(NightwellMaterial.progress(this));forward.setTextColor(NightwellMaterial.progress(this));
         fullPlay.setTextColor(0xffeeeeee);fullPlay.setTextSize(compactPlayer?21:25);
@@ -3821,15 +3820,15 @@ public final class MainActivity extends Activity {
         controls.addView(shuffleButton,new LinearLayout.LayoutParams(0,dp(compactPlayer?44:56),1));
         controls.addView(backward,new LinearLayout.LayoutParams(0,dp(compactPlayer?44:59),1));
         LinearLayout.LayoutParams centerPlay=new LinearLayout.LayoutParams(dp(compactPlayer?54:68),dp(compactPlayer?54:68));
-        centerPlay.leftMargin=dp(2);centerPlay.rightMargin=dp(2);
+        centerPlay.leftMargin=0;centerPlay.rightMargin=0;
         controls.addView(fullPlay,centerPlay);
         controls.addView(forward,new LinearLayout.LayoutParams(0,dp(compactPlayer?44:59),1));
         FrameLayout repeatFrame=new FrameLayout(this);repeatFrame.addView(repeatButton,new FrameLayout.LayoutParams(-1,-1));repeatBadge=text("",10);repeatBadge.setGravity(Gravity.CENTER);repeatBadge.setTextColor(0xff17171a);GradientDrawable badgeShape=new GradientDrawable();badgeShape.setColor(NightwellMaterial.progress(this));badgeShape.setCornerRadius(dp(8));repeatBadge.setBackground(badgeShape);repeatBadge.setPadding(dp(4),0,dp(4),0);repeatBadge.setVisibility(View.GONE);FrameLayout.LayoutParams badgeParams=new FrameLayout.LayoutParams(-2,dp(15),Gravity.TOP|Gravity.RIGHT);badgeParams.topMargin=dp(4);badgeParams.rightMargin=dp(10);repeatFrame.addView(repeatBadge,badgeParams);controls.addView(repeatFrame,new LinearLayout.LayoutParams(0,dp(compactPlayer?44:56),1));updateRepeatControl();
         LinearLayout.LayoutParams controlsParams=new LinearLayout.LayoutParams(-1,-2);controlsParams.topMargin=dp(compactPlayer?10:16);transport.addView(controls,controlsParams);
-        LinearLayout quick=row();quick.setGravity(Gravity.CENTER);quick.setBackground(touchSurface(0x50ffffff,compactPlayer?25:32));
+        LinearLayout quick=row();quick.setGravity(Gravity.CENTER);quick.setBackground(new PlayerGlassSurface(this,compactPlayer?25:32));
         String[] glyphs=lyricsOpen?new String[]{"lyrics","search","queue","sound"}:new String[]{"lyrics","queue","sound"};String[] captions=lyricsOpen?new String[]{"Текст песни","Найти строку","Очередь","Звук трека"}:new String[]{"Текст песни","Очередь","Звук трека"};
         Runnable[] actions=lyricsOpen?new Runnable[]{this::togglePlayerLyrics,this::findLyricLine,this::showQueue,()->trackSoundPanel(track)}:new Runnable[]{this::togglePlayerLyrics,this::showQueue,()->trackSoundPanel(track)};
-        for(int i=0;i<glyphs.length;i++){NavigationMenuIcon glyph=new NavigationMenuIcon(this,glyphs[i],"vice".equals(appearanceTheme())?NightwellMaterial.accent(this):Color.WHITE);FrameLayout hit=new FrameLayout(this);final Runnable action=actions[i];hit.setContentDescription(captions[i]);hit.setOnClickListener(v->action.run());FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);hit.addView(glyph,gp);quick.addView(hit,new LinearLayout.LayoutParams(0,dp(compactPlayer?38:50),1));}
+        for(int i=0;i<glyphs.length;i++){NavigationMenuIcon glyph=new NavigationMenuIcon(this,glyphs[i],"vice".equals(appearanceTheme())?NightwellMaterial.accent(this):Color.WHITE);FrameLayout hit=new FrameLayout(this);final Runnable action=actions[i];hit.setContentDescription(captions[i]);hit.setOnClickListener(v->action.run());FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(dp(compactPlayer?17:20),dp(compactPlayer?17:20),Gravity.CENTER);hit.addView(glyph,gp);quick.addView(hit,new LinearLayout.LayoutParams(0,dp(compactPlayer?38:50),1));}
         LinearLayout.LayoutParams queueParams=new LinearLayout.LayoutParams(-1,dp(compactPlayer?38:50));queueParams.topMargin=dp(compactPlayer?6:10);transport.addView(quick,queueParams);
         if(opening&&android.animation.ValueAnimator.areAnimatorsEnabled()){
             content.setAlpha(0f);
@@ -3844,7 +3843,7 @@ public final class MainActivity extends Activity {
         if(fullRepeat==null||playback==null)return;
         int count=playback.smartRepeatCount(),mode=playback.player.getRepeatMode();
         setLabel(fullRepeat,count==0&&mode==androidx.media3.common.Player.REPEAT_MODE_ONE?"↻1":"↻");
-        fullRepeat.setTextColor(count>0||mode!=androidx.media3.common.Player.REPEAT_MODE_OFF?NightwellMaterial.progress(this):0x99ffffff);
+        fullRepeat.setTextColor(count>0||mode!=androidx.media3.common.Player.REPEAT_MODE_OFF?("vice".equals(appearanceTheme())?NightwellMaterial.progress(this):Color.WHITE):0x99ffffff);
         fullRepeat.setContentDescription(count>0?"Умный повтор. Осталось "+count:mode==androidx.media3.common.Player.REPEAT_MODE_ONE?"Повтор трека. Удерживайте для умного повтора":mode==androidx.media3.common.Player.REPEAT_MODE_ALL?"Повтор очереди. Удерживайте для умного повтора":"Повтор выключен. Удерживайте для умного повтора");
         if(repeatBadge!=null){repeatBadge.setVisibility(count>0?View.VISIBLE:View.GONE);setLabel(repeatBadge,String.valueOf(count));}
     }
@@ -5698,7 +5697,7 @@ public final class MainActivity extends Activity {
                 holder.more=action("⋯",()->{});
                 rowView.addView(holder.more,
                     new LinearLayout.LayoutParams(dp(44),dp(54)));
-                holder.more.setBackground(null);holder.more.setPadding(0,0,0,0);holder.more.setContentDescription("Действия с треком");
+                holder.more.setBackground(null);holder.more.setTextSize(19);holder.more.setTextColor(0xc7ffffff);holder.more.setPadding(0,0,0,0);holder.more.setContentDescription("Действия с треком");
                 rowView.setTag(holder);
             }
             JSONObject track=shown.optJSONObject(position);
