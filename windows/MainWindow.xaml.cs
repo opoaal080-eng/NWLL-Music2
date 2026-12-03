@@ -96,7 +96,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   shown=local;Tracks.ItemsSource=local;
  }catch(Exception ex){if(screen=="Офлайн")Status.Text="Не удалось открыть офлайн-файлы: "+ex.Message;}}
  void SearchClick(object sender,RoutedEventArgs e)=>Show("Поиск");
- async void SearchChanged(object sender,TextChangedEventArgs e){if(screen!="Поиск")return;searchCancellation?.Cancel();searchCancellation=new();var cancellation=searchCancellation.Token;string query=SearchBox.Text.Trim();if(query.Length==0){Tracks.ItemsSource=new List<Track>();return;}await Guard(async()=>{await Task.Delay(300,cancellation);var local=await Task.Run(()=>catalog.Where(t=>(t.title+" "+t.artist).Contains(query,StringComparison.OrdinalIgnoreCase)).ToList(),cancellation);cancellation.ThrowIfCancellationRequested();shown=local;Tracks.ItemsSource=shown;Status.Text="Ищем полные версии…";for(int i=0;i<30;i++){var result=await api.Request("api/tracks?q="+Uri.EscapeDataString(query),cancellation:cancellation);cancellation.ThrowIfCancellationRequested();var latest=await Task.Run(()=>ParseTracks(result),cancellation);
+ async void SearchChanged(object sender,TextChangedEventArgs e){if(screen!="Поиск")return;searchCancellation?.Cancel();searchCancellation=new();var cancellation=searchCancellation.Token;string query=SearchBox.Text.Trim();if(query.Length==0){Tracks.ItemsSource=new List<Track>();return;}await Guard(async()=>{await Task.Delay(300,cancellation);var local=await Task.Run(()=>catalog.Where(t=>SearchProviderMatches(t)&&(t.title+" "+t.artist).Contains(query,StringComparison.OrdinalIgnoreCase)).ToList(),cancellation);cancellation.ThrowIfCancellationRequested();shown=local;Tracks.ItemsSource=shown;Status.Text="Ищем полные версии…";for(int i=0;i<30;i++){var result=await api.Request("api/tracks?q="+Uri.EscapeDataString(query)+(searchProvider=="all"?"":"&provider="+searchProvider),cancellation:cancellation);cancellation.ThrowIfCancellationRequested();var latest=await Task.Run(()=>ParseTracks(result).Where(SearchProviderMatches).ToList(),cancellation);
 if(latest.Count!=shown.Count || !latest.Select(t=>(t.id,t.title,t.artist)).SequenceEqual(shown.Select(t=>(t.id,t.title,t.artist)))){
   shown=latest;Tracks.ItemsSource=shown;
 }
@@ -300,7 +300,7 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
   SetPlayVector(MiniPlay,playing);SetPlayVector(HomePlay,playing);SetPlayVector(FullPlay,playing);
   UpdatePlaybackChrome();
   if(!scrubbing){FullSeek.Maximum=duration;FullSeek.Value=Math.Min(duration,position);}
-  FullTime.Text=$"{Time(position)}    /    {Time(duration)}";
+  FullTime.Text=Time(position);FullRemaining.Text="−"+Time(Math.Max(0,duration-position));
   ScheduleVolumeUpdate();
   if(wave&&queue.Count-index<8&&!refilling)_=Refill();
   UpdateListening();
@@ -344,7 +344,16 @@ Status.Text=result.TryGetProperty("search_message",out var message)?message.GetS
    LyricsText.Text="Поиск текста временно недоступен. Открой текст ещё раз чуть позже.";lyricsID="";
   }catch(OperationCanceledException){}catch{if(currentID==t.id){lyricsID="";LyricsText.Text="Не удалось загрузить текст. Повтори позже.";}}
  }
- void SyncLyrics(){if(!currentLyrics.HasValue||lyricsID!=currentID)return;var result=currentLyrics.Value;if(syncLyrics&&result.TryGetProperty("synced",out var synced)&&synced.GetBoolean()&&result.TryGetProperty("lines",out var lines)){double position=audioTime/1000.0;var all=lines.EnumerateArray().ToArray();int activeIndex=Array.FindLastIndex(all,l=>l.GetProperty("time").GetDouble()<=position);if(renderedLyric==activeIndex)return;renderedLyric=activeIndex;var active=activeIndex>=0?all[activeIndex]:default;LyricsText.Text=string.Join("\n\n",lines.EnumerateArray().Select(l=>(active.ValueKind!=JsonValueKind.Undefined&&l.GetProperty("time").GetDouble()==active.GetProperty("time").GetDouble()?"▶  ":"")+l.GetProperty("text").GetString()));}else LyricsText.Text=result.TryGetProperty("plain",out var plain)?plain.GetString():"Текст пока не найден";}
+ void SyncLyrics(){
+  if(!currentLyrics.HasValue||lyricsID!=currentID||!LyricsPanel.IsVisible)return;
+  var result=currentLyrics.Value;
+  if(syncLyrics&&result.TryGetProperty("synced",out var synced)&&synced.GetBoolean()&&result.TryGetProperty("lines",out var lines)){
+   RenderKineticLyrics(lines,audioTime/1000.0);
+  }else{
+   var plain=result.TryGetProperty("plain",out var raw)?raw.GetString()??"":"Текст пока не найден";
+   if(lyricRuns.Count>0||LyricsText.Text!=plain){lyricRunsKey="";lyricRuns.Clear();LyricsText.Text=plain;}
+  }
+ }
  void QueueClick(object sender,RoutedEventArgs e)=>ToggleDesktopQueue();
  Window QueueWindow(bool show=true){
   var panel=new StackPanel();panel.Children.Add(Label("Очередь воспроизведения"));

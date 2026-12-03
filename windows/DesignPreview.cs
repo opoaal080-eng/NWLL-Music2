@@ -52,7 +52,7 @@ public partial class MainWindow {
   Show("Избранное");Tracks.SelectedIndex=1;await PreviewWindow(this,"02-library-selection");
   SearchOptions.Visibility=SearchBox.Visibility=Visibility.Visible;Heading.Text="Поиск";SearchBox.Text="Nightwell";await PreviewWindow(this,"03-search");
   Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=Visibility.Visible;Ribbon.Visibility=Visibility.Visible;Ribbon.Focused=true;
-  FullSeek.Maximum=218;FullSeek.Value=86;FullTime.Text="1:26    /    3:38";SetPlayVector(FullPlay,true);FullVolumeSlider.Value=VolumeSlider.Value=72;FullVolumeValue.Text=MiniVolumeValue.Text="72%";
+  FullSeek.Maximum=218;FullSeek.Value=86;FullTime.Text="1:26";FullRemaining.Text="−2:12";SetPlayVector(FullPlay,true);FullVolumeSlider.Value=VolumeSlider.Value=72;FullVolumeValue.Text=MiniVolumeValue.Text="72%";
   await PreviewWindow(this,"04-player");Width=800;Height=620;await PreviewWindow(this,"05-player-compact");
    // At the minimum usable window size, nothing in the transport area may be
    // cut off by the player's clipping bounds.

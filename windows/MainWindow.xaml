@@ -138,8 +138,8 @@
          </Grid>
         </Border>
        </Viewbox>
-       <Border Background="{DynamicResource PaneBrush}" CornerRadius="18" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" Visibility="{Binding Visibility,ElementName=LyricsPanel}">
-        <ScrollViewer x:Name="LyricsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,44,0,0"><TextBlock x:Name="LyricsText" TextWrapping="Wrap" FontSize="19" Margin="24,8,24,24" LineHeight="32" TextAlignment="Left"/></ScrollViewer>
+       <Border Background="Transparent" CornerRadius="18" BorderThickness="0" Visibility="{Binding Visibility,ElementName=LyricsPanel}">
+        <ScrollViewer x:Name="LyricsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,44,0,0"><TextBlock x:Name="LyricsText" TextWrapping="Wrap" FontSize="25" Margin="24,8,24,24" LineHeight="37" TextAlignment="Left"/></ScrollViewer>
        </Border>
        <Button x:Name="LyricsCloseButton" Style="{StaticResource IconButton}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Click="CloseLyricsClick" Visibility="{Binding Visibility,ElementName=LyricsPanel}" ToolTip="Вернуться к обложке"/>
       </Grid>
@@ -150,7 +150,7 @@
        <TextBlock x:Name="FullTitle" Text="Выбери трек" FontSize="23" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center" MaxHeight="65"/>
        <TextBlock x:Name="FullArtist" MouseLeftButtonUp="FullArtistClick" Cursor="Hand" FontSize="14" Foreground="#D0D0D0" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,9" ToolTip="Открыть исполнителя"/>
        <Slider x:Name="FullSeek" Minimum="0" Maximum="1" PreviewMouseLeftButtonDown="SeekStart" PreviewMouseLeftButtonUp="SeekEnd" AutomationProperties.Name="Позиция воспроизведения"/>
-       <TextBlock x:Name="FullTime" Text="0:00    /    0:00" FontSize="12" Foreground="#D0D0D0" HorizontalAlignment="Center" Margin="0,3,0,8"/>
+       <Grid Margin="0,3,0,8"><TextBlock x:Name="FullTime" Text="0:00" FontSize="12" Foreground="{DynamicResource SecondaryBrush}" HorizontalAlignment="Left"/><TextBlock x:Name="FullRemaining" Text="−0:00" FontSize="12" Foreground="{DynamicResource SecondaryBrush}" HorizontalAlignment="Right"/></Grid>
        <!-- Playback is the large, far-right control in the full player. -->
        <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
         <Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="52"/><ColumnDefinition Width="92"/><ColumnDefinition Width="52"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>

@@ -102,6 +102,7 @@ public partial class MainWindow
             ? Visibility.Visible : Visibility.Collapsed;
         ApplyPlayerVectorIcons();
         SetupIPhoneGestures();
+        SetupSearchProviders();
         CreatePlaylistDirectory();
         CreateIPhoneLibrary();
         CreateQueuePane();
@@ -445,7 +446,7 @@ public partial class MainWindow
 
     void CreateQueuePane()
     {
-        queueList = new ListBox { ItemTemplate = CreateMediaRowTemplate("title", "artist"), FontSize = 14, Background = Brushes.Transparent };
+        queueList = new ListBox { ItemTemplate = Tracks.ItemTemplate, FontSize = 14, Background = Brushes.Transparent };
         queueList.MouseDoubleClick += async (_, _) =>
         {
             if (queueList.SelectedItem is not Track selected) return;
@@ -466,7 +467,7 @@ public partial class MainWindow
         panelContent.Children.Add(queueSummary);
         queuePane = new Border { Background = RailBackground, CornerRadius = new CornerRadius(22),
             BorderBrush = (Brush)FindResource("LineBrush"), BorderThickness = new Thickness(1),
-            Padding = new Thickness(20), Width = 320, HorizontalAlignment = HorizontalAlignment.Right,
+            Padding = new Thickness(16), Width = 390, HorizontalAlignment = HorizontalAlignment.Right,
             Visibility = Visibility.Collapsed };
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
