@@ -99,9 +99,19 @@ jobs:
           retention-days: 7
 
   android-screenshots:
-    name: Actual Android emulator screenshots
-    runs-on: ubuntu-latest
+    name: Actual Android emulator screenshots (${{ matrix.profile }})
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: '1080'
+            artifact: Nightwell-Music-Android-actual-screenshots
+          - profile: '720'
+            artifact: Nightwell-Music-Android-actual-screenshots-720
+          - profile: 'landscape'
+            artifact: Nightwell-Music-Android-actual-screenshots-landscape
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM for Android emulator
@@ -129,12 +139,12 @@ jobs:
             mkdir -p android/screenshots
             # Keep each shell compound statement on one line: the runner
             # executes individual script lines in separate /usr/bin/sh calls.
-            python3 android/check-parity-screens.py
+            NW_SCREEN_PROFILE=${{ matrix.profile }} python3 android/check-parity-screens.py
       - name: Upload original Android screen captures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Nightwell-Music-Android-actual-screenshots
+          name: ${{ matrix.artifact }}
           path: android/screenshots/
           if-no-files-found: warn
           retention-days: 7

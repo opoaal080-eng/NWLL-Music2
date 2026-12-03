@@ -1,5 +1,5 @@
 """Capture and assert app-owned screen hierarchies at phone and compact sizes."""
-import pathlib, subprocess, time, re, xml.etree.ElementTree as ET
+import os, pathlib, subprocess, time, re, xml.etree.ElementTree as ET
 OUT=pathlib.Path("android/screenshots")
 OUT.mkdir(parents=True,exist_ok=True)
 (OUT/"source-commit.txt").write_text(subprocess.check_output(["git","rev-parse","HEAD"],text=True),encoding="utf-8")
@@ -49,6 +49,7 @@ def capture(screen,suffix,expected):
                 assert not any(n.get("text")=="⌕" for n in nodes),"obsolete top search button"
             if screen=="settings-playback":
                 assert "Быстрый (1 с)" not in values,"obsolete buffer label"
+                assert "Авто" in values,"automatic buffer setting missing"
             if screen=="history":
                 labels={}
                 for name in ("Недавнее","7 дней","30 дней"):
@@ -90,23 +91,38 @@ def capture(screen,suffix,expected):
             print("Verified",screen,suffix,flush=True)
             return
         except (AssertionError,ET.ParseError,subprocess.SubprocessError) as error:last=str(error)
-    (OUT/(screen+"-"+suffix+"-FAILED.png")).write_bytes(adb("exec-out","screencap","-p",binary=True))
     (OUT/(screen+"-"+suffix+"-FAILED.txt")).write_text(last,encoding="utf-8")
+    try:
+        (OUT/(screen+"-"+suffix+"-FAILED.png")).write_bytes(adb("exec-out","screencap","-p",binary=True))
+        (OUT/(screen+"-"+suffix+"-logcat.txt")).write_text(adb("logcat","-d","-t","400"),encoding="utf-8")
+    except subprocess.SubprocessError as diagnostics:
+        (OUT/(screen+"-"+suffix+"-diagnostics-unavailable.txt")).write_text(str(diagnostics),encoding="utf-8")
     raise RuntimeError(last)
 errors=[]
 def checked(screen,suffix,expected):
     try:capture(screen,suffix,expected)
     except Exception as error:errors.append(f"{screen}-{suffix}: {error}");print(errors[-1],flush=True)
+profile=os.environ.get("NW_SCREEN_PROFILE","all")
+if profile not in ("all","1080","720","landscape"):
+    raise ValueError("Invalid NW_SCREEN_PROFILE")
 try:
-    adb("shell","wm","size","1080x2400");adb("shell","wm","density","420")
-    for screen,expected in SCREENS.items():checked(screen,"1080",expected)
-    adb("shell","wm","size","720x1280");adb("shell","wm","density","320")
-    for screen in ["Главная","Поиск","home-coach-1","home-coach-2","home-coach-3","playlist-tracks","player","player-lyrics","settings","history","identity","settings-customization","wave-settings","themes"]:checked(screen,"720",SCREENS[screen])
-    adb("shell","settings","put","system","accelerometer_rotation","0")
-    adb("shell","settings","put","system","user_rotation","1")
-    checked("player","landscape",SCREENS["player"])
+    if profile in ("all","1080"):
+        adb("shell","wm","size","1080x2400");adb("shell","wm","density","420")
+        for screen,expected in SCREENS.items():checked(screen,"1080",expected)
+    if profile in ("all","720"):
+        adb("shell","wm","size","720x1280");adb("shell","wm","density","320")
+        for screen in ["Главная","Поиск","home-coach-1","home-coach-2","home-coach-3","playlist-tracks","player","player-lyrics","settings","history","identity","settings-customization","wave-settings","themes"]:checked(screen,"720",SCREENS[screen])
+    if profile in ("all","landscape"):
+        adb("shell","wm","size","1080x2400");adb("shell","wm","density","420")
+        adb("shell","settings","put","system","accelerometer_rotation","0")
+        adb("shell","settings","put","system","user_rotation","1")
+        checked("player","landscape",SCREENS["player"])
+except Exception as failure:
+    errors.append(f"{profile}: emulator infrastructure failure: {failure}")
 finally:
-    adb("shell","wm","size","reset");adb("shell","wm","density","reset");adb("shell","settings","put","system","user_rotation","0")
-
-(OUT/"validation-results.txt").write_text("\n".join(errors) if errors else "All screen checks passed.\n",encoding="utf-8")
+    try:
+        adb("shell","wm","size","reset");adb("shell","wm","density","reset");adb("shell","settings","put","system","user_rotation","0")
+    except subprocess.SubprocessError as failure:
+        errors.append(f"{profile}: emulator cleanup unavailable: {failure}")
+    (OUT/"validation-results.txt").write_text("\n".join(errors) if errors else "All screen checks passed.\n",encoding="utf-8")
 if errors:raise RuntimeError("\n".join(errors))
