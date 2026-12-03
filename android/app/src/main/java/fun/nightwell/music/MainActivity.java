@@ -2226,7 +2226,7 @@ public final class MainActivity extends Activity {
                 JSONObject p=playlists.optJSONObject(i);
                 if(p==null)continue;
                 LinearLayout item=row();item.setGravity(Gravity.CENTER_VERTICAL);
-                item.setBackground(fieldSurface(0xff25272b,16));
+                item.setBackground(NightwellMaterial.trackRow(this,false));
                 item.setMinimumHeight(dp(66));item.setPadding(dp(8),dp(5),dp(4),dp(5));
                 ImageView playlistCover=new ImageView(this);
                 playlistCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -2258,11 +2258,13 @@ public final class MainActivity extends Activity {
                 playlistCover.setOnClickListener(v->openPlaylist(p));
                 TextView title=action(p.optString("name"),()->openPlaylist(p));
                 title.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
+                title.setBackground(null);
                 title.setMaxLines(2);
                 title.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 item.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-                item.addView(action("⋯",()->collectionMenu("playlist",p.optString("id"))),
-                    new LinearLayout.LayoutParams(dp(48),dp(48)));
+                TextView playlistMore=action("⋯",()->collectionMenu("playlist",p.optString("id")));
+                playlistMore.setBackground(null);
+                item.addView(playlistMore,new LinearLayout.LayoutParams(dp(48),dp(48)));
                 LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-1,-2);
                 gap.bottomMargin=dp(wide?8:9);
                 (wide?(i%2==0?left:right):entries).addView(item,gap);
@@ -2902,7 +2904,7 @@ public final class MainActivity extends Activity {
             });}
         });
     }
-    void smokeFixture(String page){try{user="smoke";catalog=new JSONArray();for(int i=0;i<24;i++)catalog.put(new JSONObject().put("id",String.format(java.util.Locale.ROOT,"%032x",i+1)).put("title",i==0?"Очень длинное название трека, которое должно аккуратно поместиться":"Трек "+(i+1)).put("artist","Nightwell Music · Исполнитель"));queue=catalog;playlists=new JSONArray();for(int i=0;i<16;i++)playlists.put(new JSONObject().put("id","fixture"+i).put("name","Мой плейлист "+(i+1)));for(int i=0;i<catalog.length();i++)likes.add(catalog.getJSONObject(i).getString("id"));currentID=catalog.getJSONObject(0).getString("id");miniTitle.setText(catalog.getJSONObject(0).getString("title"));miniArtist.setText("Nightwell Music");if("transfer".equals(page)){nativeTransfer();}else if("menu".equals(page)){head.post(this::menu);}else if("profile".equals(page))profile();else if("player".equals(page))openPlayer();else if("player-lyrics".equals(page)){activeLyrics=new JSONObject().put("synced",true).put("lines",new JSONArray().put(new JSONObject().put("time",0).put("text","Nightwell Music")).put(new JSONObject().put("time",12).put("text","Синхронный текст песни")));openPlayer();togglePlayerLyrics();}else if("identity-stories".equals(page))showIdentityStories();else if("themes".equals(page))themesPanel();else if("child-mode".equals(page))childPlaybackPanel(false);else if("settings".equals(page))settings();else if("settings-playback".equals(page))settingsPage("Воспроизведение");else if("premium-sound".equals(page)||"premium-appearance".equals(page)){premiumOwner=user;premiumUntil=System.currentTimeMillis()+3600000;premiumChecked=System.currentTimeMillis();premiumPrefs=new JSONObject().put("bands",new JSONArray("[0,0,0,0,0]")).put("presets",new JSONObject()).put("theme","nightwell").put("ribbon_speed",1).put("ribbon_intensity",1);if("premium-sound".equals(page))equalizerPanel();else appearancePanel();}else if("wave-settings".equals(page))waveSettings();else if("auth".equals(page))auth();else if("queue".equals(page))showQueue();else if("favorites-outside-catalog".equals(page)){
+    void smokeFixture(String page){try{user="smoke";catalog=new JSONArray();for(int i=0;i<24;i++)catalog.put(new JSONObject().put("id",String.format(java.util.Locale.ROOT,"%032x",i+1)).put("title",i==0?"Очень длинное название трека, которое должно аккуратно поместиться":"Трек "+(i+1)).put("artist","Nightwell Music · Исполнитель"));queue=catalog;playlists=new JSONArray();for(int i=0;i<16;i++)playlists.put(new JSONObject().put("id","fixture"+i).put("name","Мой плейлист "+(i+1)));for(int i=0;i<catalog.length();i++)likes.add(catalog.getJSONObject(i).getString("id"));currentID=catalog.getJSONObject(0).getString("id");miniTitle.setText(catalog.getJSONObject(0).getString("title"));miniArtist.setText("Nightwell Music");if("transfer".equals(page)){nativeTransfer();}else if("menu".equals(page)){head.post(this::menu);}else if("profile".equals(page))profile();else if("player".equals(page))openPlayer();else if("player-lyrics".equals(page)){activeLyrics=new JSONObject().put("synced",true).put("lines",new JSONArray().put(new JSONObject().put("time",0).put("text","Nightwell Music")).put(new JSONObject().put("time",12).put("text","Синхронный текст песни")));openPlayer();togglePlayerLyrics();}else if("identity-stories".equals(page))showIdentityStories();else if("themes".equals(page))themesPanel();else if("child-mode".equals(page))childPlaybackPanel(false);else if("settings".equals(page))settings();else if("settings-playback".equals(page))settingsPage("Воспроизведение");else if("premium-sound".equals(page)||"premium-appearance".equals(page)){premiumOwner=user;premiumUntil=System.currentTimeMillis()+3600000;premiumChecked=System.currentTimeMillis();premiumPrefs=new JSONObject().put("bands",new JSONArray("[0,0,0,0,0]")).put("presets",new JSONObject()).put("theme","nightwell").put("ribbon_speed",1).put("ribbon_intensity",1);if("premium-sound".equals(page))equalizerPanel();else appearancePanel();}else if("wave-settings".equals(page))waveSettings();else if("auth".equals(page))auth();else if("queue".equals(page))showQueue();else if("playlist-tracks".equals(page))openPlaylist(playlists.getJSONObject(0));else if("favorites-outside-catalog".equals(page)){
                 JSONObject external=new JSONObject().put("id","external_test_9999").put("title","Трек из поиска, которого нет в каталоге").put("artist","Nightwell QA");
                 likes.add(external.optString("id"));favoriteTracks.remember(external);favoriteTracks.promote(external.optString("id"));
                 navigate("Избранное");
@@ -4641,6 +4643,7 @@ public final class MainActivity extends Activity {
         if(pendingSearch!=null)ui.removeCallbacks(pendingSearch);
         final String id=p.optString("id");
         screenTransitionDirection=1;screen=p.optString("name");selectedPlaylist=id;
+        if(smokeMode){shown=catalog;showScreen();updateList();return;}
         String cached=getSharedPreferences("playlist-snapshots",MODE_PRIVATE).getString(playlistSnapshotKey(id),null);
         try{shown=cached==null?new JSONArray():orderedPlaylistReplacement(new JSONArray(cached),id);}catch(Exception ignored){shown=new JSONArray();}
         showScreen();updateList();
