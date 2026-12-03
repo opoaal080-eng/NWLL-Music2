@@ -22,7 +22,7 @@ public final class DownloadPreparationService extends Service {
                 }
                 }finally{api.close();activeClient=null;}
                 if(!running)break;if(!BackgroundDownloads.activeOwner(this,job))continue;if(!ready)throw new java.io.IOException("Подготовка заняла слишком много времени");BackgroundDownloads.scheduleReady(this,entry.getKey(),job);
-            }catch(Exception failure){if(running)BackgroundDownloads.preparationFailed(this,entry.getKey());}}}finally{new Handler(Looper.getMainLooper()).post(()->{running=false;if(stopping)return;if(BackgroundDownloads.nextPreparation(this)!=null){onStartCommand(null,0,startId);}else{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}});}
+            }catch(Exception failure){if(running){try{if(BackgroundDownloads.activeOwner(this,new JSONObject(entry.getValue())))BackgroundDownloads.preparationFailed(this,entry.getKey());}catch(Exception ignored){}}}}}finally{new Handler(Looper.getMainLooper()).post(()->{running=false;if(stopping)return;if(BackgroundDownloads.nextPreparation(this)!=null){onStartCommand(null,0,startId);}else{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}});}
         });return START_STICKY;
     }
     @Override public void onTimeout(int startId,int type){stopping=true;running=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}

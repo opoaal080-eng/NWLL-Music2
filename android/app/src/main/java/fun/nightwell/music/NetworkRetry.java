@@ -17,6 +17,7 @@ final class NetworkRetry {
     }
     static <T> T run(boolean safe, Cancelled cancelled, Operation<T> operation, Sleeper sleeper) throws Exception {
         long[] delays = {350, 950};
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(25);
         for (int attempt = 0; ; attempt++) {
             check(cancelled);
             try {
@@ -27,7 +28,7 @@ final class NetworkRetry {
                 Thread.currentThread().interrupt(); throw e;
             } catch (Exception e) {
                 check(cancelled);
-                if (!safe || attempt >= delays.length || !transientFailure(e)) throw e;
+                if (!safe || attempt >= delays.length || !transientFailure(e)||System.nanoTime()>=deadline) throw e;
                 try { sleeper.sleep(delays[attempt]); }
                 catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw interrupted; }
             }

@@ -17,7 +17,7 @@ final class BackgroundDownloads {
     static void enqueue(Context context,String origin,String account,JSONArray tracks)throws Exception {
         Context c=context.getApplicationContext();DownloadManager manager=(DownloadManager)c.getSystemService(Context.DOWNLOAD_SERVICE);
         synchronized(BackgroundDownloads.class){
-            if(prefs(c).getAll().isEmpty())c.getSharedPreferences("native-download-result",Context.MODE_PRIVATE).edit().clear().commit();
+            if(!account.equals(c.getSharedPreferences("native-api",Context.MODE_PRIVATE).getString("account","")))throw new IOException("Аккаунт изменился");
             Set<String> existing=new HashSet<>();for(Object raw:prefs(c).getAll().values())if(raw instanceof String)try{JSONObject j=new JSONObject((String)raw);existing.add(j.getString("origin")+"|"+j.getString("account")+"|"+j.getJSONObject("track").getString("id"));}catch(Exception ignored){}
             SharedPreferences.Editor batch=prefs(c).edit();int added=0;
             for(int i=0;i<tracks.length();i++){
@@ -32,7 +32,7 @@ final class BackgroundDownloads {
         reconcile(c);
     }
     static void resumePreparation(Context c){if(nextPreparation(c)==null)return;try{c.startForegroundService(new Intent(c,DownloadPreparationService.class));}catch(IllegalStateException unavailable){android.util.Log.w("NightwellMusic","Preparation will resume in foreground",unavailable);}}
-    static boolean activeOwner(Context c,JSONObject job){return job.optString("account").equals(c.getSharedPreferences("native-api",Context.MODE_PRIVATE).getString("account",""))&&!job.optString("account").isEmpty();}
+    static boolean activeOwner(Context c,JSONObject job){return job.optString("account").equals(c.getSharedPreferences("native-api",Context.MODE_PRIVATE).getString("account",""))&&!job.optString("account").isEmpty()&&!NativeAPI.cookie(c,job.optString("origin")).isEmpty();}
     static synchronized Map.Entry<String,String> nextPreparation(Context c){for(Map.Entry<String,?> entry:prefs(c).getAll().entrySet())if(entry.getKey().startsWith("prepare.")&&entry.getValue() instanceof String)try{if(activeOwner(c,new JSONObject((String)entry.getValue())))return new AbstractMap.SimpleImmutableEntry<>(entry.getKey(),(String)entry.getValue());}catch(Exception ignored){}return null;}
     static synchronized void scheduleReady(Context c,String key,JSONObject job)throws Exception {
         if(!activeOwner(c,job))return;
@@ -68,7 +68,7 @@ final class BackgroundDownloads {
                 }catch(Exception e){finish(c,key,false);manager.remove(id);}
         }
     });}
-    private static synchronized void finish(Context c,String key,boolean success){if(!prefs(c).contains(key))return;prefs(c).edit().remove(key).commit();SharedPreferences p=c.getSharedPreferences("native-download-result",Context.MODE_PRIVATE);p.edit().putInt(success?"added":"failed",p.getInt(success?"added":"failed",0)+1).apply();}
-    static String progress(Context c){int pending=prefs(c).getAll().size();SharedPreferences p=c.getSharedPreferences("native-download-result",Context.MODE_PRIVATE);int added=p.getInt("added",0),failed=p.getInt("failed",0);return pending>0?"Загрузка в фоне · осталось: "+pending:added+failed>0?"Скачано: "+added+" · ошибок: "+failed:"";}
+    private static synchronized void finish(Context c,String key,boolean success){if(!prefs(c).contains(key))return;String account="";try{account=new JSONObject(prefs(c).getString(key,"{}")).optString("account");}catch(Exception ignored){}prefs(c).edit().remove(key).commit();if(account.isEmpty())return;SharedPreferences p=c.getSharedPreferences("native-download-result",Context.MODE_PRIVATE);String result=(success?"added|":"failed|")+account;p.edit().putInt(result,p.getInt(result,0)+1).apply();}
+    static String progress(Context c){String account=c.getSharedPreferences("native-api",Context.MODE_PRIVATE).getString("account","");if(account.isEmpty())return "";int pending=0;for(Object raw:prefs(c).getAll().values())if(raw instanceof String)try{if(account.equals(new JSONObject((String)raw).optString("account")))pending++;}catch(Exception ignored){}SharedPreferences p=c.getSharedPreferences("native-download-result",Context.MODE_PRIVATE);int added=p.getInt("added|"+account,0),failed=p.getInt("failed|"+account,0);return pending>0?"Загрузка в фоне · осталось: "+pending:added+failed>0?"Скачано: "+added+" · ошибок: "+failed:"";}
     static void completed(Context context,android.content.BroadcastReceiver.PendingResult result){Context c=context.getApplicationContext();reconcile(c);imports.execute(result::finish);}
 }

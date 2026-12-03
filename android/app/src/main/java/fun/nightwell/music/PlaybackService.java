@@ -766,7 +766,7 @@ public final class PlaybackService extends MediaSessionService {
         return new PreparedQueue(data,nextOrigin,nextAccount,id,holiday,items,artists,selected);
     }
     void prepareAsync(String json,java.util.function.Consumer<String> completion){
-        cancelQueueBuild();
+        cancelQueueBuild();cancelPreparedNext();cancelWaveRequest();error="";
         final int generation=queueBuildGeneration;queueCompletion=completion;
         queueBuild=queueIO.submit(()->{
             PreparedQueue result=null;String failure="";
@@ -776,7 +776,11 @@ public final class PlaybackService extends MediaSessionService {
                 if(generation!=queueBuildGeneration)return;
                 queueBuild=null;java.util.function.Consumer<String> callback=queueCompletion;queueCompletion=null;
                 if(prepared==null){error=message;if(callback!=null)callback.accept(message);return;}
-                try{applyQueue(prepared);if(callback!=null)callback.accept("");}
+                try{
+                    String active=getSharedPreferences("native-api",MODE_PRIVATE).getString("account","");if(active.isEmpty())active="device";
+                    if(!active.equals(prepared.account)){if(callback!=null)callback.accept(null);return;}
+                    applyQueue(prepared);play();if(callback!=null)callback.accept("");
+                }
                 catch(Exception ex){error="Не удалось загрузить очередь.";android.util.Log.w("NightwellMusic","Queue apply failed",ex);if(callback!=null)callback.accept(error);}
             });
         });
@@ -857,7 +861,8 @@ public final class PlaybackService extends MediaSessionService {
         if(count<2)return;
         int current=Math.max(0,player.getCurrentMediaItemIndex());
         java.util.Random random=new java.util.Random();
-        int[] order=QueueShufflePlanner.plan(queueArtists,count,current,random);
+        ArrayList<String> artists=new ArrayList<>(count);for(int i=0;i<count;i++)artists.add(String.valueOf(player.getMediaItemAt(i).mediaMetadata.artist).toLowerCase(java.util.Locale.ROOT));
+        int[] order=QueueShufflePlanner.plan(artists,count,current,random);
         player.setShuffleOrder(new androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(
             order,random.nextLong()));
     }
@@ -972,7 +977,7 @@ public final class PlaybackService extends MediaSessionService {
         }catch(Exception ignored){}
     }
     private void refillWave() {
-        if(ChildPlaybackPolicy.read(this).enabled||!waveActive||waveLoading||(!player.getPlayWhenReady()&&!pendingWaveNext)||player.getCurrentMediaItem()==null||System.currentTimeMillis()<waveRetryAt)return;
+        if(queueBuild!=null||ChildPlaybackPolicy.read(this).enabled||!waveActive||waveLoading||(!player.getPlayWhenReady()&&!pendingWaveNext)||player.getCurrentMediaItem()==null||System.currentTimeMillis()<waveRetryAt)return;
         int index=player.getCurrentMediaItemIndex();
         // Maintain a larger cushion: find new recommendations before the
         // listener gets near the last tracks, without fetching audio in bulk.

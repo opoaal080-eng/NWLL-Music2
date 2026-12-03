@@ -65,6 +65,8 @@ public final class MainActivity extends Activity {
     }
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newFixedThreadPool(3);
+    private final java.util.concurrent.ThreadPoolExecutor searchIO=new java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(2),new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
+    private final java.util.concurrent.ThreadPoolExecutor artistSearchIO=new java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(2),new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
     private final ExecutorService waveIO=Executors.newSingleThreadExecutor();
     private final ExecutorService prefetch=Executors.newSingleThreadExecutor();
     private final ExecutorService playlistIndexer=Executors.newSingleThreadExecutor();
@@ -571,7 +573,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;scheduleHomeCoach();ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();if(!smokeMode){BackgroundDownloads.reconcile(this);BackgroundDownloads.resumePreparation(this);}if(artworkGlow!=null)artworkGlow.running(!smokeMode);ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
     @Override protected void onPause(){super.onPause();detachHomeCoach();if(redirectedToFirstRun)return;if(childEditingDialog!=null){childEditingDialog.dismiss();childEditingDialog=null;}ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(artworkGlow!=null)artworkGlow.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(artworkCache!=null)artworkCache.trimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)searchCache.clear();}
-    @Override protected void onDestroy(){detachHomeCoach();if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
+    @Override protected void onDestroy(){detachHomeCoach();if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();searchIO.shutdownNow();artistSearchIO.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     boolean isLandscapeLayout(){
         android.content.res.Configuration c=getResources().getConfiguration();
@@ -2853,6 +2855,7 @@ public final class MainActivity extends Activity {
                     if(accountChanged){restoreRecent();if(!user.isEmpty())restoreFavoriteIndex(user);}
                     getSharedPreferences("native-api",MODE_PRIVATE).edit().putString("account",user).apply();
                     sessionReady=true;
+                    if(!user.isEmpty())BackgroundDownloads.resumePreparation(this);
                     if(playback!=null&&pendingDeepLinkTrack.isEmpty())playback.restorePlayback(origin,user);
                     if(!full&&!screen.equals("Поиск"))showScreen();
                     openPendingTrack();
@@ -3208,7 +3211,7 @@ public final class MainActivity extends Activity {
         }
         pendingSearch=()->{
             status.setText("Ищем полные версии…");
-            io.execute(()->{
+            searchIO.getQueue().clear();searchIO.execute(()->{
                 if(gen!=generation)return;
                 final JSONArray library=cachedOwnedTracks();
                 final JSONArray own=matchingOwnTracks(text,library);
@@ -3226,7 +3229,7 @@ public final class MainActivity extends Activity {
                     if(gen!=generation)return;
                     if(attempt==0&&!user.isEmpty()) {
                         // Do not block audio-track search while the artist directory responds.
-                        io.execute(()->{
+                        artistSearchIO.getQueue().clear();artistSearchIO.execute(()->{
                             if(gen!=generation||isDestroyed())return;
                             try {
                                 JSONObject artistData=api.request("api/artists?q="+java.net.URLEncoder.encode(text,"UTF-8")+"&limit=16");
@@ -3483,7 +3486,7 @@ public final class MainActivity extends Activity {
     void play(JSONObject track,JSONArray tracks,boolean wave,JSONArray seedArtists){play(track,tracks,wave,seedArtists,false);}
     void play(JSONObject track,JSONArray tracks,boolean wave,JSONArray seedArtists,boolean holiday){if(track==null)return;if(!ChildPlaybackPolicy.read(this).allows(origin,user,track.optString("id"))){status.setText("Трек не одобрен в детском режиме.");return;}if(user.isEmpty()&&!track.optBoolean("_offline")){auth();return;}if(playback==null){status.setText("Аудиоплеер запускается. Повтори через секунду.");return;}try{cancelMix();final String owner=user,server=origin;final PlaybackService service=playback;final String loading="Подготавливаем очередь…";
             String request=new JSONObject().put("id",track.getString("id")).put("queue",tracks).put("origin",origin).put("account",user.isEmpty()?"device":user).put("wave",wave).put("holiday_wave",holiday).put("wave_seed_artists",seedArtists).put("wave_preferences",WaveSettings.read(this,origin,user).json()).toString();
-            service.prepareAsync(request,result->{if(isDestroyed()||service!=playback||!owner.equals(user)||!server.equals(origin))return;if(result==null){if(loading.contentEquals(status.getText()))status.setText("");return;}if(!result.isEmpty()){status.setText(result);return;}status.setText("");service.play();updatePlayback();publishLive(true);});
+            service.prepareAsync(request,result->{if(isDestroyed()||service!=playback||!owner.equals(user)||!server.equals(origin))return;if(result==null){if(loading.contentEquals(status.getText()))status.setText("");return;}if(!result.isEmpty()){status.setText(result);return;}status.setText("");updatePlayback();publishLive(true);});
             status.setText(loading);
         }catch(Exception ex){status.setText(friendly(ex));}}
     void toggle(){cancelMix();if(playback!=null){if(playback.player.getPlayWhenReady())playback.pause();else playback.play();updatePlayback();if(liveOwner)publishLive(false);}}
@@ -3633,7 +3636,7 @@ public final class MainActivity extends Activity {
                     ". Повторное нажатие «Далее» пропустит недоступный трек.",
                     Toast.LENGTH_LONG).show();
             }
-        }else lastNextLoadNotice="";syncLyrics(state.optDouble("position"));syncHomeLyrics(state.optDouble("position"));syncPlayerInlineLyric(state.optDouble("position"),state.optBoolean("playing"));if(lastPlaying!=state.optBoolean("playing")){lastPlaying=state.optBoolean("playing");updateList();}}catch(Exception ignored){}}
+        }else lastNextLoadNotice="";syncLyrics(state.optDouble("position"));syncHomeLyrics(state.optDouble("position"));syncPlayerInlineLyric(state.optDouble("position"),state.optBoolean("playing"));if(lastPlaying!=state.optBoolean("playing")){lastPlaying=state.optBoolean("playing");updateList();}}catch(Exception failure){android.util.Log.w("NightwellMusic","Playback UI update failed",failure);}}
     void animateTrackTransition(){
         if(dock==null||!dock.isShown())return;
         final float slide=dp(24)*trackTransitionDirection;

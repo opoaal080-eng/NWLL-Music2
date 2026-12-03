@@ -52,12 +52,7 @@ final class OfflineStore {
             }
             if(!playable(temp))throw new IOException("Неподдерживаемый или повреждённый аудиофайл");
             meta.put("offline_bytes",size);
-            synchronized(lock(audio)){
-                java.nio.file.Files.move(temp.toPath(),audio.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                checked.put(audio.getAbsolutePath(),"1|"+audio.length()+"|"+audio.lastModified());
-                try{atomic(new File(root,id+".json"),meta.toString().getBytes(StandardCharsets.UTF_8));}
-                catch(IOException ex){audio.delete();checked.remove(audio.getAbsolutePath());throw ex;}
-            }
+            commitPair(temp,audio,new File(root,id+".json"),meta.toString().getBytes(StandardCharsets.UTF_8));
         }finally{temp.delete();checked.remove(temp.getAbsolutePath());}
     }
     static void saveStream(Context context,String origin,String account,JSONObject track,InputStream input)throws Exception {
@@ -71,11 +66,7 @@ final class OfflineStore {
             if(size<=256||headerSize<8||!new String(header,4,4,StandardCharsets.US_ASCII).equals("ftyp")||!playable(temp))throw new IOException("Invalid audio");
             JSONObject meta=new JSONObject(track.toString()).put("_offline",true).put("_offline_account",account).put("offline_bytes",size);
             byte[] bytes=meta.toString().getBytes(StandardCharsets.UTF_8);if(bytes.length>2*1024*1024)throw new IOException("Metadata too large");
-            synchronized(lock(target)){
-                java.nio.file.Files.move(temp.toPath(),target.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                checked.put(target.getAbsolutePath(),"1|"+target.length()+"|"+target.lastModified());
-                atomic(new File(root,id+".json"),bytes);
-            }
+            commitPair(temp,target,new File(root,id+".json"),bytes);
         }finally{temp.delete();checked.remove(temp.getAbsolutePath());}
     }
     static final int LIMIT=32*1024*1024;
@@ -89,7 +80,7 @@ final class OfflineStore {
         File root=new File(new File(context.getFilesDir(),"offline"),scope);if(!root.isDirectory()&&!root.mkdirs()&&!root.isDirectory())throw new IOException("Storage unavailable");return root;
     }
     static File audio(Context context,String origin,String account,String id){
-        try{if(!valid(id))return null;File root=directory(context,origin,account),file=new File(root,id+".m4a");File meta=new File(root,id+".json");if(!meta.isFile()||!playable(file))return null;return file;}catch(Exception e){return null;}
+        try{if(!valid(id))return null;File root=directory(context,origin,account),file=new File(root,id+".m4a");File meta=new File(root,id+".json");synchronized(lock(file)){if(!meta.isFile()||!playable(file))return null;return file;}}catch(Exception e){return null;}
     }
     static File audioForOwner(Context c,String origin,String owner,String requested,String id){
         String account=owner==null||owner.isEmpty()?"device":owner;
@@ -99,6 +90,31 @@ final class OfflineStore {
         // hash of this account or the device-local import directory.
         try{for(String scope:new String[]{account,"device"})if(requested.equals("local_"+directory(c,origin,scope).getName()))return audio(c,origin,scope,id);}catch(Exception ignored){}
         return null;
+    }
+    private static void move(File from,File to)throws IOException{java.nio.file.Files.move(from.toPath(),to.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);}
+    private static void commitPair(File staged,File audio,File meta,byte[] data)throws IOException{
+        File parent=audio.getParentFile();
+        File metadata=File.createTempFile("metadata-", ".tmp",parent);
+        String suffix=".backup-"+java.util.UUID.randomUUID();
+        File oldAudio=new File(parent,audio.getName()+suffix),oldMeta=new File(parent,meta.getName()+suffix);
+        try{
+            try(FileOutputStream out=new FileOutputStream(metadata)){out.write(data);out.getFD().sync();}
+            synchronized(lock(audio)){
+                boolean installedAudio=false,installedMeta=false,success=false;
+                try{
+                    if(audio.exists())move(audio,oldAudio);
+                    if(meta.exists())move(meta,oldMeta);
+                    move(staged,audio);installedAudio=true;move(metadata,meta);installedMeta=true;
+                    checked.put(audio.getAbsolutePath(),"1|"+audio.length()+"|"+audio.lastModified());success=true;
+                }catch(IOException failure){
+                    checked.remove(audio.getAbsolutePath());
+                    if(installedAudio)audio.delete();if(installedMeta)meta.delete();
+                    try{if(oldAudio.exists())move(oldAudio,audio);}catch(IOException rollback){failure.addSuppressed(rollback);}
+                    try{if(oldMeta.exists())move(oldMeta,meta);}catch(IOException rollback){failure.addSuppressed(rollback);}
+                    throw failure;
+                }finally{if(success){oldAudio.delete();oldMeta.delete();}}
+            }
+        }finally{metadata.delete();}
     }
     private static void atomic(File file,byte[] data) throws IOException {
         File temp=File.createTempFile("metadata-", ".tmp",file.getParentFile());
@@ -145,11 +161,7 @@ final class OfflineStore {
             try{
                 atomic(staging,bytes);
                 if(!playable(staging))throw new IOException("Invalid audio");
-                synchronized(lock(audio)){
-                    java.nio.file.Files.move(staging.toPath(),audio.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    checked.put(audio.getAbsolutePath(),"1|"+audio.length()+"|"+audio.lastModified());
-                    atomic(meta,metadata);
-                }
+                commitPair(staging,audio,meta,metadata);
             }finally{staging.delete();checked.remove(staging.getAbsolutePath());}
             return new JSONObject().put("ok",true).put("size",bytes.length).toString();
         }catch(Exception e){android.util.Log.w("NightwellMusic","Offline operation failed",e);return "{\"error\":\"Не удалось выполнить операцию с офлайн-треком\"}";}
