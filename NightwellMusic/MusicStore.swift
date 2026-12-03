@@ -1552,7 +1552,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             return
         }
         searchDebounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 260_000_000)
+            try? await Task.sleep(nanoseconds: 140_000_000)
             guard !Task.isCancelled, let self, self.query == expected,
                   self.screen == .search else { return }
             self.search()
@@ -1621,7 +1621,39 @@ struct NightwellAccountDevicesResponse: Decodable {
                 results = NightwellSearch.ordered(pool.all,query:text,priorityIDs:owned,providerRanks:pool.providerRanks,
                     id: { $0.id },title: { $0.title },artist: { $0.artist })
                 refreshSearchArtists(for:text,generation:generation)
-                searchMessage = "Ищем полные версии…"
+                // A local server index can return existing playable tracks
+                // without waiting for any external provider. Older servers
+                // simply fall through to the existing complete search.
+                if account != nil {
+                    let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
+                    let encoded = text.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+                    if let indexed: TrackResult = try? await api.request(
+                        "/api/search/fast?q=" + encoded, timeout: 1.8, retry: false) {
+                        guard generation == searchGeneration, !Task.isCancelled else { return }
+                        pool.mergeProvider(indexed.tracks, queryPriority: Int.max - 1, id: { $0.id })
+                        let candidates = pool.all
+                        let ranks = pool.providerRanks
+                        let ranking = Task.detached(priority: .userInitiated) {
+                            NightwellSearch.ordered(candidates, query: text, priorityIDs: owned,
+                                providerRanks: ranks, id: { $0.id }, title: { $0.title }, artist: { $0.artist })
+                        }
+                        let visible = await withTaskCancellationHandler(operation: { await ranking.value },
+                            onCancel: { ranking.cancel() })
+                        guard generation == searchGeneration, !Task.isCancelled else { return }
+                        results = visible
+                        refreshSearchArtists(for: text, generation: generation)
+                        if indexed.fast_index_ready == true && indexed.fast_index_sufficient == true && !indexed.tracks.isEmpty {
+                            searchCache[cacheKey] = visible
+                            if searchCache.count > 64, let key = searchCache.keys.first(where: { $0 != cacheKey }) {
+                                searchCache.removeValue(forKey: key)
+                            }
+                            searchMessage = ""
+                            return
+                        }
+                    }
+                }
+                try Task.checkCancellation()
+                searchMessage = results.isEmpty ? "Ищем полные версии…" : "Ищем ещё треки…"
                 var requests = NightwellSearch.RequestPlan(queries:NightwellSearch.queries(text))
                 while let request = requests.next(now:ProcessInfo.processInfo.systemUptime) {
                     try Task.checkCancellation()
@@ -1660,8 +1692,10 @@ struct NightwellAccountDevicesResponse: Decodable {
                 }
                 guard generation == searchGeneration, !Task.isCancelled else { return }
                 if requests.isComplete {
-                    if searchCache.count >= 20 { searchCache.removeAll(keepingCapacity:true) }
                     searchCache[cacheKey] = results
+                    if searchCache.count > 64, let key = searchCache.keys.first(where: { $0 != cacheKey }) {
+                        searchCache.removeValue(forKey: key)
+                    }
                     searchMessage = results.isEmpty ? "Совпадений пока нет. Попробуй название вместе с исполнителем" : ""
                 } else {
                     searchMessage = "Не все источники завершили поиск. Можно повторить запрос"

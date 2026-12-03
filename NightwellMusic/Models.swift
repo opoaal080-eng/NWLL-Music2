@@ -134,6 +134,8 @@ struct TrackResult: Codable {
     var search_pending: Bool?
     var search_retry_after: Double?
     var search_message: String?
+    var fast_index_ready: Bool? = nil
+    var fast_index_sufficient: Bool? = nil
 }
 struct ArtistDirectoryItem: Identifiable, Codable, Equatable {
     let id: String
