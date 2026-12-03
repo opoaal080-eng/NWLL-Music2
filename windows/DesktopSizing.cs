@@ -36,6 +36,9 @@ public partial class MainWindow
         desktopSidebar.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
         sidebarColumn.Width=new GridLength(expanded?208:0);
         if(compactNavigation!=null)compactNavigation.Visibility=expanded||PlayerPage.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;
+        bool full=PlayerPage.Visibility==Visibility.Visible;
+        if(!backgroundOnly){Header.Visibility=full?Visibility.Collapsed:Visibility.Visible;HeaderRow.Height=new GridLength(full?0:56);}
+        LogoHome.Visibility=expanded?Visibility.Collapsed:Visibility.Visible;
         NavigationMenu.Visibility=PlayerPage.Visibility!=Visibility.Visible?Visibility.Visible:Visibility.Collapsed;
         NavigationMenu.Content=NightwellIcons.Draw(width<1040?"more":"sidebar",21);
         NavigationMenu.ToolTip=width<1040?"Меню":expanded?"Скрыть боковую панель":"Показать боковую панель";

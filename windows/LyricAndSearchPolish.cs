@@ -16,15 +16,15 @@ public partial class MainWindow
     string searchProvider="all";
     void SetupSearchProviders()
     {
-        var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Left};
-        var caption=new TextBlock{Text="Источник",VerticalAlignment=VerticalAlignment.Center,Opacity=.65,Margin=new Thickness(0,0,12,0)};
+        var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+        var caption=new TextBlock{Text="Источник",VerticalAlignment=VerticalAlignment.Center,Opacity=.8,Margin=new Thickness(0,0,8,0)};
         row.Children.Add(caption);
-        var picker=new ComboBox{ItemsSource=new[]{"Все источники","SoundCloud","Audius"},SelectedIndex=0,MinWidth=160};
+        var picker=new ComboBox{ItemsSource=new[]{"Все источники","SoundCloud","Audius"},SelectedIndex=0,MinWidth=152,MinHeight=36,Height=36};
         picker.SelectionChanged+=(_,_)=>{
             searchProvider=picker.SelectedIndex==1?"soundcloud":picker.SelectedIndex==2?"audius":"all";
             if(screen=="Поиск"&&SearchBox.Text.Trim().Length>0)SearchChanged(SearchBox,null!);
         };
-        row.Children.Add(picker);SearchOptions.Children.Add(row);
+        row.Children.Add(picker);DockPanel.SetDock(row,System.Windows.Controls.Dock.Right);SearchFilterRow.Children.Insert(0,row);
     }
     bool SearchProviderMatches(Track track)
     {
