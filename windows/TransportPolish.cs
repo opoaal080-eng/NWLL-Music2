@@ -60,7 +60,7 @@ public partial class MainWindow
             if(play){
                 bool started=false;
                 await AudioCommand(()=>{if(token.IsCancellationRequested||player!=expected)return; if(!player.IsPlaying){player.Volume=0;player.Play();started=true;}});
-                if(started)transportGain=0;
+                if(started){transportGain=0;System.Threading.Volatile.Write(ref appliedVolume,-1);lastKnownVolume=-1;}
             }
             double from=transportGain,to=play?1:0;
             for(int step=1;step<=10;step++){

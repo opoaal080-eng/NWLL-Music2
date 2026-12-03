@@ -18,6 +18,8 @@ internal static class NightwellIcons
             "maximize" => "M5,5 H19 V19 H5 Z",
             "restore" => "M5,9 H15 V19 H5 Z M9,9 V5 H19 V15 H15",
             "library" => "M5,4 V20 M11,4 V20 M17,5 L21,19",
+            "history" => "M12,4 A8,8 0 1 1 4,12 M4,4 V12 H10 M12,7 V12 L16,14",
+            "identity" => "M4,19 V12 M9,19 V5 M14,19 V9 M19,19 V3",
             "home" => "M3,10 L12,3 L21,10 V21 H14 V15 H10 V21 H3 Z",
             "search" => "M11,3 A8,8 0 1 0 11,19 A8,8 0 1 0 11,3 M17,17 L22,22",
             "heart" => "M12,21 L4,13 C-3,5 7,-1 12,6 C17,-1 27,5 20,13 Z",

@@ -171,9 +171,9 @@ public partial class MainWindow {
   }
  }
  string listeningID="",listeningSession=Guid.NewGuid().ToString("N");double listenedSeconds;long lastListenTick=Environment.TickCount64,lastListeningReport;
- void RecordTrackStart(){if(listeningID.Length>0)_=ReportListening(true);listeningID=currentID;listenedSeconds=0;listeningSession=Guid.NewGuid().ToString("N");lastListenTick=Environment.TickCount64;}
+ void RecordTrackStart(){if(listeningID.Length>0)_=ReportListening(true);listeningID=currentID;listenedSeconds=0;listeningSession=Guid.NewGuid().ToString("N");lastListenTick=Environment.TickCount64;BeginIdentity();}
  void UpdateListening(){var now=Environment.TickCount64;if(audioPlaying)listenedSeconds+=Math.Clamp((now-lastListenTick)/1000.0,0,1);lastListenTick=now;if(now-lastListeningReport>30000){lastListeningReport=now;_=ReportListening(false);}}
- async Task ReportListening(bool skipped){if(account.Length==0||listeningID.Length==0||listenedSeconds<1)return;var body=new{session_id=listeningSession,track_id=listeningID,seconds=listenedSeconds,skipped};try{await api.Request("api/listening","POST",body,lifetime.Token);}catch{}}
+ async Task ReportListening(bool skipped){CaptureIdentity();if(account.Length==0||listeningID.Length==0||listenedSeconds<1)return;var body=new{session_id=listeningSession,track_id=listeningID,seconds=listenedSeconds,skipped};try{await api.Request("api/listening","POST",body,lifetime.Token);}catch{}}
  static bool ValidAudio(string path){try{using var stream=File.OpenRead(path);if(stream.Length<128)return false;Span<byte> header=stackalloc byte[12];if(stream.Read(header)<12)return false;return header[0]==0xff||(header[0]==73&&header[1]==68&&header[2]==51)||System.Text.Encoding.ASCII.GetString(header[4..8])=="ftyp"||System.Text.Encoding.ASCII.GetString(header[..4]) is "OggS" or "fLaC" or "RIFF";}catch{return false;}}
  async Task ContinueHere(){
   var remote=await api.Request("api/playback/state");var id=remote.GetProperty("track_id").GetString();if(string.IsNullOrEmpty(id)){Status.Text="На других устройствах пока ничего не играет";return;}

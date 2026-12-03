@@ -673,6 +673,8 @@ public partial class MainWindow
         } };
         familyButton.Click += (_, _) => OpenFamilyPane();
         content.Children.Add(familyButton);
+        var identity=RailButton("◷","Music Identity");identity.Click+=(_,_)=>OpenMusicIdentity();content.Children.Add(identity);
+        var history=RailButton("◷","История");history.Click+=(_,_)=>OpenHistory();content.Children.Add(history);
         var continueButton = RailButton("◷", "Продолжить здесь");
         continueButton.Click += (_, _) => _ = Guard(ContinueHere);
         content.Children.Add(continueButton);

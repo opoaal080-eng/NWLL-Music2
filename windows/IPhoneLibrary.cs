@@ -49,6 +49,8 @@ public partial class MainWindow
         Tile("Офлайн","Скачанная музыка","download",()=>Show("Офлайн"));
         Tile("Подборки дня","Новые открытия","sparkle",()=>_ = Guard(()=>BrowsePlaylists(true)));
         Tile("Перенос музыки","Из других сервисов","upload",NativeTransfer);
+        Tile("История","Недавние прослушивания","history",OpenHistory);
+        Tile("Music Identity","Твоя музыкальная статистика","identity",OpenMusicIdentity);
         panel.Children.Add(tiles);
         iphoneLibrary = new ScrollViewer { Content=panel, VerticalScrollBarVisibility=ScrollBarVisibility.Auto, Visibility=Visibility.Collapsed };
         Panel.SetZIndex(iphoneLibrary,6);area.Children.Add(iphoneLibrary);
