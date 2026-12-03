@@ -11,8 +11,8 @@ SCREENS={
  "Медиатека": ["Избранное","Ещё в медиатеке"],
  "Избранное": ["Избранное"],
  "Плейлисты": ["Плейлисты"],
- "player": ["СЕЙЧАС ИГРАЕТ","Звук трека","Текст песни"],
- "player-lyrics": ["Найти строку","Текст песни"],
+ "player": ["СЕЙЧАС ИГРАЕТ","Звук трека","Текст песни","Прошедшее время","Оставшееся время"],
+ "player-lyrics": ["Найти строку","Текст песни","Звук трека","Прошедшее время","Оставшееся время"],
  "queue": ["Очередь"],
  "settings": ["Настройки","Темы","Кастомизация"],
  "settings-playback": ["Воспроизведение","Эквалайзер"],
@@ -21,6 +21,7 @@ SCREENS={
  "child-mode": ["Детский режим","Изменить настройки"],
  "auth": ["Вход","Войти"],
 }
+positions={}
 def capture(screen,suffix,expected):
     adb("shell","am","force-stop",APP)
     adb("shell","am","start","-W","-n",APP+"/.MainActivity","--ez","nativeSmoke","true","--es","screen",screen)
@@ -40,6 +41,22 @@ def capture(screen,suffix,expected):
                 assert field is not None,"search field missing"
                 bounds=list(map(int,re.findall(r"\d+",field.get("bounds",""))))
                 assert len(bounds)==4 and 35 <= (bounds[3]-bounds[1])/(420/160 if suffix=="1080" else 320/160) <= 64,("search field height",bounds)
+            if screen in ("player","player-lyrics") and suffix!="landscape":
+                controls={}
+                for label in ("Прошедшее время","Оставшееся время","Звук трека","Текст песни"):
+                    node=next((n for n in nodes if n.get("content-desc")==label),None)
+                    assert node is not None,("missing player control",label)
+                    b=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
+                    assert len(b)==4 and b[3]>b[1] and b[2]>b[0],("invalid bounds",label,b)
+                    controls[label]=(b[1],b[3])
+                density=420/160 if suffix=="1080" else 320/160
+                screen_height=2400 if suffix=="1080" else 1280
+                assert controls["Звук трека"][1]-controls["Звук трека"][0]>=36*density,("clipped quick controls",controls)
+                assert controls["Звук трека"][1]<=screen_height,("controls outside screen",controls)
+                if screen=="player":positions[suffix]=controls
+                elif suffix in positions:
+                    for label in controls:
+                        assert abs(positions[suffix][label][0]-controls[label][0])<=2*density,("controls shifted in lyrics",label,positions[suffix][label],controls[label])
             (OUT/(screen+"-"+suffix+".xml")).write_text(xml,encoding="utf-8")
             (OUT/(screen+"-"+suffix+".png")).write_bytes(adb("exec-out","screencap","-p",binary=True))
             print("Verified",screen,suffix,flush=True)

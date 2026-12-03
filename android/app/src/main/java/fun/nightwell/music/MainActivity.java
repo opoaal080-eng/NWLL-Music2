@@ -253,7 +253,6 @@ public final class MainActivity extends Activity {
             });}
         });
     }
-    private int playerInlineCoverSide;
     private TextView homeLyric,playerInlineLyric;private LinearLayout playerArtworkColumn;private JSONObject activeLyrics;private String homeLine="";private int homeWord=-2;
     private final java.util.ArrayList<Object> homeKineticSpans=new java.util.ArrayList<>();
     private final Runnable homeKineticTicker=new Runnable(){
@@ -3561,8 +3560,9 @@ public final class MainActivity extends Activity {
     JSONObject current(){for(int i=0;i<queue.length();i++)if(queue.optJSONObject(i).optString("id").equals(currentID))return queue.optJSONObject(i);return null;}
     String iconLabel(String icon){switch(icon){case "⌕":return "Поиск музыки";case "☰":return "Открыть меню";case "⋯":return "Действия с треком";case "⌄":return "Свернуть плеер";case "×":return "Закрыть";case "|‹":return "Предыдущий трек";case "›|":return "Следующий трек";case "♡":case "♥":return "Избранное";case "⇄":return "Перемешать";case "↻":return "Повтор";default:return "Воспроизведение";}}
     void openPlayer(){
-        JSONObject track=current();if(track==null)return;boolean opening=!full;if(opening)lyricsOpen=false;if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerInlineCoverSide=0;playerArtworkColumn=null;full=true;updateCoverBackdrop();
+        JSONObject track=current();if(track==null)return;boolean opening=!full;if(opening)lyricsOpen=false;if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=true;updateCoverBackdrop();
         if(landscapeRail!=null)landscapeRail.setVisibility(View.GONE);if(atmosphere!=null)atmosphere.setVisibility(View.GONE);dock.setVisibility(View.GONE);if(dock.getParent() instanceof View)((View)dock.getParent()).setVisibility(View.GONE);if(homeTabButton!=null&&homeTabButton.getParent() instanceof View)((View)homeTabButton.getParent()).setVisibility(View.GONE);if(navigationGlassArtwork!=null&&navigationGlassArtwork.getParent() instanceof View)((View)navigationGlassArtwork.getParent()).setVisibility(View.GONE);headerHost.setVisibility(View.GONE);body.removeAllViews();
+        final boolean compactPlayer=isLandscapeLayout()||getResources().getConfiguration().screenHeightDp<670;
         LinearLayout top=row();
         TextView close=iconButton("⌄",()->{
             if(!android.animation.ValueAnimator.areAnimatorsEnabled()){
@@ -3573,7 +3573,7 @@ public final class MainActivity extends Activity {
                 .setInterpolator(new android.view.animation.AccelerateInterpolator())
                 .withEndAction(()->{full=false;build();}).start();
         });
-        int headerButton=isLandscapeLayout()?38:44;close.setBackground(touchSurface(0x40ffffff,headerButton/2));top.addView(close,new LinearLayout.LayoutParams(dp(headerButton),dp(headerButton)));
+        int headerButton=compactPlayer?38:44;close.setBackground(touchSurface(0x40ffffff,headerButton/2));top.addView(close,new LinearLayout.LayoutParams(dp(headerButton),dp(headerButton)));
         LinearLayout center=column();center.setGravity(Gravity.CENTER);
         fullAudioOutput=text("♫  "+audioOutputName()+"  ⌄",12);
         fullAudioOutput.setGravity(Gravity.CENTER);
@@ -3601,22 +3601,24 @@ public final class MainActivity extends Activity {
             body.animate().alpha(1f).translationY(0).setDuration(280)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         }
-        android.widget.ScrollView scroll=new android.widget.ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);LinearLayout content=column();content.setPadding(dp(2),dp(6),dp(2),dp(18));scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        boolean landscapePlayer=getResources().getConfiguration().orientation==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        LinearLayout details=content;
+        // The metadata and transport are measured first. Only the artwork/lyrics
+        // region consumes the remaining height; it cannot extend the screen.
+        LinearLayout content=column();content.setPadding(dp(2),dp(6),dp(2),dp(4));content.setClipChildren(true);
+        body.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+        boolean landscapePlayer=isLandscapeLayout();
+        LinearLayout artworkColumn=new PlayerArtworkSlot(this);
+        LinearLayout details=column();
         if(landscapePlayer){
-            LinearLayout split=row();split.setGravity(Gravity.TOP);
-            content.addView(split,new LinearLayout.LayoutParams(-1,-2));
-            LinearLayout artworkColumn=column();artworkColumn.setGravity(Gravity.TOP);
-            split.addView(artworkColumn,new LinearLayout.LayoutParams(0,-2,0.46f));
-            details=column();
-            details.setPadding(dp(8),0,dp(8),0);
-            split.addView(details,new LinearLayout.LayoutParams(0,-2,0.54f));
-            addPlayerArtwork(track,artworkColumn);
-        }else {View topSpace=new View(this);content.addView(topSpace,new LinearLayout.LayoutParams(1,0,.60f));addPlayerArtwork(track,content);}
-        View verticalSpacer=new View(this);
-        details.addView(verticalSpacer,new LinearLayout.LayoutParams(1,0,landscapePlayer?1f:.40f));
+            LinearLayout split=row();split.setGravity(Gravity.CENTER_VERTICAL);content.addView(split,new LinearLayout.LayoutParams(-1,0,1));
+            split.addView(artworkColumn,new LinearLayout.LayoutParams(0,-1,.40f));
+            ScrollView detailScroll=new ScrollView(this);detailScroll.setFillViewport(true);detailScroll.setVerticalScrollBarEnabled(false);
+            details.setPadding(dp(8),0,dp(8),0);details.setGravity(Gravity.CENTER_VERTICAL);detailScroll.addView(details,new ScrollView.LayoutParams(-1,-2));
+            split.addView(detailScroll,new LinearLayout.LayoutParams(0,-1,.60f));
+        }else{
+            content.addView(artworkColumn,new LinearLayout.LayoutParams(-1,0,1));
+            content.addView(details,new LinearLayout.LayoutParams(-1,-2));
+        }
+        addPlayerArtwork(track,artworkColumn);
         LinearLayout metadata=row();metadata.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout names=column();
         TextView title=text(track.optString("title"),20);title.setMaxLines(2);title.setLetterSpacing(-.025f);title.setLineSpacing(dp(2),1f);title.setAutoSizeTextTypeUniformWithConfiguration(17,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setPadding(0,dp(5),dp(4),dp(8));title.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.primary(this):Color.WHITE);names.addView(title);
@@ -3625,7 +3627,7 @@ public final class MainActivity extends Activity {
         fullLike=iconButton(likes.contains(track.optString("id"))?"♥":"♡",()->toggleFavorite(current()));
         fullLike.setContentDescription(likes.contains(track.optString("id"))?"Убрать из избранного":"Добавить в избранное");
         fullLike.setTextColor(likes.contains(track.optString("id"))?0xffeeeeee:0xffa4a6b1);
-        int metadataButton=isLandscapeLayout()?38:44;fullLike.setBackground(touchSurface(0x40ffffff,metadataButton/2));fullLike.setTextColor(NightwellMaterial.accent(this));LinearLayout.LayoutParams likeParams=new LinearLayout.LayoutParams(dp(metadataButton),dp(metadataButton));
+        int metadataButton=compactPlayer?38:44;fullLike.setBackground(touchSurface(0x40ffffff,metadataButton/2));fullLike.setTextColor(NightwellMaterial.accent(this));LinearLayout.LayoutParams likeParams=new LinearLayout.LayoutParams(dp(metadataButton),dp(metadataButton));
         likeParams.setMargins(dp(4),0,dp(0),0);
         fullDislike=iconButton("⊖",()->{
             JSONObject selected=current();
@@ -3653,9 +3655,9 @@ public final class MainActivity extends Activity {
         transport.setClipChildren(false);
         transport.setClipToPadding(false);
         LinearLayout.LayoutParams transportParams=new LinearLayout.LayoutParams(-1,-2);
-        transportParams.topMargin=dp(isLandscapeLayout()?8:14);
+        transportParams.topMargin=dp(compactPlayer?8:14);
         details.addView(transport,transportParams);
-        seek=new PreparingSeekBar(this);((PreparingSeekBar)seek).setPlayerKnob(true);seek.setMinimumHeight(0);seek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xfff0f0f0));seek.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0x88c6c9d0));seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x333b3d43));android.graphics.drawable.GradientDrawable tinyThumb=new android.graphics.drawable.GradientDrawable();tinyThumb.setShape(android.graphics.drawable.GradientDrawable.OVAL);tinyThumb.setColor(0xfff8f8f8);tinyThumb.setStroke(dp(1),0x88ffffff);tinyThumb.setSize(dp(8),dp(8));seek.setThumb(tinyThumb);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int p,boolean user){if(user)updatePlayerTime(p,b.getMax());}public void onStartTrackingTouch(SeekBar b){updatePlayerTime(b.getProgress(),b.getMax());}public void onStopTrackingTouch(SeekBar b){cancelMix();if(playback!=null)playback.seek(b.getProgress());updatePlayerTime(b.getProgress(),b.getMax());}});transport.addView(seek,new LinearLayout.LayoutParams(-1,dp(40)));LinearLayout timestamps=row();timestamps.setPadding(0,0,0,0);fullTime=text("0:00",isLandscapeLayout()?11:12);fullTime.setTextColor(NightwellMaterial.secondary(this));fullTime.setFontFeatureSettings("tnum");fullTime.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);fullTime.setSingleLine(true);fullTime.setContentDescription("Прошедшее время");fullRemainingTime=text("−0:00",isLandscapeLayout()?11:12);fullRemainingTime.setTextColor(NightwellMaterial.secondary(this));fullRemainingTime.setFontFeatureSettings("tnum");fullRemainingTime.setSingleLine(true);fullRemainingTime.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);fullRemainingTime.setContentDescription("Оставшееся время");timestamps.addView(fullTime,new LinearLayout.LayoutParams(0,-2,1));timestamps.addView(fullRemainingTime,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams timeParams=new LinearLayout.LayoutParams(-1,-2);timeParams.topMargin=dp(isLandscapeLayout()?5:8);transport.addView(timestamps,timeParams);
+        seek=new PreparingSeekBar(this);((PreparingSeekBar)seek).setPlayerKnob(true);seek.setMinimumHeight(0);seek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xfff0f0f0));seek.setSecondaryProgressTintList(android.content.res.ColorStateList.valueOf(0x88c6c9d0));seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x333b3d43));android.graphics.drawable.GradientDrawable tinyThumb=new android.graphics.drawable.GradientDrawable();tinyThumb.setShape(android.graphics.drawable.GradientDrawable.OVAL);tinyThumb.setColor(0xfff8f8f8);tinyThumb.setStroke(dp(1),0x88ffffff);tinyThumb.setSize(dp(8),dp(8));seek.setThumb(tinyThumb);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int p,boolean user){if(user)updatePlayerTime(p,b.getMax());}public void onStartTrackingTouch(SeekBar b){updatePlayerTime(b.getProgress(),b.getMax());}public void onStopTrackingTouch(SeekBar b){cancelMix();if(playback!=null)playback.seek(b.getProgress());updatePlayerTime(b.getProgress(),b.getMax());}});transport.addView(seek,new LinearLayout.LayoutParams(-1,dp(compactPlayer?34:40)));LinearLayout timestamps=row();timestamps.setPadding(0,0,0,0);fullTime=text("0:00",compactPlayer?11:12);fullTime.setTextColor(NightwellMaterial.secondary(this));fullTime.setFontFeatureSettings("tnum");fullTime.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);fullTime.setSingleLine(true);fullTime.setContentDescription("Прошедшее время");fullRemainingTime=text("−0:00",compactPlayer?11:12);fullRemainingTime.setTextColor(NightwellMaterial.secondary(this));fullRemainingTime.setFontFeatureSettings("tnum");fullRemainingTime.setSingleLine(true);fullRemainingTime.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);fullRemainingTime.setContentDescription("Оставшееся время");timestamps.addView(fullTime,new LinearLayout.LayoutParams(0,-2,1));timestamps.addView(fullRemainingTime,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams timeParams=new LinearLayout.LayoutParams(-1,-2);timeParams.topMargin=dp(compactPlayer?5:8);transport.addView(timestamps,timeParams);
         LinearLayout controls=row();controls.setGravity(Gravity.CENTER);
         TextView shuffleButton=iconButton("⇄",()->{
             if(playback==null)return;
@@ -3687,25 +3689,25 @@ public final class MainActivity extends Activity {
         for(TextView button:new TextView[]{shuffleButton,backward,forward,repeatButton}){
             button.setBackground(null);button.setPadding(0,0,0,0);button.setTextSize(25);
         }
-        backward.setTextSize(isLandscapeLayout()?17:20);forward.setTextSize(isLandscapeLayout()?17:20);backward.setTextColor(NightwellMaterial.progress(this));forward.setTextColor(NightwellMaterial.progress(this));
-        fullPlay.setTextColor(0xffeeeeee);fullPlay.setTextSize(25);
-        fullPlay.setBackground(new PlayerGlassSurface(this,isLandscapeLayout()?27:34));
+        backward.setTextSize(compactPlayer?17:20);forward.setTextSize(compactPlayer?17:20);backward.setTextColor(NightwellMaterial.progress(this));forward.setTextColor(NightwellMaterial.progress(this));
+        fullPlay.setTextColor(0xffeeeeee);fullPlay.setTextSize(compactPlayer?21:25);
+        fullPlay.setBackground(new PlayerGlassSurface(this,compactPlayer?27:34));
         fullPlay.setTextColor(NightwellThemeView.progress(appearanceTheme()));
         fullPlay.setElevation(0);
         fullPlay.setPadding(0,0,0,0);
-        controls.addView(shuffleButton,new LinearLayout.LayoutParams(0,dp(56),1));
-        controls.addView(backward,new LinearLayout.LayoutParams(0,dp(59),1));
-        LinearLayout.LayoutParams centerPlay=new LinearLayout.LayoutParams(dp(isLandscapeLayout()?54:68),dp(isLandscapeLayout()?54:68));
+        controls.addView(shuffleButton,new LinearLayout.LayoutParams(0,dp(compactPlayer?44:56),1));
+        controls.addView(backward,new LinearLayout.LayoutParams(0,dp(compactPlayer?44:59),1));
+        LinearLayout.LayoutParams centerPlay=new LinearLayout.LayoutParams(dp(compactPlayer?54:68),dp(compactPlayer?54:68));
         centerPlay.leftMargin=dp(2);centerPlay.rightMargin=dp(2);
         controls.addView(fullPlay,centerPlay);
-        controls.addView(forward,new LinearLayout.LayoutParams(0,dp(59),1));
-        FrameLayout repeatFrame=new FrameLayout(this);repeatFrame.addView(repeatButton,new FrameLayout.LayoutParams(-1,-1));repeatBadge=text("",10);repeatBadge.setGravity(Gravity.CENTER);repeatBadge.setTextColor(0xff17171a);GradientDrawable badgeShape=new GradientDrawable();badgeShape.setColor(NightwellMaterial.progress(this));badgeShape.setCornerRadius(dp(8));repeatBadge.setBackground(badgeShape);repeatBadge.setPadding(dp(4),0,dp(4),0);repeatBadge.setVisibility(View.GONE);FrameLayout.LayoutParams badgeParams=new FrameLayout.LayoutParams(-2,dp(15),Gravity.TOP|Gravity.RIGHT);badgeParams.topMargin=dp(4);badgeParams.rightMargin=dp(10);repeatFrame.addView(repeatBadge,badgeParams);controls.addView(repeatFrame,new LinearLayout.LayoutParams(0,dp(56),1));updateRepeatControl();
-        LinearLayout.LayoutParams controlsParams=new LinearLayout.LayoutParams(-1,-2);controlsParams.topMargin=dp(isLandscapeLayout()?10:16);transport.addView(controls,controlsParams);
-        LinearLayout quick=row();quick.setGravity(Gravity.CENTER);quick.setBackground(touchSurface(0x50ffffff,isLandscapeLayout()?25:32));
+        controls.addView(forward,new LinearLayout.LayoutParams(0,dp(compactPlayer?44:59),1));
+        FrameLayout repeatFrame=new FrameLayout(this);repeatFrame.addView(repeatButton,new FrameLayout.LayoutParams(-1,-1));repeatBadge=text("",10);repeatBadge.setGravity(Gravity.CENTER);repeatBadge.setTextColor(0xff17171a);GradientDrawable badgeShape=new GradientDrawable();badgeShape.setColor(NightwellMaterial.progress(this));badgeShape.setCornerRadius(dp(8));repeatBadge.setBackground(badgeShape);repeatBadge.setPadding(dp(4),0,dp(4),0);repeatBadge.setVisibility(View.GONE);FrameLayout.LayoutParams badgeParams=new FrameLayout.LayoutParams(-2,dp(15),Gravity.TOP|Gravity.RIGHT);badgeParams.topMargin=dp(4);badgeParams.rightMargin=dp(10);repeatFrame.addView(repeatBadge,badgeParams);controls.addView(repeatFrame,new LinearLayout.LayoutParams(0,dp(compactPlayer?44:56),1));updateRepeatControl();
+        LinearLayout.LayoutParams controlsParams=new LinearLayout.LayoutParams(-1,-2);controlsParams.topMargin=dp(compactPlayer?10:16);transport.addView(controls,controlsParams);
+        LinearLayout quick=row();quick.setGravity(Gravity.CENTER);quick.setBackground(touchSurface(0x50ffffff,compactPlayer?25:32));
         String[] glyphs=lyricsOpen?new String[]{"lyrics","search","queue","sound"}:new String[]{"lyrics","queue","sound"};String[] captions=lyricsOpen?new String[]{"Текст песни","Найти строку","Очередь","Звук трека"}:new String[]{"Текст песни","Очередь","Звук трека"};
         Runnable[] actions=lyricsOpen?new Runnable[]{this::togglePlayerLyrics,this::findLyricLine,this::showQueue,()->trackSoundPanel(track)}:new Runnable[]{this::togglePlayerLyrics,this::showQueue,()->trackSoundPanel(track)};
-        for(int i=0;i<glyphs.length;i++){NavigationMenuIcon glyph=new NavigationMenuIcon(this,glyphs[i],"vice".equals(appearanceTheme())?NightwellMaterial.accent(this):Color.WHITE);FrameLayout hit=new FrameLayout(this);final Runnable action=actions[i];hit.setContentDescription(captions[i]);hit.setOnClickListener(v->action.run());FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);hit.addView(glyph,gp);quick.addView(hit,new LinearLayout.LayoutParams(0,dp(isLandscapeLayout()?38:50),1));}
-        LinearLayout.LayoutParams queueParams=new LinearLayout.LayoutParams(-1,dp(isLandscapeLayout()?38:50));queueParams.topMargin=dp(10);transport.addView(quick,queueParams);
+        for(int i=0;i<glyphs.length;i++){NavigationMenuIcon glyph=new NavigationMenuIcon(this,glyphs[i],"vice".equals(appearanceTheme())?NightwellMaterial.accent(this):Color.WHITE);FrameLayout hit=new FrameLayout(this);final Runnable action=actions[i];hit.setContentDescription(captions[i]);hit.setOnClickListener(v->action.run());FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);hit.addView(glyph,gp);quick.addView(hit,new LinearLayout.LayoutParams(0,dp(compactPlayer?38:50),1));}
+        LinearLayout.LayoutParams queueParams=new LinearLayout.LayoutParams(-1,dp(compactPlayer?38:50));queueParams.topMargin=dp(compactPlayer?6:10);transport.addView(quick,queueParams);
         if(opening&&android.animation.ValueAnimator.areAnimatorsEnabled()){
             content.setAlpha(0f);
             content.setTranslationY(dp(10));
@@ -3763,6 +3765,29 @@ public final class MainActivity extends Activity {
         if (miniCover == null || artworkCache == null) return;
         artworkCache.load(miniCover,origin,track==null?"":track.optString("cover_url"));
     }
+    private final class PlayerArtworkSlot extends LinearLayout {
+        int maxCover=Integer.MAX_VALUE;
+        PlayerArtworkSlot(Context c){super(c);setOrientation(VERTICAL);setGravity(Gravity.CENTER);setClipChildren(true);}
+        @Override protected void onMeasure(int widthSpec,int heightSpec){
+            int width=MeasureSpec.getSize(widthSpec),height=MeasureSpec.getSize(heightSpec);
+            int available=Math.max(0,height-getPaddingTop()-getPaddingBottom());
+            TrackSwipeCarousel cover=null;LinearLayout.LayoutParams coverParams=null;
+            for(int i=0;i<getChildCount();i++){
+                View child=getChildAt(i);if(child.getVisibility()==GONE)continue;
+                LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)child.getLayoutParams();
+                if(child instanceof TrackSwipeCarousel){cover=(TrackSwipeCarousel)child;coverParams=lp;}
+                else if(lp.height>=0&&lp.weight==0)available-=lp.height+lp.topMargin+lp.bottomMargin;
+            }
+            if(cover!=null&&coverParams!=null){
+                // Reduce decorative margins first on short phones and when inline lyrics appear.
+                int padding=Math.min(dp(16),Math.max(0,available/12));
+                coverParams.topMargin=padding;coverParams.bottomMargin=padding;
+                int side=Math.max(0,Math.min(maxCover,Math.min(width-getPaddingLeft()-getPaddingRight(),available-padding*2)));
+                coverParams.width=coverParams.height=side;
+            }
+            super.onMeasure(widthSpec,heightSpec);
+        }
+    }
     void addCover(JSONObject track,LinearLayout parent) {
         boolean classic="classic".equals(getSharedPreferences("appearance",MODE_PRIVATE)
             .getString("nw-cover-style","immersive"));
@@ -3783,6 +3808,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(dp(side),dp(side));
         layout.gravity=Gravity.CENTER_HORIZONTAL;layout.topMargin=dp(landscape?8:height>=760?38:height>=650?26:14);layout.bottomMargin=dp(landscape?8:20);
         parent.addView(fullSwipe,layout);
+        if(parent instanceof PlayerArtworkSlot)((PlayerArtworkSlot)parent).maxCover=dp(side);
     }
     private JSONObject adjacentSwipeTrack(int direction){
         if(playback==null||playback.player==null)return null;
@@ -3993,7 +4019,7 @@ public final class MainActivity extends Activity {
         lyricsScroll=new ScrollView(this);lyricsScroll.setVerticalScrollBarEnabled(false);lyricsScroll.setFillViewport(true);
         lyricsText=text("Ищем подходящий текст…",26);lyricsText.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);lyricsText.setGravity(Gravity.CENTER_VERTICAL);lyricsText.setPadding(dp(18),dp(18),dp(18),dp(18));lyricsText.setLineSpacing(dp(12),1f);lyricsScroll.addView(lyricsText,new ScrollView.LayoutParams(-1,-2));
         int height=getResources().getConfiguration().screenHeightDp;
-        parent.addView(lyricsScroll,new LinearLayout.LayoutParams(-1,dp(Math.max(145,height-(isLandscapeLayout()?110:360)))));
+        parent.addView(lyricsScroll,new LinearLayout.LayoutParams(-1,0,1));
         if(activeLyrics!=null){JSONObject data=activeLyrics;lyricLines=data.optBoolean("synced")?data.optJSONArray("lines"):null;if(lyricLines==null||lyricLines.length()==0)lyricsText.setText(data.optString("plain",data.optString("message","Текст пока не найден")));else syncLyrics(playback==null?0:playback.player.getCurrentPosition()/1000.0);}
         else if(!smokeMode)task(()->cachedLyrics(id),data->{if(full&&lyricsOpen&&id.equals(currentID))acceptLyrics(id,data);});
         ui.removeCallbacks(lyricTicker);ui.postDelayed(lyricTicker,160);
@@ -4003,10 +4029,10 @@ public final class MainActivity extends Activity {
         if(playing&&getSharedPreferences("appearance",MODE_PRIVATE).getBoolean("nw-player-inline-lyrics",true)&&activeLyrics!=null&&activeLyrics.optBoolean("synced")){
             JSONArray lines=activeLyrics.optJSONArray("lines");if(lines!=null)for(int i=0;i<lines.length();i++){JSONObject item=lines.optJSONObject(i);if(item==null)continue;if(item.optDouble("time")>position)break;active=item;next=lines.optJSONObject(i+1);}if(active!=null)value=active.optString("text");
         }
-        if(value.isEmpty()){if(line.getVisibility()!=View.GONE){line.setVisibility(View.GONE);if(playerInlineCoverSide>0&&fullSwipe!=null){android.view.ViewGroup.LayoutParams lp=fullSwipe.getLayoutParams();lp.width=lp.height=playerInlineCoverSide;fullSwipe.setLayoutParams(lp);playerInlineCoverSide=0;}}return;}
+        if(value.isEmpty()){if(line.getVisibility()!=View.GONE)line.setVisibility(View.GONE);return;}
         int word=active==null?-1:lyricWordAt(active,next,position);String tag=value+"|"+word;
         if(!tag.equals(line.getTag())){android.text.SpannableString styled=new android.text.SpannableString(value);java.util.regex.Matcher matcher=KINETIC_TOKENS.matcher(value);int i=0;while(matcher.find()){styled.setSpan(new android.text.style.ForegroundColorSpan(i++<=word?Color.WHITE:0xffa0a2af),matcher.start(),matcher.end(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}line.setText(styled);line.setTag(tag);}
-        if(line.getVisibility()!=View.VISIBLE){if(fullSwipe!=null&&!isLandscapeLayout()){android.view.ViewGroup.LayoutParams lp=fullSwipe.getLayoutParams();if(lp instanceof LinearLayout.LayoutParams){int side=Math.min(lp.width,lp.height);if(playerInlineCoverSide==0){playerInlineCoverSide=side;lp.width=lp.height=Math.max(dp(145),side-dp(54));fullSwipe.setLayoutParams(lp);}}}line.setVisibility(View.VISIBLE);if(android.animation.ValueAnimator.areAnimatorsEnabled()){line.setAlpha(0f);line.animate().alpha(1).setDuration(280).start();}}
+        if(line.getVisibility()!=View.VISIBLE){line.setVisibility(View.VISIBLE);if(android.animation.ValueAnimator.areAnimatorsEnabled()){line.setAlpha(0f);line.animate().alpha(1).setDuration(280).start();}}
     }
     private void findLyricLine(){
         if(!full||!lyricsOpen)return;final String id=currentID;JSONArray entries=lyricLines;
