@@ -10,7 +10,7 @@ actor CoverImagePipeline {
 
     private let decoded = NSCache<NSString, UIImage>()
     private let compressed = NSCache<NSString, NSData>()
-    private struct Pending<Value> {
+    private struct Pending<Value: Sendable>: Sendable {
         let id: UUID
         let task: Task<Value?, Never>
         var users: Set<UUID>
