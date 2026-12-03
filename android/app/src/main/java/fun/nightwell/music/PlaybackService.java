@@ -134,6 +134,14 @@ public final class PlaybackService extends MediaSessionService {
             pendingNextPlayer = null;
         }
     }
+    void requestPrevious(boolean restart){
+        if(player==null||player.getCurrentMediaItem()==null)return;
+        cancelPreparedNext();failedNext.clear();clearMoment(momentID);clearSmartRepeat();error="";
+        int previous=player.getPreviousMediaItemIndex();
+        if(restart||previous==C.INDEX_UNSET){seek(0);return;}
+        player.seekTo(previous,0);
+        if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();
+    }
     void requestPreparedNext() {
         // The first Next always attempts normal preparation. Extra presses
         // during preparation are ignored, not interpreted as skip requests.
@@ -157,11 +165,12 @@ public final class PlaybackService extends MediaSessionService {
             }
         }
         if(destination == C.INDEX_UNSET) {
-            if(waveActive) { pendingWaveNext = true; refillWave(); }
+            if(waveActive) { pendingWaveNext = true;waveRetryAt=0;refillWave(); }
+            else error="В очереди нет следующего трека.";
             return;
         }
-        if(!keepCurrentUntilReady()) {
-            failedNext.clear();
+        if(!keepCurrentUntilReady()||!player.getPlayWhenReady()||player.getPlaybackState()==Player.STATE_ENDED) {
+            cancelPreparedNext();failedNext.clear();error="";
             player.seekTo(destination,0);
             if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();
             player.play();
@@ -767,8 +776,8 @@ public final class PlaybackService extends MediaSessionService {
             }
             waveSeedArtists=android.text.TextUtils.join(",",seeds);
             if(!waveActive||!nextWave)waveSeen.clear();
-            holidayWave=nextWave&&nextHoliday;waveActive=nextWave;waveGeneration++;waveLoading=false;waveRetryAt=0;
-            if(waveActive){player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);}
+            waveOriginalOrder.clear();holidayWave=nextWave&&nextHoliday;waveActive=nextWave;waveGeneration++;waveLoading=false;waveRetryAt=0;
+            if(waveActive){player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);shuffleMode=0;}
             queueArtists=selectedArtists;
             player.setMediaSources(items,selected,Math.max(0,data.optLong("position",0)));
             refreshTrackSound(id);
@@ -857,17 +866,36 @@ public final class PlaybackService extends MediaSessionService {
     }
     void setRepeat(int repeat) {
         clearMoment(momentID);smartRepeat.clear();
-        player.setRepeatMode(repeat==1&&!waveActive?Player.REPEAT_MODE_ALL:
+        cancelPreparedNext();failedNext.clear();
+        player.setRepeatMode(repeat==1?Player.REPEAT_MODE_ALL:
             repeat==2?Player.REPEAT_MODE_ONE:Player.REPEAT_MODE_OFF);
     }
+    private final java.util.LinkedHashMap<String,Integer> waveOriginalOrder=new java.util.LinkedHashMap<>();
     void setShuffleMode(int mode) {
-        if(!nextPreparing)cancelPreparedNext();
+        cancelPreparedNext();failedNext.clear();
         shuffleMode=Math.max(0,Math.min(2,mode));
         getSharedPreferences("playback",MODE_PRIVATE).edit().putInt("nw-shuffle-mode",shuffleMode).apply();
-        if(!waveActive&&shuffleMode==2)setSmartShuffleOrder();
-        else if(!waveActive&&shuffleMode==1)player.setShuffleOrder(
+        if(waveActive){reorderWaveUpcoming();return;}
+        if(shuffleMode==2)setSmartShuffleOrder();
+        else if(shuffleMode==1)player.setShuffleOrder(
             new androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(player.getMediaItemCount()));
-        player.setShuffleModeEnabled(!waveActive&&shuffleMode!=0);
+        player.setShuffleModeEnabled(shuffleMode!=0);
+    }
+    // Keep recommendation history and automatic refill in chronological order.
+    // Shuffle only the upcoming portion, rather than jumping back to played songs.
+    private void reorderWaveUpcoming(){
+        player.setShuffleModeEnabled(false);
+        int start=Math.max(0,player.getCurrentMediaItemIndex()+1),count=player.getMediaItemCount();
+        if(count-start<2)return;
+        java.util.ArrayList<String> ids=new java.util.ArrayList<>();java.util.Map<String,String> artists=new java.util.HashMap<>();
+        for(int i=start;i<count;i++){MediaItem item=player.getMediaItemAt(i);ids.add(item.mediaId);artists.put(item.mediaId,String.valueOf(item.mediaMetadata.artist));if(!waveOriginalOrder.containsKey(item.mediaId))waveOriginalOrder.put(item.mediaId,waveOriginalOrder.size());}
+        if(shuffleMode==0)ids.sort(java.util.Comparator.comparingInt(id->waveOriginalOrder.getOrDefault(id,Integer.MAX_VALUE)));
+        else{
+            java.util.Collections.shuffle(ids);
+            if(shuffleMode==2){String last=String.valueOf(player.getCurrentMediaItem().mediaMetadata.artist);for(int i=0;i<ids.size();i++){if(last.equals(artists.get(ids.get(i))))for(int j=i+1;j<ids.size();j++)if(!last.equals(artists.get(ids.get(j)))){java.util.Collections.swap(ids,i,j);break;}last=artists.get(ids.get(i));}}
+        }
+        for(int i=0;i<ids.size();i++){int destination=start+i;for(int j=destination;j<count;j++)if(ids.get(i).equals(player.getMediaItemAt(j).mediaId)){if(j!=destination)player.moveMediaItem(j,destination);break;}}
+        if(shuffleMode==0)waveOriginalOrder.clear();
     }
     private MediaSource mediaSource(MediaItem item) {
         if(item.localConfiguration!=null && "file".equals(item.localConfiguration.uri.getScheme()))return new DefaultMediaSourceFactory(new androidx.media3.datasource.DefaultDataSource.Factory(this)).createMediaSource(item);
@@ -927,11 +955,11 @@ public final class PlaybackService extends MediaSessionService {
         }catch(Exception ignored){}
     }
     private void refillWave() {
-        if(ChildPlaybackPolicy.read(this).enabled||!waveActive||waveLoading||!player.getPlayWhenReady()||player.getCurrentMediaItem()==null||System.currentTimeMillis()<waveRetryAt)return;
+        if(ChildPlaybackPolicy.read(this).enabled||!waveActive||waveLoading||(!player.getPlayWhenReady()&&!pendingWaveNext)||player.getCurrentMediaItem()==null||System.currentTimeMillis()<waveRetryAt)return;
         int index=player.getCurrentMediaItemIndex();
         // Maintain a larger cushion: find new recommendations before the
         // listener gets near the last tracks, without fetching audio in bulk.
-        if(player.getMediaItemCount()-index-1>16)return;
+        if(!pendingWaveNext&&player.getMediaItemCount()-index-1>16)return;
         java.util.LinkedHashSet<String> excluded=new java.util.LinkedHashSet<>(waveSeen);
         for(int i=index;i<player.getMediaItemCount();i++)excluded.add(player.getMediaItemAt(i).mediaId);
         String scope=origin+"|"+(offlineAccount.isEmpty()?"device":offlineAccount);
@@ -972,7 +1000,7 @@ public final class PlaybackService extends MediaSessionService {
             waveHandler.post(()->{
                 if(!waveRequest.complete(ticket)||generation!=waveGeneration||!waveActive)return;
                 waveLoading=false;waveRetryAt=System.currentTimeMillis()+5000;
-                if(data==null){error=message;return;}
+                if(data==null){pendingWaveNext=false;error=message;return;}
                 try {
                     JSONArray raw=data.getJSONArray("tracks");ArrayList<MediaSource> fresh=new ArrayList<>();
                     HashSet<String> waiting=new HashSet<>(waveSeen);
@@ -981,15 +1009,15 @@ public final class PlaybackService extends MediaSessionService {
                     for(JSONObject track:RecommendationOrder.arrange(candidates,recent,hidden,blockedArtists,player.getCurrentMediaItem()==null?"":player.getCurrentMediaItem().mediaId,t->t.optString("id"),t->t.optString("title"),t->t.optString("artist"))){
                         if(waiting.add(track.getString("id")))fresh.add(mediaSource(mediaItem(track,base)));
                     }
-                    if(fresh.isEmpty()){error=seasonal?"Новогодние треки пока не найдены.":data.optString("message","Новые треки пока не найдены.");if(seasonal)waveRetryAt=System.currentTimeMillis()+30000;return;}
+                    if(fresh.isEmpty()){pendingWaveNext=false;error=seasonal?"Новогодние треки пока не найдены.":data.optString("message","Новые треки пока не найдены.");if(seasonal)waveRetryAt=System.currentTimeMillis()+30000;return;}
                     boolean ended=player.getPlaybackState()==Player.STATE_ENDED,continuePlaying=player.getPlayWhenReady();
                     int remove=Math.max(0,player.getCurrentMediaItemIndex()-5);
                     if(remove>0)player.removeMediaItems(0,remove);
-                    int firstNew=player.getMediaItemCount();player.addMediaSources(fresh);error="";
+                    int firstNew=player.getMediaItemCount();player.addMediaSources(fresh);error="";if(shuffleMode!=0&&!nextPreparing)reorderWaveUpcoming();
                     waveRetryAt=System.currentTimeMillis()+30000;
                     if(pendingWaveNext){pendingWaveNext=false;requestPreparedNext();}
                     else if(ended&&continuePlaying){player.seekTo(firstNew,0);player.prepare();player.play();}
-                }catch(Exception ignored){error=message;}
+                }catch(Exception ignored){pendingWaveNext=false;error=message;}
             });
         });
     }
@@ -1077,7 +1105,7 @@ public final class PlaybackService extends MediaSessionService {
                 Math.max(0,Math.min(1,bufferedMs/(double)durationMs)):0);
             state.put("buffering",player.getPlaybackState()==Player.STATE_BUFFERING && player.getPlayWhenReady());
             state.put("ended",player.getPlaybackState()==Player.STATE_ENDED);
-            state.put("smartRepeatCount",smartRepeatCount());state.put("repeat",smartRepeat.active()?0:player.getRepeatMode()==Player.REPEAT_MODE_ALL?1:player.getRepeatMode()==Player.REPEAT_MODE_ONE?2:0);state.put("shuffle",player.getShuffleModeEnabled());state.put("shuffleMode",shuffleMode);
+            state.put("smartRepeatCount",smartRepeatCount());state.put("repeat",smartRepeat.active()?0:player.getRepeatMode()==Player.REPEAT_MODE_ALL?1:player.getRepeatMode()==Player.REPEAT_MODE_ONE?2:0);state.put("shuffle",waveActive?shuffleMode!=0:player.getShuffleModeEnabled());state.put("shuffleMode",shuffleMode);
             state.put("error",error);state.put("volume",baseVolume);state.put("smoothTransitions",true);state.put("transitionSeconds",transitionSeconds);
             state.put("wave_preferences",waveSettings.json());state.put("holiday_wave",holidayWave);
             JSONArray seeds=new JSONArray();

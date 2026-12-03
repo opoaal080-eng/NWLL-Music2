@@ -63,6 +63,12 @@ def capture(screen,suffix,expected):
                 assert field is not None,"search field missing"
                 bounds=list(map(int,re.findall(r"\d+",field.get("bounds",""))))
                 assert len(bounds)==4 and 35 <= (bounds[3]-bounds[1])/(420/160 if suffix=="1080" else 320/160) <= 64,("search field height",bounds)
+            if screen in ("player","player-lyrics"):
+                for prefix in ("Перемешивание","Предыдущий трек","Следующий трек","Повтор"):
+                    hits=[n for n in nodes if n.get("content-desc","").startswith(prefix) and n.get("clickable")=="true" and n.get("enabled")=="true"]
+                    if prefix=="Перемешивание" and not hits:
+                        hits=[n for n in nodes if "перемешивание" in n.get("content-desc","").lower() and n.get("clickable")=="true" and n.get("enabled")=="true"]
+                    assert hits,("missing clickable transport control",prefix)
             if screen in ("player","player-lyrics") and suffix!="landscape":
                 controls={}
                 for label in ("Прошедшее время","Оставшееся время","Звук трека","Текст песни"):

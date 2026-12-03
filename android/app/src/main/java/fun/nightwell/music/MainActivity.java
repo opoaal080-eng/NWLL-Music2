@@ -3519,8 +3519,8 @@ public final class MainActivity extends Activity {
             .put("wave_preferences",WaveSettings.read(this,origin,user).json()).toString());if(playback.player.getCurrentMediaItem()==null||!track.getString("id").equals(playback.player.getCurrentMediaItem().mediaId)){status.setText("Аудиофайл недоступен. Открой «Офлайн» и скачай его снова.");return;}playback.play();updatePlayback();publishLive(true);}catch(Exception ex){status.setText(friendly(ex));}}
     void toggle(){cancelMix();if(playback!=null){if(playback.player.getPlayWhenReady())playback.pause();else playback.play();updatePlayback();if(liveOwner)publishLive(false);}}
     private long lastPrevious;private String previousID="";
-    void nextTrack(){trackTransitionDirection=1;cancelMix();if(playback!=null)playback.requestPreparedNext();}
-    void previous(){trackTransitionDirection=-1;cancelMix();if(playback==null)return;long now=SystemClock.uptimeMillis();if(playback.player.getCurrentPosition()>3000&&!(currentID.equals(previousID)&&now-lastPrevious<3000)){previousID=currentID;lastPrevious=now;playback.seek(0);}else{previousID="";playback.player.seekToPreviousMediaItem();}}
+    void nextTrack(){trackTransitionDirection=1;cancelMix();if(playback!=null){playback.requestPreparedNext();updatePlayback();}}
+    void previous(){trackTransitionDirection=-1;cancelMix();if(playback==null)return;long now=SystemClock.uptimeMillis();boolean restart=playback.player.getCurrentPosition()>3000&&!(currentID.equals(previousID)&&now-lastPrevious<3000);if(restart){previousID=currentID;lastPrevious=now;}else previousID="";playback.requestPrevious(restart);updatePlayback();}
     void waveSettings(){
         if(user.isEmpty()){auth();return;}
         final String account=user;
@@ -3784,6 +3784,7 @@ public final class MainActivity extends Activity {
             if(playback==null)return;
             int next=(playback.shuffleMode+1)%3;
             playback.setShuffleMode(next);
+            next=playback.shuffleMode;
             if(fullShuffle!=null){
                 fullShuffle.setText(next==2?"⇄✦":"⇄");
                 fullShuffle.setTextColor(next==0?0xff999ba6:0xffeeeeee);
@@ -3802,13 +3803,14 @@ public final class MainActivity extends Activity {
             if(playback==null)return;
             int mode=playback.player.getRepeatMode();
             playback.setRepeat(playback.smartRepeatCount()>0?0:mode==androidx.media3.common.Player.REPEAT_MODE_ONE?0:mode==androidx.media3.common.Player.REPEAT_MODE_ALL?2:1);
-            updateRepeatControl();
+            updateRepeatControl();updatePlayback();
         });
         fullRepeat=repeatButton;
         repeatButton.setOnLongClickListener(v->{smartRepeatPopup(v);return true;});
         repeatButton.setContentDescription("Повтор. Удерживайте для умного повтора");
         for(TextView button:new TextView[]{shuffleButton,backward,forward,repeatButton}){
-            button.setBackground(null);button.setPadding(0,0,0,0);button.setTextSize(25);
+            // Transparent normal state, full-sized clickable area and immediate touch feedback.
+            button.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x20ffffff),null,new android.graphics.drawable.ColorDrawable(Color.WHITE)));button.setPadding(0,0,0,0);button.setTextSize(25);button.setClickable(true);button.setFocusable(true);button.setEnabled(true);
         }
         backward.setTextSize(compactPlayer?17:20);forward.setTextSize(compactPlayer?17:20);backward.setTextColor(NightwellMaterial.progress(this));forward.setTextColor(NightwellMaterial.progress(this));
         fullPlay.setTextColor(0xffeeeeee);fullPlay.setTextSize(compactPlayer?21:25);
@@ -3843,7 +3845,7 @@ public final class MainActivity extends Activity {
         int count=playback.smartRepeatCount(),mode=playback.player.getRepeatMode();
         setLabel(fullRepeat,count==0&&mode==androidx.media3.common.Player.REPEAT_MODE_ONE?"↻1":"↻");
         fullRepeat.setTextColor(count>0||mode!=androidx.media3.common.Player.REPEAT_MODE_OFF?NightwellMaterial.progress(this):0x99ffffff);
-        fullRepeat.setContentDescription(count>0?"Умный повтор. Осталось "+count:"Повтор. Удерживайте для умного повтора");
+        fullRepeat.setContentDescription(count>0?"Умный повтор. Осталось "+count:mode==androidx.media3.common.Player.REPEAT_MODE_ONE?"Повтор трека. Удерживайте для умного повтора":mode==androidx.media3.common.Player.REPEAT_MODE_ALL?"Повтор очереди. Удерживайте для умного повтора":"Повтор выключен. Удерживайте для умного повтора");
         if(repeatBadge!=null){repeatBadge.setVisibility(count>0?View.VISIBLE:View.GONE);setLabel(repeatBadge,String.valueOf(count));}
     }
     private void smartRepeatPopup(View anchor){
