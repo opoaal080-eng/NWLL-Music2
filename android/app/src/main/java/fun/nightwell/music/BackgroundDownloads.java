@@ -68,5 +68,5 @@ final class BackgroundDownloads {
     });}
     private static synchronized void finish(Context c,String key,boolean success){if(!prefs(c).contains(key))return;prefs(c).edit().remove(key).commit();SharedPreferences p=c.getSharedPreferences("native-download-result",Context.MODE_PRIVATE);p.edit().putInt(success?"added":"failed",p.getInt(success?"added":"failed",0)+1).apply();}
     static String progress(Context c){int pending=prefs(c).getAll().size();SharedPreferences p=c.getSharedPreferences("native-download-result",Context.MODE_PRIVATE);int added=p.getInt("added",0),failed=p.getInt("failed",0);return pending>0?"Загрузка в фоне · осталось: "+pending:added+failed>0?"Скачано: "+added+" · ошибок: "+failed:"";}
-    static void completed(Context context,android.content.BroadcastReceiver.PendingResult result){Context c=context.getApplicationContext();try{reconcile(c);}finally{result.finish();}}
+    static void completed(Context context,android.content.BroadcastReceiver.PendingResult result){Context c=context.getApplicationContext();reconcile(c);imports.execute(result::finish);}
 }
