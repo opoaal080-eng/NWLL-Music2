@@ -59,6 +59,10 @@ public partial class MainWindow
         bool overview=destination=="Медиатека";
         iphoneLibrary.Visibility=overview?Visibility.Visible:Visibility.Collapsed;
         Tracks.Visibility=overview?Visibility.Collapsed:Visibility.Visible;
+        if(EmptyStateTitle.Parent is StackPanel empty) {
+            if(overview) empty.Visibility=Visibility.Collapsed;
+            else empty.ClearValue(VisibilityProperty);
+        }
         if(!overview)return;
         CollectionActions.Visibility=Visibility.Collapsed;LibraryCount.Visibility=Visibility.Collapsed;
         // The empty state belongs to track lists, never to the collection overview.

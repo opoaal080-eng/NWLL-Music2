@@ -101,8 +101,10 @@ public partial class MainWindow {
   ApplyVisualTheme("vice",false);
   if (monoAccent == BrushHex("AccentBrush"))
     throw new InvalidOperationException("Theme palettes did not switch");
-  Show("Главная");
-  File.WriteAllText("ui-previews/checks.json",JsonSerializer.Serialize(new{theme="vice-and-standard",bothThemes=true,themeSwitch=true,playCenteredAndLarge=true,states=25,logoNavigation=true,hiddenBackgroundStopped=true,networkRequests=0,compactWidth=800,compactHeight=620,primaryContrast=Contrast(BrushHex("TextBrush"),BrushHex("SurfaceBrush")),secondaryContrast=Contrast(BrushHex("SecondaryBrush"),BrushHex("InputBrush"))}));
+  Show("Медиатека");if(iphoneLibrary?.Visibility!=Visibility.Visible||Tracks.Visibility!=Visibility.Collapsed)throw new InvalidOperationException("Library overview did not open");await PreviewWindow(this,"26-library-overview");
+  ApplyVisualTheme("winter",false);Show("Главная");await PreviewWindow(this,"27-winter-home");
+  if(visualTheme!="winter"||ViceSunsetBackdrop.Visibility!=Visibility.Collapsed)throw new InvalidOperationException("Winter theme is not isolated");
+  File.WriteAllText("ui-previews/checks.json",JsonSerializer.Serialize(new{theme="vice-standard-winter",allThreeThemes=true,themeSwitch=true,playCenteredAndLarge=true,states=27,logoNavigation=true,hiddenBackgroundStopped=true,networkRequests=0,compactWidth=800,compactHeight=620,primaryContrast=Contrast(BrushHex("TextBrush"),BrushHex("SurfaceBrush")),secondaryContrast=Contrast(BrushHex("SecondaryBrush"),BrushHex("InputBrush"))}));
  }
  string BrushHex(string key){var color=((SolidColorBrush)FindResource(key)).Color;return $"{color.R:X2}{color.G:X2}{color.B:X2}";}
  async Task PreviewWindow(Window window,string name){await Task.Delay(120);window.UpdateLayout();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Render);await PreviewElement(window,name);}
