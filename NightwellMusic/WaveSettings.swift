@@ -62,7 +62,12 @@ enum HolidayWave {
                        "little drummer boy", "carol of the bells", "auld lang syne",
                        "снегурочка", "дед мороз", "деда мороза", "в лесу родилась елочка",
                        "маленькой елочке холодно зимой", "елочка гори", "елки шарики хлопушки",
-                       "кабы не было зимы", "три белых коня", "снежинка песенка"]
+                       "кабы не было зимы", "три белых коня", "снежинка песенка",
+                       "have yourself a merry little christmas", "we wish you a merry christmas",
+                       "rockin around the christmas tree", "do they know its christmas",
+                       "feliz navidad", "rudolph the red nosed reindeer",
+                       "frosty the snowman", "santa tell me", "звенит январская вьюга",
+                       "новый год к нам мчится", "расскажи снегурочка"]
         let padded = " " + name + " "
         if phrases.contains(where: { padded.contains(" " + $0 + " ") }) { return true }
         if name.hasPrefix("пять минут") && performer.contains("гурченко") { return true }
@@ -194,6 +199,7 @@ struct NativeWaveSettingsView: View {
     let close: () -> Void
     @State private var draft = WaveSettings()
     @State private var applying = false
+    @State private var applyTask: Task<Void, Never>?
     @State private var message = ""
     @State private var prompt = ""
     @State private var activeScenario: WaveScenario?
@@ -224,7 +230,12 @@ struct NativeWaveSettingsView: View {
         }
         .padding(.top, 14)
         .nightwellFeatureBackdrop()
-        .interactiveDismissDisabled(applying)
+        .onDisappear {
+            if applying {
+                applyTask?.cancel()
+                store.cancelWaveSettingsApplication()
+            }
+        }
         .onAppear { reloadPresets() }
         .onChange(of: store.account?.id) { _ in reloadPresets() }
         .onChange(of: store.origin) { _ in reloadPresets() }
@@ -263,12 +274,18 @@ struct NativeWaveSettingsView: View {
                     .frame(width: 42, height: 42)
                     .nightwellFeatureCard(21)
             }.buttonStyle(.plain).disabled(applying).accessibilityLabel("Сбросить")
-            Button(action: close) {
+            Button {
+                if applying {
+                    applyTask?.cancel()
+                    store.cancelWaveSettingsApplication()
+                }
+                close()
+            } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 15, weight: .semibold))
                     .frame(width: 42, height: 42)
                     .nightwellFeatureCard(21)
-            }.buttonStyle(.plain).disabled(applying).accessibilityLabel("Закрыть")
+            }.buttonStyle(.plain).accessibilityLabel("Закрыть")
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 12)
@@ -452,10 +469,20 @@ struct NativeWaveSettingsView: View {
             Button {
                 guard !applying, !store.loading else { return }
                 applying = true
-                Task {
-                    do { try await store.applyWaveSettings(draft); close() }
-                    catch { message = error.localizedDescription }
-                    applying = false
+                let selected = draft
+                applyTask = Task {
+                    do {
+                        try await store.applyWaveSettings(selected)
+                        try Task.checkCancellation()
+                        applying = false
+                        close()
+                    } catch is CancellationError {
+                        applying = false
+                    } catch {
+                        message = error.localizedDescription
+                        applying = false
+                    }
+                    applyTask = nil
                 }
             } label: {
                 HStack(spacing: 8) {

@@ -677,6 +677,7 @@ final class NativePlayer {
     private var waveTask: URLSessionDataTask?
     private var waveGeneration = UUID()
     private var waveRetryAt = Date.distantPast
+    private var waveRefillFailures = 0
     private var waveWaiting = false
     private var waveTimer: Timer?
     private var itemObservation: NSKeyValueObservation?
@@ -773,7 +774,7 @@ final class NativePlayer {
         playbackStatusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if player.timeControlStatus == .playing {
+                if player.timeControlStatus == .playing && self.wantsPlay {
                     self.beginTransportResumeIfReady()
                     // Start with a small forward buffer, then restore the user's
                     // full jitter-resistance preference after audio begins.
@@ -991,7 +992,7 @@ final class NativePlayer {
         holidayWaveActive = seasonal
         holidaySearchIndex = Int.random(in: 0..<HolidayWave.queries.count * 2)
         waveSeedArtists = Array((data["wave_seed_artists"] as? [String] ?? []).prefix(5))
-        waveWaiting = false; waveRetryAt = .distantPast
+        waveWaiting = false; waveRetryAt = .distantPast; waveRefillFailures = 0
         pendingWaveAudio = waveAudio
         tracks = queue; queueRevision += 1; index = selectedIndex; wantsPlay = false
         queuedIDs = Set(data["queued_ids"] as? [String] ?? [])
@@ -1156,13 +1157,14 @@ final class NativePlayer {
     }
 
     private func load(position: Double = 0, recovering: Bool = false) {
-        let resumeOnReady = wantsPlay && awaitingTransportResume
+        let resumeOnReady = wantsPlay && (awaitingTransportResume || transportRampTimer != nil)
+        let previousGain = transportGain
         if transportPausePending {
             enginePlayback.pause()
             player.pause()
         }
         cancelTransportRamp()
-        transportGain = wantsPlay && !resumeOnReady ? 1 : 0
+        transportGain = wantsPlay ? (resumeOnReady ? previousGain : 1) : 0
         awaitingTransportResume = resumeOnReady
         startupTimeout?.cancel(); startupTimeout = nil
         meterActivation?.cancel(); meterActivation = nil
@@ -1642,7 +1644,10 @@ final class NativePlayer {
             return
         }
         guard transitionSeconds > 0 else { fadeInActive = false; player.volume = leveledVolume; return }
-        guard wantsPlay, !waitingForReady else { player.volume = fadeInActive ? 0 : leveledVolume; return }
+        guard (wantsPlay || transportPausePending), !waitingForReady else {
+            player.volume = fadeInActive ? 0 : leveledVolume
+            return
+        }
         let position = playbackPosition
         let duration = player.currentItem?.duration.seconds ?? .nan
         guard position.isFinite else { return }
@@ -1846,6 +1851,9 @@ final class NativePlayer {
             // Ignore every repeated Next while the same request is outstanding.
             guard pendingNextIndex == nil, !waveWaiting else { return }
             if waveActive && index + 1 >= tracks.count {
+                waveRefillFailures = 0
+                waveRetryAt = .distantPast
+                wantsPlay = true; playbackRequested = true
                 waveWaiting = true
                 refillWave(force: true)
                 publish()
@@ -1884,6 +1892,7 @@ final class NativePlayer {
         seekCurrentItem(to: 0)
     }
     private func finishTrack() {
+        if transportPausePending { finishTransportPause(); return }
         if checkSleepTimer() { return }
         // A second callback from AVPlayer or the EQ engine must not start
         // another transition while the first is already in progress.
@@ -1931,16 +1940,12 @@ final class NativePlayer {
         }
     }
     private func refillWave(force: Bool = false) {
-        guard !ChildPlaybackPolicy.read().enabled, waveActive, wantsPlay, waveTask == nil, let origin, current != nil,
-              Date() >= waveRetryAt, force || tracks.count - index - 1 <= 16 else {
-            // A rejected/throttled request must not permanently disable Next.
-            if waveWaiting && waveTask == nil {
-                waveWaiting = false
-                error = "Не удалось пополнить очередь. Попробуй «Далее» ещё раз."
-                publish()
-            }
+        guard !ChildPlaybackPolicy.read().enabled, waveActive, wantsPlay, let origin, current != nil else {
+            if waveWaiting { waveWaiting = false; publish() }
             return
         }
+        guard waveTask == nil, (force || Date() >= waveRetryAt),
+              force || waveWaiting || tracks.count - index - 1 <= 16 else { return }
         let hiddenKey = "nw-hidden-recommendations|" + origin.absoluteString + "|" + offlineAccount
         let artistKey = "nw-hidden-artists|" + origin.absoluteString + "|" + offlineAccount
         let hiddenArtists = Set(UserDefaults.standard.stringArray(forKey: artistKey) ?? [])
@@ -1971,8 +1976,15 @@ final class NativePlayer {
             if waveWaiting { waveWaiting = false; publish() }
             return
         }
-        var request = URLRequest(url: url); request.timeoutInterval = 25
+        var request = URLRequest(url: url)
+        request.timeoutInterval = holidayWaveActive ? 7 : 12
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
+        if let credential = try? AccountDeviceVault.read(origin: origin, account: offlineAccount) {
+            request.setValue(credential.device_token, forHTTPHeaderField: "X-NW-Device-Token")
+        }
         let generation = waveGeneration
         waveTask = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
@@ -1981,8 +1993,8 @@ final class NativePlayer {
                 self.waveTask = nil; self.waveRetryAt = Date().addingTimeInterval(5)
                 guard let response = response as? HTTPURLResponse, response.statusCode == 200,
                       let data, data.count <= 2 * 1024 * 1024, let raw = json?["tracks"] as? [[String: Any]] else {
-                    self.waveWaiting = false
-                    self.error = "Не удалось пополнить волну. Повторим запрос."; self.publish(); return
+                    self.handleWaveRefillFailure("Не удалось пополнить подборку.")
+                    return
                 }
                 let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
                 let waiting = Set(self.tracks.dropFirst(self.index).map { $0.id })
@@ -1999,10 +2011,11 @@ final class NativePlayer {
                 sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool ?? false, offline: item["_offline"] as? Bool ?? false, offlineAccount: item["_offline_account"] as? String ?? "", offlineLyrics: item["_offline_lyrics"] as? [String: Any])
                 }
                 if fresh.isEmpty {
-                    self.waveWaiting = false
-                    self.error = self.holidayWaveActive ? "Новые новогодние треки пока не найдены." : (json?["message"] as? String ?? "Новые треки пока не найдены."); self.publish(); return
+                    self.handleWaveRefillFailure(self.holidayWaveActive ? "Новые новогодние треки пока не найдены." : (json?["message"] as? String ?? "Новые треки пока не найдены."))
+                    return
                 }
-                self.error = ""; self.waveRetryAt = Date().addingTimeInterval(30)
+                self.error = ""; self.waveRefillFailures = 0
+                self.waveRetryAt = Date().addingTimeInterval(self.tracks.count - self.index - 1 + fresh.count < 8 ? 2 : 30)
                 let removeCount = max(0, self.index - 5)
                 if removeCount > 0 && self.pendingNextIndex == nil {
                     self.tracks.removeFirst(removeCount); self.index -= removeCount
@@ -2018,6 +2031,16 @@ final class NativePlayer {
             }
         }
         waveTask?.resume()
+    }
+    private func handleWaveRefillFailure(_ message: String) {
+        waveRefillFailures += 1
+        waveRetryAt = Date().addingTimeInterval(waveWaiting ? 1 : 8)
+        guard waveWaiting else { return }
+        if waveRefillFailures >= 4 {
+            pause(smooth: false)
+            error = message + " Нажми «Далее», чтобы повторить."
+        }
+        publish()
     }
     func setPremiumSound(_ values: [Double], until: Double) {
         eqBands = values; eqExpiry = until
@@ -2228,6 +2251,7 @@ final class NativePlayer {
                 return
             }
         }
+        if transportPausePending { finishTransportPause() }
         if enginePlayback.ready {
             do { try enginePlayback.rebuild(playing: wantsPlay) }
             catch { fallbackFromEngine() }
@@ -2518,7 +2542,7 @@ final class NativePlayer {
             "origin": origin?.absoluteString ?? "",
             "position": position.isFinite ? max(0, position) : 0.0,
             "duration": duration.isFinite ? max(0, duration) : (current?.duration ?? 0),
-            "playing": wantsPlay, "audible": audible, "preparing": preparing,
+            "playing": wantsPlay, "audible": wantsPlay && audible, "preparing": preparing,
             "bufferFraction": preview != nil ? 0.0 : bufferFraction,
             "nextPreparing": pendingNextIndex != nil || waveWaiting, "account": offlineAccount, "ended": ended, "repeat": repeatMode, "smartRepeatCount": repeatTrackID == current?.id && repeatTrackID != nil ? repeatsRemaining + 1 : 0, "shuffle": shuffle, "shuffleMode": shuffleStyle,
             "volume": baseVolume, "smoothTransitions": true, "transitionSeconds": transitionSeconds, "queueRevision": queueRevision, "queueIds": includeQueue ? tracks.map { $0.id } : [], "error": error,
@@ -2578,7 +2602,7 @@ final class NativePlayer {
             if let current {
                 let now = ProcessInfo.processInfo.systemUptime
                 let position = playbackPosition
-                let stateCode = (wantsPlay ? 1 : 0) + (audible ? 2 : 0)
+                let stateCode = (wantsPlay ? 1 : 0) + (wantsPlay && audible ? 2 : 0)
                 let stateChanged = current.id != lastNowPlayingID ||
                     index != lastNowPlayingIndex ||
                     queueRevision != lastNowPlayingQueueRevision ||
