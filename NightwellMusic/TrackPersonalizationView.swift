@@ -259,20 +259,20 @@ struct TrackPersonalizationView: View {
                     parameter("Громкость", String(Int(sound.volume * 100)) + "%", value: $sound.volume, range: 0...1, step: 0.01)
                 }
                 Divider().overlay(.white.opacity(0.08))
-                Text("Эквалайзер").font(.subheadline.weight(.semibold))
+                Text("Пространство").font(.subheadline.weight(.semibold))
                 HStack(spacing: 8) {
                     Button {
-                        sound.bands = [0, 0, 0, 0, 0]
+                        sound.acousticMix = 0
                     } label: {
-                        Text("Нейтральный").font(.caption.weight(.medium))
+                        Text("Без эффекта").font(.caption.weight(.medium))
                             .frame(maxWidth: .infinity).padding(.vertical, 10)
-                            .nightwellFeatureCard(20, selected: sound.bands == [0, 0, 0, 0, 0])
+                            .nightwellFeatureCard(20, selected: !sound.acousticSelected)
                     }.buttonStyle(.plain)
                     Button {
                         sound.applyAcoustic()
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "guitars")
+                            Image(systemName: "waveform")
                             Text("Acoustic")
                         }
                         .font(.caption.weight(.medium))
@@ -283,8 +283,19 @@ struct TrackPersonalizationView: View {
                     .accessibilityAddTraits(sound.acousticSelected ? .isSelected : [])
                 }
                 if sound.acousticSelected {
-                    Text("Мягкий бас, выразительный вокал и детали живых инструментов.")
+                    Text("Эффект огромного пустого ангара: отражения от стен и длинный объёмный хвост.")
                         .font(.caption).foregroundStyle(.secondary)
+                    parameter("Глубина", String(Int(sound.acousticAmount)) + "%",
+                        value: Binding(get: { sound.acousticAmount }, set: { sound.acousticMix = $0 }),
+                        range: 0...70, step: 1)
+                }
+                Divider().overlay(.white.opacity(0.08))
+                HStack {
+                    Text("Эквалайзер").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Button("Нейтральный") { sound.bands = [0, 0, 0, 0, 0] }
+                        .font(.caption).foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
                 }
                 ForEach(0..<5, id: \.self) { i in
                     HStack(spacing: 12) {

@@ -102,6 +102,23 @@ final class NativeEQPlaybackTests: XCTestCase {
             .contains { $0.node === playback.limiter })
     }
 
+    func testAcousticAddsRoomNodeAndRestoresDryGraph() throws {
+        let playback = NativeEQPlayback()
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        defer { playback.stop() }
+        try playback.setSpeed(1, pitch: 0, acoustic: 45)
+        playback.connect(format: format)
+        XCTAssertTrue(playback.acousticActive)
+        XCTAssertEqual(playback.acousticWetDryMix, 45)
+        XCTAssertFalse(playback.engine.outputConnectionPoints(for: playback.equalizer, outputBus: 0)
+            .contains { $0.node === playback.limiter })
+        try playback.setSpeed(1, pitch: 0, acoustic: 0)
+        playback.connect(format: format)
+        XCTAssertFalse(playback.acousticActive)
+        XCTAssertTrue(playback.engine.outputConnectionPoints(for: playback.equalizer, outputBus: 0)
+            .contains { $0.node === playback.limiter })
+    }
+
     // Render the real AVAudioUnitEQ graph, not a duplicate filter implementation.
     private func render(_ frequency: Double, bands: [Double], expiry: Double, amplitude: Double = 0.1) throws -> (Double, Double, Double) {
         let playback = NativeEQPlayback()
