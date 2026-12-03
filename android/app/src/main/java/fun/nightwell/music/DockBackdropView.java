@@ -16,7 +16,7 @@ final class DockBackdropView extends View {
     private final RectF output=new RectF();
     private Bitmap sample,blurred;
     private Canvas capture;
-    private int[] pixels,work,lastSample;
+    private int[] pixels,lastSample;
     private final java.util.concurrent.ExecutorService blurIO=java.util.concurrent.Executors.newSingleThreadExecutor();
     private boolean busy;private int revision;
     private long lastCapture;
@@ -37,9 +37,9 @@ final class DockBackdropView extends View {
         release();sw=nw;sh=nh;
         sample=Bitmap.createBitmap(sw,sh,Bitmap.Config.ARGB_8888);
         blurred=Bitmap.createBitmap(sw,sh,Bitmap.Config.ARGB_8888);
-        capture=new Canvas(sample);pixels=new int[sw*sh];work=new int[pixels.length];
+        capture=new Canvas(sample);pixels=new int[sw*sh];
     }
-    private void release(){revision++;sample=null;blurred=null;capture=null;pixels=null;work=null;lastSample=null;}
+    private void release(){revision++;sample=null;blurred=null;capture=null;pixels=null;lastSample=null;}
     private static int clamp(int x,int max){return Math.max(0,Math.min(max,x));}
     private static int color(int r,int g,int b,int n){return 0xff000000|((r/n)<<16)|((g/n)<<8)|(b/n);}
     private static void horizontal(int[] pixels,int[] work,int sw,int sh,int radius){

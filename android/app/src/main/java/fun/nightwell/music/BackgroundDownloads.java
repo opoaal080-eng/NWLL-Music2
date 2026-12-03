@@ -32,8 +32,10 @@ final class BackgroundDownloads {
         reconcile(c);
     }
     static void resumePreparation(Context c){if(nextPreparation(c)==null)return;try{c.startForegroundService(new Intent(c,DownloadPreparationService.class));}catch(IllegalStateException unavailable){android.util.Log.w("NightwellMusic","Preparation will resume in foreground",unavailable);}}
-    static synchronized Map.Entry<String,String> nextPreparation(Context c){for(Map.Entry<String,?> entry:prefs(c).getAll().entrySet())if(entry.getKey().startsWith("prepare.")&&entry.getValue() instanceof String)return new AbstractMap.SimpleImmutableEntry<>(entry.getKey(),(String)entry.getValue());return null;}
+    static boolean activeOwner(Context c,JSONObject job){return job.optString("account").equals(c.getSharedPreferences("native-api",Context.MODE_PRIVATE).getString("account",""))&&!job.optString("account").isEmpty();}
+    static synchronized Map.Entry<String,String> nextPreparation(Context c){for(Map.Entry<String,?> entry:prefs(c).getAll().entrySet())if(entry.getKey().startsWith("prepare.")&&entry.getValue() instanceof String)try{if(activeOwner(c,new JSONObject((String)entry.getValue())))return new AbstractMap.SimpleImmutableEntry<>(entry.getKey(),(String)entry.getValue());}catch(Exception ignored){}return null;}
     static synchronized void scheduleReady(Context c,String key,JSONObject job)throws Exception {
+        if(!activeOwner(c,job))return;
         String origin=job.getString("origin"),id=job.getJSONObject("track").getString("id");
         DownloadManager manager=(DownloadManager)c.getSystemService(Context.DOWNLOAD_SERVICE);
         DownloadManager.Request request=new DownloadManager.Request(Uri.parse(origin+"api/offline-export/"+id+"?download=true"))

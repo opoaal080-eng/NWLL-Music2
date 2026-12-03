@@ -14,7 +14,7 @@ final class OfflineStore {
     static { for(int i=0;i<locks.length;i++)locks[i]=new Object(); }
     private static Object lock(File file){return locks[(file.getAbsolutePath().hashCode()&0x7fffffff)%locks.length];}
     private static boolean playable(File file) {
-        if(!file.isFile() || file.length()<=256 || file.length()>LIMIT)return false;
+        if(!file.isFile() || file.length()<=256 || file.length()>STREAM_LIMIT)return false;
         String stamp=file.length()+"|"+file.lastModified(),key=file.getAbsolutePath();
         String cached=checked.get(key);
         if(cached!=null && cached.substring(2).equals(stamp))return cached.startsWith("1|");
@@ -47,7 +47,7 @@ final class OfflineStore {
             try(InputStream in=context.getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(temp)){
                 if(in==null)throw new IOException("Unable to open audio");
                 byte[] buffer=new byte[32768];int count;
-                while((count=in.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();size+=count;if(size>LIMIT)throw new IOException("Слишком большой файл");out.write(buffer,0,count);}
+                while((count=in.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();size+=count;if(size>STREAM_LIMIT)throw new IOException("Слишком большой файл");out.write(buffer,0,count);}
                 out.getFD().sync();
             }
             if(!playable(temp))throw new IOException("Неподдерживаемый или повреждённый аудиофайл");
@@ -66,7 +66,7 @@ final class OfflineStore {
         long size=0;byte[] header=new byte[8];int headerSize=0;
         try{
             try(FileOutputStream out=new FileOutputStream(temp)){
-                byte[] buffer=new byte[16384];int n;while((n=input.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();size+=n;if(size>LIMIT)throw new IOException("Слишком большой файл");if(headerSize<8){int copy=Math.min(n,8-headerSize);System.arraycopy(buffer,0,header,headerSize,copy);headerSize+=copy;}out.write(buffer,0,n);}out.getFD().sync();
+                byte[] buffer=new byte[16384];int n;while((n=input.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();size+=n;if(size>STREAM_LIMIT)throw new IOException("Слишком большой файл");if(headerSize<8){int copy=Math.min(n,8-headerSize);System.arraycopy(buffer,0,header,headerSize,copy);headerSize+=copy;}out.write(buffer,0,n);}out.getFD().sync();
             }
             if(size<=256||headerSize<8||!new String(header,4,4,StandardCharsets.US_ASCII).equals("ftyp")||!playable(temp))throw new IOException("Invalid audio");
             JSONObject meta=new JSONObject(track.toString()).put("_offline",true).put("_offline_account",account).put("offline_bytes",size);
@@ -79,6 +79,7 @@ final class OfflineStore {
         }finally{temp.delete();checked.remove(temp.getAbsolutePath());}
     }
     static final int LIMIT=32*1024*1024;
+    private static final int STREAM_LIMIT=256*1024*1024;
     private static boolean valid(String s){return s!=null&&s.matches("[A-Za-z0-9_-]{1,80}");}
     private static File directory(Context context,String origin,String account) throws Exception {
         if(!valid(account))throw new IOException("Invalid account");
