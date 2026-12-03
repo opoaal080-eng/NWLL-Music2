@@ -414,29 +414,25 @@ private struct HomeGestureCoach: View {
             let size = proxy.size
             let bounds = CGRect(origin: .zero, size: size)
             let playTarget = play.insetBy(dx: -8, dy: -8).intersection(bounds)
-            let swipeWidth = min(CGFloat(76), max(36, home.width * 0.22))
-            let swipeHeight = min(CGFloat(136), max(38, home.height * 0.55))
-            let swipeX = min(home.maxX - swipeWidth - 16, max(home.minX + 8, play.maxX + 18))
-            let swipeTarget = CGRect(x: swipeX, y: home.midY - swipeHeight / 2,
-                                     width: swipeWidth, height: swipeHeight).intersection(bounds)
+            let sideways = size.width > size.height
+            let swipeTarget = swipeRegion(in: home, play: play, bounds: bounds, sideways: sideways)
             let target = step == 1 ? playTarget : swipeTarget
-            let radius = step == 1 ? min(target.width, target.height) / 2 : 24
-            let sideways = size.width > 560 && size.height < 500
-            let cardWidth = min(sideways ? 280 : 340, max(1, size.width - 32))
+            let radius = step == 1 ? min(target.width, target.height) / 2 : min(27, target.width / 2)
+            let cardWidth = min(sideways ? 275 : 316, max(1, size.width - 36))
             let center = cardCenter(size: size, target: target, cardWidth: cardWidth, sideways: sideways)
             ZStack {
                 // Capture touches while teaching; the actual playback gestures are unchanged.
-                Color.clear
+                Color.black.opacity(0.001)
                     .contentShape(Rectangle())
                     .onTapGesture {}
                     .accessibilityHidden(true)
                 Path { path in
-                    path.addRect(bounds)
+                    path.addRect(bounds.insetBy(dx: -1, dy: -1))
                     if step < 3 && !target.isNull && !target.isEmpty {
                         path.addRoundedRect(in: target, cornerSize: CGSize(width: radius, height: radius))
                     }
                 }
-                .fill(Color.black.opacity(0.66), style: FillStyle(eoFill: true))
+                .fill(Color.black.opacity(0.70), style: FillStyle(eoFill: true))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
@@ -446,15 +442,18 @@ private struct HomeGestureCoach: View {
                             CGFloat((sin(time.date.timeIntervalSinceReferenceDate * 4.2) + 1) / 2)
                         let outline = Path(roundedRect: target, cornerRadius: radius)
                         ZStack {
-                            outline.stroke(tint.opacity(0.27 + 0.20 * Double(pulse)), lineWidth: 7)
-                                .blur(radius: 5)
-                            outline.stroke(tint, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                            outline.stroke(tint.opacity(0.12 + 0.15 * Double(pulse)), lineWidth: 6)
+                                .blur(radius: 7)
+                            outline.stroke(
+                                LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.47), tint.opacity(0.78)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                                style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
                             if step == 1 {
                                 holdArrow(target: target, card: center, pulse: pulse)
-                                    .stroke(tint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                                    .stroke(tint.opacity(0.90), style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
                             } else {
                                 swipeArrow(target: target, pulse: pulse)
-                                    .stroke(tint, style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
+                                    .stroke(tint.opacity(0.90), style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
                             }
                         }
                     }
@@ -479,6 +478,20 @@ private struct HomeGestureCoach: View {
         }
     }
 
+    // Stay beside or below the actual play button instead of highlighting
+    // the title, lyrics, or the mini-player.
+    private func swipeRegion(in home: CGRect, play: CGRect, bounds: CGRect, sideways: Bool) -> CGRect {
+        let safeHome = home.intersection(bounds).insetBy(dx: 14, dy: 8)
+        let width: CGFloat = sideways ? 48 : 56
+        let height: CGFloat = sideways ? 86 : 100
+        let right = play.maxX + 18
+        let left = play.minX - width - 18
+        let x = right + width <= safeHome.maxX ? right :
+            (left >= safeHome.minX ? left : safeHome.midX - width / 2)
+        let y = min(max(safeHome.minY, play.minY + 8), max(safeHome.minY, safeHome.maxY - height))
+        return CGRect(x: x, y: y, width: width, height: height).intersection(safeHome)
+    }
+
     private func cardCenter(size: CGSize, target: CGRect, cardWidth: CGFloat, sideways: Bool) -> CGPoint {
         guard step < 3, !target.isNull, !target.isEmpty else {
             return CGPoint(x: size.width / 2, y: size.height / 2)
@@ -486,14 +499,17 @@ private struct HomeGestureCoach: View {
         if sideways {
             let leftSpace = target.minX
             let rightSpace = size.width - target.maxX
-            let x = leftSpace >= rightSpace ? cardWidth / 2 + 16 : size.width - cardWidth / 2 - 16
-            return CGPoint(x: x, y: size.height / 2)
+            let x = leftSpace >= rightSpace ? cardWidth / 2 + 54 : size.width - cardWidth / 2 - 54
+            return CGPoint(x: min(size.width - cardWidth / 2 - 12, max(cardWidth / 2 + 12, x)),
+                           y: size.height / 2)
         }
-        let cardHalfHeight: CGFloat = 88
-        let minY = min(size.height / 2, cardHalfHeight + 10)
-        let maxY = max(size.height / 2, size.height - cardHalfHeight - 10)
-        let below = size.height - target.maxY >= target.minY
-        let idealY = below ? target.maxY + cardHalfHeight + 46 : target.minY - cardHalfHeight - 46
+        let cardHalfHeight: CGFloat = 76
+        let topLimit = max(CGFloat(60), home.minY + 5)
+        let bottomLimit = min(size.height - 44, home.maxY - 5)
+        let below = target.maxY + 26 + cardHalfHeight * 2 <= bottomLimit
+        let minY = min(size.height / 2, topLimit + cardHalfHeight)
+        let maxY = max(size.height / 2, bottomLimit - cardHalfHeight)
+        let idealY = below ? target.maxY + cardHalfHeight + 26 : target.minY - cardHalfHeight - 36
         return CGPoint(x: size.width / 2, y: min(maxY, max(minY, idealY)))
     }
 
@@ -520,7 +536,7 @@ private struct HomeGestureCoach: View {
 
     private func arrow(from start: CGPoint, to end: CGPoint) -> Path {
         let angle = atan2(end.y - start.y, end.x - start.x)
-        let wing: CGFloat = 10
+        let wing: CGFloat = 7
         return Path { path in
             path.move(to: start)
             path.addLine(to: end)
@@ -533,37 +549,53 @@ private struct HomeGestureCoach: View {
     }
 
     private var instruction: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text("ТВОЙ РИТМ")
-                    .font(.system(size: 10, weight: .semibold)).tracking(1.7)
-                Spacer()
-                Text("\(step) / 2")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: step == 1 ? "sparkles" : "slider.horizontal.3")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: 34, height: 34)
+                    .background(tint.opacity(0.09), in: Circle())
+                    .accessibilityHidden(true)
+                Text(step == 1 ? "Новая подборка" : "Настройки подборки")
+                    .font(.system(size: 17, weight: .semibold))
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                Text("\(step)/2")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.52))
             }
-            .foregroundStyle(tint.opacity(0.75))
-            Text(step == 1 ? "Новая подборка" : "Настройки подборки")
-                .font(.system(size: 20, weight: .semibold))
             Text(step == 1
-                 ? "Зажми кнопку воспроизведения на главном экране, чтобы найти новую подборку."
-                 : "Свайпни вверх по главному экрану, чтобы открыть настройки подборки.")
+                 ? "Зажми кнопку воспроизведения, чтобы найти новую подборку."
+                 : "Свайпни вверх по главной, чтобы открыть настройки подборки.")
                 .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(0.83))
+                .foregroundStyle(.white.opacity(0.81))
                 .fixedSize(horizontal: false, vertical: true)
-            Button(action: next) {
-                HStack {
-                    Spacer()
-                    Text(step == 1 ? "Далее" : "Понятно")
-                    Image(systemName: "arrow.right")
-                    Spacer()
+            HStack(spacing: 6) {
+                ForEach(1...2, id: \.self) { index in
+                    Capsule()
+                        .fill(tint.opacity(index == step ? 0.88 : 0.22))
+                        .frame(width: index == step ? 17 : 5, height: 5)
                 }
-                .font(.system(size: 14, weight: .semibold))
-                .frame(minHeight: 40)
-                .background(.white.opacity(0.12), in: Capsule())
+                Spacer()
+                Button(action: next) {
+                    HStack(spacing: 7) {
+                        Text(step == 1 ? "Далее" : "Понятно")
+                            .font(.system(size: 14, weight: .semibold))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .padding(.horizontal, 15)
+                    .frame(minHeight: 44)
+                    .frostedGlass(22, bordered: false, intensity: 0.30)
+                    .overlay {
+                        Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75)
+                    }
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
-        .padding(16)
+        .padding(14)
         .foregroundStyle(.white)
         .background { cardBackground }
         .accessibilityElement(children: .contain)
@@ -571,7 +603,7 @@ private struct HomeGestureCoach: View {
 
     private var confirmation: some View {
         VStack(spacing: 12) {
-            Image(systemName: "checkmark.circle")
+            Image(systemName: "eye.slash")
                 .font(.system(size: 29, weight: .light))
                 .foregroundStyle(tint)
                 .accessibilityHidden(true)
@@ -586,7 +618,7 @@ private struct HomeGestureCoach: View {
                 Text("Больше не показывать")
                     .font(.system(size: 14, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(.white.opacity(0.15), in: Capsule())
+                    .frostedGlass(22, bordered: false, intensity: 0.30)
             }
             .buttonStyle(.plain)
             Button(action: dismiss) {
@@ -602,18 +634,20 @@ private struct HomeGestureCoach: View {
     }
 
     private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 24, style: .continuous)
-            .fill(Color(red: 0.075, green: 0.085, blue: 0.10))
+        FrostedSurface(radius: 28, intensity: 1)
             .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .opacity(0.42)
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(Color.black.opacity(0.28))
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(tint.opacity(0.28), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(colors: [tint.opacity(0.25), .white.opacity(0.08), tint.opacity(0.12)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 0.8)
             }
-            .shadow(color: .black.opacity(0.42), radius: 18, y: 7)
+            .nightwellThemeChrome(28)
+            .shadow(color: .black.opacity(0.28), radius: 15, y: 6)
     }
 }
 
@@ -917,6 +951,9 @@ struct NativeRoot: View {
                                          dismiss: { finishHomeCoach(disable: false) },
                                          disable: { finishHomeCoach(disable: true) })
                     }
+                    // Expand the coordinate space itself, so the anchors and
+                    // the dimming cutout share the full-screen origin.
+                    .ignoresSafeArea(.container, edges: .all)
                     .transition(.opacity)
                 }
             }
@@ -1220,14 +1257,8 @@ struct NativeRoot: View {
                 homeCoachPending = false
             }
         }
-        .onChange(of: homeCoachScenePhase) { _, phase in
-            // Ignore temporary inactive states (Control Center, permission prompts).
-            // A real background/foreground session offers the walkthrough again.
-            if phase == .background {
-                homeCoachStep = nil
-                homeCoachPending = !homeCoachDisabled
-            }
-        }
+        // The pending flag belongs to this launch. Backgrounding only hides
+        // the overlay temporarily; it must never arm a new walkthrough.
         // Show the new theme only once in expanded form per installation.
         // The compact paintpalette remains until the user visits Themes.
         .task {
