@@ -112,6 +112,8 @@ jobs:
             artifact: Nightwell-Music-Android-actual-screenshots-720
           - profile: 'landscape'
             artifact: Nightwell-Music-Android-actual-screenshots-landscape
+          - profile: 'soak'
+            artifact: Nightwell-Music-Android-playback-soak
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM for Android emulator
@@ -139,7 +141,7 @@ jobs:
             mkdir -p android/screenshots
             # Keep each shell compound statement on one line: the runner
             # executes individual script lines in separate /usr/bin/sh calls.
-            NW_SCREEN_PROFILE=${{ matrix.profile }} python3 android/check-parity-screens.py
+            if [ '${{ matrix.profile }}' = 'soak' ]; then python3 android/check-playback-soak.py; else NW_SCREEN_PROFILE=${{ matrix.profile }} python3 android/check-parity-screens.py; fi
       - name: Upload original Android screen captures
         if: always()
         uses: actions/upload-artifact@v4

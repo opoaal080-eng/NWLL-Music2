@@ -193,7 +193,9 @@ public final class PlaybackService extends MediaSessionService {
         }
         prepareSelectedIndex(destination);
     }
-    private void prepareSelectedIndex(int destination) {
+    private void prepareSelectedIndex(int destination){prepareSelectedIndex(destination,false);}
+    void debugPreloadLocal(int destination){if(BuildConfig.DEBUG)prepareSelectedIndex(destination,true);}
+    private void prepareSelectedIndex(int destination,boolean forceLocalTest) {
         if(player==null||destination<0||destination>=player.getMediaItemCount())return;
         MediaItem candidate=player.getMediaItemAt(destination);
         if(pendingNextItem!=null&&candidate.equals(pendingNextItem))return;
@@ -201,7 +203,7 @@ public final class PlaybackService extends MediaSessionService {
         long duration=player.getDuration(),position=player.getCurrentPosition();
         boolean adjacent=destination==player.getNextMediaItemIndex()||destination==player.getPreviousMediaItemIndex();
         boolean buffered=duration!=C.TIME_UNSET&&duration>position&&player.getTotalBufferedDuration()>duration-position+750;
-        if(!keepCurrentUntilReady()||candidate.localConfiguration!=null&&"file".equals(candidate.localConfiguration.uri.getScheme())||adjacent&&buffered){
+        if(!forceLocalTest&&(!keepCurrentUntilReady()||candidate.localConfiguration!=null&&"file".equals(candidate.localConfiguration.uri.getScheme())||adjacent&&buffered)){
             cancelPreparedNext();failedNext.clear();error="";player.seekTo(destination,0);if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();player.play();return;
         }
         cancelPreparedNext();releaseHandedOff();
@@ -249,6 +251,7 @@ public final class PlaybackService extends MediaSessionService {
             player.removeMediaItem(position+1);
             failedNext.clear();error="";
             player.seekTo(position,0);if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();player.play();
+            if(BuildConfig.DEBUG&&prepared.getMediaItem().mediaId.startsWith("soak_"))android.util.Log.i("NightwellSoak","HANDOFF "+prepared.getMediaItem().mediaId);
         }catch(RuntimeException failure){
             releaseHandedOff();error="Не удалось переключить трек. Повтори переход.";
             android.util.Log.w("NightwellMusic","Preloaded source handoff failed",failure);
