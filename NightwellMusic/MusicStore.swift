@@ -1988,25 +1988,52 @@ struct NightwellAccountDevicesResponse: Decodable {
             var prepared: PreparedWave?
             do {
                 if scope.settings.holidayEnabled {
-                    var found = holidayLocal
-                    var plan = NightwellSearch.RequestPlan(queries: Array(HolidayWave.queries.shuffled().prefix(6)), maxCalls: 12)
-                    var seen = Set(found.map(\.id))
-                    while found.count < 45, let request = plan.next(now: ProcessInfo.processInfo.systemUptime) {
-                        try Task.checkCancellation()
-                        if request.delay > 0 {
-                            try await Task.sleep(nanoseconds: UInt64(request.delay * 1_000_000_000))
+                    // Do not wait for a full catalogue: a small verified
+                    // queue can start immediately and the player refills it.
+                    var found = WavePreparationPolicy.candidates(holidayLocal,
+                        current: currentID, previousStarter: starters.last,
+                        hidden: hidden, blockedArtists: artists)
+                    if found.isEmpty {
+                        let queries = ["новогодние песни", "christmas songs", "happy new year", "last christmas"]
+                        let paths = queries.enumerated().map { index, query in
+                            var components = URLComponents()
+                            components.path = "/api/tracks"
+                            components.queryItems = [
+                                URLQueryItem(name: "q", value: query),
+                                URLQueryItem(name: "provider", value: index == 3 ? "audius" : "soundcloud")
+                            ]
+                            return components.string ?? ""
                         }
-                        do {
-                            let result: TrackResult = try await client.request(request.path, timeout: 10)
-                            try Task.checkCancellation()
-                            let matching = result.tracks.filter(HolidayWave.matches)
-                            found.append(contentsOf: matching.filter { seen.insert($0.id).inserted })
-                            plan.received(request, pending: result.search_pending == true,
-                                retryAfter: result.search_retry_after, relevant: !matching.isEmpty,
-                                now: ProcessInfo.processInfo.systemUptime)
-                        } catch is CancellationError { throw CancellationError() }
-                        catch { plan.failed(request, now: ProcessInfo.processInfo.systemUptime) }
+                        found = await withTaskGroup(of: [Track]?.self, returning: [Track].self) { group in
+                            for path in paths where !path.isEmpty {
+                                group.addTask {
+                                    do {
+                                        let result: TrackResult = try await client.request(path, timeout: 5)
+                                        return result.tracks.filter(HolidayWave.matches)
+                                    } catch { return [] }
+                                }
+                            }
+                            // The timer is independent of request retries and
+                            // provider polling. Cancel all remaining searches.
+                            group.addTask {
+                                do { try await Task.sleep(nanoseconds: 8_000_000_000) }
+                                catch { return [] }
+                                return nil
+                            }
+                            var collected: [Track] = []
+                            while let result = await group.next() {
+                                guard let result else { break }
+                                collected.append(contentsOf: result)
+                                collected = WavePreparationPolicy.candidates(collected,
+                                    current: currentID, previousStarter: starters.last,
+                                    hidden: hidden, blockedArtists: artists)
+                                if !collected.isEmpty || Task.isCancelled { break }
+                            }
+                            group.cancelAll()
+                            return collected
+                        }
                     }
+                    try Task.checkCancellation()
                     let shuffled = found.shuffled()
                     let fresh = await Task.detached(priority: .utility) {
                         WavePreparationPolicy.candidates(shuffled, current: currentID,
@@ -2126,7 +2153,10 @@ struct NightwellAccountDevicesResponse: Decodable {
             // Preserve existing cached-wave fallback, but never replay the
             // immediately previous starter or the currently playing track.
             let cached = hasNetworkPath ? lastWave : offline
-            let eligible = scope.settings.holidayEnabled ? cached.filter(HolidayWave.matches) : cached
+            let seasonalCache = hasNetworkPath
+                ? (cached + catalog + offline + favoriteTrackDetails + indexedPlaylistTracks)
+                : offline
+            let eligible = scope.settings.holidayEnabled ? seasonalCache.filter(HolidayWave.matches) : cached
             tracks = WavePreparationPolicy.candidates(eligible, current: clock.id,
                 previousStarter: waveStarterHistory.last, hidden: hidden, blockedArtists: blockedArtists)
         }
