@@ -3252,12 +3252,33 @@ public final class MainActivity extends Activity {
                         });
                     }
                     if(gen!=generation)return;
-                    JSONObject found=api.search("api/tracks?q="+java.net.URLEncoder.encode(text,"UTF-8"));
+                    String encoded=java.net.URLEncoder.encode(text,"UTF-8");
+                    JSONArray indexedTracks=null;
+                    if(attempt==0&&!user.isEmpty()){
+                        try {
+                            JSONObject indexed=api.fastSearch("api/search/fast?q="+encoded);
+                            if(gen!=generation)return;
+                            indexedTracks=indexed.optJSONArray("tracks");
+                            final JSONArray instant=rankOwnedSearch(concatTracks(own,indexedTracks),text,library);
+                            final JSONArray instantArtists=localArtistSuggestions(text,instant);
+                            final boolean complete=indexed.optBoolean("fast_index_ready")&&
+                                indexed.optBoolean("fast_index_sufficient")&&indexedTracks!=null&&indexedTracks.length()>0;
+                            ui.post(()->{
+                                if(gen!=generation||!screen.equals("Поиск"))return;
+                                if(instant.length()>0){shown=instant;updateList();showArtistStrip(instantArtists);}
+                                if(complete){searchCache.put(cacheKey,instant);status.setText("");}
+                                else if(instant.length()>0)status.setText("Ищем ещё треки…");
+                            });
+                            if(complete)return;
+                        }catch(Exception ignored){if(gen!=generation)return;}
+                    }
+                    if(gen!=generation)return;
+                    JSONObject found=api.search("api/tracks?q="+encoded);
                     if(gen!=generation)return;
                     // Sorting and artist suggestions can take hundreds of milliseconds.
                     // Complete both on the worker before touching the UI.
                     final JSONArray remote=rankOwnedSearch(
-                        concatTracks(own,found.optJSONArray("tracks")),text,library);
+                        concatTracks(concatTracks(own,indexedTracks),found.optJSONArray("tracks")),text,library);
                     final JSONArray remoteArtists=localArtistSuggestions(text,remote);
                     ui.post(()->{
                         if(gen!=generation||!screen.equals("Поиск"))return;
@@ -3277,7 +3298,7 @@ public final class MainActivity extends Activity {
                 }
             });
         };
-        ui.postDelayed(pendingSearch,attempt==0?300:0);
+        ui.postDelayed(pendingSearch,attempt==0?150:0);
     }
 
 

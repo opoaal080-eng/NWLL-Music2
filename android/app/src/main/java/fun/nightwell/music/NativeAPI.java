@@ -100,6 +100,15 @@ final class NativeAPI {
             finally{synchronized(this){if(activeSearch==c)activeSearch=null;}c.disconnect();}
         });
     }
+    JSONObject fastSearch(String path)throws Exception {
+        final long generation;
+        synchronized(this){generation=searchGeneration;}
+        HttpURLConnection c=connection(path);
+        c.setConnectTimeout(1800);c.setReadTimeout(1800);
+        synchronized(this){if(closed||searchGeneration!=generation){c.disconnect();throw new InterruptedIOException("Поиск отменён");}activeSearch=c;}
+        try{return response(c);}
+        finally{synchronized(this){if(activeSearch==c)activeSearch=null;}c.disconnect();}
+    }
     JSONObject seasonalSearch(String path,int timeout)throws Exception {
         HttpURLConnection c=connection(path);
         c.setConnectTimeout(timeout);c.setReadTimeout(timeout);
