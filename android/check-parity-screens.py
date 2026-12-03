@@ -38,6 +38,10 @@ def capture(screen,suffix,expected):
             values=" ".join((n.get("text","")+" "+n.get("content-desc","")) for n in nodes)
             assert "isn't responding" not in values and "keeps stopping" not in values,"app crashed"
             assert all(value.casefold() in values.casefold() for value in expected),(screen,expected,values[:1200])
+            if screen in ("Главная","Поиск","Медиатека","Избранное","Плейлисты","playlist-tracks"):
+                assert not any(n.get("text")=="⌕" for n in nodes),"obsolete top search button"
+            if screen=="settings-playback":
+                assert "Быстрый (1 с)" not in values,"obsolete buffer label"
             if screen=="Поиск":
                 field=next((n for n in nodes if n.get("class","").endswith("EditText")),None)
                 assert field is not None,"search field missing"

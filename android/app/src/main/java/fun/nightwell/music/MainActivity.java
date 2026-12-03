@@ -295,7 +295,6 @@ public final class MainActivity extends Activity {
     private String user="",screen="Главная",selectedPlaylist="",query="",currentID="",origin;
     private String libraryDestination="Медиатека";
     private NightwellThemeView themeBackdrop;
-    private TextView headerSearchButton;
     private int trackTransitionDirection=1;
     private TrackSwipeCarousel miniSwipe,fullSwipe;
     private volatile int generation;
@@ -1105,7 +1104,7 @@ public final class MainActivity extends Activity {
         TextView brandName=text("Nightwell",25);headerConnectionBrandName=brandName;brandName.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);brandName.setTextColor(0xfff3f3f5);brandName.setIncludeFontPadding(false);brandName.setSingleLine(true);brandName.setAutoSizeTextTypeUniformWithConfiguration(18,25,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         wordmark.addView(brandName,new LinearLayout.LayoutParams(-1,dp(landscape?27:31)));
         TextView brandCaption=text("M U S I C",12);brandCaption.setIncludeFontPadding(false);brandCaption.setSingleLine(true);brandCaption.setTextColor(0xff92959f);LinearLayout.LayoutParams captionParams=new LinearLayout.LayoutParams(-1,-2);captionParams.topMargin=dp(1);wordmark.addView(brandCaption,captionParams);
-        wordmark.setOnClickListener(v->navigate("Главная"));wordmark.setContentDescription("Nightwell Music, на главный экран");headerWordmark=wordmark;head.addView(wordmark,new LinearLayout.LayoutParams(0,-2,1));wordmark.setVisibility(isCollectionScreen()?View.INVISIBLE:View.VISIBLE);if(landscape){brandName.setTextSize(20);brandCaption.setTextSize(9);}TextView searchButton=iconButton("⌕",()->navigate("Поиск"));headerSearchButton=searchButton;searchButton.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);searchButton.setBackground(touchSurface(0x40202228,22));head.addView(searchButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        wordmark.setOnClickListener(v->navigate("Главная"));wordmark.setContentDescription("Nightwell Music, на главный экран");headerWordmark=wordmark;head.addView(wordmark,new LinearLayout.LayoutParams(0,-2,1));wordmark.setVisibility(isCollectionScreen()?View.INVISIBLE:View.VISIBLE);if(landscape){brandName.setTextSize(20);brandCaption.setTextSize(9);}
         compactHandoff=iconButton("⇄",this::continueLiveHere);
         compactHandoff.setContentDescription("Продолжить на этом устройстве");
         compactHandoff.setVisibility(View.GONE);
@@ -1135,7 +1134,7 @@ public final class MainActivity extends Activity {
         centeredParams.rightMargin=dp(landscape?100:108);
         headerHost.addView(headerCollectionTitle,centeredParams);
         LinearLayout.LayoutParams headerParams=new LinearLayout.LayoutParams(-1,dp(landscape?52:58));
-        headerParams.bottomMargin=dp(landscape?3:8);
+        headerParams.bottomMargin=dp(landscape?3:6);
         root.addView(headerHost,headerParams);
         if(backgroundOnly)headerHost.setVisibility(View.GONE);
         nightwellBadge = text("", 11);
@@ -1155,15 +1154,22 @@ public final class MainActivity extends Activity {
         contentRow.addView(body,new LinearLayout.LayoutParams(0,-1,1));
         status=text("",landscape?10:12);
         status.setMaxLines(landscape?1:3);
+        status.setVisibility(View.GONE);
+        final TextView statusView=status;
+        statusView.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence value,int start,int count,int after){}
+            public void onTextChanged(CharSequence value,int start,int before,int count){}
+            public void afterTextChanged(android.text.Editable value){statusView.setVisibility(value.length()==0?View.GONE:View.VISIBLE);}
+        });
         root.addView(status);
-        dock=row();dock.setPadding(dp(14),0,dp(14),0);
+        dock=row();dock.setPadding(0,0,0,0);
         // Mini-player sits in the existing diffuse tab-bar blur, not a raised
         // opaque bordered capsule competing with the controls.
         dock.setBackground(null);
         LinearLayout miniPage=row();miniPage.setGravity(Gravity.CENTER_VERTICAL);miniPage.setClickable(true);miniPage.setOnClickListener(v->openPlayer());
         miniCover=new android.widget.ImageView(this);miniCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);GradientDrawable coverShape=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff53565c,0xff24262c});coverShape.setCornerRadius(dp(14));miniCover.setBackground(coverShape);miniCover.setClipToOutline(true);miniCover.setOnClickListener(v->openPlayer());LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));coverParams.rightMargin=dp(7);miniPage.addView(miniCover,coverParams);
         LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(landscape?12:14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(landscape?10:12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(miniTitle);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());miniPage.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(0xffeeeeee);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(landscape?26:29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(landscape?40:48),dp(landscape?40:48)));
+        miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(0xffeeeeee);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setBackground(null);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(landscape?26:29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(landscape?40:48),dp(landscape?40:48)));
         FrameLayout dockContainer=new FrameLayout(this);
         dockContainer.setBackground(null);
         dockContainer.setClipToOutline(false);
@@ -2044,7 +2050,6 @@ public final class MainActivity extends Activity {
         offlineActions=null;
         playlistCollectionScroll=null;
         if(libraryBackButton!=null)libraryBackButton.setVisibility(isCollectionScreen()&&!"Медиатека".equals(screen)?View.VISIBLE:View.GONE);
-        if(headerSearchButton!=null)headerSearchButton.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);
         if(librarySettingsButton!=null)librarySettingsButton.setVisibility(isCollectionScreen()?View.VISIBLE:View.GONE);
         if(libraryExtraButton!=null)libraryExtraButton.setVisibility(isCollectionScreen()?View.VISIBLE:View.GONE);
         if(profileAvatarButton!=null)profileAvatarButton.setVisibility(isCollectionScreen()?View.GONE:View.VISIBLE);
@@ -2236,7 +2241,7 @@ public final class MainActivity extends Activity {
                 if(p==null)continue;
                 LinearLayout item=row();item.setGravity(Gravity.CENTER_VERTICAL);
                 item.setBackground(NightwellMaterial.trackRow(this,false));
-                item.setMinimumHeight(dp(66));item.setPadding(dp(8),dp(5),dp(4),dp(5));
+                item.setMinimumHeight(dp(72));item.setPadding(dp(12),dp(8),dp(8),dp(8));
                 ImageView playlistCover=new ImageView(this);
                 playlistCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 GradientDrawable playlistPlaceholder=new GradientDrawable(
@@ -2336,7 +2341,7 @@ public final class MainActivity extends Activity {
         list.setVerticalScrollBarEnabled(false);
         list.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         list.setClipToPadding(false);
-        list.setPadding(0,dp(2),0,dp(12));
+        list.setPadding(0,dp(2),0,dp(8));
         list.setCacheColorHint(Color.TRANSPARENT);
         adapter=new TrackAdapter();list.setAdapter(adapter);
         body.addView(list,new LinearLayout.LayoutParams(-1,0,1));
@@ -2402,7 +2407,7 @@ public final class MainActivity extends Activity {
     }
     private void showLibraryOverview(){
         ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout content=column();content.setPadding(0,dp(4),0,dp(12));scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout content=column();content.setPadding(0,dp(4),0,dp(8));scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         final JSONArray favorites=sortedFavorites(favoriteTracks.visible(likes,catalog,queue,new JSONArray()));
         LinearLayout entry=row();entry.setMinimumHeight(dp(104));entry.setGravity(Gravity.CENTER_VERTICAL);
         NightwellLibraryHeart heart=new NightwellLibraryHeart(this);
@@ -3658,7 +3663,7 @@ public final class MainActivity extends Activity {
         }
         // The metadata and transport are measured first. Only the artwork/lyrics
         // region consumes the remaining height; it cannot extend the screen.
-        LinearLayout content=column();content.setPadding(dp(2),dp(6),dp(2),dp(4));content.setClipChildren(true);
+        LinearLayout content=column();content.setPadding(0,dp(6),0,dp(4));content.setClipChildren(true);
         body.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         boolean landscapePlayer=isLandscapeLayout();
         LinearLayout artworkColumn=new PlayerArtworkSlot(this);
@@ -5165,14 +5170,14 @@ public final class MainActivity extends Activity {
         int selected=getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-stream-buffer-seconds",0);
         int selectedIndex=0;
         for(int i=0;i<values.length;i++)if(values[i]==selected)selectedIndex=i;
-        TextView bufferLabel=text("Буфер потока · "+(selected==0?"Быстрый (1 с)":selected+" с"),15);
+        TextView bufferLabel=text("Буфер потока · "+(selected==0?"Авто":selected+" с"),15);
         bufferLabel.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
         panel.addView(bufferLabel);
         SeekBar buffer=new PreparingSeekBar(this);buffer.setMax(values.length-1);buffer.setProgress(selectedIndex);
         buffer.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar bar,int progress,boolean fromUser){
                 int seconds=values[Math.min(values.length-1,Math.max(0,progress))];
-                bufferLabel.setText("Буфер потока · "+(seconds==0?"Быстрый (1 с)":seconds+" с"));
+                bufferLabel.setText("Буфер потока · "+(seconds==0?"Авто":seconds+" с"));
                 if(fromUser)getSharedPreferences("playback",MODE_PRIVATE).edit().putInt("nw-stream-buffer-seconds",seconds).apply();
             }
             public void onStartTrackingTouch(SeekBar bar){}
@@ -5594,7 +5599,7 @@ public final class MainActivity extends Activity {
             }else{
                 rowView=row();
                 rowView.setGravity(Gravity.CENTER_VERTICAL);
-                rowView.setPadding(dp(12),dp(9),dp(5),dp(9));
+                rowView.setPadding(dp(12),dp(8),dp(8),dp(8));
                 rowView.setMinimumHeight(dp(72));
                 holder=new TrackRow();
                 holder.cover=new ImageView(MainActivity.this);
@@ -5620,7 +5625,7 @@ public final class MainActivity extends Activity {
                 holder.artist.setTextColor(0xa6ffffff);
                 holder.artist.setMaxLines(2);
                 holder.artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                holder.artist.setPadding(0,dp(5),0,0);
+                holder.artist.setPadding(0,dp(4),0,0);
                 labels.addView(holder.title);
                 labels.addView(holder.artist);
                 rowView.addView(labels,new LinearLayout.LayoutParams(0,-2,1));

@@ -56,7 +56,7 @@ public final class PlaybackService extends MediaSessionService {
     long queueRevision(){return queueRevision;}
     private long cachedQueueRevision=-1;
     private JSONArray cachedQueueTracks=new JSONArray(),cachedQueueIds=new JSONArray();
-    private int bufferChoiceSeconds = 0; // 0 means the existing fast 1-second initial buffer
+    private int bufferChoiceSeconds = 0; // 0: automatic time/size-based buffering
 
     // Stage the next item on a silent ExoPlayer. The live queue remains untouched
     // until the candidate decoder has reached READY, even on slow HLS sources.
@@ -66,6 +66,8 @@ public final class PlaybackService extends MediaSessionService {
     private int pendingNextIndex = C.INDEX_UNSET;
     private String pendingNextId = "";
     private Runnable pendingNextTimeout;
+    private long nextWarmRetryAt;
+    private static final long NEXT_PREPARE_TIMEOUT=12000;
     private final FailedNextSkipPolicy failedNext=new FailedNextSkipPolicy();
 
     private String activeMediaId(){
@@ -110,6 +112,7 @@ public final class PlaybackService extends MediaSessionService {
     void settingKeepCurrentUntilReady(boolean enabled) {
         getSharedPreferences("playback",MODE_PRIVATE).edit()
             .putBoolean("nw-keep-current-until-ready",enabled).apply();
+        if(!enabled&&!nextPreparing)cancelPreparedNext();
         if(!enabled&&nextPreparing&&pendingNextIndex!=C.INDEX_UNSET) {
             int target=pendingNextIndex;
             cancelPreparedNext();
@@ -168,19 +171,55 @@ public final class PlaybackService extends MediaSessionService {
     }
     private void prepareSelectedIndex(int destination) {
         if(player==null || destination<0 || destination>=player.getMediaItemCount())return;
+        MediaItem candidate=player.getMediaItemAt(destination);
+        if(pendingNextPlayer!=null&&candidate.mediaId.equals(pendingNextId)){
+            nextPreparing=true;pendingNextIndex=destination;error="";
+            int ticket=pendingNextGeneration;
+            if(pendingNextPlayer.getPlaybackState()==Player.STATE_READY){commitPreparedNext(ticket);return;}
+            if(pendingNextTimeout!=null)waveHandler.removeCallbacks(pendingNextTimeout);
+            armNextTimeout(ticket);
+            return;
+        }
+        prepareNextIndex(destination,true);
+    }
+    private void maybeWarmNext(){
+        if(player==null||!player.isPlaying()||!keepCurrentUntilReady()||nextPreparing||pendingWaveNext
+            ||pendingNextPlayer!=null||android.os.SystemClock.elapsedRealtime()<nextWarmRetryAt
+            ||player.getTotalBufferedDuration()<5000)return;
+        int next=player.getNextMediaItemIndex();
+        if(next==C.INDEX_UNSET||next==player.getCurrentMediaItemIndex())return;
+        MediaItem candidate=player.getMediaItemAt(next);
+        if(candidate.localConfiguration==null||"file".equals(candidate.localConfiguration.uri.getScheme()))return;
+        prepareNextIndex(next,false);
+    }
+    private void armNextTimeout(int ticket){
+        pendingNextTimeout=()->{
+            if(ticket!=pendingNextGeneration||pendingNextPlayer==null)return;
+            boolean requested=nextPreparing;String missed=pendingNextId,active=activeMediaId();
+            cancelPreparedNext();nextWarmRetryAt=android.os.SystemClock.elapsedRealtime()+30000;
+            if(requested)reportNextLoadFailure(active,missed);
+        };
+        waveHandler.postDelayed(pendingNextTimeout,NEXT_PREPARE_TIMEOUT);
+    }
+    private void prepareNextIndex(int destination,boolean requested) {
+        if(player==null || destination<0 || destination>=player.getMediaItemCount())return;
         cancelPreparedNext();
         MediaItem candidate = player.getMediaItemAt(destination);
         if(candidate.localConfiguration == null){
-            reportNextLoadFailure(activeMediaId(),candidate.mediaId);
+            if(requested)reportNextLoadFailure(activeMediaId(),candidate.mediaId);
             return;
         }
-        nextPreparing = true; pendingNextIndex = destination;
-        pendingNextId = candidate.mediaId; error = "";
+        if("file".equals(candidate.localConfiguration.uri.getScheme())){
+            if(requested){failedNext.clear();error="";player.seekTo(destination,0);if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();player.play();}
+            return;
+        }
+        nextPreparing = requested; pendingNextIndex = destination;
+        pendingNextId = candidate.mediaId; if(requested)error = "";
         int ticket = ++pendingNextGeneration;
         try {
             androidx.media3.exoplayer.DefaultLoadControl loadControl =
                 new androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(10000,20000,1000,1500)
+                    .setBufferDurationsMs(3000,6000,750,1500)
                     .setPrioritizeTimeOverSizeThresholds(true).build();
             ExoPlayer stage = new ExoPlayer.Builder(this)
                 .setLoadControl(loadControl).setMediaSourceFactory(fileSources).build();
@@ -190,29 +229,26 @@ public final class PlaybackService extends MediaSessionService {
             pendingNextPlayer = stage;
             stage.addListener(new Player.Listener() {
                 @Override public void onPlaybackStateChanged(int state) {
-                    if(ticket != pendingNextGeneration || !nextPreparing) return;
-                    if(state == Player.STATE_READY) commitPreparedNext(ticket);
+                    if(ticket != pendingNextGeneration) return;
+                    if(state==Player.STATE_READY){
+                        if(pendingNextTimeout!=null){waveHandler.removeCallbacks(pendingNextTimeout);pendingNextTimeout=null;}
+                        if(nextPreparing)commitPreparedNext(ticket);
+                    }
                 }
                 @Override public void onPlayerError(androidx.media3.common.PlaybackException failure) {
                     if(ticket != pendingNextGeneration) return;
-                    final String missed=pendingNextId,active=activeMediaId();
-                    cancelPreparedNext();
-                    reportNextLoadFailure(active,missed);
+                    final String missed=pendingNextId,active=activeMediaId();boolean requestedNow=nextPreparing;
+                    cancelPreparedNext();nextWarmRetryAt=android.os.SystemClock.elapsedRealtime()+30000;
+                    if(requestedNow)reportNextLoadFailure(active,missed);
                 }
             });
             stage.setMediaSource(mediaSource(candidate));
+            armNextTimeout(ticket);
             stage.prepare();
-            pendingNextTimeout = () -> {
-                if(ticket != pendingNextGeneration || !nextPreparing) return;
-                final String missed=pendingNextId,active=activeMediaId();
-                cancelPreparedNext();
-                reportNextLoadFailure(active,missed);
-            };
-            waveHandler.postDelayed(pendingNextTimeout, 30000);
         } catch(Exception ex) {
             final String missed=pendingNextId,active=activeMediaId();
-            cancelPreparedNext();
-            reportNextLoadFailure(active,missed);
+            cancelPreparedNext();nextWarmRetryAt=android.os.SystemClock.elapsedRealtime()+30000;
+            if(requested)reportNextLoadFailure(active,missed);
         }
     }
     private void commitPreparedNext(int ticket) {
@@ -261,7 +297,7 @@ public final class PlaybackService extends MediaSessionService {
                player.getPlaybackState()!=Player.STATE_BUFFERING||
                !player.getPlayWhenReady())return;
             if(bufferingRecoveries>=2){
-                error="Соединение нестабильно. Трек продолжает загружаться.";
+                player.pause();error="Соединение нестабильно. Нажми воспроизведение, чтобы повторить загрузку.";
                 return;
             }
             bufferingRecoveries++;
@@ -272,7 +308,7 @@ public final class PlaybackService extends MediaSessionService {
             player.play();
             watchBuffering();
         };
-        waveHandler.postDelayed(bufferingWatchdog,18000);
+        waveHandler.postDelayed(bufferingWatchdog,12000);
     }
     private long startupAt = 0, readyAfterMs = -1, audibleAfterMs = -1;
     private int bufferingStalls = 0;
@@ -364,7 +400,7 @@ public final class PlaybackService extends MediaSessionService {
     private final com.google.common.util.concurrent.ListeningExecutorService artworkIO = com.google.common.util.concurrent.MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
     private final Handler waveHandler = new Handler(Looper.getMainLooper());
     private final Runnable waveTick = new Runnable() { public void run() {
-        tickListening();persistPlayback(false);refillWave();waveHandler.postDelayed(this,5000);
+        tickListening();persistPlayback(false);refillWave();maybeWarmNext();waveHandler.postDelayed(this,5000);
     }};
     private final Runnable fadeTick = new Runnable() { public void run() {
         if(player==null || !player.isPlaying())return;
@@ -473,12 +509,11 @@ public final class PlaybackService extends MediaSessionService {
         };
         // Small (350/1000 ms) restart buffers caused repeated audible stalls
         // on bursty HLS streams. Keep a larger safety margin after rebuffers.
-        // Keep Android's existing 1-second fast mode as the default. Other choices
-        // increase the startup margin without reducing the 3-second rebuffer reserve.
+        // Auto balances startup time against buffered bytes. Manual choices prioritize time.
         int playbackBufferMs = bufferChoiceSeconds == 0 ? 1000 : bufferChoiceSeconds * 1000;
         androidx.media3.exoplayer.DefaultLoadControl buffering = new androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(20000,60000,playbackBufferMs,Math.max(3000,playbackBufferMs))
-            .setPrioritizeTimeOverSizeThresholds(true).build();
+            .setPrioritizeTimeOverSizeThresholds(bufferChoiceSeconds!=0).build();
         player = new ExoPlayer.Builder(this,renderers).setLoadControl(buffering).setMediaSourceFactory(fileSources).build();
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true);
@@ -498,7 +533,7 @@ public final class PlaybackService extends MediaSessionService {
                         lastGoodPositionMs=0;pausedPositionMs=-1;
                     }
                 }
-                cancelPreparedNext();
+                cancelPreparedNext();nextWarmRetryAt=0;
                 failedNext.clear();
                 cancelBufferingWatchdog();
                 bufferingTrack="";
@@ -521,7 +556,7 @@ public final class PlaybackService extends MediaSessionService {
                 if(playing) {
                     if(audibleAfterMs < 0 && startupAt > 0)
                         audibleAfterMs = Math.max(0,android.os.SystemClock.elapsedRealtime()-startupAt);
-                    scheduleNextFilePrefetch();
+                    waveHandler.postDelayed(()->maybeWarmNext(),1500);
                 }
                 waveHandler.removeCallbacks(fadeTick);if(playing)waveHandler.post(fadeTick);
             }
@@ -535,6 +570,7 @@ public final class PlaybackService extends MediaSessionService {
             }
             @Override public void onPlayWhenReadyChanged(boolean ready,int reason) {
                 if(!ready){
+                    cancelPreparedNext();
                     cancelBufferingWatchdog();
                     capturePausePosition();
                     if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)cancelStreamRetry();
@@ -547,7 +583,7 @@ public final class PlaybackService extends MediaSessionService {
                     readyAfterMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-startupAt);
                 if(state==Player.STATE_BUFFERING && audibleAfterMs>=0 && player.getPlayWhenReady())
                     bufferingStalls++;
-                if(state==Player.STATE_BUFFERING)watchBuffering();
+                if(state==Player.STATE_BUFFERING){if(!nextPreparing)cancelPreparedNext();watchBuffering();}
                 else {
                     cancelBufferingWatchdog();
                     if(state==Player.STATE_READY){
@@ -752,7 +788,7 @@ public final class PlaybackService extends MediaSessionService {
     }
     void pause() { cancelPreparedNext(); cancelStreamRetry(); capturePausePosition(); player.pause(); }
     void stop() { clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
-        if(audioCache!=null)for(String key:new HashSet<>(audioCache.getKeys()))if(key.startsWith(cacheScope+"|"))try{audioCache.removeResource(key);}catch(Exception ignored){}
+        // The account-scoped LRU cache remains available for fast replay.
     }
     void seek(double seconds) {
         if(Double.isFinite(seconds)){
@@ -825,6 +861,7 @@ public final class PlaybackService extends MediaSessionService {
             repeat==2?Player.REPEAT_MODE_ONE:Player.REPEAT_MODE_OFF);
     }
     void setShuffleMode(int mode) {
+        if(!nextPreparing)cancelPreparedNext();
         shuffleMode=Math.max(0,Math.min(2,mode));
         getSharedPreferences("playback",MODE_PRIVATE).edit().putInt("nw-shuffle-mode",shuffleMode).apply();
         if(!waveActive&&shuffleMode==2)setSmartShuffleOrder();
