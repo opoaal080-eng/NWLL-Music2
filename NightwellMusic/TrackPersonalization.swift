@@ -6,6 +6,7 @@ struct TrackSoundProfile: Codable, Equatable {
     var speed = 1.0
     var pitch = 0.0
     var volume = 1.0
+    var acousticMix: Double? = 0
     var safe: Self {
         var p = self
         func clamp(_ value: Double, _ minValue: Double, _ maxValue: Double, _ fallback: Double) -> Double {
@@ -15,15 +16,25 @@ struct TrackSoundProfile: Codable, Equatable {
         p.speed = clamp(speed, 0.5, 2, 1)
         p.pitch = clamp(pitch, -12, 12, 0)
         p.volume = clamp(volume, 0, 1, 1)
+        if acousticMix == nil && bands == Self.legacyAcousticBands {
+            p.bands = [0, 0, 0, 0, 0]
+            p.acousticMix = Self.defaultAcousticMix
+        } else {
+            p.acousticMix = clamp(acousticMix ?? 0, 0, 70, 0)
+        }
         return p
     }
-    var needsEngine: Bool { enabled && (pitch != 0 || bands.contains { $0 != 0 }) }
-    // Acoustic emphasizes natural bass, instrument detail and vocal presence
-    // without modifying the playback speed, pitch or listener's volume.
-    static let acousticBands: [Double] = [2, -1.5, 1, 2.5, 2]
-    var acousticSelected: Bool { bands == Self.acousticBands }
+    private static let legacyAcousticBands: [Double] = [2, -1.5, 1, 2.5, 2]
+    static let defaultAcousticMix = 45.0
+    var acousticAmount: Double {
+        let amount = acousticMix ?? (bands == Self.legacyAcousticBands ? Self.defaultAcousticMix : 0)
+        return amount.isFinite ? min(70, max(0, amount)) : 0
+    }
+    var acousticSelected: Bool { acousticAmount > 0 }
+    var needsEngine: Bool { enabled && (pitch != 0 || acousticSelected || bands.contains { $0 != 0 }) }
     mutating func applyAcoustic() {
-        bands = Self.acousticBands
+        if acousticMix == nil && bands == Self.legacyAcousticBands { bands = [0, 0, 0, 0, 0] }
+        acousticMix = Self.defaultAcousticMix
         enabled = true
     }
 }

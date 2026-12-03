@@ -30,13 +30,19 @@ private actor LyricsStub: LyricsService {
         XCTAssertTrue(profile.enabled)
         XCTAssertTrue(profile.needsEngine)
         XCTAssertTrue(profile.acousticSelected)
-        XCTAssertEqual(profile.safe.bands, [2, -1.5, 1, 2.5, 2])
+        XCTAssertEqual(profile.safe.bands, [0, 0, 0, 0, 0])
+        XCTAssertEqual(profile.acousticAmount, 45)
+        var roomOnly = TrackSoundProfile()
+        roomOnly.applyAcoustic()
+        XCTAssertTrue(roomOnly.needsEngine)
         XCTAssertEqual(profile.speed, 0.8)
         XCTAssertEqual(profile.pitch, -2)
         XCTAssertEqual(profile.volume, 0.7)
         let restored = try JSONDecoder().decode(TrackSoundProfile.self, from: JSONEncoder().encode(profile))
         XCTAssertEqual(restored.safe, profile.safe)
-        profile.bands[0] = 0
+        profile.bands[0] = 2
+        XCTAssertTrue(profile.acousticSelected)
+        profile.acousticMix = 0
         XCTAssertFalse(profile.acousticSelected)
     }
     func testWaveSettingsAreValidatedAndScopedToAccount() {
