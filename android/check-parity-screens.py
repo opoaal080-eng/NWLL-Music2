@@ -2,6 +2,7 @@
 import pathlib, subprocess, time, re, xml.etree.ElementTree as ET
 OUT=pathlib.Path("android/screenshots")
 OUT.mkdir(parents=True,exist_ok=True)
+(OUT/"source-commit.txt").write_text(subprocess.check_output(["git","rev-parse","HEAD"],text=True),encoding="utf-8")
 APP="fun.nightwell.music"
 def adb(*args, binary=False):
     return subprocess.check_output(["adb",*args],timeout=45,text=not binary)
@@ -63,6 +64,7 @@ def capture(screen,suffix,expected):
             return
         except (AssertionError,ET.ParseError,subprocess.SubprocessError) as error:last=str(error)
     (OUT/(screen+"-"+suffix+"-FAILED.png")).write_bytes(adb("exec-out","screencap","-p",binary=True))
+    (OUT/(screen+"-"+suffix+"-FAILED.txt")).write_text(last,encoding="utf-8")
     raise RuntimeError(last)
 errors=[]
 def checked(screen,suffix,expected):
@@ -79,4 +81,5 @@ try:
 finally:
     adb("shell","wm","size","reset");adb("shell","wm","density","reset");adb("shell","settings","put","system","user_rotation","0")
 
+(OUT/"validation-results.txt").write_text("\n".join(errors) if errors else "All screen checks passed.\n",encoding="utf-8")
 if errors:raise RuntimeError("\n".join(errors))
