@@ -459,7 +459,7 @@ public final class MainActivity extends Activity {
     private View coverBackdropShade;
     // The iOS dock uses full-width backdrop blur with a soft vertical fade.
     // Keep the glass texture behind sharp tabs, not as bordered tab buttons.
-    private ImageView navigationGlassArtwork;
+    private DockBackdropView navigationGlassArtwork;
     private HomeSparklesView atmosphere;
     private Runnable pendingSearch;
     private Dialog navigationPopup;
@@ -1038,40 +1038,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /**
-     * Edge-faded album-art blur for the tab bar. Only this decorative layer is
-     * blurred; icons, labels and touch targets remain sharp. The alpha mask
-     * removes the hard rectangular boundary at the top of the dock.
-     */
-    private static final class FadedNavigationArtwork extends ImageView {
-        private final android.graphics.Paint fadePaint =
-            new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-
-        FadedNavigationArtwork(Context context){
-            super(context);
-            setScaleType(ImageView.ScaleType.CENTER_CROP);
-            setLayerType(View.LAYER_TYPE_HARDWARE,null);
-        }
-
-        @Override protected void onDraw(android.graphics.Canvas canvas){
-            int w=getWidth(),h=getHeight();
-            if(w<=0||h<=0){super.onDraw(canvas);return;}
-            int save=canvas.saveLayer(0,0,w,h,null);
-            super.onDraw(canvas);
-            fadePaint.setShader(new android.graphics.LinearGradient(
-                0,0,0,h,
-                new int[]{0x00ffffff,0x00ffffff,0x32ffffff,0xb0ffffff,0xffffffff},
-                new float[]{0f,.12f,.37f,.73f,1f},
-                android.graphics.Shader.TileMode.CLAMP));
-            fadePaint.setXfermode(new android.graphics.PorterDuffXfermode(
-                android.graphics.PorterDuff.Mode.DST_IN));
-            canvas.drawRect(0,0,w,h,fadePaint);
-            fadePaint.setXfermode(null);
-            fadePaint.setShader(null);
-            canvas.restoreToCount(save);
-        }
-    }
-
     void build(){
         detachHomeCoach();homeCoachStage=null;
         // Preserve the active collection scroll position on orientation changes.
@@ -1094,26 +1060,15 @@ public final class MainActivity extends Activity {
         scene.addView(coverBackdropShade,new FrameLayout.LayoutParams(-1,-1));
         atmosphere=new HomeSparklesView(this);scene.addView(atmosphere,new android.widget.FrameLayout.LayoutParams(-1,-1));
         if(artworkGlow==null)artworkGlow=new ArtworkEdgeGlow(this);else if(artworkGlow.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)artworkGlow.getParent()).removeView(artworkGlow);artworkGlow.running(visible&&!smokeMode);artworkGlow.energy(()->{if(playback==null)return 0;double sum=0;for(int i=0;i<4;i++){double level=playback.bandLevel(i);if(Double.isFinite(level))sum+=Math.max(0,Math.min(1,level));}double sensitivity=getSharedPreferences("appearance",MODE_PRIVATE).getFloat("nw-ambient-audio-sensitivity",4f);return Math.min(1,Math.pow(sum/4,.56)*Math.max(.5,Math.min(4,sensitivity))*.50);});ui.post(this::applyPremium);
-        // This is behind the entire dock, at full screen width. No boxed
-        // navigation surface or outline: the fade blends into the scenery.
-        FrameLayout dockGlass=new FrameLayout(this);
-        navigationGlassArtwork=new FadedNavigationArtwork(this);
-        navigationGlassArtwork.setAlpha(Build.VERSION.SDK_INT>=31 ? 0.62f : 0.18f);
-        if(Build.VERSION.SDK_INT>=31){
-            navigationGlassArtwork.setRenderEffect(
-                android.graphics.RenderEffect.createBlurEffect(
-                    dp(36),dp(36),android.graphics.Shader.TileMode.CLAMP));
-        }
-        dockGlass.addView(navigationGlassArtwork,new FrameLayout.LayoutParams(-1,-1));
-        View dockGlassTint=new View(this);
-        dockGlassTint.setBackground(new GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0x00151921,0x00151921,0x22151921,0x6613161d,0xa0111318}));
-        dockGlass.addView(dockGlassTint,new FrameLayout.LayoutParams(-1,-1));
-        FrameLayout.LayoutParams glassParams=new FrameLayout.LayoutParams(
-            -1,dp(isLandscapeLayout()?142:204),Gravity.BOTTOM);
-        scene.addView(dockGlass,glassParams);
+        // Sample the actual scenery, not a second independently cropped album image.
+        // Fade the already-blurred pixels, so no rectangle or flat tint is drawn.
         scene.addView(artworkGlow,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout dockGlass=new FrameLayout(this);
+        navigationGlassArtwork=new DockBackdropView(this,scene,themeBackdrop,artworkGlow);
+        dockGlass.addView(navigationGlassArtwork,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout.LayoutParams glassParams=new FrameLayout.LayoutParams(
+            -1,dp(isLandscapeLayout()?132:148),Gravity.BOTTOM);
+        scene.addView(dockGlass,glassParams);
         dockGlass.setVisibility(backgroundOnly?View.GONE:View.VISIBLE);
         boolean landscape=isLandscapeLayout();
         root=column();root.setPadding(dp(landscape?10:20),dp(landscape?0:8),dp(landscape?10:20),0);
@@ -1124,7 +1079,16 @@ public final class MainActivity extends Activity {
         headerCollectionTitle=null;
         playlistCollectionScroll=null;
         scene.addView(root,new android.widget.FrameLayout.LayoutParams(-1,-1));setContentView(scene);
-        root.setOnApplyWindowInsetsListener((v,insets)->{int top,bottom;if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());top=bars.top;bottom=Math.max(bars.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom);}else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();}v.setPadding(dp(isLandscapeLayout()?10:20),dp(isLandscapeLayout()?0:8)+top,dp(isLandscapeLayout()?10:20),bottom);return insets;});root.requestApplyInsets();
+        root.setOnApplyWindowInsetsListener((v,insets)->{
+            int top,bottom,systemBottom;
+            if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());top=bars.top;systemBottom=bars.bottom;bottom=Math.max(systemBottom,insets.getInsets(WindowInsets.Type.ime()).bottom);}
+            else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();systemBottom=bottom;}
+            v.setPadding(dp(isLandscapeLayout()?10:20),dp(isLandscapeLayout()?0:8)+top,dp(isLandscapeLayout()?10:20),bottom);
+            FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)dockGlass.getLayoutParams();
+            int height=dp(isLandscapeLayout()?132:148)+systemBottom,margin=Math.max(0,bottom-systemBottom);
+            if(p.height!=height||p.bottomMargin!=margin){p.height=height;p.bottomMargin=margin;dockGlass.setLayoutParams(p);}
+            return insets;
+        });root.requestApplyInsets();
         head=row();
         libraryBackButton=plainIconButton("‹",this::backFromLibrary);
         libraryBackButton.setTextSize(20);libraryBackButton.setTextColor(Color.WHITE);libraryBackButton.setContentDescription("Назад");
@@ -1210,17 +1174,16 @@ public final class MainActivity extends Activity {
             public void afterTextChanged(android.text.Editable value){statusView.setVisibility(value.length()==0?View.GONE:View.VISIBLE);}
         });
         root.addView(status);
-        dock=row();dock.setPadding(0,0,0,0);
-        // Mini-player sits in the existing diffuse tab-bar blur, not a raised
-        // opaque bordered capsule competing with the controls.
+        dock=row();dock.setPadding(dp(14),0,dp(14),0);dock.setGravity(Gravity.CENTER_VERTICAL);
+        // A separate thin glass capsule over the shared faded backdrop.
         dock.setBackground(null);
         LinearLayout miniPage=row();miniPage.setGravity(Gravity.CENTER_VERTICAL);miniPage.setClickable(true);miniPage.setOnClickListener(v->openPlayer());
         miniCover=new android.widget.ImageView(this);miniCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);GradientDrawable coverShape=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff53565c,0xff24262c});coverShape.setCornerRadius(dp(14));miniCover.setBackground(coverShape);miniCover.setClipToOutline(true);miniCover.setOnClickListener(v->openPlayer());LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));coverParams.rightMargin=dp(7);miniPage.addView(miniCover,coverParams);
         LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(landscape?12:14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(landscape?10:12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(miniTitle);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());miniPage.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(Color.WHITE);miniLike.setTextSize(19);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setBackground(null);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(landscape?26:29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(landscape?40:48),dp(landscape?40:48)));
         FrameLayout dockContainer=new FrameLayout(this);
-        dockContainer.setBackground(null);
-        dockContainer.setClipToOutline(false);
+        dockContainer.setBackground(new MiniPlayerSurface(this));
+        dockContainer.setClipToOutline(true);
         dockContainer.addView(dock,new FrameLayout.LayoutParams(-1,dp(landscape?54:68)));
         LinearLayout.LayoutParams dockParams=new LinearLayout.LayoutParams(-1,-2);
         dockParams.topMargin=dp(landscape?3:4);
@@ -1237,7 +1200,9 @@ public final class MainActivity extends Activity {
             libraryTabButton=addBottomNavigationTab(navigation,"library","Медиатека",()->navigate(isCollectionScreen()?"Медиатека":libraryDestination));
             premiumTabButton=addBottomNavigationTab(navigation,"star","Premium",this::premium);
             premiumTabButton.setVisibility(shouldShowPremiumTab()?View.VISIBLE:View.GONE);
-            root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(44)));
+            LinearLayout.LayoutParams navigationParams=new LinearLayout.LayoutParams(-1,dp(44));
+            navigationParams.topMargin=dp(landscape?2:4);
+            root.addView(navigation,navigationParams);
         }
         fullSwipe=null;
         showScreen();updatePlayback();loadMiniCover(current());updateCoverBackdrop();
@@ -3872,13 +3837,8 @@ public final class MainActivity extends Activity {
         JSONObject selected=current();
         String url=selected==null?"":selected.optString("cover_url");
         if(artworkGlow!=null){artworkGlow.configure(appearanceTheme(),premiumAllowed()?premiumPrefs.optDouble("ribbon_speed",1):1,premiumAllowed()?premiumPrefs.optDouble("ribbon_intensity",1):1);artworkGlow.placement(full?ArtworkEdgeGlow.BOTTOM:"Главная".equals(screen)?ArtworkEdgeGlow.PERIMETER:ArtworkEdgeGlow.TOP);if(selected!=null)artworkGlow.refresh(artworkCache,origin,selected.optString("id"),url);}
-        // The dock's frosted glass tracks artwork on every screen; the full
-        // player backdrop still respects its own visibility setting.
-        if(navigationGlassArtwork!=null){
-            if(artworkCache!=null&&!url.isEmpty())
-                artworkCache.load(navigationGlassArtwork,origin,url);
-            else navigationGlassArtwork.setImageDrawable(null);
-        }
+        // Refresh the actual background after artwork palette / theme changes.
+        if(navigationGlassArtwork!=null)navigationGlassArtwork.invalidate();
         if(!visibleCover)return;
         if(artworkCache!=null)artworkCache.load(coverBackdrop,origin,url);
         else coverBackdrop.setImageDrawable(null);
