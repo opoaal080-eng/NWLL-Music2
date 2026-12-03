@@ -44,6 +44,7 @@ public final class PlaybackService extends MediaSessionService {
     private final Binder binder = new LocalBinder();
     ExoPlayer player;
     final PremiumEqualizer premiumEqualizer = new PremiumEqualizer();
+    private final AcousticProcessor acoustic = new AcousticProcessor();
     private final LocalAudioMeter audioMeter = new LocalAudioMeter();
     private MediaSession session;
     private SimpleCache audioCache;
@@ -363,7 +364,7 @@ public final class PlaybackService extends MediaSessionService {
     }
     private float baseVolume=1f;
     private float trackVolume=1f;
-    void refreshTrackSound(String id){if(player==null||!id.equals(activeMediaId()))return;TrackSoundProfile profile=TrackSoundProfile.load(this,origin,offlineAccount,id);trackVolume=profile.enabled?(float)profile.volume:1f;premiumEqualizer.setIndividual(profile.enabled?profile.bands:null);float speed=profile.enabled?(float)profile.speed:1f;float pitch=profile.enabled?(float)Math.pow(2,profile.pitch/12):1f;player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(speed,pitch));updateFade();}
+    void refreshTrackSound(String id){if(player==null||!id.equals(activeMediaId()))return;TrackSoundProfile profile=TrackSoundProfile.load(this,origin,offlineAccount,id);trackVolume=profile.enabled?(float)profile.volume:1f;premiumEqualizer.setIndividual(profile.enabled?profile.bands:null);acoustic.set(origin+"|"+offlineAccount+"|"+id,profile.enabled?profile.acousticAmount():0);float speed=profile.enabled?(float)profile.speed:1f;float pitch=profile.enabled?(float)Math.pow(2,profile.pitch/12):1f;player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(speed,pitch));updateFade();}
     private boolean fadeInActive=false;
     private double transitionSeconds=.8;
     private int volumeLevelingStrength;
@@ -493,7 +494,7 @@ public final class PlaybackService extends MediaSessionService {
                 // PCM processors require the PCM path, including for HLS/AAC playback.
                 return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false).setEnableAudioTrackPlaybackParams(params)
-                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{premiumEqualizer,new androidx.media3.exoplayer.audio.TeeAudioProcessor(audioMeter)}).build();
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{premiumEqualizer,acoustic,new androidx.media3.exoplayer.audio.TeeAudioProcessor(audioMeter)}).build();
             }
         };
         // Small (350/1000 ms) restart buffers caused repeated audible stalls

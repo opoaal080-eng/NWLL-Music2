@@ -4494,7 +4494,19 @@ public final class MainActivity extends Activity {
             soundParameter(controls,"Скорость",30,(int)Math.round((profile.speed-.5)*20),v->String.format(java.util.Locale.ROOT,"%.2f×",.5+v*.05),v->profile.speed=.5+v*.05);
             soundParameter(controls,"Тональность",24,(int)Math.round(profile.pitch+12),v->String.format(java.util.Locale.ROOT,"%+d пт",v-12),v->profile.pitch=v-12);
             soundParameter(controls,"Громкость",100,(int)Math.round(profile.volume*100),v->v+"%",v->profile.volume=v/100.0);
-            TextView eq=text("Эквалайзер",15);eq.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);eq.setPadding(0,dp(10),0,dp(6));controls.addView(eq);
+            TextView space=text("Пространство",15);space.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);space.setPadding(0,dp(10),0,dp(6));controls.addView(space);
+            LinearLayout roomModes=row();
+            TextView dry=sheetAction("Без эффекта",()->{profile.acousticMix=0;render[0].run();});
+            TextView room=sheetAction("Acoustic",()->{profile.applyAcoustic();render[0].run();});
+            dry.setGravity(Gravity.CENTER);room.setGravity(Gravity.CENTER);dry.setTextSize(12);room.setTextSize(12);
+            (profile.acousticSelected()?room:dry).setBackground(fieldSurface(0x99ffffff,20));
+            roomModes.addView(dry,new LinearLayout.LayoutParams(0,dp(44),1));roomModes.addView(room,new LinearLayout.LayoutParams(0,dp(44),1));controls.addView(roomModes);
+            if(profile.acousticSelected()){
+                TextView hint=text("Эффект огромного пустого ангара: отражения от стен и длинный объёмный хвост.",12);hint.setTextColor(0x99ffffff);controls.addView(hint);
+                soundParameter(controls,"Глубина",70,(int)Math.round(profile.acousticAmount()),v->v+"%",v->profile.acousticMix=v);
+            }
+            LinearLayout eqHeader=row();TextView eq=text("Эквалайзер",15);eq.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);eqHeader.setPadding(0,dp(10),0,dp(6));eqHeader.setGravity(Gravity.CENTER_VERTICAL);eqHeader.addView(eq,new LinearLayout.LayoutParams(0,-2,1));
+            TextView neutral=sheetAction("Нейтральный",()->{java.util.Arrays.fill(profile.bands,0);render[0].run();});neutral.setTextSize(12);eqHeader.addView(neutral);controls.addView(eqHeader);
             String[] frequencies={"60 Гц","250 Гц","1 кГц","4 кГц","12 кГц"};
             for(int i=0;i<5;i++){final int band=i;soundParameter(controls,frequencies[i],24,(int)Math.round((profile.bands[i]+6)*2),v->String.format(java.util.Locale.ROOT,"%+.1f дБ",v*.5-6),v->profile.bands[band]=v*.5-6);}
         };
