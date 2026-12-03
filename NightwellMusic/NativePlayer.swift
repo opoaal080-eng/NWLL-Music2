@@ -534,7 +534,9 @@ final class NativePlayer {
         var seen = Set<String>()
         // MusicStore has already verified the files off the main thread.
         // Avoid scanning every audio file again during a UI queue handoff.
-        for track in offlineCandidates where childAllows(track.id) && seen.insert(track.id).inserted {
+        for track in offlineCandidates where childAllows(track.id) &&
+            (!holidayWaveActive || HolidayWave.matches(title: track.title, artist: track.artist)) &&
+            seen.insert(track.id).inserted {
             verified.append(track)
         }
         let byID = Dictionary(uniqueKeysWithValues: verified.map { ($0.id, $0) })
@@ -668,6 +670,8 @@ final class NativePlayer {
     private var error = ""
     private var waveSettings = WaveSettings()
     private var waveActive = false
+    private var holidayWaveActive = false
+    private var holidaySearchIndex = 0
     private var waveSeedArtists: [String] = []
     private var waveSeen: [String] = []
     private var waveTask: URLSessionDataTask?
@@ -921,7 +925,11 @@ final class NativePlayer {
             guard let raw = data["queue"] as? [[String: Any]] else { return }
             incoming = raw.prefix(1000).compactMap { nativeTrack(from: $0) }
         }
-        let queue = incoming.filter { policy.allows(id: $0.id, origin: origin, owner: owner) }
+        let seasonal = !policy.enabled && (data["holiday_wave"] as? Bool == true)
+        let queue = incoming.filter {
+            policy.allows(id: $0.id, origin: origin, owner: owner) &&
+            (!seasonal || HolidayWave.matches(title: $0.title, artist: $0.artist))
+        }
         cancelPendingNext()
         invalidateNextAudioWarmup()
         directForwardTrackID = nil
@@ -956,11 +964,13 @@ final class NativePlayer {
             self.cookies.removeAll(where: { $0.name == "nw_device_token" })
             self.cookies.append(tokenCookie)
         }
-        let nextWave = !policy.enabled && (data["wave"] as? Bool ?? false)
+        let nextWave = !policy.enabled && ((data["wave"] as? Bool ?? false) || seasonal)
         if !waveActive || !nextWave || previousOrigin != origin { waveSeen = [] }
         waveTask?.cancel(); waveTask = nil; waveGeneration = UUID()
         waveSettings = WaveSettings(data["wave_preferences"] as? [String: Any] ?? [:])
         waveActive = nextWave
+        holidayWaveActive = seasonal
+        holidaySearchIndex = Int.random(in: 0..<HolidayWave.queries.count * 2)
         waveSeedArtists = Array((data["wave_seed_artists"] as? [String] ?? []).prefix(5))
         waveWaiting = false; waveRetryAt = .distantPast
         pendingWaveAudio = waveAudio
@@ -1425,7 +1435,7 @@ final class NativePlayer {
         startupTimeout?.cancel(); startupTimeout = nil
         unavailableIDs.removeAll()
         attemptedTrackID = ""; attemptedTrackLoads = 0
-        waveActive = false; waveSeedArtists = []
+        waveActive = false; holidayWaveActive = false; waveSeedArtists = []
         waveTask?.cancel(); waveTask = nil; waveGeneration = UUID(); waveSeen = []
         invalidateNextAudioWarmup()
         pause(); stallCheck?.cancel(); stallCheck = nil; itemGeneration = UUID(); itemObservation = nil; artworkLoadTask?.cancel()
@@ -1574,7 +1584,9 @@ final class NativePlayer {
     func replaceQueueRecording(id original: String, with item: [String: Any]) -> Bool {
         guard pendingNextIndex == nil, !waveWaiting, onlineQueueBeforeOutage == nil,
               let replacement = nativeTrack(from: item), replacement.id != original,
-              childAllows(replacement.id), tracks.contains(where: { $0.id == original }) else { return false }
+              childAllows(replacement.id),
+              (!holidayWaveActive || HolidayWave.matches(title: replacement.title, artist: replacement.artist)),
+              tracks.contains(where: { $0.id == original }) else { return false }
         let replacingCurrent = current?.id == original
         let wasPlaying = wantsPlay
         invalidateNextAudioWarmup()
@@ -1602,6 +1614,7 @@ final class NativePlayer {
     func enqueue(_ item: [String: Any], next: Bool = false) -> Bool {
         guard pendingNextIndex == nil, !waveWaiting, let track = nativeTrack(from: item),
               childAllows(track.id),
+              (!holidayWaveActive || HolidayWave.matches(title: track.title, artist: track.artist)),
               let edit = PlaybackQueueInsertion.inserting(track, into: tracks,
                 currentIndex: index, queuedIDs: queuedIDs, next: next, id: { $0.id }) else { return false }
         applyQueueEdit(edit)
@@ -1819,10 +1832,20 @@ final class NativePlayer {
         excluded.append(contentsOf: hidden.sorted().prefix(70))
         var seen = Set<String>()
         excluded = excluded.filter { seen.insert($0).inserted }
-        guard let base = URL(string: "api/wave", relativeTo: origin)?.absoluteURL,
+        let endpoint = holidayWaveActive ? "api/tracks" : "api/wave"
+        guard let base = URL(string: endpoint, relativeTo: origin)?.absoluteURL,
               var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return }
-        components.queryItems = [URLQueryItem(name: "exclude", value: Array(excluded.suffix(200)).joined(separator: ","))] + WaveSettings.keys.map { URLQueryItem(name: $0, value: waveSettings.dictionary[$0]) } + [URLQueryItem(name: "artists", value: (waveSeedArtists.isEmpty
-            ? RecommendationOrder.preferredArtists() : waveSeedArtists).joined(separator: ","))]
+        if holidayWaveActive {
+            let slot = holidaySearchIndex % (HolidayWave.queries.count * 2)
+            holidaySearchIndex = (holidaySearchIndex + 1) % (HolidayWave.queries.count * 2)
+            components.queryItems = [
+                URLQueryItem(name: "q", value: HolidayWave.queries[slot / 2]),
+                URLQueryItem(name: "provider", value: slot.isMultiple(of: 2) ? "soundcloud" : "audius")
+            ]
+        } else {
+            components.queryItems = [URLQueryItem(name: "exclude", value: Array(excluded.suffix(200)).joined(separator: ","))] + WaveSettings.keys.map { URLQueryItem(name: $0, value: waveSettings.dictionary[$0]) } + [URLQueryItem(name: "artists", value: (waveSeedArtists.isEmpty
+                ? RecommendationOrder.preferredArtists() : waveSeedArtists).joined(separator: ","))]
+        }
         guard let url = components.url else {
             if waveWaiting { waveWaiting = false; publish() }
             return
@@ -1843,11 +1866,12 @@ final class NativePlayer {
                 let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
                 let waiting = Set(self.tracks.dropFirst(self.index).map { $0.id })
                 var added = Set<String>()
-                let fresh = raw.prefix(20).compactMap { item -> NativeTrack? in
+                let fresh = raw.prefix(self.holidayWaveActive ? 120 : 20).compactMap { item -> NativeTrack? in
                     guard let id = item["id"] as? String, !id.isEmpty, id.count <= 80,
                           id.unicodeScalars.allSatisfy({ allowed.contains($0) }),
                           !waiting.contains(id), !hidden.contains(id), !hiddenArtists.contains(RecommendationOrder.key(item["artist"] as? String ?? "")), !self.waveSeen.contains(id), added.insert(id).inserted else { return nil }
                     let performer = self.artistCredit(for: item)
+                    guard !self.holidayWaveActive || HolidayWave.matches(title: performer.title, artist: performer.artist) else { return nil }
                     return NativeTrack(id: id, title: performer.title,
                         artist: performer.artist, album: item["album"] as? String ?? "",
                         duration: (item["duration"] as? NSNumber)?.doubleValue ?? 0, cover: item["cover_url"] as? String, source: item["source"] as? String,
@@ -1855,7 +1879,7 @@ final class NativePlayer {
                 }
                 if fresh.isEmpty {
                     self.waveWaiting = false
-                    self.error = json?["message"] as? String ?? "Новые треки пока не найдены."; self.publish(); return
+                    self.error = self.holidayWaveActive ? "Новые новогодние треки пока не найдены." : (json?["message"] as? String ?? "Новые треки пока не найдены."); self.publish(); return
                 }
                 self.error = ""; self.waveRetryAt = Date().addingTimeInterval(30)
                 let removeCount = max(0, self.index - 5)
@@ -2373,7 +2397,7 @@ final class NativePlayer {
             "bufferFraction": preview != nil ? 0.0 : bufferFraction,
             "nextPreparing": pendingNextIndex != nil || waveWaiting, "account": offlineAccount, "ended": ended, "repeat": repeatMode, "smartRepeatCount": repeatTrackID == current?.id && repeatTrackID != nil ? repeatsRemaining + 1 : 0, "shuffle": shuffle, "shuffleMode": shuffleStyle,
             "volume": baseVolume, "smoothTransitions": true, "transitionSeconds": transitionSeconds, "queueRevision": queueRevision, "queueIds": includeQueue ? tracks.map { $0.id } : [], "error": error,
-            "wave": waveActive, "waveSupported": true,
+            "wave": waveActive, "holidayWave": holidayWaveActive, "waveSupported": true,
             "offlineQueueActive": onlineQueueBeforeOutage != nil,
             "queuedIds": includeQueuedIDs ? tracks.dropFirst(index + 1).filter { queuedIDs.contains($0.id) }.map { $0.id } : [],
             "audioOutput": includeDiagnostics ? AVAudioSession.sharedInstance().currentRoute.outputs.map { ["type": $0.portType.rawValue, "name": $0.portName] } : [],

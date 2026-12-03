@@ -9,7 +9,11 @@ struct WaveSettings: Codable, Equatable {
     var character = "balanced"
     var mood = "any"
     var language = "any"
+    // Optional for backwards-compatible decoding of existing saved presets.
+    var holiday: Bool? = nil
+    var holidayEnabled: Bool { holiday == true }
     init(_ raw: [String: Any] = [:]) {
+        holiday = (raw["holiday"] as? String == "true" || raw["holiday"] as? Bool == true) ? true : nil
         for index in Self.keys.indices {
             if let value = raw[Self.keys[index]] as? String, Self.values[index].contains(value) { self[index] = value }
         }
@@ -18,11 +22,57 @@ struct WaveSettings: Codable, Equatable {
         get { index == 0 ? character : index == 1 ? mood : language }
         set { if index == 0 { character = newValue } else if index == 1 { mood = newValue } else { language = newValue } }
     }
-    var dictionary: [String: String] { ["character": character, "mood": mood, "language": language] }
+    var dictionary: [String: String] {
+        var result = ["character": character, "mood": mood, "language": language]
+        if holidayEnabled { result["holiday"] = "true" }
+        return result
+    }
     var query: String { "&character=" + character + "&mood=" + mood + "&language=" + language }
     static func key(_ origin: URL, _ account: String) -> String { "wave-settings|" + origin.absoluteString + "|" + account }
     static func read(_ origin: URL, _ account: String) -> Self { Self(UserDefaults.standard.dictionary(forKey: key(origin, account)) ?? UserDefaults.standard.dictionary(forKey: key(origin, "device")) ?? [:]) }
     func save(_ origin: URL, _ account: String) { UserDefaults.standard.set(dictionary, forKey: Self.key(origin, account)) }
+}
+
+// Conservative seasonal matching: never accept a result merely because the
+// provider returned it for a holiday search or because the album is festive.
+enum HolidayWave {
+    static let queries = ["новогодние песни", "christmas songs", "новый год", "jingle bells",
+                          "happy new year", "рождественские песни", "last christmas",
+                          "all i want for christmas is you", "в лесу родилась елочка",
+                          "новогодняя дискотека", "let it snow", "winter wonderland"]
+
+    static func normalized(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "ru_RU"))
+            .replacingOccurrences(of: "ё", with: "е")
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+    }
+
+    static func matches(title: String, artist: String = "") -> Bool {
+        let name = normalized(title)
+        let performer = normalized(artist)
+        let words = name.split(separator: " ").map(String.init)
+        if words.contains(where: {
+            $0.hasPrefix("новогод") || $0.hasPrefix("рождеств") ||
+            ["christmas", "xmas", "christmastime", "noel", "navidad", "weihnachten"].contains($0)
+        }) { return true }
+        let phrases = ["новый год", "новым годом", "нового года", "новому году",
+                       "new year", "new years", "jingle bells", "jingle bell rock",
+                       "let it snow", "winter wonderland", "santa claus", "santa baby",
+                       "silent night", "holy night", "deck the halls", "sleigh ride",
+                       "little drummer boy", "carol of the bells", "auld lang syne",
+                       "снегурочка", "дед мороз", "деда мороза", "в лесу родилась елочка",
+                       "маленькой елочке холодно зимой", "елочка гори", "елки шарики хлопушки",
+                       "кабы не было зимы", "три белых коня", "снежинка песенка"]
+        let padded = " " + name + " "
+        if phrases.contains(where: { padded.contains(" " + $0 + " ") }) { return true }
+        if name.hasPrefix("пять минут") && performer.contains("гурченко") { return true }
+        if name.hasPrefix("расскажи снегурочка") { return true }
+        return false
+    }
+
+    static func matches(_ track: Track) -> Bool {
+        matches(title: track.title, artist: track.artist)
+    }
 }
 
 // Named rhythm presets are local and isolated by server and account.
@@ -156,10 +206,13 @@ struct NativeWaveSettingsView: View {
             sheetHeader
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
-                    promptSection
-                    scenarioSection
-                    ForEach(WaveSettings.keys.indices, id: \.self) { section in
-                        filterSection(section)
+                    holidaySection
+                    if !draft.holidayEnabled {
+                        promptSection
+                        scenarioSection
+                        ForEach(WaveSettings.keys.indices, id: \.self) { section in
+                            filterSection(section)
+                        }
                     }
                     presetSection
                 }
@@ -192,7 +245,7 @@ struct NativeWaveSettingsView: View {
                 }
             }
         } message: {
-            Text("Сохраняются выбранные характер, настроение и язык.")
+            Text("Сохраняются выбранные фильтры и режим подборки.")
         }
     }
     private var sheetHeader: some View {
@@ -219,6 +272,42 @@ struct NativeWaveSettingsView: View {
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 12)
+    }
+
+    private var holidaySection: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                draft.holiday = draft.holidayEnabled ? nil : true
+                activeScenario = nil
+                message = ""
+            }
+        } label: {
+            HStack(spacing: 13) {
+                Image(systemName: "snowflake")
+                    .font(.system(size: 23, weight: .medium))
+                    .foregroundStyle(appearance.accent)
+                    .frame(width: 44, height: 44)
+                    .nightwellFeatureCard(22, selected: draft.holidayEnabled)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Новогодняя подборка")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("Только новогодние и рождественские треки")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: draft.holidayEnabled ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 24))
+                    .foregroundStyle(draft.holidayEnabled ? appearance.accent : .white.opacity(0.35))
+            }
+            .padding(14)
+            .nightwellFeatureCard(22, selected: draft.holidayEnabled)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(draft.holidayEnabled ? .isSelected : [])
     }
 
     private var promptSection: some View {
@@ -372,7 +461,7 @@ struct NativeWaveSettingsView: View {
                 HStack(spacing: 8) {
                     if applying { ProgressView().tint(.black) }
                     else { Image(systemName: "waveform") }
-                    Text(applying ? "Подбираем…" : "Включить подборку")
+                    Text(applying ? "Подбираем…" : (draft.holidayEnabled ? "Включить новогоднюю подборку" : "Включить подборку"))
                 }
                 .frame(minHeight: 12)
             }
