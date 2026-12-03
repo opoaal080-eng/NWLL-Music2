@@ -804,7 +804,7 @@ struct NativeRoot: View {
 
     private var artworkEdgeGlow: some View {
         NightwellArtworkEdgeGlow(
-            playing: store.clock.playing,
+            clock: store.clock,
             active: !settings && !fullPlayer &&
                 !navigationMenuPresented && !profilePresented && !store.authPresented
         )
