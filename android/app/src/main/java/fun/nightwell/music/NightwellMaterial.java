@@ -25,5 +25,17 @@ final class NightwellMaterial {
         if(Color.alpha(requested)>=210&&Color.red(requested)>208&&Color.green(requested)>208&&Color.blue(requested)>208){int primary=primary(c);return shape(c,new int[]{primary,primary},radius);}
         return shape(c,Color.alpha(requested)<100?cardColors(c):controlColors(c,false),radius);
     }
+    static GradientDrawable trackRow(Context c,boolean active){
+        boolean vice="vice".equals(theme(c));int fill=vice?(active?0x21ff30a8:0xc72e1347):(active?0x11ffffff:0x09ffffff);
+        GradientDrawable d=shape(c,new int[]{fill,fill},18);
+        if(active)d.setStroke(Math.max(1,Math.round(c.getResources().getDisplayMetrics().density)),(progress(c)&0x00ffffff)|0x55000000);
+        return d;
+    }
+    static GradientDrawable searchPill(Context c){
+        boolean vice="vice".equals(theme(c));int[] fill=vice?new int[]{0x322e1347,0x211c1030}:new int[]{0x22ffffff,0x10ffffff};
+        GradientDrawable d=shape(c,fill,28);
+        d.setStroke(Math.max(1,Math.round(c.getResources().getDisplayMetrics().density)),vice?0x73ff30a8:0x38ffffff);
+        return d;
+    }
     static StateListDrawable touch(Context c,int requested,float radius){StateListDrawable state=new StateListDrawable();state.addState(new int[]{android.R.attr.state_pressed},shape(c,controlColors(c,true),radius));state.addState(new int[]{},field(c,requested,radius));return state;}
 }

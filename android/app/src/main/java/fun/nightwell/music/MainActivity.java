@@ -96,14 +96,36 @@ public final class MainActivity extends Activity {
             nightwellMenuMessage.setContentDescription("Подключение Nightwell: "+message);
         }
     }
-    // Recolor the combining dot that belongs to the lowercase i, not an
-    // additional circle sitting above the Nightwell wordmark.
+    // Use the ordinary i glyph and recolor its actual upper contour.
+    // Combining marks and separately positioned circles drift at different font sizes.
     private void updateWordmarkStatusDot(int color) {
-        if (headerConnectionBrandName == null) return;
-        android.text.SpannableString title=new android.text.SpannableString("Nı\u0307ghtwell");
-        title.setSpan(new android.text.style.ForegroundColorSpan(color),2,3,
-            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if(headerConnectionBrandName==null)return;
+        android.text.SpannableString title=new android.text.SpannableString("Nightwell");
+        title.setSpan(new WordmarkDotSpan(color),1,2,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         headerConnectionBrandName.setText(title);
+    }
+    private static final class WordmarkDotSpan extends android.text.style.ReplacementSpan {
+        private final int tint;
+        WordmarkDotSpan(int color){tint=color;}
+        @Override public int getSize(android.graphics.Paint p,CharSequence t,int a,int b,android.graphics.Paint.FontMetricsInt fm){if(fm!=null)p.getFontMetricsInt(fm);return Math.round(p.measureText("i"));}
+        @Override public void draw(android.graphics.Canvas canvas,CharSequence t,int a,int b,float x,int top,int y,int bottom,android.graphics.Paint paint){
+            android.graphics.Paint ink=new android.graphics.Paint(paint);
+            ink.setStyle(android.graphics.Paint.Style.FILL);ink.setAntiAlias(true);
+            android.graphics.Path glyph=new android.graphics.Path();ink.getTextPath("i",0,1,x,y,glyph);
+            canvas.drawPath(glyph,ink);
+            android.graphics.RectF bounds=new android.graphics.RectF();glyph.computeBounds(bounds,true);
+            float split=bounds.top+bounds.height()*.35f;
+            android.graphics.PathMeasure contours=new android.graphics.PathMeasure(glyph,false);
+            android.graphics.Path dot=new android.graphics.Path();
+            do{
+                android.graphics.Path part=new android.graphics.Path();
+                if(contours.getSegment(0,contours.getLength(),part,true)){
+                    android.graphics.RectF r=new android.graphics.RectF();part.computeBounds(r,true);
+                    if(r.bottom<split){part.close();dot.addPath(part);}
+                }
+            }while(contours.nextContour());
+            if(!dot.isEmpty()){ink.setColor(tint);canvas.drawPath(dot,ink);}
+        }
     }
     private JSONObject liveRemote;
     private boolean liveOwner, liveBusy;
@@ -2102,7 +2124,7 @@ public final class MainActivity extends Activity {
         }
         if(screen.equals("Поиск")){
             FrameLayout searchBox=new FrameLayout(this);
-            GradientDrawable searchGlass=new GradientDrawable();searchGlass=NightwellMaterial.card(this,28);searchGlass.setStroke(dp(1),"vice".equals(appearanceTheme())?0x73ff30a8:0x30ffffff);searchBox.setBackground(searchGlass);
+            GradientDrawable searchGlass=NightwellMaterial.searchPill(this);searchBox.setBackground(searchGlass);
             searchBox.setClipToOutline(true);
             WhiteSearchCaretGlow glow=new WhiteSearchCaretGlow(this);
             searchBox.addView(glow,new FrameLayout.LayoutParams(-1,-1));
@@ -2111,14 +2133,14 @@ public final class MainActivity extends Activity {
             search.setTextColor(Color.WHITE);
             search.setSingleLine(true);
             search.setTextSize(17);search.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);search.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            search.setHintTextColor(0x70ffffff);
-            search.setPadding(dp(2),dp(7),dp(2),dp(7));
+            search.setHintTextColor(0x80ffffff);
+            search.setGravity(Gravity.CENTER_VERTICAL);search.setIncludeFontPadding(false);search.setPadding(0,0,0,0);
             search.setBackgroundColor(Color.TRANSPARENT);
             search.setHint("Трек или исполнитель");
             search.setSelectAllOnFocus(false);
-            TextView searchGlyph=action("⌕",()->{search.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(search,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);});searchGlyph.setTextColor(0xdcffffff);searchGlyph.setBackground(null);searchGlyph.setPadding(0,0,0,0);FrameLayout.LayoutParams searchGlyphParams=new FrameLayout.LayoutParams(dp(46),dp(54),Gravity.LEFT|Gravity.CENTER_VERTICAL);searchBox.addView(searchGlyph,searchGlyphParams);
-            FrameLayout.LayoutParams entryParams=new FrameLayout.LayoutParams(-1,dp(54),Gravity.CENTER_VERTICAL);entryParams.leftMargin=dp(46);entryParams.rightMargin=dp(46);searchBox.addView(search,entryParams);
-            TextView clearSearch=action("×",()->search.setText(""));clearSearch.setContentDescription("Очистить поиск");clearSearch.setTextColor(0xc7ffffff);clearSearch.setVisibility(View.GONE);clearSearch.setBackground(null);clearSearch.setPadding(0,0,0,0);FrameLayout.LayoutParams clearParams=new FrameLayout.LayoutParams(dp(44),dp(54),Gravity.RIGHT|Gravity.CENTER_VERTICAL);searchBox.addView(clearSearch,clearParams);
+            FrameLayout searchGlyph=new FrameLayout(this);NavigationMenuIcon magnifier=new NavigationMenuIcon(this,"search",0xdcffffff);searchGlyph.addView(magnifier,new FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER));searchGlyph.setContentDescription("Поиск");searchGlyph.setOnClickListener(v->{search.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(search,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);});FrameLayout.LayoutParams searchGlyphParams=new FrameLayout.LayoutParams(dp(36),dp(54),Gravity.LEFT|Gravity.CENTER_VERTICAL);searchGlyphParams.leftMargin=dp(10);searchBox.addView(searchGlyph,searchGlyphParams);
+            FrameLayout.LayoutParams entryParams=new FrameLayout.LayoutParams(-1,dp(50),Gravity.CENTER_VERTICAL);entryParams.leftMargin=dp(50);entryParams.rightMargin=dp(18);searchBox.addView(search,entryParams);
+            FrameLayout clearSearch=new FrameLayout(this);TextView clearGlyph=action("×",()->search.setText(""));clearGlyph.setTextSize(15);clearGlyph.setTextColor(0xff17171b);GradientDrawable clearCircle=new GradientDrawable();clearCircle.setColor(0xc7ffffff);clearCircle.setShape(GradientDrawable.OVAL);clearGlyph.setBackground(clearCircle);clearGlyph.setPadding(0,0,0,0);clearSearch.addView(clearGlyph,new FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER));clearSearch.setContentDescription("Очистить поиск");clearSearch.setOnClickListener(v->search.setText(""));clearSearch.setVisibility(View.GONE);FrameLayout.LayoutParams clearParams=new FrameLayout.LayoutParams(dp(35),dp(54),Gravity.RIGHT|Gravity.CENTER_VERTICAL);clearParams.rightMargin=dp(12);searchBox.addView(clearSearch,clearParams);
             LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,dp(54));
             searchParams.bottomMargin=dp(11);
             body.addView(searchBox,searchParams);
@@ -2140,7 +2162,7 @@ public final class MainActivity extends Activity {
             search.addTextChangedListener(new TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int st,int c,int a){}
                 public void onTextChanged(CharSequence s,int st,int before,int count){
-                    query=s.toString();clearSearch.setVisibility(query.isEmpty()?View.GONE:View.VISIBLE);updateSearchSuggestions(query);
+                    query=s.toString();clearSearch.setVisibility(query.isEmpty()?View.GONE:View.VISIBLE);int inset=dp(query.isEmpty()?18:51);if(entryParams.rightMargin!=inset){entryParams.rightMargin=inset;search.setLayoutParams(entryParams);}updateSearchSuggestions(query);
                     search(query);search.post(moveGlow);
                 }
                 public void afterTextChanged(Editable e){}
@@ -5538,19 +5560,19 @@ public final class MainActivity extends Activity {
             }else{
                 rowView=row();
                 rowView.setGravity(Gravity.CENTER_VERTICAL);
-                rowView.setPadding(dp(9),dp(7),dp(7),dp(7));
-                rowView.setMinimumHeight(dp(66));
+                rowView.setPadding(dp(12),dp(9),dp(5),dp(9));
+                rowView.setMinimumHeight(dp(72));
                 holder=new TrackRow();
                 holder.cover=new ImageView(MainActivity.this);
                 holder.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 GradientDrawable placeholder=new GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     new int[]{0xff454751,0xff202127});
-                placeholder.setCornerRadius(dp(11));
+                placeholder.setCornerRadius(dp(12));
                 holder.cover.setBackground(placeholder);
                 holder.cover.setClipToOutline(true);
                 holder.cover.setContentDescription("Обложка трека");
-                LinearLayout.LayoutParams art=new LinearLayout.LayoutParams(dp(52),dp(52));
+                LinearLayout.LayoutParams art=new LinearLayout.LayoutParams(dp(46),dp(46));
                 art.rightMargin=dp(12);
                 rowView.addView(holder.cover,art);
                 LinearLayout labels=column();
@@ -5561,10 +5583,10 @@ public final class MainActivity extends Activity {
                 holder.title.setTypeface(android.graphics.Typeface.create(
                     "sans-serif-medium",0));
                 holder.artist=text("",12);
-                holder.artist.setTextColor(0xffaeb0ba);
-                holder.artist.setMaxLines(1);
+                holder.artist.setTextColor(0xa6ffffff);
+                holder.artist.setMaxLines(2);
                 holder.artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                holder.artist.setPadding(0,dp(3),0,0);
+                holder.artist.setPadding(0,dp(5),0,0);
                 labels.addView(holder.title);
                 labels.addView(holder.artist);
                 rowView.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
@@ -5573,7 +5595,8 @@ public final class MainActivity extends Activity {
                     new LinearLayout.LayoutParams(dp(20),dp(20)));
                 holder.more=action("⋯",()->{});
                 rowView.addView(holder.more,
-                    new LinearLayout.LayoutParams(dp(44),dp(48)));
+                    new LinearLayout.LayoutParams(dp(44),dp(54)));
+                holder.more.setBackground(null);holder.more.setPadding(0,0,0,0);holder.more.setContentDescription("Действия с треком");
                 rowView.setTag(holder);
             }
             JSONObject track=shown.optJSONObject(position);
@@ -5581,7 +5604,7 @@ public final class MainActivity extends Activity {
             holder.title.setText(track.optString("title","Без названия"));
             holder.artist.setText(track.optString("artist",""));
             boolean active=currentID.equals(track.optString("id"));
-            holder.indicator.setVisibility(active?View.VISIBLE:View.GONE);
+            holder.indicator.setVisibility(View.GONE);
             holder.indicator.playing(lastPlaying);
             // ArtworkCache uses the target ImageView tag to discard stale
             // asynchronous results after a row has been recycled.
@@ -5605,8 +5628,7 @@ public final class MainActivity extends Activity {
             });
             rowView.setContentDescription("Воспроизвести "+
                 track.optString("title"));
-            rowView.setBackground(fieldSurface(
-                active?0xff33363c:0xff23252a,17));
+            rowView.setBackground(NightwellMaterial.trackRow(MainActivity.this,active));
             return rowView;
         }
     }
