@@ -128,9 +128,9 @@ final class NativeAPI {
     }
     private JSONObject response(HttpURLConnection c)throws Exception {
         int code=c.getResponseCode();
-        if(code>=400){
+        if(code>=300){
             String message="Ошибка сервера: "+code;
-            try{message=new JSONObject(new String(read(c.getErrorStream(),4*1024*1024),StandardCharsets.UTF_8)).optString("error",message);}
+            try{message=new JSONObject(new String(read(c.getErrorStream(),64*1024),StandardCharsets.UTF_8)).optString("error",message);}
             catch(Exception ignored){} // HTML/empty error bodies must retain the HTTP status.
             throw new NetworkRetry.HttpFailure(code,message);
         }

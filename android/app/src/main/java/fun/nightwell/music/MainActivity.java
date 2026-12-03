@@ -522,7 +522,7 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(saved);
     }
 
-    @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();BackgroundDownloads.reconcile(this);if(artworkGlow!=null)artworkGlow.running(!smokeMode);ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
+    @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();if(!smokeMode){BackgroundDownloads.reconcile(this);BackgroundDownloads.resumePreparation(this);}if(artworkGlow!=null)artworkGlow.running(!smokeMode);ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
     @Override protected void onPause(){super.onPause();if(redirectedToFirstRun)return;if(childEditingDialog!=null){childEditingDialog.dismiss();childEditingDialog=null;}ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(artworkGlow!=null)artworkGlow.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(artworkCache!=null)artworkCache.trimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)searchCache.clear();}
     @Override protected void onDestroy(){if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
@@ -1886,16 +1886,22 @@ public final class MainActivity extends Activity {
     private long lastFavoriteDownloadCheck;
     private void checkAutoFavoriteDownloads() {
         if(!autoFavoritesEnabled()||catalog.length()==0||likes.isEmpty())return;
-        if(android.os.SystemClock.elapsedRealtime()-lastFavoriteDownloadCheck<120000)return;
-        lastFavoriteDownloadCheck=android.os.SystemClock.elapsedRealtime();
-        JSONArray missing=new JSONArray();
-        for(int i=0;i<catalog.length();i++){
-            JSONObject track=catalog.optJSONObject(i);
-            if(track==null||!likes.contains(track.optString("id")))continue;
-            if(OfflineStore.audio(this,origin,user,track.optString("id"))==null)missing.put(track);
-            if(missing.length()>=500)break;
-        }
-        if(missing.length()>0)download(missing);
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(lastFavoriteDownloadCheck!=0&&now-lastFavoriteDownloadCheck<120000)return;
+        lastFavoriteDownloadCheck=now;
+        final String account=user,server=origin;
+        final JSONArray tracks=catalog;final HashSet<String> liked=new HashSet<>(likes);
+        prefetch.execute(()->{
+            JSONArray missing=new JSONArray();
+            for(int i=0;i<tracks.length();i++){
+                if(Thread.currentThread().isInterrupted())return;
+                JSONObject track=tracks.optJSONObject(i);
+                if(track==null||!liked.contains(track.optString("id")))continue;
+                if(OfflineStore.audio(this,server,account,track.optString("id"))==null)missing.put(track);
+                if(missing.length()>=500)break;
+            }
+            ui.post(()->{if(!isDestroyed()&&account.equals(user)&&server.equals(origin)&&autoFavoritesEnabled()&&missing.length()>0)download(missing);});
+        });
     }
     void toggleFavorite(JSONObject track){
         if(user.isEmpty()){auth();return;}

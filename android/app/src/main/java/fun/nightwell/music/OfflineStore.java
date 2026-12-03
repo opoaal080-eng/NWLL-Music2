@@ -29,7 +29,7 @@ final class OfflineStore {
             }
         }catch(Exception ignored){}finally{extractor.release();}
         if(checked.size()>2500)checked.clear();
-        checked.put(key,(found?"1|":"0|")+stamp);
+        if(file.isFile()&&stamp.equals(file.length()+"|"+file.lastModified()))checked.put(key,(found?"1|":"0|")+stamp);
         return found;
     }
     static void importFile(Context context,String origin,android.net.Uri uri)throws Exception {

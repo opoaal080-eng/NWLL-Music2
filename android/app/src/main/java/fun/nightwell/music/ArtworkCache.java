@@ -80,6 +80,7 @@ final class ArtworkCache {
         Bitmap cached = memory.get(identity);
         if (cached != null) { target.setImageBitmap(cached); return; }
         if (temporarilyUnavailable(identity)) return;
+        if(io.getQueue().remainingCapacity()==0){java.lang.ref.WeakReference<ImageView> ref=new java.lang.ref.WeakReference<>(target);main.postDelayed(()->{ImageView view=ref.get();if(!closed&&view!=null&&view.isShown()&&identity.equals(view.getTag())&&view.getDrawable()==null)load(view,origin,path);},400);return;}
         CompletableFuture<Bitmap> job = request(origin,path,size);
         deliver(target,identity,job);
     }
@@ -134,11 +135,11 @@ final class ArtworkCache {
             } finally { c.disconnect(); }
             Bitmap bitmap=decode(bytes,size);
             if (bitmap==null)return null;
+            if(closed)return null;
             memory.put(identity,bitmap);
             if (folder.exists() || folder.mkdirs()) {
                 File tmp = new File(folder,digest(origin+path)+"."+java.util.UUID.randomUUID()+".tmp");
-                try (FileOutputStream out=new FileOutputStream(tmp)) {out.write(bytes);}
-                if (!tmp.renameTo(saved)) tmp.delete();
+                try {try (FileOutputStream out=new FileOutputStream(tmp)) {out.write(bytes);}tmp.renameTo(saved);}finally{tmp.delete();}
                 if (savedCount.incrementAndGet()%20==0) prune(folder);
             }
             return bitmap;
@@ -146,7 +147,7 @@ final class ArtworkCache {
             try {
                 if (saved.isFile()&&saved.length()<=5*1024*1024) {
                     Bitmap bitmap=decode(java.nio.file.Files.readAllBytes(saved.toPath()),size);
-                    if(bitmap!=null)memory.put(identity,bitmap);
+                    if(bitmap!=null&&!closed)memory.put(identity,bitmap);
                     return bitmap;
                 }
             } catch (Exception ignoredToo) {}

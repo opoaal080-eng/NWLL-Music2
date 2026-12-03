@@ -693,7 +693,7 @@ public final class PlaybackService extends MediaSessionService {
             int selected = -1;
             int requested=-1;
             for(int i=0;i<queue.length();i++){JSONObject item=queue.optJSONObject(i);if(item!=null&&id.equals(item.optString("id"))){requested=i;break;}}
-            int start=requested<1000?0:Math.min(Math.max(0,requested-100),Math.max(0,queue.length()-1000));
+            int start=QueueWindow.start(queue.length(),requested,1000);
             for (int i=start;i<queue.length() && i<start+1000;i++) {
                 JSONObject track=queue.optJSONObject(i);if(track==null)continue;String trackId=track.optString("id");
                 if (!trackId.matches("[A-Za-z0-9_-]{1,80}")||!policy.allows(nextOrigin,nextAccount,trackId)) continue;
@@ -960,7 +960,7 @@ public final class PlaybackService extends MediaSessionService {
         long position=player.getCurrentPosition();String track=activeMediaId();boolean playing=player.getPlayWhenReady();
         if(!force&&savedRevision==queueRevision&&track.equals(savedTrack)&&playing==savedPlaying&&Math.abs(position-savedPosition)<2000)return;
         lastSaved=android.os.SystemClock.elapsedRealtime();savedPosition=position;savedRevision=queueRevision;savedTrack=track;savedPlaying=playing;
-        try{JSONObject state=new JSONObject(snapshot(true));state.put("account",offlineAccount);getSharedPreferences("native-playback",MODE_PRIVATE).edit().putString(origin+"|"+(offlineAccount.isEmpty()?"device":offlineAccount),state.toString()).apply();}catch(Exception ignored){}
+        try{JSONObject state=snapshotState(true);state.put("account",offlineAccount);final String key=origin+"|"+(offlineAccount.isEmpty()?"device":offlineAccount);savePlaybackState(key,state);}catch(Exception ex){android.util.Log.w("NightwellMusic","Playback state not saved",ex);}
     }
     void restorePlayback(String base,String account){
         if(player==null||player.getMediaItemCount()>0)return;
@@ -1000,7 +1000,10 @@ public final class PlaybackService extends MediaSessionService {
         }catch(Exception ignored){return "{}";}
     }
     String snapshot(){return snapshot(true);}
-    String snapshot(boolean includeQueue) {
+    private final ExecutorService stateIO=Executors.newSingleThreadExecutor();
+    private void savePlaybackState(String key,JSONObject state){stateIO.execute(()->{try{getSharedPreferences("native-playback",MODE_PRIVATE).edit().putString(key,state.toString()).apply();}catch(Exception ex){android.util.Log.w("NightwellMusic","Playback state write failed",ex);}});}
+    String snapshot(boolean includeQueue){return snapshotState(includeQueue).toString();}
+    private JSONObject snapshotState(boolean includeQueue) {
         try {
             JSONObject state=new JSONObject();
             MediaItem item=player.getCurrentMediaItem();
@@ -1050,8 +1053,8 @@ public final class PlaybackService extends MediaSessionService {
             }
             state.put("queueTracks",includeQueue?cachedQueueTracks:new JSONArray());
             state.put("queueIds",includeQueue?cachedQueueIds:new JSONArray());state.put("queueCount",player.getMediaItemCount());
-            return state.toString();
-        } catch(Exception ex) { return "{}"; }
+            return state;
+        } catch(Exception ex) { return new JSONObject(); }
     }
     @Override public void onDestroy() {
         cancelPreparedNext();
@@ -1059,7 +1062,7 @@ public final class PlaybackService extends MediaSessionService {
         cancelBufferingWatchdog();
         tickListening();MusicIdentityHistory.flush(this);persistPlayback(true);
         waveActive=false;cancelWaveRequest();audioPrefetchGeneration++;
-        waveHandler.removeCallbacksAndMessages(null);waveIO.shutdownNow();listeningIO.shutdownNow();audioPrefetchIO.shutdownNow();artworkIO.shutdownNow();
+        waveHandler.removeCallbacksAndMessages(null);waveIO.shutdownNow();listeningIO.shutdownNow();audioPrefetchIO.shutdownNow();artworkIO.shutdownNow();stateIO.shutdown();
         if(session!=null)session.release();if(player!=null)player.release();if(audioCache!=null)audioCache.release();super.onDestroy();
     }
 }
