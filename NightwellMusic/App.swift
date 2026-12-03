@@ -379,6 +379,244 @@ private struct NightwellLibraryScrollTracker: ViewModifier {
     }
 }
 
+// Anchors are supplied by NativeHome itself; no fixed screen coordinates.
+struct HomeCoachAnchors: PreferenceKey {
+    struct Value {
+        var play: Anchor<CGRect>? = nil
+        var home: Anchor<CGRect>? = nil
+    }
+
+    static var defaultValue: Value { Value() }
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        if let play = next.play { value.play = play }
+        if let home = next.home { value.home = home }
+    }
+}
+
+private struct HomeGestureCoach: View {
+    let step: Int
+    let play: CGRect
+    let home: CGRect
+    let next: () -> Void
+    let dismiss: () -> Void
+    let disable: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @Environment(\.nightwellAppearance) private var appearance
+
+    private var tint: Color {
+        appearance == .standard ? .white : appearance.progressTint
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let bounds = CGRect(origin: .zero, size: size)
+            let playTarget = play.insetBy(dx: -8, dy: -8).intersection(bounds)
+            let swipeWidth = min(CGFloat(76), max(36, home.width * 0.22))
+            let swipeHeight = min(CGFloat(136), max(38, home.height * 0.55))
+            let swipeX = min(home.maxX - swipeWidth - 16, max(home.minX + 8, play.maxX + 18))
+            let swipeTarget = CGRect(x: swipeX, y: home.midY - swipeHeight / 2,
+                                     width: swipeWidth, height: swipeHeight).intersection(bounds)
+            let target = step == 1 ? playTarget : swipeTarget
+            let radius = step == 1 ? min(target.width, target.height) / 2 : 24
+            let sideways = size.width > 560 && size.height < 500
+            let cardWidth = min(sideways ? 280 : 340, max(1, size.width - 32))
+            let center = cardCenter(size: size, target: target, cardWidth: cardWidth, sideways: sideways)
+            ZStack {
+                // Capture touches while teaching; the actual playback gestures are unchanged.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                    .accessibilityHidden(true)
+                Path { path in
+                    path.addRect(bounds)
+                    if step < 3 && !target.isNull && !target.isEmpty {
+                        path.addRoundedRect(in: target, cornerSize: CGSize(width: radius, height: radius))
+                    }
+                }
+                .fill(Color.black.opacity(0.66), style: FillStyle(eoFill: true))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+                if step < 3 && !target.isNull && !target.isEmpty {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reducedMotion)) { time in
+                        let pulse = reducedMotion ? CGFloat(0.5) :
+                            CGFloat((sin(time.date.timeIntervalSinceReferenceDate * 4.2) + 1) / 2)
+                        let outline = Path(roundedRect: target, cornerRadius: radius)
+                        ZStack {
+                            outline.stroke(tint.opacity(0.27 + 0.20 * Double(pulse)), lineWidth: 7)
+                                .blur(radius: 5)
+                            outline.stroke(tint, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                            if step == 1 {
+                                holdArrow(target: target, card: center, pulse: pulse)
+                                    .stroke(tint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                            } else {
+                                swipeArrow(target: target, pulse: pulse)
+                                    .stroke(tint, style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
+                            }
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+
+                if step == 3 {
+                    confirmation
+                        .frame(width: cardWidth)
+                        .position(x: size.width / 2, y: size.height / 2)
+                        .transition(.opacity)
+                } else {
+                    instruction
+                        .frame(width: cardWidth)
+                        .position(center)
+                        .id(step)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+        }
+    }
+
+    private func cardCenter(size: CGSize, target: CGRect, cardWidth: CGFloat, sideways: Bool) -> CGPoint {
+        guard step < 3, !target.isNull, !target.isEmpty else {
+            return CGPoint(x: size.width / 2, y: size.height / 2)
+        }
+        if sideways {
+            let leftSpace = target.minX
+            let rightSpace = size.width - target.maxX
+            let x = leftSpace >= rightSpace ? cardWidth / 2 + 16 : size.width - cardWidth / 2 - 16
+            return CGPoint(x: x, y: size.height / 2)
+        }
+        let cardHalfHeight: CGFloat = 88
+        let minY = min(size.height / 2, cardHalfHeight + 10)
+        let maxY = max(size.height / 2, size.height - cardHalfHeight - 10)
+        let below = size.height - target.maxY >= target.minY
+        let idealY = below ? target.maxY + cardHalfHeight + 46 : target.minY - cardHalfHeight - 46
+        return CGPoint(x: size.width / 2, y: min(maxY, max(minY, idealY)))
+    }
+
+    private func holdArrow(target: CGRect, card: CGPoint, pulse: CGFloat) -> Path {
+        let dx = card.x - target.midX
+        let dy = card.y - target.midY
+        let length = max(1, sqrt(dx * dx + dy * dy))
+        let ux = dx / length
+        let uy = dy / length
+        let edge = min(target.width, target.height) / 2
+        let end = CGPoint(x: target.midX + ux * (edge + 5),
+                          y: target.midY + uy * (edge + 5))
+        let start = CGPoint(x: end.x + ux * (23 + pulse * 7),
+                            y: end.y + uy * (23 + pulse * 7))
+        return arrow(from: start, to: end)
+    }
+
+    private func swipeArrow(target: CGRect, pulse: CGFloat) -> Path {
+        let travel = min(12, target.height * 0.09)
+        let end = CGPoint(x: target.midX, y: target.minY + 22 - travel * pulse)
+        let start = CGPoint(x: target.midX, y: target.maxY - 18 - travel * pulse)
+        return arrow(from: start, to: end)
+    }
+
+    private func arrow(from start: CGPoint, to end: CGPoint) -> Path {
+        let angle = atan2(end.y - start.y, end.x - start.x)
+        let wing: CGFloat = 10
+        return Path { path in
+            path.move(to: start)
+            path.addLine(to: end)
+            path.move(to: CGPoint(x: end.x - wing * cos(angle - .pi / 5),
+                                  y: end.y - wing * sin(angle - .pi / 5)))
+            path.addLine(to: end)
+            path.addLine(to: CGPoint(x: end.x - wing * cos(angle + .pi / 5),
+                                     y: end.y - wing * sin(angle + .pi / 5)))
+        }
+    }
+
+    private var instruction: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("ТВОЙ РИТМ")
+                    .font(.system(size: 10, weight: .semibold)).tracking(1.7)
+                Spacer()
+                Text("\(step) / 2")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+            }
+            .foregroundStyle(tint.opacity(0.75))
+            Text(step == 1 ? "Новая подборка" : "Настройки подборки")
+                .font(.system(size: 20, weight: .semibold))
+            Text(step == 1
+                 ? "Зажми кнопку воспроизведения на главном экране, чтобы найти новую подборку."
+                 : "Свайпни вверх по главному экрану, чтобы открыть настройки подборки.")
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.83))
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: next) {
+                HStack {
+                    Spacer()
+                    Text(step == 1 ? "Далее" : "Понятно")
+                    Image(systemName: "arrow.right")
+                    Spacer()
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .frame(minHeight: 40)
+                .background(.white.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .foregroundStyle(.white)
+        .background { cardBackground }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var confirmation: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 29, weight: .light))
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            Text("Больше не показывать?")
+                .font(.system(size: 20, weight: .semibold))
+            Text("Можно отключить подсказки при следующих открытиях приложения.")
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.78))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: disable) {
+                Text("Больше не показывать")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(.white.opacity(0.15), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Button(action: dismiss) {
+                Text("Показывать снова")
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(18)
+        .foregroundStyle(.white)
+        .background { cardBackground }
+    }
+
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .fill(Color(red: 0.075, green: 0.085, blue: 0.10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .opacity(0.42)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(tint.opacity(0.28), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.42), radius: 18, y: 7)
+    }
+}
+
 struct NativeRoot: View {
     @Environment(\.nightwellAppearance) private var appearance
     @EnvironmentObject var store: MusicStore
@@ -394,6 +632,10 @@ struct NativeRoot: View {
     @State private var profileSigningOut = false
     @State private var pendingNavigation: StableNavigationAction?
     @State private var waveSettingsPresented = false
+    @Environment(\.scenePhase) private var homeCoachScenePhase
+    @AppStorage("nw-home-gesture-coach-disabled-v1") private var homeCoachDisabled = false
+    @State private var homeCoachPending = true
+    @State private var homeCoachStep: Int?
     @State private var supportPresented = false
     @State private var premiumPresented = false
     @State private var accountAccessPresented = false
@@ -666,6 +908,18 @@ struct NativeRoot: View {
     // Keep the large root view-builder simple for the Swift type checker.
     private var artworkScene: some View {
         mainScene
+            .overlayPreferenceValue(HomeCoachAnchors.self) { anchors in
+                if let step = homeCoachStep, homeCoachCanPresent,
+                   let play = anchors.play, let home = anchors.home {
+                    GeometryReader { proxy in
+                        HomeGestureCoach(step: step, play: proxy[play], home: proxy[home],
+                                         next: { advanceHomeCoach() },
+                                         dismiss: { finishHomeCoach(disable: false) },
+                                         disable: { finishHomeCoach(disable: true) })
+                    }
+                    .transition(.opacity)
+                }
+            }
             .overlay { modalScene }
             // Apply these to the entire composite, including the playlist
             // overlay. NativeTrackRow inside PlaylistScreen requires the
@@ -922,8 +1176,58 @@ struct NativeRoot: View {
         }
     }
 
+    private var homeCoachCanPresent: Bool {
+        homeCoachScenePhase == .active && !homeCoachDisabled &&
+        store.screen == .home && !backgroundOnly && !fullPlayer &&
+        !settings && !waveSettingsPresented && !store.authPresented &&
+        !supportPresented && !navigationMenuPresented && !profilePresented &&
+        !widgetSetupPresented && !widgetLinkSetupPresented && !dailyPlaylistsPresented &&
+        !accountAccessPresented && !profileAccessPresented && !profilePremiumPresented &&
+        !profileStatisticsPresented && !premiumPresented && !togetherPresented &&
+        !transferPresented && !importFiles && !showShare &&
+        selectedArtist == nil && sharedLinkID == nil && feature == nil
+    }
+
+    private func advanceHomeCoach() {
+        guard let step = homeCoachStep, step < 3 else { return }
+        withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.28)) {
+            homeCoachStep = step + 1
+        }
+    }
+
+    private func finishHomeCoach(disable: Bool) {
+        withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) {
+            homeCoachStep = nil
+            homeCoachPending = false
+            if disable { homeCoachDisabled = true }
+        }
+    }
+
     var body: some View {
         navigationSheetsScene
+        .task(id: homeCoachCanPresent && homeCoachPending) {
+            guard homeCoachCanPresent, homeCoachPending else { return }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains(where: {
+                $0.hasPrefix("--native-smoke-") && $0 != "--native-smoke-home-coach"
+            }) { return }
+            #endif
+            do { try await Task.sleep(nanoseconds: 350_000_000) }
+            catch { return }
+            guard !Task.isCancelled, homeCoachCanPresent, homeCoachPending else { return }
+            withAnimation(reducedMotion ? nil : .easeOut(duration: 0.25)) {
+                homeCoachStep = 1
+                homeCoachPending = false
+            }
+        }
+        .onChange(of: homeCoachScenePhase) { _, phase in
+            // Ignore temporary inactive states (Control Center, permission prompts).
+            // A real background/foreground session offers the walkthrough again.
+            if phase == .background {
+                homeCoachStep = nil
+                homeCoachPending = !homeCoachDisabled
+            }
+        }
         // Show the new theme only once in expanded form per installation.
         // The compact paintpalette remains until the user visits Themes.
         .task {
