@@ -34,8 +34,11 @@ public partial class MainWindow
         workspace.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         foreach (UIElement element in workspace.Children)
             if (Grid.GetRowSpan(element) == 4) Grid.SetRowSpan(element, 5);
+        SetupGlassScene(workspace);
         var bar = new Grid { Height = 50, MaxWidth = 460, HorizontalAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(20,0,20,10) };
+        var glass=MakeGlass(23);
+        Grid.SetColumnSpan(glass,3);bar.Children.Add(glass);
         var names = new[] { "Главная", "Поиск", "Медиатека" };
         foreach (var name in names) bar.ColumnDefinitions.Add(new ColumnDefinition());
         void Add(string name, string icon, int column, Action action)

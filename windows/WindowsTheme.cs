@@ -80,7 +80,7 @@ public partial class MainWindow
             ["PaneBrush"] = ("#1B1B1E", "#2A2132"),
             ["SidebarSelectionBrush"] = ("#3A3A3E", "#654571"),
             ["SideSecondaryBrush"] = ("#BEBEC3", "#CAB6D0"),
-            ["DockBrush"] = ("#EB1C1C1F", "#E72D2137"),
+            ["DockBrush"] = ("#A51C1C1F", "#992D2137"),
             ["PrimaryButtonBrush"] = ("#EB353539", "#E94A3159"),
             ["PrimaryHoverBrush"] = ("#EE4C4C51", "#ED644375"),
             ["PrimaryPressedBrush"] = ("#F066666B", "#F0785582"),
@@ -108,7 +108,7 @@ public partial class MainWindow
                 ["RailBrush"]="#16212D",["PaneBrush"]="#1C2836",["HoverBrush"]="#304256",["LineBrush"]="#41556B",
                 ["TextBrush"]="#F8F3E9",["SecondaryBrush"]="#C8D1DD",["MutedBrush"]="#98AABC",["AccentBrush"]="#E6C996",
                 ["AccentSurfaceBrush"]="#394759",["SelectionBrush"]="#33465A",["SidebarSelectionBrush"]="#34475B",["SideSecondaryBrush"]="#BECBD8",
-                ["DockBrush"]="#EB192632",["PrimaryButtonBrush"]="#E63B4B5B",["PrimaryHoverBrush"]="#F14E6173",["PrimaryPressedBrush"]="#F0647787",
+                ["DockBrush"]="#A5192632",["PrimaryButtonBrush"]="#E63B4B5B",["PrimaryHoverBrush"]="#F14E6173",["PrimaryPressedBrush"]="#F0647787",
                 ["QuietHoverBrush"]="#40576A7F",["QuietPressedBrush"]="#65576A7F",["SliderActiveBrush"]="#E6C996",["SliderInactiveBrush"]="#43566B",["SliderThumbBrush"]="#FFF4DC"
             };
             foreach(var item in winterPalette) SetThemeToken(item.Key,item.Value);
@@ -127,7 +127,7 @@ public partial class MainWindow
         if (settingsPane != null) settingsPane.Background = (Brush)FindResource("PaneBrush");
         if (profilePane != null) profilePane.Background = (Brush)FindResource("PaneBrush");
         if (familyPane != null) familyPane.Background = (Brush)FindResource("PaneBrush");
-        Dock.Background = (Brush)FindResource("DockBrush");
+        Dock.Background = Brushes.Transparent;
         MiniProgress.Background = (Brush)FindResource("AccentBrush");
 
         // Ensure toggles refresh with the new palette even when their state

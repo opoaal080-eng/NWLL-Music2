@@ -102,6 +102,7 @@ public partial class MainWindow
             ? Visibility.Visible : Visibility.Collapsed;
         ApplyPlayerVectorIcons();
         SetupIPhoneGestures();
+        SetupPageTransitions();
         SetupSearchProviders();
         CreatePlaylistDirectory();
         CreateIPhoneLibrary();
@@ -381,6 +382,7 @@ public partial class MainWindow
     {
         CloseDesktopPanes();
         UpdateIPhoneLibrary(chosen.name);
+        AnimateNavigation(chosen.name);
         playlist = chosen.id;
         screen = chosen.name;
         Home.Visibility = Visibility.Collapsed;
@@ -412,6 +414,7 @@ public partial class MainWindow
     {
         CloseDesktopPanes();
         UpdateIPhoneLibrary(next);
+        AnimateNavigation(next);
         if (playlistDirectory != null)
         {
             playlistDirectory.Visibility = next == "Плейлисты" ? Visibility.Visible : Visibility.Collapsed;
