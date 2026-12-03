@@ -4,7 +4,7 @@
  <Grid Background="{DynamicResource WindowBrush}" ClipToBounds="True">
   <Grid.RowDefinitions><RowDefinition x:Name="HeaderRow" Height="58"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <!-- Continuous ambient scene behind the header and the mini player. -->
-   <local:RibbonScene x:Name="Ribbon" Grid.RowSpan="4" IsHitTestVisible="False" Opacity="0"/>
+
    <!-- Android Vice Nights sunset: same asset as the shipped Android APK. -->
    <Image x:Name="ViceSunsetBackdrop" Grid.RowSpan="4" Source="/vice_sky.jpg"
           Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"
@@ -38,6 +38,7 @@
        </LinearGradientBrush></Border.Background>
       </Border>
      </Grid>
+   <local:RibbonScene x:Name="Ribbon" Grid.RowSpan="4" IsHitTestVisible="False" Opacity="1"/>
   <Grid x:Name="Header" Margin="24,8,24,4">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Button x:Name="LogoHome" Click="LogoHomeClick" Style="{StaticResource QuietButton}" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="4,0" Margin="-4,0,0,0" ToolTip="На главную" AutomationProperties.Name="Nightwell Music, на главную">

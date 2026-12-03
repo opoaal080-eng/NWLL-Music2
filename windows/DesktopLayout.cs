@@ -102,6 +102,7 @@ public partial class MainWindow
             ? Visibility.Visible : Visibility.Collapsed;
         ApplyPlayerVectorIcons();
         CreatePlaylistDirectory();
+        CreateIPhoneLibrary();
         CreateQueuePane();
         CreateSettingsPane();
         CreateProfilePane();
@@ -340,7 +341,7 @@ public partial class MainWindow
         playlistDirectory = new ListBox
         {
             Visibility = Visibility.Collapsed,
-            Background = (Brush)FindResource("SurfaceBrush"),
+            Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             ItemTemplate = CreateMediaRowTemplate("name", null),
             FontSize = 17,
@@ -377,13 +378,15 @@ public partial class MainWindow
     async Task OpenPlaylistAsync(Playlist chosen)
     {
         CloseDesktopPanes();
+        UpdateIPhoneLibrary(chosen.name);
         playlist = chosen.id;
         screen = chosen.name;
         Home.Visibility = Visibility.Collapsed;
         Library.Visibility = Visibility.Visible;
         PlayerPage.Visibility = Visibility.Collapsed;
         Dock.Visibility = Visibility.Visible;
-        Ribbon.Visibility = Visibility.Collapsed;
+        Ribbon.Visibility = Visibility.Visible;
+        Ribbon.EdgeOnly = true;
         shown = [];
         Tracks.ItemsSource = shown;
         Heading.Text = chosen.name;
@@ -406,6 +409,7 @@ public partial class MainWindow
     void AfterDesktopNavigation(string next)
     {
         CloseDesktopPanes();
+        UpdateIPhoneLibrary(next);
         if (playlistDirectory != null)
         {
             playlistDirectory.Visibility = next == "Плейлисты" ? Visibility.Visible : Visibility.Collapsed;
@@ -413,7 +417,7 @@ public partial class MainWindow
         }
         if (libraryBackButton != null)
             libraryBackButton.Visibility = playlist.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        LibraryCount.Visibility = next == "Плейлисты" ? Visibility.Collapsed : Visibility.Visible;
+        LibraryCount.Visibility = next is "Плейлисты" or "Медиатека" ? Visibility.Collapsed : Visibility.Visible;
         if (next == "Плейлисты")
         {
             CollectionActions.Content = NightwellIcons.Draw("upload", 20);

@@ -23,7 +23,7 @@ public partial class MainWindow
         {
             using var json = JsonDocument.Parse(File.ReadAllText(ThemeSettingsPath));
             if (json.RootElement.TryGetProperty("theme", out var value))
-                preferred = value.GetString() == "standard" ? "standard" : "vice";
+                preferred = value.GetString() switch { "vice" => "vice", "winter" => "winter", _ => "standard" };
         }
         catch { /* First run uses the same standard theme as iOS. */ }
         ApplyVisualTheme(preferred, false);
@@ -35,11 +35,12 @@ public partial class MainWindow
                                     ToolTip = "Переключить оформление всех разделов Nightwell Music" };
         picker.Items.Add("Стандартная · чёрно-белая");
         picker.Items.Add("Vice Nights · закат");
-        picker.SelectedIndex = visualTheme == "standard" ? 0 : 1;
+        picker.Items.Add("Winter Edition · зимняя ночь");
+        picker.SelectedIndex = visualTheme == "winter" ? 2 : visualTheme == "vice" ? 1 : 0;
         picker.SelectionChanged += (_, _) =>
         {
             if (picker.SelectedIndex < 0) return;
-            ApplyVisualTheme(picker.SelectedIndex == 0 ? "standard" : "vice");
+            ApplyVisualTheme(picker.SelectedIndex == 2 ? "winter" : picker.SelectedIndex == 1 ? "vice" : "standard");
         };
         visualThemeSelectors.Add(picker);
         return picker;
@@ -58,8 +59,9 @@ public partial class MainWindow
 
     void ApplyVisualTheme(string requested, bool save = true)
     {
-        bool vice = requested != "standard";
-        visualTheme = vice ? "vice" : "standard";
+        bool vice = requested == "vice";
+        bool winter = requested == "winter";
+        visualTheme = winter ? "winter" : vice ? "vice" : "standard";
         var palette = new Dictionary<string, (string basic, string vice)>
         {
             ["WindowBrush"] = ("#101011", "#15101C"),
@@ -100,6 +102,17 @@ public partial class MainWindow
         };
         foreach (var item in palette)
             SetThemeToken(item.Key, vice ? item.Value.vice : item.Value.basic);
+        if(winter) {
+            var winterPalette = new Dictionary<string,string> {
+                ["WindowBrush"]="#101822",["SurfaceBrush"]="#182332",["RaisedBrush"]="#233244",["InputBrush"]="#1D2938",
+                ["RailBrush"]="#16212D",["PaneBrush"]="#1C2836",["HoverBrush"]="#304256",["LineBrush"]="#41556B",
+                ["TextBrush"]="#F8F3E9",["SecondaryBrush"]="#C8D1DD",["MutedBrush"]="#98AABC",["AccentBrush"]="#E6C996",
+                ["AccentSurfaceBrush"]="#394759",["SelectionBrush"]="#33465A",["SidebarSelectionBrush"]="#34475B",["SideSecondaryBrush"]="#BECBD8",
+                ["DockBrush"]="#EB192632",["PrimaryButtonBrush"]="#E63B4B5B",["PrimaryHoverBrush"]="#F14E6173",["PrimaryPressedBrush"]="#F0647787",
+                ["QuietHoverBrush"]="#40576A7F",["QuietPressedBrush"]="#65576A7F",["SliderActiveBrush"]="#E6C996",["SliderInactiveBrush"]="#43566B",["SliderThumbBrush"]="#FFF4DC"
+            };
+            foreach(var item in winterPalette) SetThemeToken(item.Key,item.Value);
+        }
 
         // Vice Nights owns the home/library background; artwork-based ambient
         // still owns the full-screen player in BOTH themes.
@@ -126,7 +139,7 @@ public partial class MainWindow
         foreach (var picker in visualThemeSelectors.ToArray())
         {
             if (!picker.IsLoaded && picker.Parent == null) { visualThemeSelectors.Remove(picker); continue; }
-            int index = vice ? 1 : 0;
+            int index = winter ? 2 : vice ? 1 : 0;
             if (picker.SelectedIndex != index) picker.SelectedIndex = index;
         }
         if (!save) return;

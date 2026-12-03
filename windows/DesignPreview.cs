@@ -24,7 +24,7 @@ public partial class MainWindow {
         scale.ScaleX > .67 || scale.ScaleY > .67 || child.Opacity > .85)
       throw new InvalidOperationException("Desktop palm fronds are larger than the intended decorative size");
   }
-  // Fail CI before packaging if either player's play button becomes small or moves left.
+  // Fail CI before packaging if play/pause is not centered and larger than skip.
   if (Grid.GetColumn(FullPlay)!=2 || FullPlay.Width<=FullNext.Width ||
       MiniPlay.Width<=MiniNext.Width || MiniPlay.Height<=MiniNext.Height ||
       ((Panel)MiniPlay.Parent).Children.IndexOf(MiniPlay)>=((Panel)MiniNext.Parent).Children.IndexOf(MiniNext))
@@ -32,6 +32,7 @@ public partial class MainWindow {
   if (FullLyricsButton.Content is not System.Windows.Shapes.Path ||
       FullQueueButton.Content is not System.Windows.Shapes.Path)
     throw new InvalidOperationException("Player action buttons must use vector icons");
+  if(WindowStyle!=WindowStyle.None || iphoneTabs.Count!=3)throw new InvalidOperationException("Branded window chrome or icon tabs are missing");
   Status.Text="";Ribbon.PreviewPhase=1.4;await PreviewWindow(this,"01-home");
   Ribbon.Playing=true;Ribbon.Intensity=.8;Ribbon.PreviewPhase=4.2;await PreviewWindow(this,"12-ambient-playing");
   Ribbon.PreviewPhase=9.4;await PreviewWindow(this,"13-ambient-motion");
@@ -65,7 +66,7 @@ public partial class MainWindow {
   var settings=Settings(false);settings.Show();await PreviewWindow(settings,"07-settings");settings.Close();
   account="preview";tasteArtists=["Nightwell Sessions","Nocturne"];await TasteSettings();
   var taste=Application.Current.Windows.OfType<Window>().Last(w=>w!=this);await PreviewWindow(taste,"08-taste");
-  var scroll=(ScrollViewer)taste.Content;scroll.ScrollToBottom();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Render);
+  var scroll=(ScrollViewer)((Grid)taste.Content).Children[1];scroll.ScrollToBottom();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Render);
   var combo=((StackPanel)scroll.Content).Children.OfType<ComboBox>().Last();combo.BringIntoView();combo.IsDropDownOpen=true;await Task.Delay(200);taste.UpdateLayout();
   var popup=(Popup)combo.Template.FindName("PART_Popup",combo);if(popup.Child is FrameworkElement drop)await PreviewElement(drop,"09-dropdown");combo.IsDropDownOpen=false;taste.Close();
   var queueWindow=QueueWindow(false);queueWindow.Show();await PreviewWindow(queueWindow,"10-queue");queueWindow.Close();

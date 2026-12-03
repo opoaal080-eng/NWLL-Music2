@@ -31,7 +31,7 @@ public partial class MainWindow
         }
         Add("Главная","home",0,() => Show("Главная"));
         Add("Поиск","search",1,() => Show("Поиск"));
-        Add("Медиатека","library",2,() => Show("Плейлисты"));
+        Add("Медиатека","library",2,() => Show("Медиатека"));
         bar.SetBinding(VisibilityProperty,new Binding("Visibility") { Source = Dock });
         Grid.SetRow(bar,4); workspace.Children.Add(bar);
         UpdateIPhoneTabs();

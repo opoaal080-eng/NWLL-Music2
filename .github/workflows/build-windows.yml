@@ -7,7 +7,7 @@ on:
       - 'scripts/prepare-vice-palms.py'
       - '.github/workflows/build-windows.yml'
   push:
-    branches: [main]
+    branches: [main, 'feature/windows-vice-sunset-android-parity-20261118']
     paths:
       - 'windows/**'
       - 'scripts/validate-app-sources.py'

@@ -42,7 +42,7 @@ public partial class MainWindow {
  static (Color,Color) ArtworkPalette(BitmapSource source){
   try{var tiny=new TransformedBitmap(source,new ScaleTransform(24.0/source.PixelWidth,24.0/source.PixelHeight));var converted=new FormatConvertedBitmap(tiny,PixelFormats.Bgra32,null,0);byte[] pixels=new byte[24*24*4];converted.CopyPixels(pixels,96,0);
    double r=0,g=0,b=0,total=0;for(int i=0;i<pixels.Length;i+=4){if(pixels[i+3]<120)continue;double hi=Math.Max(pixels[i],Math.Max(pixels[i+1],pixels[i+2])),lo=Math.Min(pixels[i],Math.Min(pixels[i+1],pixels[i+2]));if(hi<28||lo>224)continue;double weight=.3+(hi-lo)/255.0;r+=pixels[i+2]*weight;g+=pixels[i+1]*weight;b+=pixels[i]*weight;total+=weight;}
-   if(total>0){byte Bound(double value)=>(byte)Math.Clamp(38+value/total*.53,45,165);byte light=Bound(.2126*r+.7152*g+.0722*b);var a=Color.FromRgb(light,light,light);byte soft=(byte)((light+128)/2);var other=Color.FromRgb(soft,soft,soft);return(a,other);}
+   if(total>0){byte Bound(double value)=>(byte)Math.Clamp(38+value/total*.53,45,165);var a=Color.FromRgb(Bound(r),Bound(g),Bound(b));var other=Color.FromRgb((byte)Math.Min(190,a.R*1.14+12),(byte)Math.Min(190,a.G*1.14+12),(byte)Math.Min(190,a.B*1.14+12));return(a,other);}
   }catch{}
   return(Color.FromRgb(123,123,123),Color.FromRgb(106,106,106));
  }
