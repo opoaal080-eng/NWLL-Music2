@@ -396,6 +396,7 @@ public partial class MainWindow
         CollectionActions.Visibility = Visibility.Visible;
         CollectionActions.ToolTip = "Действия с плейлистом";
         if (playlistDirectory != null) playlistDirectory.Visibility = Visibility.Collapsed;
+        Tracks.Visibility=Visibility.Visible;
         if (libraryBackButton != null) libraryBackButton.Visibility = Visibility.Visible;
         UpdateSidebarSelection();
         await Guard(async () =>
@@ -414,6 +415,8 @@ public partial class MainWindow
         AnimateNavigation(next);
         if (playlistDirectory != null)
         {
+            Tracks.Visibility=next=="Плейлисты"||next=="Медиатека"?Visibility.Collapsed:Visibility.Visible;
+            if(EmptyStateTitle.Parent is StackPanel empty&&next=="Плейлисты")empty.Visibility=Visibility.Collapsed;
             playlistDirectory.Visibility = next == "Плейлисты" ? Visibility.Visible : Visibility.Collapsed;
             if (next == "Плейлисты") playlistDirectory.ItemsSource = playlists.ToList();
         }
@@ -460,26 +463,24 @@ public partial class MainWindow
             }
             ToggleDesktopQueue(false);
         };
-        var panelContent = new StackPanel();
-        panelContent.Children.Add(new TextBlock { Text = "Очередь воспроизведения", FontSize = 21,
-            FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
-        queueSummary = new TextBlock { Foreground = SecondaryText, Margin = new Thickness(0, 0, 0, 15) };
-        panelContent.Children.Add(queueSummary);
-        queuePane = new Border { Background = RailBackground, CornerRadius = new CornerRadius(22),
+        var panelContent = new Grid{Margin=new Thickness(0,0,0,12)};
+        panelContent.ColumnDefinitions.Add(new ColumnDefinition());panelContent.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        var titles=new StackPanel{VerticalAlignment=VerticalAlignment.Center};titles.Children.Add(new TextBlock { Text = "Очередь", FontSize = 23, FontWeight = FontWeights.SemiBold });
+        queueSummary = new TextBlock { Foreground = SecondaryText, Margin = new Thickness(0,4,0,0) };titles.Children.Add(queueSummary);panelContent.Children.Add(titles);
+        queuePane = new Border { Background = RailBackground, CornerRadius = new CornerRadius(12),
             BorderBrush = (Brush)FindResource("LineBrush"), BorderThickness = new Thickness(1),
-            Padding = new Thickness(16), Width = 360, Margin = new Thickness(12), HorizontalAlignment = HorizontalAlignment.Right,
+            Padding = new Thickness(12), Width = 360, Margin = new Thickness(12,4,16,8), HorizontalAlignment = HorizontalAlignment.Right,
             Visibility = Visibility.Collapsed };
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        panelContent.Children.Add(new Button { Content = "Готово", Style = (Style)FindResource("QuietButton"),
-            HorizontalAlignment = HorizontalAlignment.Left, Command = null });
-        if (panelContent.Children[panelContent.Children.Count - 1] is Button close) close.Click += (_, _) => ToggleDesktopQueue(false);
+        var close=new Button { Content=NightwellIcons.Draw("close",20),Style=(Style)FindResource("IconButton"),ToolTip="Закрыть очередь" };Grid.SetColumn(close,1);panelContent.Children.Add(close);close.Click+=(_,_)=>ToggleDesktopQueue(false);
         grid.Children.Add(panelContent);
         Grid.SetRow(queueList, 1);
         grid.Children.Add(queueList);
         queuePane.Child = grid;
         AddDesktopOverlay(queuePane, 50);
+        Grid.SetRow(queuePane,1);Grid.SetRowSpan(queuePane,1);
     }
 
     void ToggleDesktopQueue(bool? show = null)
@@ -516,6 +517,7 @@ public partial class MainWindow
         grid.Children.Add(scroll);
         frame.Child = grid;
         AddDesktopOverlay(frame, 65);
+        Grid.SetRow(frame,1);Grid.SetRowSpan(frame,2);
         return frame;
     }
 
