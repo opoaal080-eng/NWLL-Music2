@@ -126,6 +126,26 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <SolidColorBrush x:Key="CollectionSurfaceBrush" Color="#E51A1A1D"/>
+  <SolidColorBrush x:Key="FavoritesSurfaceBrush" Color="#29292D"/>
+  <Style x:Key="LibraryTileButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+   <Setter Property="Padding" Value="0"/><Setter Property="Background" Value="{DynamicResource CollectionSurfaceBrush}"/>
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border CornerRadius="12" Background="{TemplateBinding Background}">
+     <Grid>
+      <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+      <Border x:Name="Hover" CornerRadius="12" Background="#10FFFFFF" BorderBrush="#20FFFFFF" BorderThickness="1" Opacity="0" IsHitTestVisible="False"/>
+     </Grid>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Opacity" Value="1"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hover" Property="Background" Value="#22FFFFFF"/><Setter TargetName="Hover" Property="Opacity" Value="1"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="ChipButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
    <Setter Property="Background" Value="{DynamicResource PlayerActionBrush}"/>
    <Setter Property="BorderBrush" Value="{DynamicResource PlayerActionOutlineBrush}"/>

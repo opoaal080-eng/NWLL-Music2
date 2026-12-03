@@ -66,6 +66,8 @@ public partial class MainWindow
         {
             ["WindowBrush"] = ("#101011", "#15101C"),
             ["SurfaceBrush"] = ("#171719", "#201828"),
+            ["CollectionSurfaceBrush"] = ("#E51A1A1D", "#E5261C30"),
+            ["FavoritesSurfaceBrush"] = ("#29292D", "#523359"),
             ["RaisedBrush"] = ("#242426", "#32263E"),
             ["InputBrush"] = ("#202023", "#2C2236"),
             ["HoverBrush"] = ("#333337", "#493651"),
@@ -80,7 +82,7 @@ public partial class MainWindow
             ["PaneBrush"] = ("#1B1B1E", "#2A2132"),
             ["SidebarSelectionBrush"] = ("#3A3A3E", "#654571"),
             ["SideSecondaryBrush"] = ("#BEBEC3", "#CAB6D0"),
-            ["DockBrush"] = ("#A51C1C1F", "#992D2137"),
+            ["DockBrush"] = ("#C91C1C1F", "#C92D2137"),
             ["PrimaryButtonBrush"] = ("#EB353539", "#E94A3159"),
             ["PrimaryHoverBrush"] = ("#EE4C4C51", "#ED644375"),
             ["PrimaryPressedBrush"] = ("#F066666B", "#F0785582"),
@@ -104,11 +106,11 @@ public partial class MainWindow
             SetThemeToken(item.Key, vice ? item.Value.vice : item.Value.basic);
         if(winter) {
             var winterPalette = new Dictionary<string,string> {
-                ["WindowBrush"]="#101822",["SurfaceBrush"]="#182332",["RaisedBrush"]="#233244",["InputBrush"]="#1D2938",
+                ["WindowBrush"]="#101822",["SurfaceBrush"]="#182332",["CollectionSurfaceBrush"]="#E51B2838",["FavoritesSurfaceBrush"]="#324252",["RaisedBrush"]="#233244",["InputBrush"]="#1D2938",
                 ["RailBrush"]="#16212D",["PaneBrush"]="#1C2836",["HoverBrush"]="#304256",["LineBrush"]="#41556B",
                 ["TextBrush"]="#F8F3E9",["SecondaryBrush"]="#C8D1DD",["MutedBrush"]="#98AABC",["AccentBrush"]="#E6C996",
                 ["AccentSurfaceBrush"]="#394759",["SelectionBrush"]="#33465A",["SidebarSelectionBrush"]="#34475B",["SideSecondaryBrush"]="#BECBD8",
-                ["DockBrush"]="#A5192632",["PrimaryButtonBrush"]="#E63B4B5B",["PrimaryHoverBrush"]="#F14E6173",["PrimaryPressedBrush"]="#F0647787",
+                ["DockBrush"]="#C9192632",["PrimaryButtonBrush"]="#E63B4B5B",["PrimaryHoverBrush"]="#F14E6173",["PrimaryPressedBrush"]="#F0647787",
                 ["QuietHoverBrush"]="#40576A7F",["QuietPressedBrush"]="#65576A7F",["SliderActiveBrush"]="#E6C996",["SliderInactiveBrush"]="#43566B",["SliderThumbBrush"]="#FFF4DC"
             };
             foreach(var item in winterPalette) SetThemeToken(item.Key,item.Value);
