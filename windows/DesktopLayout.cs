@@ -63,7 +63,7 @@ public partial class MainWindow
 
         // The home page has only the primary listening actions.
         HomeHeading.HorizontalAlignment = HorizontalAlignment.Center;
-        HomeHeading.Margin = new Thickness(0, 32, 0, 0);
+        HomeHeading.Margin = new Thickness(0, 0, 0, 24);
         if (HomeHeading.Children.Count >= 3)
         {
             if (HomeHeading.Children[0] is TextBlock eyebrow)
@@ -261,7 +261,6 @@ public partial class MainWindow
         if (desktopSidebar == null || sidebarColumn == null) return;
         desktopSidebar.Visibility = sidebarBeforeBackground ? Visibility.Visible : Visibility.Collapsed;
         sidebarColumn.Width = new GridLength(sidebarBeforeBackground ? 208 : 0);
-        ApplyDesktopSizing();
     }
 
     bool HandleDesktopEscape()

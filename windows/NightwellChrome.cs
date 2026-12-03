@@ -117,7 +117,7 @@ internal static class NightwellChrome
                 var directory = new DirectoryInfo(path);
                 if (!directory.Exists) throw new IOException("Папка не найдена");
                 var items = directory.EnumerateDirectories().OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase)
-                    .Select(x => new FileEntry("▸  " + x.Name, x.FullName, true)).Concat(
+                    .Select(x => new FileEntry(x.Name, x.FullName, true)).Concat(
                     directory.EnumerateFiles().Where(x => extensions.Contains(x.Extension, StringComparer.OrdinalIgnoreCase))
                     .OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).Select(x => new FileEntry(x.Name, x.FullName, false))).ToList();
                 current = directory.FullName; address.Text = current; list.ItemsSource = items; notice.Text = "Выбери " + (multiple ? "один или несколько файлов" : "файл") + " · " + string.Join(", ",extensions);

@@ -37,7 +37,7 @@ public partial class MainWindow {
   Ribbon.Playing=true;Ribbon.Intensity=.8;Ribbon.PreviewPhase=4.2;await PreviewWindow(this,"12-ambient-playing");
   Ribbon.PreviewPhase=9.4;await PreviewWindow(this,"13-ambient-motion");
   BackgroundClick(this,new RoutedEventArgs());await PreviewWindow(this,"14-background-only");
-  LogoHome.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(Home.Visibility!=Visibility.Visible||Header.Visibility!=Visibility.Visible||HeaderRow.Height.Value!=58)throw new InvalidOperationException("Logo did not restore the home screen");
+  LogoHome.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(Home.Visibility!=Visibility.Visible||Header.Visibility!=Visibility.Visible||HeaderRow.Height.Value!=56)throw new InvalidOperationException("Logo did not restore the home screen");
   Ribbon.Playing=false;Ribbon.PreviewPhase=1.4;
   var demo=new List<Track>{
    new(){id="preview-1",title="Тихий город",artist="Nightwell Sessions",duration=218},
@@ -101,10 +101,21 @@ public partial class MainWindow {
   ApplyVisualTheme("vice",false);
   if (monoAccent == BrushHex("AccentBrush"))
     throw new InvalidOperationException("Theme palettes did not switch");
+  Width=1440;Height=900;Show("Главная");await PreviewWindow(this,"28-desktop-wide-home");
+  if(desktopSidebar?.Visibility!=Visibility.Visible||compactNavigation?.Visibility!=Visibility.Collapsed)throw new InvalidOperationException("Desktop navigation not aligned");
+  var mid=MiniPlay.TranslatePoint(new Point(MiniPlay.ActualWidth/2,MiniPlay.ActualHeight/2),Dock);
+  if(Math.Abs(mid.X-Dock.ActualWidth/2)>3)throw new InvalidOperationException("Mini transport is not centered");
+  Show("Медиатека");await PreviewWindow(this,"29-desktop-wide-library");
+  Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=Visibility.Visible;await PreviewWindow(this,"30-desktop-wide-player");
+  if(PlayerArtworkPane.ActualWidth<=0||PlayerControlsPane.ActualWidth<=0)throw new InvalidOperationException("Desktop player columns not measured");
+  Width=800;Height=620;Show("Главная");await PreviewWindow(this,"31-desktop-compact-home");
+  if(desktopSidebar?.Visibility!=Visibility.Collapsed||compactNavigation?.Visibility!=Visibility.Visible)throw new InvalidOperationException("Compact navigation is clipped");
+  Show("Медиатека");await PreviewWindow(this,"32-desktop-compact-library");
+  Width=1120;Height=800;
   Show("Медиатека");if(iphoneLibrary?.Visibility!=Visibility.Visible||Tracks.Visibility!=Visibility.Collapsed)throw new InvalidOperationException("Library overview did not open");await PreviewWindow(this,"26-library-overview");
   ApplyVisualTheme("winter",false);Show("Главная");await PreviewWindow(this,"27-winter-home");
   if(visualTheme!="winter"||ViceSunsetBackdrop.Visibility!=Visibility.Collapsed||SnowScene.Visibility!=Visibility.Visible)throw new InvalidOperationException("Winter theme is not isolated");
-  File.WriteAllText("ui-previews/checks.json",JsonSerializer.Serialize(new{theme="vice-standard-winter",allThreeThemes=true,themeSwitch=true,playCenteredAndLarge=true,states=27,logoNavigation=true,hiddenBackgroundStopped=true,networkRequests=0,compactWidth=800,compactHeight=620,primaryContrast=Contrast(BrushHex("TextBrush"),BrushHex("SurfaceBrush")),secondaryContrast=Contrast(BrushHex("SecondaryBrush"),BrushHex("InputBrush"))}));
+  File.WriteAllText("ui-previews/checks.json",JsonSerializer.Serialize(new{theme="vice-standard-winter",allThreeThemes=true,themeSwitch=true,playCenteredAndLarge=true,states=32,logoNavigation=true,hiddenBackgroundStopped=true,networkRequests=0,compactWidth=800,compactHeight=620,primaryContrast=Contrast(BrushHex("TextBrush"),BrushHex("SurfaceBrush")),secondaryContrast=Contrast(BrushHex("SecondaryBrush"),BrushHex("InputBrush"))}));
  }
  string BrushHex(string key){var color=((SolidColorBrush)FindResource(key)).Color;return $"{color.R:X2}{color.G:X2}{color.B:X2}";}
  async Task PreviewWindow(Window window,string name){await Task.Delay(120);window.UpdateLayout();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Render);await PreviewElement(window,name);}

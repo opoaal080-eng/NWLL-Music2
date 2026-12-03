@@ -62,23 +62,21 @@
   <Grid Grid.Row="1" ClipToBounds="True">
    <Grid>
     <Grid x:Name="Home">
-
-     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-
-     <Border x:Name="PlaybackBadge" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16" Grid.Row="1" Panel.ZIndex="2" Background="#801F1F1F" BorderBrush="#404040" BorderThickness="1" CornerRadius="14" Padding="12,8">
-      <StackPanel Orientation="Horizontal"><Ellipse x:Name="PlaybackDot" Width="5" Height="5" Fill="#B6B6B6" Opacity="0.4" Margin="0,0,8,0"/><TextBlock x:Name="PlaybackBadgeText" Text="ТВОЙ ПОТОК" FontSize="9" Foreground="#BFBFBF" FontWeight="SemiBold"/></StackPanel>
-     </Border>
-     <StackPanel x:Name="HomeHeading" Margin="32,28,32,0">
-      <TextBlock Text="ПЕРСОНАЛЬНАЯ ПОДБОРКА" Style="{StaticResource Caption}" Foreground="#ABABAB" FontSize="10"/>
-      <TextBlock Text="Твой ритм" FontSize="42" FontWeight="SemiBold" Margin="-2,8,0,0"/>
-      <TextBlock Text="Музыка, которая подходит тебе." Foreground="{DynamicResource SecondaryBrush}" FontSize="14" Margin="0,8,0,0"/>
+     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24,16" MaxWidth="520">
+      <StackPanel x:Name="HomeHeading" HorizontalAlignment="Center" Margin="0,0,0,24">
+       <TextBlock Text="ПЕРСОНАЛЬНАЯ ПОДБОРКА" Style="{StaticResource Caption}" TextAlignment="Center"/>
+       <TextBlock Text="Твой ритм" FontSize="42" FontWeight="SemiBold" TextAlignment="Center" Margin="0,8,0,0"/>
+       <TextBlock Text="Музыка, которая подходит тебе." Foreground="{DynamicResource SecondaryBrush}" FontSize="14" TextAlignment="Center" Margin="0,8,0,0"/>
+      </StackPanel>
+      <StackPanel x:Name="HomeControls" HorizontalAlignment="Center">
+       <Button x:Name="HomePlay" Width="88" Height="88" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу" AutomationProperties.Name="Воспроизведение подборки"/>
+       <Button x:Name="HomeWaveButton" Visibility="Collapsed" Content="Новая подборка" Width="210" Height="40" Margin="0,12,0,0" Click="WaveClick" Style="{StaticResource PrimaryButton}" ToolTip="Создать персональную подборку"/>
+       <TextBlock x:Name="HomeWaveNote" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="320" Margin="0,8,0,0" Visibility="Collapsed"/>
+      </StackPanel>
+      <Border x:Name="PlaybackBadge" HorizontalAlignment="Center" Margin="0,16,0,0" Background="Transparent" BorderThickness="0" Padding="8,4">
+       <StackPanel Orientation="Horizontal"><Ellipse x:Name="PlaybackDot" Width="5" Height="5" Fill="{DynamicResource AccentBrush}" Opacity="0.4" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock x:Name="PlaybackBadgeText" Text="ТВОЙ ПОТОК" Style="{StaticResource Caption}" FontSize="10" VerticalAlignment="Center"/></StackPanel>
+      </Border>
      </StackPanel>
-     <Viewbox Grid.Row="1" Stretch="Uniform" StretchDirection="DownOnly" Margin="0,12,0,24"><StackPanel x:Name="HomeControls" VerticalAlignment="Center" HorizontalAlignment="Center">
-      <Button x:Name="HomePlay" Width="88" Height="88" FontSize="30" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу" AutomationProperties.Name="Воспроизведение подборки"/>
-      <Button x:Name="HomeWaveButton" Visibility="Collapsed" Content="Новая подборка" Width="210" Height="46" Margin="0,22,0,0" Click="WaveClick" Style="{StaticResource PrimaryButton}" ToolTip="Создать персональную подборку"/>
-      <TextBlock x:Name="HomeWaveNote" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="275" Margin="0,8,0,0" Visibility="Collapsed"/>
-
-     </StackPanel></Viewbox>
     </Grid>
 
     <Grid x:Name="Library" Visibility="Collapsed" Margin="24,12,24,12" MaxWidth="1400">
@@ -140,7 +138,7 @@
         </Border>
        </Viewbox>
        <Border Background="Transparent" CornerRadius="18" BorderThickness="0" Visibility="{Binding Visibility,ElementName=LyricsPanel}">
-        <ScrollViewer x:Name="LyricsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,44,0,0"><TextBlock x:Name="LyricsText" TextWrapping="Wrap" FontSize="25" Margin="24,8,24,24" LineHeight="37" TextAlignment="Left"/></ScrollViewer>
+        <ScrollViewer x:Name="LyricsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,40,0,0"><TextBlock x:Name="LyricsText" TextWrapping="Wrap" FontSize="24" Margin="8,8,12,16" LineHeight="36" TextAlignment="Left"/></ScrollViewer>
        </Border>
        <Button x:Name="LyricsCloseButton" Style="{StaticResource IconButton}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Click="CloseLyricsClick" Visibility="{Binding Visibility,ElementName=LyricsPanel}" ToolTip="Вернуться к обложке"/>
       </Grid>
@@ -183,8 +181,8 @@
   <Border x:Name="Dock" Grid.Row="3" Height="76" Margin="16,4,16,12" Background="{DynamicResource DockBrush}" BorderThickness="0" CornerRadius="16" Padding="16,8">
    <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <Grid MouseLeftButtonUp="OpenPlayerClick" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,16,0">
-     <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Grid MouseLeftButtonUp="OpenPlayerClick" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,12,0">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
      <Border Width="44" Height="44" CornerRadius="11" Background="#2F2F2F" BorderBrush="#464646" BorderThickness="1" HorizontalAlignment="Left">
       <Grid><Path Data="M10,17 V5 L20,3 V14 M10,8 L20,6 M10,17 A3,2 0 1 0 10,20 A3,2 0 0 0 10,17 M20,14 A3,2 0 1 0 20,17 A3,2 0 0 0 20,14" Stroke="#C0C0C0" StrokeThickness="1.6" Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
        <Image x:Name="MiniCover" Width="42" Height="42" Stretch="UniformToFill"><Image.Clip><RectangleGeometry Rect="0,0,42,42" RadiusX="10" RadiusY="10"/></Image.Clip></Image>
@@ -192,12 +190,13 @@
      </Border>
      <StackPanel Grid.Column="1" VerticalAlignment="Center">
       <TextBlock x:Name="MiniTitle" Text="Выбери трек" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold"/>
-      <TextBlock x:Name="MiniArtist" Text="И начни слушать" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" Margin="0,5,0,0"/>
+      <TextBlock x:Name="MiniArtist" Text="И начни слушать" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" Margin="0,4,0,0"/>
      </StackPanel>
+     <Button x:Name="MiniLike" Grid.Column="2" Style="{StaticResource IconButton}" VerticalAlignment="Center" Click="LikeClick" ToolTip="В избранное"/>
     </Grid>
     <!-- Mini-player: large play/pause is always at the far right of transport controls. -->
     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-     <Button x:Name="MiniLike" Content="♡" Style="{StaticResource IconButton}" FontSize="22" Margin="0,0,10,0" Click="LikeClick" ToolTip="В избранное"/>
+     
      <Button x:Name="MiniPrevious" Click="PreviousClick" Style="{StaticResource TransportButton}" Margin="0" ToolTip="Предыдущий трек"/>
      <Button x:Name="MiniPlay" Width="48" Height="48" FontSize="24" Margin="4,0" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу"/>
      <Button x:Name="MiniNext" Click="NextClick" Style="{StaticResource TransportButton}" Margin="0" ToolTip="Следующий трек"/>
