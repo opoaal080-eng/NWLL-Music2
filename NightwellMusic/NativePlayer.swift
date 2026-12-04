@@ -822,6 +822,7 @@ final class NativePlayer {
             self.updateLoudnessLeveling()
             if let item = self.player.currentItem, self.wantsPlay, self.audible {
                 self.updateAdaptiveBuffer(item)
+                if self.eqRequested && !self.eqAttempted { self.prepareEqualizerPlayback() }
                 if self.nextAssetWarmup == nil && ProcessInfo.processInfo.systemUptime >= self.nextWarmAttempt &&
                     (self.verifiedNextAudio == nil || !AudioStreamPrefetch.isFresh(self.verifiedNextAudio!.checkedAt)) {
                     self.prewarmNextAsset()
@@ -1299,6 +1300,7 @@ final class NativePlayer {
         let previousItem = player.currentItem
         let previousMeter = audioMeter
         audioMeter = LocalAudioMeter()
+        configureStreamSound()
         liveMeterStartUptime = ProcessInfo.processInfo.systemUptime
         // Attach optional audio analysis only after audible playback starts.
         player.replaceCurrentItem(with: item)
@@ -2091,8 +2093,6 @@ final class NativePlayer {
         eqBands = values; eqExpiry = until
         premiumEQRequested = Date().timeIntervalSince1970 < until
         applyTrackSound()
-        // The tap only measures aura. EQ is applied once in the audible engine.
-        audioMeter.equalizer.set([0,0,0,0,0], until: 0)
         if eqRequested { prepareEqualizerPlayback() }
         else { eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; eqAttempted = false }
     }
@@ -2108,6 +2108,7 @@ final class NativePlayer {
         catch { fallbackFromEngine() }
         enginePlayback.set(custom ? trackSound.bands : eqBands,
                            until: custom ? Date.distantFuture.timeIntervalSince1970 : eqExpiry)
+        configureStreamSound()
         updateFade()
     }
 
@@ -2147,13 +2148,43 @@ final class NativePlayer {
         return true
     }
 
-    var premiumSoundAvailable: Bool { enginePlayback.ready }
+    private var canUseStreamSound: Bool {
+        #if canImport(NowPlaying)
+        if #available(iOS 27.0, *) {
+            let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+            return AudioOutputPolicy.usesAudioTap(outputs) && !(trackSound.enabled && trackSound.pitch != 0)
+        }
+        #endif
+        return false
+    }
+    private func configureStreamSound() {
+        let custom = trackSound.enabled
+        if canUseStreamSound && !enginePlayback.ready {
+            audioMeter.setSound(custom ? trackSound.bands : eqBands,
+                until: custom ? Date.distantFuture.timeIntervalSince1970 : eqExpiry,
+                acoustic: custom ? trackSound.acousticAmount : 0)
+        } else {
+            audioMeter.setSound([0,0,0,0,0], until: 0, acoustic: 0)
+        }
+    }
+    var premiumSoundAvailable: Bool { enginePlayback.ready || (canUseStreamSound && audioMeter.processing) }
     private func prepareEqualizerPlayback() {
         guard eqRequested, !eqAttempted, let current, let origin else { return }
         let local = OfflineStore.audio(origin: origin, account: current.offlineAccount.isEmpty ? offlineAccount : current.offlineAccount, id: current.id) ?? activeWaveAudio?.url
-        // Downloading a full remote file for EQ in parallel with the first
-        // HLS request can delay startup on both the device and our server.
-        // The player remains the initial audible source.
+        // iOS 27 supports processing the decoded HLS mix. Keep the
+        // established file engine for downloaded tracks, pitch and legacy routes.
+        if local == nil, canUseStreamSound, !enginePlayback.ready {
+            configureStreamSound()
+            if let item = player.currentItem, audible { configureAudioMeter(for: item) }
+            premiumSoundStatus = audioMeter.processing
+                ? "Обработка звука в потоке."
+                : "Подключаем потоковую обработку звука."
+            if audioMeter.processing || ProcessInfo.processInfo.systemUptime - liveMeterStartUptime < 6 {
+                return
+            }
+            // Unsupported formats or a tap that never receives PCM fall back
+            // to the established file engine, rather than silently losing EQ.
+        }
         guard local != nil || audible else { return }
         eqAttempted = true
         let requestGeneration = eqGeneration
@@ -2247,6 +2278,7 @@ final class NativePlayer {
     private func configureAudioMeter(for item: AVPlayerItem) {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
         usesLiveMeter = AudioOutputPolicy.usesAudioTap(outputs)
+        configureStreamSound()
         if !usesLiveMeter {
             audioMeter.detach(from: item)
         } else if !audioMeter.attached {
@@ -2269,7 +2301,9 @@ final class NativePlayer {
         let local = OfflineStore.audio(origin: origin, account: current.offlineAccount.isEmpty ? offlineAccount : current.offlineAccount, id: current.id)
         // A decorative visualizer must not compete for the same audio-export
         // worker while the user's explicit offline batch is downloading.
-        if local == nil && BackgroundDownloads.shared.progress.active { return }
+        // Decorative analysis must not trigger a second full audio download
+        // while a remote stream is playing. Use live PCM or a saved file.
+        if local == nil { return }
         var request = URLRequest(url: origin.appendingPathComponent("api/offline-export/" + current.id))
         request.url = URL(string: "api/offline-export/" + current.id + "?download=true&wait=true", relativeTo: origin)
         request.timeoutInterval = 90

@@ -21,6 +21,24 @@ private actor LyricsStub: LyricsService {
         }
         XCTFail("Client stopped waiting before the lyrics search completed")
     }
+    func testStreamingRoomDSPHasReflectionsAndNeutralBypass() {
+        let room = StreamRoomDSP()
+        room.configure(rate: 48000, channels: 2)
+        room.set(0); room.prepare()
+        XCTAssertEqual(room.sample(0.25, channel: 0), 0.25)
+        room.set(45); room.prepare()
+        var reflected = 0.0
+        for frame in 0..<48000 {
+            let value = room.sample(frame == 0 ? 0.5 : 0, channel: 0)
+            XCTAssertTrue(value.isFinite)
+            if frame > 0 { reflected += abs(value) }
+            XCTAssertEqual(room.sample(0, channel: 1), 0)
+        }
+        XCTAssertGreaterThan(reflected, 0.1)
+        room.set(0); room.prepare()
+        XCTAssertEqual(room.sample(-0.25, channel: 0), -0.25)
+    }
+
     func testAcousticTrackPresetPreservesTransportAndPersists() throws {
         var profile = TrackSoundProfile()
         profile.speed = 0.8
