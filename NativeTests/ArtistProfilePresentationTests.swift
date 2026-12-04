@@ -14,6 +14,23 @@ import UIKit
         XCTAssertNil(ArtistImageURL.resolve("https://user:password@cdn.example.com/photo.webp", origin: origin))
     }
 
+    func testIndependentArtistPhotoRequiresExactUnambiguousArtistAndRealImage() {
+        let valid = "https://cdn-images.dzcdn.net/images/artist/0123456789abcdef0123456789abcdef/500x500.jpg"
+        let empty = "https://cdn-images.dzcdn.net/images/artist//500x500.jpg"
+        func page(_ items: [[String: String]]) -> Data {
+            try! JSONSerialization.data(withJSONObject: ["data": items])
+        }
+        XCTAssertEqual(DeviceArtistPhotoDirectory.matchingPhoto(
+            in: page([["name": "Big Baby Tape", "picture_big": valid]]), name: "big baby tape")?.absoluteString, valid)
+        XCTAssertNil(DeviceArtistPhotoDirectory.matchingPhoto(
+            in: page([["name": "Big Baby Tape Type Beat", "picture_big": valid]]), name: "Big Baby Tape"))
+        XCTAssertNil(DeviceArtistPhotoDirectory.matchingPhoto(
+            in: page([["name": "Big Baby Tape", "picture_big": empty]]), name: "Big Baby Tape"))
+        XCTAssertNil(DeviceArtistPhotoDirectory.matchingPhoto(
+            in: page([["name": "Big Baby Tape", "picture_big": valid], ["name": "Big Baby Tape", "picture_big": valid]]),
+            name: "Big Baby Tape"))
+    }
+
     func testArtistSheetRendersTrackWithoutAnAmbientTogetherSession() async throws {
         let store = MusicStore()
         let session = NightwellTogetherSession()
