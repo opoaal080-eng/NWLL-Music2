@@ -507,11 +507,32 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var blockedArtists: Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: blockedArtistKey) ?? [])
     }
-    func isArtistHidden(_ track: Track) -> Bool {
-        blockedArtists.contains(RecommendationOrder.key(track.artist))
+    private var savedArtistsKey: String {
+        "nw-saved-artists|" + origin.absoluteString + "|" + (account?.id ?? "device")
     }
-    func toggleArtistHidden(_ track: Track) {
-        let normalized = RecommendationOrder.key(track.artist)
+    var savedArtistNames: [String] {
+        UserDefaults.standard.stringArray(forKey: savedArtistsKey) ?? []
+    }
+    func toggleSavedArtist(_ name: String) {
+        let key = ArtistNames.normalized(name)
+        guard !key.isEmpty else { return }
+        var values = savedArtistNames
+        if values.contains(where: { ArtistNames.normalized($0) == key }) {
+            values.removeAll { ArtistNames.normalized($0) == key }
+        } else { values.insert(name, at: 0) }
+        UserDefaults.standard.set(Array(values.prefix(300)), forKey: savedArtistsKey)
+        objectWillChange.send()
+    }
+    func isArtistHidden(name: String) -> Bool {
+        blockedArtists.contains(RecommendationOrder.key(name))
+    }
+    func isArtistHidden(_ track: Track) -> Bool {
+        ArtistNames.split(track.artist).contains(where: { isArtistHidden(name: $0) }) ||
+            isArtistHidden(name: track.artist)
+    }
+    func toggleArtistHidden(_ track: Track) { toggleArtistHidden(name: track.artist) }
+    func toggleArtistHidden(name: String) {
+        let normalized = RecommendationOrder.key(name)
         guard !normalized.isEmpty else { return }
         var artists = UserDefaults.standard.stringArray(forKey: blockedArtistKey) ?? []
         if artists.contains(normalized) { artists.removeAll { $0 == normalized } }
@@ -1495,12 +1516,16 @@ struct NightwellAccountDevicesResponse: Decodable {
                 let names = ArtistNames.matches(query: text, tracks: visibleTracks)
                 let byKey = Dictionary(directory.map { (ArtistNames.normalized($0.name), $0) },
                                        uniquingKeysWith: { first, _ in first })
-                return names.map { name in
+                var seen = Set<String>()
+                let queryKey = ArtistNames.normalized(text)
+                let matching = directory.filter { ArtistNames.normalized($0.name).contains(queryKey) }
+                let local = names.map { name in
                     let key = ArtistNames.normalized(name)
                     return byKey[key] ?? ArtistDirectoryItem(
                         id: key, name: name, image_url: nil,
                         track_count: nil, source: nil)
                 }
+                return Array((matching + local).filter { seen.insert(ArtistNames.normalized($0.name)).inserted }.prefix(16))
             }.value
             guard !Task.isCancelled, generation == searchGeneration else { return }
             if searchArtistSuggestions != suggestions {

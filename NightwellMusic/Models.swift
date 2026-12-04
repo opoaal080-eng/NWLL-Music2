@@ -143,6 +143,8 @@ struct ArtistDirectoryItem: Identifiable, Codable, Equatable {
     var image_url: String?
     var track_count: Int?
     var source: String?
+    var banner_url: String? = nil
+    var followers_count: Int? = nil
 }
 struct ArtistDirectoryResults: Codable { let artists: [ArtistDirectoryItem] }
 struct ArtistDirectoryProfile: Codable {

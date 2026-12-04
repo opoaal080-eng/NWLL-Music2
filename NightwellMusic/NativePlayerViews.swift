@@ -849,7 +849,7 @@ struct FullPlayer: View {
                 Button(name) { selectedArtist = ArtistSelection(name: name) }
             }
         }
-        .sheet(item: $selectedArtist) { artist in
+        .fullScreenCover(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession).environmentObject(store)
         }
         .sheet(isPresented: $showQueue) {

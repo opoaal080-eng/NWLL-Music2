@@ -5,6 +5,15 @@ import UIKit
 @testable import NightwellMusic
 
 @MainActor final class ArtistProfilePresentationTests: XCTestCase {
+    func testArtistImageURLSupportsRelativeHTTPSAndRejectsUnsafeSchemes() {
+        let origin = URL(string: "https://music.example.com/")!
+        XCTAssertEqual(ArtistImageURL.resolve("/api/artists/image/fixture/portrait", origin: origin)?.absoluteString,
+                       "https://music.example.com/api/artists/image/fixture/portrait")
+        XCTAssertEqual(ArtistImageURL.resolve("https://cdn.example.com/photo.webp", origin: origin)?.host, "cdn.example.com")
+        XCTAssertNil(ArtistImageURL.resolve("http://cdn.example.com/photo.webp", origin: origin))
+        XCTAssertNil(ArtistImageURL.resolve("https://user:password@cdn.example.com/photo.webp", origin: origin))
+    }
+
     func testArtistSheetRendersTrackWithoutAnAmbientTogetherSession() async throws {
         let store = MusicStore()
         let session = NightwellTogetherSession()
