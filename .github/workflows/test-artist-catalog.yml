@@ -26,7 +26,7 @@ jobs:
       - name: Package Windows server update
         run: |
           cd server-updates/artist-catalog
-          zip -9 -j ../../Nightwell-Artist-Catalog-Server.zip artist_catalog.py install_artist_catalog.py Install_Artist_Catalog.bat README-RU.md
+          zip -9 -j ../../Nightwell-Artist-Catalog-Server.zip artist_catalog.py artist_metadata.py install_artist_catalog.py Install_Artist_Catalog.bat README-RU.md
       - name: Upload Windows server package
         uses: actions/upload-artifact@v4
         with:

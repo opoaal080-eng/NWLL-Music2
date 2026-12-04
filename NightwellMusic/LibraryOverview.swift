@@ -9,6 +9,8 @@ struct LibraryOverview: View {
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showListeningLibrary = false
+    @State private var showArtists = false
+    @EnvironmentObject private var togetherSession: NightwellTogetherSession
 
     let favorites: [Track]
     let scrollPosition: Binding<String?>
@@ -71,6 +73,10 @@ struct LibraryOverview: View {
                                 detail: "Недавнее и на повторе", compact: compact,
                                 action: { showListeningLibrary = true })
                         .id("library-listening-history")
+                    libraryTile("Исполнители", icon: "person.2",
+                                detail: String(store.savedArtistNames.count), compact: compact,
+                                action: { showArtists = true })
+                        .id("library-artists")
                 }
                 .scrollTargetLayout()
 
@@ -83,6 +89,9 @@ struct LibraryOverview: View {
         .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
         .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
         .scrollDismissesKeyboard(.interactively)
+        }
+        .sheet(isPresented: $showArtists) {
+            SavedArtistLibrary(togetherSession: togetherSession).environmentObject(store).nightwellFeatureSheet()
         }
         .sheet(isPresented: $showListeningLibrary) {
             ListeningLibraryView().environmentObject(store).nightwellFeatureSheet()
@@ -308,5 +317,42 @@ private struct ListeningLibraryView: View {
     private func uniqueTracks(_ values: [Track]) -> [Track] {
         var ids = Set<String>()
         return values.filter { ids.insert($0.id).inserted }
+    }
+}
+
+
+private struct SavedArtistLibrary: View {
+    @EnvironmentObject private var store: MusicStore
+    @Environment(\.dismiss) private var dismiss
+    let togetherSession: NightwellTogetherSession
+    @State private var selected: ArtistSelection?
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if store.savedArtistNames.isEmpty {
+                        ContentUnavailableView("Нет исполнителей", systemImage: "person.2",
+                            description: Text("Добавь исполнителя на его странице."))
+                    }
+                    ForEach(store.savedArtistNames, id: \.self) { name in
+                        Button { selected = ArtistSelection(name: name) } label: {
+                            HStack(spacing: 12) {
+                                let known = store.artistResults.first { ArtistNames.normalized($0.name) == ArtistNames.normalized(name) }
+                                ArtistPortrait(name: name, imageURL: known?.image_url, size: 46)
+                                Text(name).font(.headline)
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                            }.frame(minHeight: 54).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        .contextMenu { Button("Убрать из коллекции", role: .destructive) { store.toggleSavedArtist(name) } }
+                    }
+                }.padding(20)
+            }
+            .navigationTitle("Исполнители")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { dismiss() } } }
+        }
+        .fullScreenCover(item: $selected) { artist in
+            ArtistProfileView(name: artist.name, togetherSession: togetherSession).environmentObject(store)
+        }
     }
 }

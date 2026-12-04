@@ -1109,7 +1109,7 @@ struct NativeRoot: View {
                 .environmentObject(togetherSession)
                 .environmentObject(artworkPalette)
         }
-        .sheet(item: $selectedArtist) { artist in
+        .fullScreenCover(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession)
                 .environmentObject(store)
                 .nightwellEdgeBack { selectedArtist = nil }
@@ -2550,7 +2550,7 @@ struct NativeTrackRow: View {
         .sheet(item: $trackTool) { tool in
             TrackPersonalizationView(track: track, playlist: playlist, tool: tool).environmentObject(store).nightwellFeatureSheet()
         }
-        .sheet(item: $selectedArtist) { artist in
+        .fullScreenCover(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession)
                 .environmentObject(store)
                 .nightwellEdgeBack { selectedArtist = nil }
@@ -2613,16 +2613,25 @@ enum ArtistNames {
     }
 }
 
+enum ArtistImageURL {
+    static func resolve(_ raw: String?, origin: URL) -> URL? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
+              url.scheme?.lowercased() == "https", url.host != nil,
+              url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+}
+
 struct ArtistPortrait: View {
+    @EnvironmentObject private var store: MusicStore
     let name: String
     let imageURL: String?
     var size: CGFloat = 94
     @State private var portrait: UIImage?
 
     private var validURL: URL? {
-        guard let imageURL, let url = URL(string: imageURL),
-              url.scheme?.lowercased() == "https" else { return nil }
-        return url
+        ArtistImageURL.resolve(imageURL, origin: store.origin)
     }
 
     var body: some View {
@@ -2642,7 +2651,7 @@ struct ArtistPortrait: View {
         .task(id: validURL?.absoluteString ?? "") {
             portrait = nil
             guard let validURL else { return }
-            let picture = await CoverImagePipeline.shared.image(for: validURL, maxPixel: Int(size * 3))
+            let picture = await CoverImagePipeline.shared.image(for: validURL, maxPixel: Int(size * 3), retryFailure: true)
             if !Task.isCancelled { portrait = picture }
         }
     }
@@ -2659,7 +2668,16 @@ struct ArtistProfileView: View {
     @State private var loading = true
     @State private var message = ""
     @State private var profileImageURL: String?
+    @State private var bannerURL: String?
+    @State private var portrait: UIImage?
+    @State private var banner: UIImage?
     @State private var totalTracks: Int?
+    @State private var followers: Int?
+    @State private var menuPresented = false
+    @State private var playerPresented = false
+    @State private var reportPresented = false
+    @State private var reportReason = ""
+    @StateObject private var artworkPalette = NightwellArtworkPalette()
     @State private var reloadRevision = 0
 
     init(name: String, togetherSession: NightwellTogetherSession) {
@@ -2682,137 +2700,247 @@ struct ArtistProfileView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    VStack(spacing: 14) {
-                        ArtistPortrait(name: name, imageURL: profileImageURL, size: 108)
-                            .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
-                            .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
-                            .accessibilityLabel("Исполнитель " + name)
-                        VStack(spacing: 6) {
-                            Text(name)
-                                .font(.title.bold())
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityAddTraits(.isHeader)
-                            if !tracks.isEmpty || totalTracks != nil {
-                                Text(trackCountText)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.white.opacity(0.58))
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    hero
+                    VStack(alignment: .leading, spacing: 12) {
+                        if loading {
+                            HStack(spacing: 10) {
+                                ProgressView().tint(.white)
+                                Text(tracks.isEmpty ? "Ищем треки…" : "Обновляем каталог…")
+                                    .font(.footnote).foregroundStyle(.secondary)
                             }
                         }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 8)
-
-                    if !tracks.isEmpty {
-                        playbackActions
-                    }
-
-                    if loading {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(.white)
-                            Text(tracks.isEmpty ? "Ищем треки…" : "Обновляем каталог…")
-                                .font(.footnote)
-                                .foregroundStyle(.white.opacity(0.65))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
-                    }
-
-                    if !message.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label(message, systemImage: "wifi.exclamationmark")
-                                .font(.footnote)
-                                .foregroundStyle(.white.opacity(0.7))
-                                .fixedSize(horizontal: false, vertical: true)
+                        if !message.isEmpty {
+                            Text(message).font(.footnote).foregroundStyle(.secondary)
                             Button("Повторить загрузку") { reloadRevision += 1 }
-                                .font(.subheadline.weight(.semibold))
-                                .frame(minHeight: 44)
-                                .disabled(loading)
+                                .disabled(loading).font(.subheadline.weight(.semibold))
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
-                    }
-
-                    if !tracks.isEmpty {
-                        HStack {
-                            Text("Треки").font(.title3.bold())
-                                .accessibilityAddTraits(.isHeader)
-                            Spacer()
-                            Text("\(tracks.count)")
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.45))
+                        if !tracks.isEmpty {
+                            HStack {
+                                Text("Все треки").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                Text("\(tracks.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            // Exactly the same expandable search and track rows as Favorites.
+                            CollectionTrackSearch(tracks: tracks)
+                        } else if !loading && message.isEmpty {
+                            ContentUnavailableView("Треки не найдены", systemImage: "music.note",
+                                description: Text("Попробуй открыть исполнителя позже."))
+                                .padding(.vertical, 24)
                         }
-                        TrackList(tracks: tracks, embedded: true)
-                    } else if !loading && message.isEmpty {
-                        ContentUnavailableView("Треки не найдены", systemImage: "music.note",
-                                               description: Text("Попробуй открыть исполнителя позже."))
-                            .padding(.vertical, 24)
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                MiniPlayer(clock: store.clock, open: { playerPresented = true })
+                    .frame(height: 64)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.65))
             }
             .background {
                 NightwellThemedBackground {
-                    LinearGradient(colors: [Color(red: 0.075, green: 0.065, blue: 0.105),
-                                            Color(white: 0.025), .black],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: [Color(white: 0.045), .black],
+                                   startPoint: .top, endPoint: .bottom)
                 }.ignoresSafeArea()
             }
-            .navigationTitle("Исполнитель")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(appearance == .vice ? Color(red: 0.12, green: 0.055, blue: 0.19) : Color(white: 0.035), for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                            .background(.white.opacity(0.065), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Закрыть исполнителя")
+                        Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Назад")
+                    Spacer()
+                    Button { menuPresented = true } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 22, weight: .semibold))
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Действия с исполнителем")
                 }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .background(.ultraThinMaterial)
             }
         }
-        // Presentation modifiers outside NativeRoot's artworkScene do not
-        // inherit its session. Every track row needs the same active instance.
         .environmentObject(togetherSession)
         .environment(\.nightwellBottomContentInset, 0)
         .preferredColorScheme(.dark)
         .tint(appearance.accent)
+        .sheet(isPresented: $menuPresented) {
+            artistMenu
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .nightwellFeatureSheet()
+        }
+        .sheet(isPresented: $reportPresented) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Пожаловаться").font(.title2.bold())
+                Text("Исполнитель: " + name).font(.subheadline).foregroundStyle(.secondary)
+                TextField("Что нужно исправить?", text: $reportReason, axis: .vertical)
+                    .lineLimit(3...6).padding(12).nightwellFeatureCard(18)
+                Text("Подготовь сообщение и отправь его в поддержку через доступный канал.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                ShareLink(item: "Nightwell Music\nИсполнитель: " + name + "\n" + reportReason) {
+                    Label("Поделиться сообщением", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }.disabled(reportReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Закрыть") { reportPresented = false }.frame(minHeight: 44)
+                Spacer(minLength: 0)
+            }.padding(20).nightwellFeatureSheet()
+        }
+        .fullScreenCover(isPresented: $playerPresented) {
+            FullPlayer(clock: store.clock)
+                .environmentObject(store)
+                .environmentObject(togetherSession)
+                .environmentObject(artworkPalette)
+        }
         .task(id: "\(name)|\(reloadRevision)") {
             #if DEBUG
             if usesPreviewTracks { return }
             #endif
             await load()
         }
+        .task(id: profileImageURL ?? "") {
+            portrait = nil
+            guard let url = ArtistImageURL.resolve(profileImageURL, origin: store.origin) else { return }
+            let image = await CoverImagePipeline.shared.image(for: url, maxPixel: 1200, retryFailure: true)
+            if !Task.isCancelled { portrait = image }
+        }
+        .task(id: bannerURL ?? "") {
+            banner = nil
+            guard let url = ArtistImageURL.resolve(bannerURL, origin: store.origin) else { return }
+            let image = await CoverImagePipeline.shared.image(for: url, maxPixel: 1400, retryFailure: true)
+            if !Task.isCancelled { banner = image }
+        }
     }
 
+    private var hero: some View {
+        ZStack(alignment: .bottomLeading) {
+            GeometryReader { proxy in
+                ZStack {
+                    if let image = banner ?? portrait {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height).clipped()
+                    } else {
+                        // Album artwork is decorative, never presented as a verified portrait.
+                        if let first = tracks.first {
+                            Cover(track: first, origin: store.origin, pixelWidth: 480)
+                                .frame(width: proxy.size.width, height: proxy.size.height)
+                                .clipped().blur(radius: 34).opacity(0.65)
+                        } else {
+                            RadialGradient(colors: [appearance.accent.opacity(0.42), .black],
+                                           center: .top, startRadius: 12, endRadius: 420)
+                        }
+                        Image(systemName: "person.crop.circle")
+                            .font(.system(size: 76, weight: .ultraLight))
+                            .foregroundStyle(.white.opacity(0.28))
+                            .frame(maxHeight: .infinity, alignment: .top).padding(.top, 42)
+                    }
+                    LinearGradient(stops: [.init(color: .black.opacity(0.03), location: 0),
+                                           .init(color: .black.opacity(0.12), location: 0.32),
+                                           .init(color: .black.opacity(0.80), location: 0.76),
+                                           .init(color: .black, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                Text(name).font(.system(.largeTitle, design: .default).weight(.bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityLabel("Исполнитель " + name)
+                HStack(spacing: 8) {
+                    if let followers {
+                        Text(followers.formatted() + " подписчиков")
+                    } else if totalTracks != nil || !tracks.isEmpty {
+                        Text(trackCountText)
+                    }
+                }.font(.subheadline).foregroundStyle(.white.opacity(0.7))
+                playbackActions
+            }.padding(.horizontal, 20).padding(.bottom, 16)
+        }
+        .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 440 : 365)
+        .clipped()
+    }
+
+    private var isSaved: Bool { store.savedArtistNames.contains { ArtistNames.normalized($0) == ArtistNames.normalized(name) } }
     private var playbackActions: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
         return layout {
-            Button { playAll(shuffled: false) } label: {
-                Label("Слушать всё", systemImage: "play.fill")
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 16))
-                    .foregroundStyle(.black)
-            }
+            Button { store.toggleSavedArtist(name) } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: isSaved ? "heart.fill" : "heart").font(.system(size: 25))
+                    Text(isSaved ? "Добавлен" : "Добавить").font(.caption)
+                }.frame(minWidth: 64, minHeight: 54)
+            }.accessibilityLabel(isSaved ? "Убрать из коллекции" : "Добавить в коллекцию")
             Button { playAll(shuffled: true) } label: {
-                Label("Перемешать", systemImage: "shuffle")
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-                    .foregroundStyle(.white)
-            }
+                VStack(spacing: 6) {
+                    Image(systemName: "shuffle").font(.system(size: 25))
+                    Text("Перемешать").font(.caption)
+                }.frame(minWidth: 64, minHeight: 54)
+            }.disabled(tracks.isEmpty)
+            Spacer(minLength: 0)
+            Button { playAll(shuffled: false) } label: {
+                Image(systemName: "play.fill").font(.system(size: 27, weight: .semibold))
+                    .frame(width: 65, height: 65)
+                    .background(.white, in: Circle()).foregroundStyle(.black)
+            }.disabled(tracks.isEmpty).accessibilityLabel("Слушать всё")
+        }.buttonStyle(.plain)
+    }
+
+    private var artistMenu: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ArtistPortrait(name: name, imageURL: profileImageURL, size: 60)
+                    Text(name).font(.title3.bold()).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }.padding(.bottom, 4)
+                Button {
+                    menuPresented = false
+                    Task { await store.rhythm(around: tracks) }
+                } label: {
+                    VStack(spacing: 5) {
+                        Text("Подборка по исполнителю").font(.caption).foregroundStyle(.secondary)
+                        Label(name, systemImage: "waveform").font(.headline)
+                    }.frame(maxWidth: .infinity, minHeight: 62)
+                        .nightwellFeatureCard(20, selected: true)
+                }.disabled(tracks.isEmpty)
+                VStack(spacing: 0) {
+                    Button { store.toggleSavedArtist(name); menuPresented = false } label: {
+                        actionRow(isSaved ? "Убрать из коллекции" : "Добавить в коллекцию",
+                                  isSaved ? "heart.fill" : "heart")
+                    }
+                    ShareLink(item: name + " · Nightwell Music\n" + store.origin.absoluteString) {
+                        actionRow("Поделиться", "square.and.arrow.up")
+                    }
+                    Button { store.toggleArtistHidden(name: name); menuPresented = false } label: {
+                        actionRow(store.isArtistHidden(name: name) ? "Вернуть в рекомендации" : "Не нравится",
+                                  "hand.thumbsdown")
+                    }
+                    Button {
+                        menuPresented = false
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            reportReason = ""; reportPresented = true
+                        }
+                    } label: {
+                        actionRow("Пожаловаться", "flag")
+                    }
+                }.nightwellFeatureCard(20)
+            }.buttonStyle(.plain).padding(20)
         }
-        .font(.subheadline.weight(.semibold))
-        .buttonStyle(.plain)
+    }
+
+    private func actionRow(_ title: String, _ symbol: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).font(.system(size: 22)).frame(width: 30)
+            Text(title).font(.body)
+            Spacer()
+        }.padding(.horizontal, 16).frame(minHeight: 54).contentShape(Rectangle())
     }
 
     private var trackCountText: String {
@@ -2832,11 +2960,13 @@ struct ArtistProfileView: View {
     @MainActor private func load() async {
         loading = true
         message = ""
-        profileImageURL = store.artistResults.first {
-            ArtistNames.normalized($0.name) == ArtistNames.normalized(name)
-        }?.image_url
-        totalTracks = nil
-        var combined = (tracks + store.catalog + store.results).filter { ArtistNames.track($0, includes: name) }
+        let known = (store.artistResults + store.searchArtistSuggestions).first {
+            ArtistNames.normalized($0.name) == ArtistNames.normalized(name) && $0.image_url != nil
+        }
+        profileImageURL = known?.image_url ?? profileImageURL
+        bannerURL = known?.banner_url ?? bannerURL
+        followers = known?.followers_count ?? followers
+        var combined = (tracks + store.catalog + store.results + store.favoriteTrackDetails + store.offline).filter { ArtistNames.track($0, includes: name) }
         tracks = unique(combined)
         let encoded = name.addingPercentEncoding(
             withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? ""
@@ -2847,9 +2977,13 @@ struct ArtistProfileView: View {
                     "/api/artists/profile?name=" + encoded, timeout: 12)
                 guard !Task.isCancelled else { return }
                 let confirmed = profile.tracks.filter { ArtistNames.track($0, includes: name) }
-                if !confirmed.isEmpty {
+                if ArtistNames.normalized(profile.artist.name) == ArtistNames.normalized(name) {
                     profileImageURL = profile.artist.image_url ?? profileImageURL
+                    bannerURL = profile.artist.banner_url ?? bannerURL
+                    followers = profile.artist.followers_count ?? followers
                     totalTracks = profile.total
+                }
+                if !confirmed.isEmpty {
                     combined += confirmed
                     tracks = unique(combined)
                     loading = false
