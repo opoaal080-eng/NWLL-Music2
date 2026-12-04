@@ -182,6 +182,50 @@ final class ArtworkCache {
         Arrays.sort(files,Comparator.comparingLong(File::lastModified));
         for(int i=0;i<files.length&&(files.length-i>100||bytes>128L*1024*1024);i++){long length=files[i].length();if(files[i].delete())bytes-=length;}
     }
+    /** Independent artist lookup and bounded on-device image cache. */
+    void loadArtistByName(ImageView target,String name,String knownUrl) {
+        loadArtistByName(target,name,knownUrl,null);
+    }
+    void loadArtistByName(ImageView target,String name,String knownUrl,java.util.function.Consumer<Bitmap> callback) {
+        if(closed||name==null||name.trim().isEmpty())return;
+        int size=sizeFor(target);
+        String identity="artist-name-v2|"+RecommendationOrder.key(name)+"|"+size;
+        if(!identity.equals(target.getTag()))target.setImageDrawable(null);
+        target.setTag(identity);
+        Bitmap cached=memory.get(identity);
+        if(cached!=null){target.setImageBitmap(cached);if(callback!=null)callback.accept(cached);return;}
+        if(temporarilyUnavailable(identity))return;
+        CompletableFuture<Bitmap> job=inFlight.computeIfAbsent(identity,k->submit(()->{
+            File folder=new File(context.getCacheDir(),"nightwell-artist-photos-v2");
+            File saved=new File(folder,digest(identity)+".image");
+            try{
+                if(saved.isFile()&&saved.length()<=5*1024*1024){
+                    Bitmap bitmap=decode(java.nio.file.Files.readAllBytes(saved.toPath()),size);
+                    if(bitmap!=null){memory.put(identity,bitmap);return bitmap;}
+                }
+            }catch(Exception ignored){}
+            String direct=DeviceArtistPhotos.lookup(name);
+            Bitmap bitmap=direct.isEmpty()?null:fetchArtistImage(direct,size,identity);
+            if(bitmap==null&&knownUrl!=null&&knownUrl.startsWith("https://"))bitmap=fetchArtistImage(knownUrl,size,identity);
+            if(bitmap!=null&&!closed&&(folder.exists()||folder.mkdirs())){
+                File temp=new File(folder,digest(identity)+"."+java.util.UUID.randomUUID()+".tmp");
+                try{try(FileOutputStream out=new FileOutputStream(temp)){bitmap.compress(Bitmap.CompressFormat.JPEG,90,out);}temp.renameTo(saved);}
+                catch(Exception ignored){}finally{temp.delete();}
+                if(savedCount.incrementAndGet()%10==0)prune(folder);
+            }
+            return bitmap;
+        }));
+        java.lang.ref.WeakReference<ImageView> ref=new java.lang.ref.WeakReference<>(target);
+        job.whenComplete((bitmap,error)->{
+            inFlight.remove(identity,job);
+            if(bitmap==null||error!=null){if(!closed)markUnavailable(identity);return;}
+            retryAfter.remove(identity);
+            main.post(()->{ImageView view=ref.get();if(!closed&&view!=null&&identity.equals(view.getTag())){
+                view.setImageBitmap(bitmap);if(callback!=null)callback.accept(bitmap);
+            }});
+        });
+    }
+
     /** Load a server-approved HTTPS artist portrait, never track cover art. */
     void loadArtist(ImageView target, String imageUrl) {
         if(closed)return;

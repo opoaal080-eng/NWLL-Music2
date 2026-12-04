@@ -18,6 +18,17 @@ final class NightwellDialog extends Dialog {
     private final LinkedHashMap<Integer,Button> buttons=new LinkedHashMap<>();
     private boolean navigation;
     private boolean tall;
+    private boolean artistStyle;
+    private LinearLayout artistHeader;
+    NightwellDialog artistSurface(){artistStyle=true;return this;}
+    void artistPhoto(android.graphics.Bitmap bitmap){
+        if(!artistStyle||artistHeader==null||bitmap==null)return;
+        android.graphics.Bitmap tiny=android.graphics.Bitmap.createScaledBitmap(bitmap,12,12,true);
+        android.graphics.drawable.BitmapDrawable image=new android.graphics.drawable.BitmapDrawable(getContext().getResources(),tiny);
+        image.setGravity(Gravity.FILL);
+        GradientDrawable fade=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x66000000,0x33000000});
+        artistHeader.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{image,fade}));
+    }
     private Runnable backAction,extraAction;
     private LinearLayout shell;
     private final float density;
@@ -35,10 +46,14 @@ final class NightwellDialog extends Dialog {
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);requestWindowFeature(Window.FEATURE_NO_TITLE);
         shell=new BoundedColumn(getContext());shell.setOrientation(LinearLayout.VERTICAL);shell.setPadding(dp(20),dp(12),dp(20),dp(16));shell.setClipToPadding(false);
-        shell.setBackground(NightwellMaterial.sheet(getContext(),40));
+        if(artistStyle){
+            int[] colors;
+            switch(NightwellMaterial.theme(getContext())){case "vice":colors=new int[]{0xff241238,0xff10091c,0xff000000};break;case "winter":colors=new int[]{0xff10241d,0xff091511,0xff000000};break;default:colors=new int[]{0xff090b10,0xff000000,0xff000000};}
+            shell.setBackground(NightwellMaterial.shape(getContext(),colors,30));
+        }else shell.setBackground(NightwellMaterial.sheet(getContext(),40));
         View handle=new View(getContext());handle.setBackground(shape(0xff56575c,3));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);shell.addView(handle,hp);
         if(spec.title!=null&&spec.title.length()>0){
-            LinearLayout header=new LinearLayout(getContext());header.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout header=new LinearLayout(getContext());header.setGravity(Gravity.CENTER_VERTICAL);if(artistStyle)artistHeader=header;
             if(backAction!=null){NativeIconButton back=new NativeIconButton(getContext());back.setText("‹");back.setTextSize(21);back.setGravity(Gravity.CENTER);back.setTextColor(Color.WHITE);back.setBackground(touch(0x18ffffff,22));back.setContentDescription("Назад");back.setOnClickListener(v->{dismiss();backAction.run();});header.addView(back,new LinearLayout.LayoutParams(dp(44),dp(44)));}else if(!tall)header.addView(new View(getContext()),new LinearLayout.LayoutParams(dp(extraAction!=null?84:44),dp(44)));
             TextView title=text(spec.title,tall?(backAction==null?28:23):20);title.setGravity(tall?Gravity.CENTER_VERTICAL:Gravity.CENTER);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setMaxLines(tall?1:2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);if(tall)title.setAutoSizeTextTypeUniformWithConfiguration(17,backAction==null?28:23,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setPadding(dp(tall&&backAction!=null?11:4),0,dp(4),0);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
             if(extraAction!=null){NativeIconButton more=new NativeIconButton(getContext());more.setText("⋯");more.setGravity(Gravity.CENTER);more.setTextColor(Color.WHITE);more.setBackground(touch(0x18ffffff,22));more.setContentDescription("Дополнительные настройки");more.setOnClickListener(v->extraAction.run());header.addView(more,new LinearLayout.LayoutParams(dp(40),dp(40)));}
@@ -65,7 +80,7 @@ final class NightwellDialog extends Dialog {
             }shell.addView(actions,new LinearLayout.LayoutParams(-1,-2));
         }
         setContentView(shell);
-        Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.40f);window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.setNavigationBarColor(0xff111216);NightwellGlass.install(window,shell,40);}
+        Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.40f);window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.setNavigationBarColor(0xff111216);if(!artistStyle)NightwellGlass.install(window,shell,40);}
     }
     private void normalizeContentInsets(View view){
         if(view instanceof ScrollView){ScrollView scroll=(ScrollView)view;scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);if(scroll.getChildCount()==1)normalizeContentInsets(scroll.getChildAt(0));return;}
