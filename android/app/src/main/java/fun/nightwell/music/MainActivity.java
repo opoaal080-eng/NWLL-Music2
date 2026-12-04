@@ -480,6 +480,56 @@ public final class MainActivity extends Activity {
     private TextView transferNote;
     private int transferReadGeneration;
     private long libraryGeneration,lastResumeRefresh;
+    // UI state only. The server remains the authority for device limits.
+    private boolean deviceLimitReached,deviceAccessChecking;
+    private String deviceLimitMessage="";
+    private boolean deviceLimitError(Exception error){
+        return error instanceof NetworkRetry.HttpFailure&&((NetworkRetry.HttpFailure)error).deviceLimit();
+    }
+    private boolean restrictedLibraryScreen(){
+        return "Медиатека".equals(screen)||"Избранное".equals(screen)||"Плейлисты".equals(screen)||!selectedPlaylist.isEmpty();
+    }
+    private void markDeviceLimit(String message){
+        boolean changed=!deviceLimitReached;
+        deviceLimitReached=true;deviceAccessChecking=false;
+        deviceLimitMessage=message==null||message.isEmpty()?"Удали неиспользуемое устройство, чтобы подключить это.":message;
+        if(changed){
+            libraryGeneration++;favoriteRecoveryGeneration++;
+            if(!full&&restrictedLibraryScreen())showScreen();
+        }
+    }
+    private void clearDeviceLimit(){
+        deviceLimitReached=false;deviceAccessChecking=false;deviceLimitMessage="";
+    }
+    private boolean showDeviceLimitDialog(){
+        if(!deviceLimitReached)return false;
+        new NightwellDialog.Builder(this).setTitle("Лимит устройств достигнут")
+            .setMessage(deviceLimitMessage)
+            .setPositiveButton("Мои устройства",(d,w)->accountDevices())
+            .setNegativeButton("Закрыть",null).show();
+        return true;
+    }
+    private void showDeviceLimitLibrary(){
+        LinearLayout panel=column();panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.setPadding(dp(24),dp(28),dp(24),dp(28));
+        TextView title=text("Лимит устройств достигнут",25);
+        title.setTypeface(null,android.graphics.Typeface.BOLD);title.setGravity(Gravity.CENTER);
+        panel.addView(title,new LinearLayout.LayoutParams(-1,-2));
+        TextView detail=text(deviceLimitMessage,15);detail.setTextColor(NightwellMaterial.secondary(this));
+        detail.setGravity(Gravity.CENTER);detail.setPadding(0,dp(12),0,dp(20));
+        panel.addView(detail,new LinearLayout.LayoutParams(-1,-2));
+        TextView manage=sheetAction("Мои устройства",this::accountDevices);
+        panel.addView(manage,new LinearLayout.LayoutParams(-1,dp(52)));
+        TextView retry=sheetAction(deviceAccessChecking?"Проверяем доступ…":"Проверить доступ",()->{
+            if(deviceAccessChecking)return;deviceAccessChecking=true;showScreen();load();
+        });
+        retry.setEnabled(!deviceAccessChecking);
+        LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(8);panel.addView(retry,rp);
+        TextView offline=sheetAction("Офлайн-треки",()->navigate("Офлайн"));
+        LinearLayout.LayoutParams op=new LinearLayout.LayoutParams(-1,dp(48));op.topMargin=dp(8);panel.addView(offline,op);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(panel);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));configureDockScroll(scroll);
+    }
     private int connectionRecoveryAttempts;
     private final Runnable connectionRecovery=()->retryConnectionIfVisible();
     private void retryConnectionIfVisible(){if(visible&&!smokeMode&&!isDestroyed())load();}
@@ -1672,19 +1722,18 @@ public final class MainActivity extends Activity {
                                 .setNegativeButton("Отмена",null)
                                 .setPositiveButton("Удалить",(ask,which)->io.execute(()->{
                                     try{
-                                        api.request("api/devices/"+id,"DELETE",null);
-                                        if(!current){
-                                            // Claim the newly freed place right away, even if
-                                            // registration was refused when the account was full.
-                                            try{
-                                                api.request("api/devices/register","POST",
-                                                    new JSONObject()
-                                                        .put("device_id",NativeAPI.deviceID(this))
-                                                        .put("platform","android")
-                                                        .put("name",NativeAPI.deviceLabel()));
-                                            }catch(Exception ignored){}
-                                        }
-                                        ui.post(()->{if(dialog.isShowing())dialog.dismiss();accountDevices();});
+                                        if(!owner.equals(user))return;
+                                        api.request("api/devices/"+Uri.encode(id),"DELETE",null);
+                                        ui.post(()->{
+                                            if(isDestroyed()||!owner.equals(user))return;
+                                            if(dialog.isShowing())dialog.dismiss();
+                                            if(!current){
+                                                // Only a successful server registration can unlock the library.
+                                                deviceAccessChecking=deviceLimitReached;
+                                                if(deviceLimitReached&&!full&&restrictedLibraryScreen())showScreen();
+                                                load();
+                                            }else accountDevices();
+                                        });
                                     }catch(Exception error){
                                         ui.post(()->message.setText("Не удалось удалить: "+friendly(error)));
                                     }
@@ -1713,7 +1762,7 @@ public final class MainActivity extends Activity {
         else if(tab.equals("Профиль"))profile();
         else if(tab.equals("Только фон")||tab.equals("Показать интерфейс"))toggleBackgroundOnly();
         else if(tab.equals("Войти"))auth();
-        else if(tab.equals("Выйти")){cancelMix();accountRequest.cancel();task(()->{api.request("api/logout","POST",null);new SessionStore(this).clear();clearLibrarySnapshot();return new JSONObject();},v->{libraryGeneration++;user="";searchCache.clear();playlists=new JSONArray();selectedPlaylist="";sessionReady=true;api.updateCSRF("");getSharedPreferences("native-api",MODE_PRIVATE).edit().putString("account","").apply();catalog=new JSONArray();shown=new JSONArray();likes.clear();if(playback!=null)playback.stop();navigate("Главная");});}
+        else if(tab.equals("Выйти")){cancelMix();accountRequest.cancel();task(()->{api.request("api/logout","POST",null);new SessionStore(this).clear();clearLibrarySnapshot();return new JSONObject();},v->{libraryGeneration++;clearDeviceLimit();user="";searchCache.clear();playlists=new JSONArray();selectedPlaylist="";sessionReady=true;api.updateCSRF("");getSharedPreferences("native-api",MODE_PRIVATE).edit().putString("account","").apply();catalog=new JSONArray();shown=new JSONArray();likes.clear();if(playback!=null)playback.stop();navigate("Главная");});}
         else navigate(tab);
     }
 
@@ -2082,6 +2131,7 @@ public final class MainActivity extends Activity {
         body.removeAllViews();list=null;search=null;searchSuggestions=null;artistStrip=null;adapter=null;favoriteCount=null;
         if(dockContentHost!=null)dockContentHost.scrolling(!backgroundOnly&&!full&&!isLandscapeLayout()&&!screen.equals("Главная"));
         if(navigationGlassArtwork!=null)navigationGlassArtwork.includeContent(!backgroundOnly&&!full&&!isLandscapeLayout()&&!screen.equals("Главная"));
+        if(deviceLimitReached&&restrictedLibraryScreen()){showDeviceLimitLibrary();return;}
         if(screen.equals("Медиатека")){showLibraryOverview();return;}
         if(!screen.equals("Главная")){
             TextView title=text(screen,isLandscapeLayout()?21:34);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
@@ -2835,6 +2885,7 @@ public final class MainActivity extends Activity {
                 api.updateCSRF(me.optString("csrf",""));
                 JSONObject signedIn=me.optJSONObject("user");
                 String accountDeviceError="";
+                boolean accountDeviceLimit=false;
                 if(signedIn!=null){
                     try{
                         api.request("api/devices/register","POST",
@@ -2843,10 +2894,15 @@ public final class MainActivity extends Activity {
                                 .put("platform","android")
                                 .put("name",NativeAPI.deviceLabel()));
                     }catch(NetworkRetry.HttpFailure ex){
-                        if(ex.status!=404)accountDeviceError=ex.getMessage();
+                        if(ex.status!=404){
+                            accountDeviceError=ex.getMessage();
+                            // Registration endpoint returns 409 for a full device allowance.
+                            accountDeviceLimit=ex.deviceLimit()||ex.status==409;
+                        }
                     }
                 }
                 final String deviceRegistrationError=accountDeviceError;
+                final boolean registrationLimit=accountDeviceLimit;
                 ui.post(()->{
                     if(isDestroyed()||!accountRequest.complete(ticket))return;
                     connectionRecoveryAttempts=0;
@@ -2861,20 +2917,28 @@ public final class MainActivity extends Activity {
                     }
                     boolean accountChanged=!nextAccount.equals(user);
                     user=nextAccount;
+                    boolean wasLimited=deviceLimitReached;
+                    deviceAccessChecking=false;
+                    if(accountChanged||user.isEmpty()||deviceRegistrationError.isEmpty())clearDeviceLimit();
+                    if(registrationLimit)markDeviceLimit(deviceRegistrationError);
+                    if(wasLimited&&!deviceLimitReached&&status!=null)status.setText("");
                     if(!nextAccount.equals(getSharedPreferences("native-api",MODE_PRIVATE).getString("account","")))searchCache.clear();
                     if(accountChanged){restoreRecent();if(!user.isEmpty())restoreFavoriteIndex(user);}
                     getSharedPreferences("native-api",MODE_PRIVATE).edit().putString("account",user).apply();
                     sessionReady=true;
-                    if(!user.isEmpty())BackgroundDownloads.resumePreparation(this);
-                    if(playback!=null&&pendingDeepLinkTrack.isEmpty())playback.restorePlayback(origin,user);
+                    if(!user.isEmpty()&&deviceRegistrationError.isEmpty())BackgroundDownloads.resumePreparation(this);
+                    if(!deviceLimitReached&&playback!=null&&pendingDeepLinkTrack.isEmpty())playback.restorePlayback(origin,user);
                     if(!full&&!screen.equals("Поиск"))showScreen();
-                    openPendingTrack();
-                    if(!user.isEmpty()&&deviceRegistrationError.isEmpty())loadLibrary(user);
-                    if(!deviceRegistrationError.isEmpty())status.setText("Устройства: "+deviceRegistrationError);
+                    if(!deviceLimitReached)openPendingTrack();
+                    if(!user.isEmpty()&&deviceRegistrationError.isEmpty()&&!deviceLimitReached)loadLibrary(user);
+                    if(!deviceRegistrationError.isEmpty()&&status!=null)status.setText("Устройства: "+deviceRegistrationError);
                 });
             }catch(Exception ex){
                 ui.post(()->{
                     if(isDestroyed()||!accountRequest.complete(ticket))return;
+                    deviceAccessChecking=false;
+                    if(deviceLimitError(ex))markDeviceLimit(friendly(ex));
+                    else if(deviceLimitReached&&!full&&restrictedLibraryScreen())showScreen();
                     // Only an explicit unauthenticated response invalidates the local session.
                     // Temporary network failures must never discard saved account or music.
                     if(ex instanceof NetworkRetry.HttpFailure && ((NetworkRetry.HttpFailure)ex).status==401){
@@ -2882,6 +2946,7 @@ public final class MainActivity extends Activity {
                         clearLibrarySnapshot();
                         api.updateCSRF("");
                         libraryGeneration++;
+                        clearDeviceLimit();
                         user="";
                         catalog=new JSONArray();
                         shown=new JSONArray();
@@ -2909,6 +2974,7 @@ public final class MainActivity extends Activity {
         });
     }
     void loadLibrary(String account){
+        if(deviceLimitReached)return;
         final long revision=++libraryGeneration;
         final long favoritesAtStart=favoriteRevision;
         final NativeAPI client=api;
@@ -2919,7 +2985,9 @@ public final class MainActivity extends Activity {
                 ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)&&tracks!=null){
                     catalog=tracks;favoriteTracks.rememberLiked(tracks,likes);saveFavoriteIndex();saveLibrarySnapshot();checkAutoFavoriteDownloads();if(!full&&!screen.equals("Поиск"))showScreen();
                 }});
-            }catch(Exception ex){ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user))status.setText(friendly(ex));});}
+            }catch(Exception ex){ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)){
+                if(deviceLimitError(ex))markDeviceLimit(friendly(ex));else status.setText(friendly(ex));
+            }});}
         });
         io.execute(()->{
             try{
@@ -2939,9 +3007,10 @@ public final class MainActivity extends Activity {
                     if(!full&&(screen.equals("Избранное")||screen.equals("Медиатека")))showScreen();
                 }});
             }catch(Exception ex){ui.post(()->{
-                if(!isDestroyed()&&client==api&&revision==libraryGeneration&&
-                   account.equals(user)&&"Избранное".equals(screen))
-                    status.setText("Не удалось обновить избранное: "+friendly(ex));
+                if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)){
+                    if(deviceLimitError(ex))markDeviceLimit(friendly(ex));
+                    else if("Избранное".equals(screen))status.setText("Не удалось обновить избранное: "+friendly(ex));
+                }
             });}
         });
         io.execute(()->{
@@ -2952,9 +3021,10 @@ public final class MainActivity extends Activity {
                     playlists=items;ownedSearchIndex=null;saveLibrarySnapshot();warmPlaylistSearchIndex(items,account,revision);if(!full&&(screen.equals("Плейлисты")||screen.equals("Медиатека")))showScreen();
                 }});
             }catch(Exception ex){ui.post(()->{
-                if(!isDestroyed()&&client==api&&revision==libraryGeneration&&
-                   account.equals(user)&&"Плейлисты".equals(screen))
-                    status.setText("Не удалось обновить плейлисты: "+friendly(ex));
+                if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)){
+                    if(deviceLimitError(ex))markDeviceLimit(friendly(ex));
+                    else if("Плейлисты".equals(screen))status.setText("Не удалось обновить плейлисты: "+friendly(ex));
+                }
             });}
         });
     }
@@ -2973,7 +3043,7 @@ public final class MainActivity extends Activity {
             }else if(page!=null)navigate(page);}catch(JSONException e){throw new IllegalStateException(e);}}
     String friendly(Exception error){if(error instanceof java.net.UnknownHostException||error instanceof java.net.ConnectException||error instanceof java.net.SocketTimeoutException)return "Нет соединения. Офлайн-файлы доступны в меню.";String message=error.getMessage();return message!=null&&!message.startsWith("Unable")&&message.length()<180?message:"Не удалось выполнить действие. Повтори попытку.";}
     interface Work{JSONObject run()throws Exception;} interface Done{void run(JSONObject value);}
-    void task(Work work,Done done){if(isDestroyed()||io.isShutdown())return;try{io.execute(()->{try{JSONObject value=work.run();ui.post(()->{if(!isDestroyed())done.run(value);});}catch(Exception ex){ui.post(()->{if(!isDestroyed()&&status!=null)status.setText(friendly(ex));});}});}catch(java.util.concurrent.RejectedExecutionException busy){if(status!=null)status.setText("Слишком много запросов. Повтори чуть позже.");}}
+    void task(Work work,Done done){if(isDestroyed()||io.isShutdown())return;try{io.execute(()->{try{JSONObject value=work.run();ui.post(()->{if(!isDestroyed())done.run(value);});}catch(Exception ex){ui.post(()->{if(!isDestroyed()&&status!=null){if(deviceLimitError(ex))markDeviceLimit(friendly(ex));status.setText(friendly(ex));}});}});}catch(java.util.concurrent.RejectedExecutionException busy){if(status!=null)status.setText("Слишком много запросов. Повтори чуть позже.");}}
     // Fill a small playlist index one by one in a separate executor.
     // Search and all playback requests continue independently.
     private void warmPlaylistSearchIndex(JSONArray list,String owner,long revision){
@@ -3653,6 +3723,7 @@ public final class MainActivity extends Activity {
     void cancelMix(){waveRequest.cancel();mixing=false;}
     void wave(){wave(null);}
     private void wave(WaveSettings previous){
+        if(showDeviceLimitDialog())return;
         if(ChildPlaybackPolicy.read(this).enabled){status.setText("Подборка недоступна в детском режиме. Выбери одобренный трек.");return;}
         if(mixing)return;if(user.isEmpty()){auth();return;}
         final NativeAPI client=new NativeAPI(this,origin);
@@ -4826,6 +4897,7 @@ public final class MainActivity extends Activity {
     }
     private String playlistSnapshotKey(String id){return "playlist|"+origin+"|"+user+"|"+id;}
     void openPlaylist(JSONObject p){
+        if(showDeviceLimitDialog())return;
         final int gen=++generation;api.cancelSearch();
         if(pendingSearch!=null)ui.removeCallbacks(pendingSearch);
         final String id=p.optString("id");
@@ -5460,7 +5532,7 @@ public final class MainActivity extends Activity {
             });
         });
     }
-    void feature(String kind){if(kind.equals("appearance")){themesPanel();return;}if(kind.equals("stats")){musicIdentity();return;}loadPremium(()->{if(!premiumVerified){status.setText("Не удалось проверить Premium. Проверь подключение.");return;}if(!premiumAllowed()){status.setText("Для этой функции нужен Premium. Музыку можно слушать бесплатно.");return;}if(kind.equals("sound"))equalizerPanel();else if(kind.equals("appearance"))appearancePanel();else if(kind.equals("smart"))smartPanel();else statisticsPanel();});}
+    void feature(String kind){if(kind.equals("smart")&&showDeviceLimitDialog())return;if(kind.equals("appearance")){themesPanel();return;}if(kind.equals("stats")){musicIdentity();return;}loadPremium(()->{if(!premiumVerified){status.setText("Не удалось проверить Premium. Проверь подключение.");return;}if(!premiumAllowed()){status.setText("Для этой функции нужен Premium. Музыку можно слушать бесплатно.");return;}if(kind.equals("sound"))equalizerPanel();else if(kind.equals("appearance"))appearancePanel();else if(kind.equals("smart"))smartPanel();else statisticsPanel();});}
     void savePremium(TextView note){if(!premiumAllowed()){note.setText("Нужен действующий Premium");return;}String owner=user;try{JSONObject draft=new JSONObject(premiumPrefs.toString());draft.remove("aura_color_speed");task(()->api.request("api/premium/preferences","PUT",draft),data->{if(!owner.equals(user)){premiumUntil=0;applyPremium();return;}applyPremium();note.setText("Настройки сохранены в аккаунте.");});}catch(Exception e){note.setText("Не удалось сохранить настройки");}}
     private Dialog featureWindow;
     private Runnable presetAction;
@@ -5505,6 +5577,7 @@ public final class MainActivity extends Activity {
     }
     void appearancePanel(){themesPanel();}
     void dailyPublicPlaylists(){
+        if(showDeviceLimitDialog())return;
         final String owner=user;
         if(owner.isEmpty()){auth();return;}
         task(()->api.request("api/daily-public-playlists"),data->{

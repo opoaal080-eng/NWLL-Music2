@@ -143,10 +143,14 @@ final class NativeAPI {
     private JSONObject response(HttpURLConnection c)throws Exception {
         int code=c.getResponseCode();
         if(code>=300){
-            String message="Ошибка сервера: "+code;
-            try{message=new JSONObject(new String(read(c.getErrorStream(),64*1024),StandardCharsets.UTF_8)).optString("error",message);}
+            String message="Ошибка сервера: "+code, errorCode="";
+            try{
+                JSONObject error=new JSONObject(new String(read(c.getErrorStream(),64*1024),StandardCharsets.UTF_8));
+                message=error.optString("error",error.optString("detail",message));
+                errorCode=error.optString("code","");
+            }
             catch(Exception ignored){} // HTML/empty error bodies must retain the HTTP status.
-            throw new NetworkRetry.HttpFailure(code,message);
+            throw new NetworkRetry.HttpFailure(code,message,errorCode);
         }
         if(code==204||code==205||c.getContentLengthLong()==0)return new JSONObject();
         int limit=c.getURL().getPath().equals("/api/tracks")?32*1024*1024:4*1024*1024;

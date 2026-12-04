@@ -10,7 +10,12 @@ final class NetworkRetry {
     interface Sleeper { void sleep(long millis) throws InterruptedException; }
     static final class HttpFailure extends IOException {
         final int status;
-        HttpFailure(int status, String message) { super(message); this.status = status; }
+        final String code;
+        HttpFailure(int status, String message) { this(status,message,""); }
+        HttpFailure(int status, String message,String code) {
+            super(message); this.status = status; this.code=code==null?"":code;
+        }
+        boolean deviceLimit(){return status==409&&"device_limit".equals(code);}
     }
     static <T> T run(boolean safe, Cancelled cancelled, Operation<T> operation) throws Exception {
         return run(safe, cancelled, operation, Thread::sleep);
