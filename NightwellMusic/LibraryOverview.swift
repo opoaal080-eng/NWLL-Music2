@@ -329,24 +329,44 @@ private struct SavedArtistLibrary: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if store.savedArtistNames.isEmpty {
-                        ContentUnavailableView("Нет исполнителей", systemImage: "person.2",
-                            description: Text("Добавь исполнителя на его странице."))
+                if store.savedArtistNames.isEmpty {
+                    ContentUnavailableView("Нет исполнителей", systemImage: "person.2",
+                        description: Text("Добавь исполнителя на его странице."))
+                        .padding(20)
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                              alignment: .center, spacing: 16) {
+                        ForEach(store.savedArtistNames, id: \.self) { name in
+                            let known = (store.artistResults + store.searchArtistSuggestions).first {
+                                ArtistNames.normalized($0.name) == ArtistNames.normalized(name) && $0.image_url != nil
+                            }
+                            Button { selected = ArtistSelection(name: name) } label: {
+                                VStack(alignment: .leading, spacing: 9) {
+                                    Color.clear.aspectRatio(1, contentMode: .fit)
+                                        .overlay {
+                                            GeometryReader { proxy in
+                                                ArtistPortrait(name: name, imageURL: known?.image_url,
+                                                               size: proxy.size.width, square: true)
+                                            }
+                                        }
+                                        .clipped()
+                                    Text(name)
+                                        .font(.headline)
+                                        .lineLimit(2)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .padding(9)
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                                .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 24))
+                                .contentShape(RoundedRectangle(cornerRadius: 24))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(name)
+                            .contextMenu { Button("Убрать из коллекции", role: .destructive) { store.toggleSavedArtist(name) } }
+                        }
                     }
-                    ForEach(store.savedArtistNames, id: \.self) { name in
-                        Button { selected = ArtistSelection(name: name) } label: {
-                            HStack(spacing: 12) {
-                                let known = store.artistResults.first { ArtistNames.normalized($0.name) == ArtistNames.normalized(name) }
-                                ArtistPortrait(name: name, imageURL: known?.image_url, size: 46)
-                                Text(name).font(.headline)
-                                Spacer()
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                            }.frame(minHeight: 54).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        .contextMenu { Button("Убрать из коллекции", role: .destructive) { store.toggleSavedArtist(name) } }
-                    }
-                }.padding(20)
+                    .padding(16)
+                }
             }
             .navigationTitle("Исполнители")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { dismiss() } } }

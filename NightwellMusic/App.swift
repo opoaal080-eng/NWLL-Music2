@@ -2623,35 +2623,141 @@ enum ArtistImageURL {
     }
 }
 
+/// Independent, on-device artist lookup. No Nightwell API or credentials are required.
+actor DeviceArtistPhotoDirectory {
+    static let shared = DeviceArtistPhotoDirectory()
+    private let session: URLSession
+    private let storageKey = "nw-device-artist-photos-v1"
+    private var pending: [String: Task<URL?, Never>] = [:]
+    private var retryAfter: [String: Date] = [:]
+
+    private init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 6
+        config.timeoutIntervalForResource = 10
+        config.httpMaximumConnectionsPerHost = 3
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        session = URLSession(configuration: config)
+    }
+
+    private struct ResultPage: Decodable {
+        let data: [Artist]
+    }
+
+    private struct Artist: Decodable {
+        let name: String
+        let picture_big: String?
+    }
+
+    nonisolated static func matchingPhoto(in data: Data, name: String) -> URL? {
+        guard let page = try? JSONDecoder().decode(ResultPage.self, from: data) else { return nil }
+        let matches = page.data.filter { ArtistNames.normalized($0.name) == ArtistNames.normalized(name) }
+        // Ambiguous names must not silently select a different musician.
+        guard matches.count == 1, let raw = matches.first?.picture_big,
+              let url = URL(string: raw), url.scheme == "https",
+              let host = url.host?.lowercased(),
+              (host == "dzcdn.net" || host.hasSuffix(".dzcdn.net")),
+              url.user == nil, url.password == nil else { return nil }
+        // Deezer's empty/default artist pictures have no artwork hash.
+        let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard let index = parts.firstIndex(of: "artist"), parts.count > index + 1,
+              parts[index + 1].count == 32, parts[index + 1].allSatisfy({ $0.isHexDigit })
+        else { return nil }
+        return url
+    }
+
+    func photoURL(for name: String) async -> URL? {
+        let key = ArtistNames.normalized(name)
+        guard !key.isEmpty, !Task.isCancelled else { return nil }
+        let saved = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        if let raw = saved[key], let url = URL(string: raw) { return url }
+        if let deadline = retryAfter[key], deadline > Date() { return nil }
+        if let task = pending[key] { return await task.value }
+        var components = URLComponents(string: "https://api.deezer.com/search/artist")!
+        components.queryItems = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "25")]
+        guard let url = components.url else { return nil }
+        let task = Task<URL?, Never> {
+            do {
+                let (data, response) = try await session.data(from: url)
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+                return Self.matchingPhoto(in: data, name: name)
+            } catch { return nil }
+        }
+        pending[key] = task
+        let result = await task.value
+        pending[key] = nil
+        if let result {
+            var cache = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+            if cache.count >= 512, let first = cache.keys.first { cache.removeValue(forKey: first) }
+            cache[key] = result.absoluteString
+            UserDefaults.standard.set(cache, forKey: storageKey)
+        } else {
+            if retryAfter.count >= 512 { retryAfter.removeAll() }
+            retryAfter[key] = Date().addingTimeInterval(300)
+        }
+        return result
+    }
+
+    func forgetPhoto(for name: String, url: URL) {
+        let key = ArtistNames.normalized(name)
+        var cache = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        if cache[key] == url.absoluteString {
+            cache.removeValue(forKey: key)
+            UserDefaults.standard.set(cache, forKey: storageKey)
+            retryAfter[key] = Date().addingTimeInterval(60)
+        }
+    }
+}
+
+enum ArtistPhotoLoader {
+    static func image(name: String, raw: String?, origin: URL, maxPixel: Int) async -> UIImage? {
+        let known = ArtistImageURL.resolve(raw, origin: origin)
+        // Direct provider metadata, when available, does not need our server either.
+        if let known, known.host?.lowercased() != origin.host?.lowercased(),
+           let image = await CoverImagePipeline.shared.image(for: known, maxPixel: maxPixel) {
+            return image
+        }
+        guard !Task.isCancelled else { return nil }
+        if let direct = await DeviceArtistPhotoDirectory.shared.photoURL(for: name) {
+            if let image = await CoverImagePipeline.shared.image(for: direct, maxPixel: maxPixel) { return image }
+            if !Task.isCancelled { await DeviceArtistPhotoDirectory.shared.forgetPhoto(for: name, url: direct) }
+        }
+        guard !Task.isCancelled else { return nil }
+        // Compatibility with old server metadata, never required for independent search.
+        if let known, known.host?.lowercased() == origin.host?.lowercased() {
+            return await CoverImagePipeline.shared.image(for: known, maxPixel: maxPixel)
+        }
+        return nil
+    }
+}
+
 struct ArtistPortrait: View {
     @EnvironmentObject private var store: MusicStore
     let name: String
     let imageURL: String?
     var size: CGFloat = 94
+    var square: Bool = false
     @State private var portrait: UIImage?
-
-    private var validURL: URL? {
-        ArtistImageURL.resolve(imageURL, origin: store.origin)
-    }
 
     var body: some View {
         ZStack {
-            Circle().fill(.white.opacity(0.12))
+            Color.white.opacity(0.08)
             if let portrait {
                 Image(uiImage: portrait).resizable().scaledToFill()
-                    .frame(width: size, height: size).clipShape(Circle())
+                    .frame(width: size, height: size)
             } else {
                 Text(String(name.prefix(1)).uppercased())
-                    .font(.system(size: size * 0.46, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: size * 0.38, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.65))
             }
         }
         .frame(width: size, height: size)
-        .clipShape(Circle())
-        .task(id: validURL?.absoluteString ?? "") {
+        .clipShape(RoundedRectangle(cornerRadius: square ? 18 : size / 2))
+        .task(id: name + "|" + (imageURL ?? "") + "|" + String(Int(size))) {
             portrait = nil
-            guard let validURL else { return }
-            let picture = await CoverImagePipeline.shared.image(for: validURL, maxPixel: Int(size * 3), retryFailure: true)
+            let picture = await ArtistPhotoLoader.image(name: name, raw: imageURL,
+                                                        origin: store.origin, maxPixel: Int(size * 3))
             if !Task.isCancelled { portrait = picture }
         }
     }
@@ -2813,11 +2919,13 @@ struct ArtistProfileView: View {
             #endif
             await load()
         }
-        .task(id: profileImageURL ?? "") {
-            portrait = nil
-            guard let url = ArtistImageURL.resolve(profileImageURL, origin: store.origin) else { return }
-            let image = await CoverImagePipeline.shared.image(for: url, maxPixel: 1200, retryFailure: true)
-            if !Task.isCancelled { portrait = image }
+        .task(id: name + "|" + (profileImageURL ?? "")) {
+            #if DEBUG
+            if usesPreviewTracks { return }
+            #endif
+            let image = await ArtistPhotoLoader.image(name: name, raw: profileImageURL,
+                                                      origin: store.origin, maxPixel: 1200)
+            if !Task.isCancelled, let image { portrait = image }
         }
         .task(id: bannerURL ?? "") {
             banner = nil
