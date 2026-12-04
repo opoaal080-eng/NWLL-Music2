@@ -2627,7 +2627,7 @@ enum ArtistImageURL {
 actor DeviceArtistPhotoDirectory {
     static let shared = DeviceArtistPhotoDirectory()
     private let session: URLSession
-    private let storageKey = "nw-device-artist-photos-v1"
+    private let storageKey = "nw-device-artist-photos-v2"
     private var pending: [String: Task<URL?, Never>] = [:]
     private var retryAfter: [String: Date] = [:]
 
@@ -2646,25 +2646,97 @@ actor DeviceArtistPhotoDirectory {
     }
 
     private struct Artist: Decodable {
+        let id: Int?
         let name: String
         let picture_big: String?
+        let picture_xl: String?
+        let picture_medium: String?
+        let nb_fan: Int?
+    }
+
+    private struct TrackPage: Decodable {
+        struct Item: Decodable {
+            let artist: Artist?
+        }
+        let data: [Item]
+    }
+
+    private nonisolated static func selectArtist(_ artists: [Artist], name: String) -> Artist? {
+        let matches = artists.filter { ArtistNames.normalized($0.name) == ArtistNames.normalized(name) }
+        var unique: [Artist] = []
+        var ids = Set<Int>()
+        for candidate in matches {
+            if let id = candidate.id, !ids.insert(id).inserted { continue }
+            unique.append(candidate)
+        }
+        if unique.count == 1 { return unique.first }
+        let ranked = unique.sorted { ($0.nb_fan ?? 0) > ($1.nb_fan ?? 0) }
+        guard let best = ranked.first, ranked.count > 1, let fans = best.nb_fan,
+              fans >= 1000, Double(fans) >= 5 * Double(max(1, ranked[1].nb_fan ?? 0)),
+              ranked[1].nb_fan != nil else { return nil }
+        return best
+    }
+
+    private nonisolated static func photo(_ artist: Artist) -> URL? {
+        for raw in [artist.picture_xl, artist.picture_big, artist.picture_medium].compactMap({ $0 }) {
+            guard let url = URL(string: raw), url.scheme == "https",
+                  let host = url.host?.lowercased(),
+                  (host == "dzcdn.net" || host.hasSuffix(".dzcdn.net")),
+                  url.user == nil, url.password == nil else { continue }
+            let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
+            guard let index = parts.firstIndex(of: "artist"), parts.count > index + 1,
+                  parts[index + 1].count == 32, parts[index + 1].allSatisfy({ $0.isHexDigit }),
+                  parts[index + 1].contains(where: { $0 != "0" }) else { continue }
+            return url
+        }
+        return nil
     }
 
     nonisolated static func matchingPhoto(in data: Data, name: String) -> URL? {
-        guard let page = try? JSONDecoder().decode(ResultPage.self, from: data) else { return nil }
-        let matches = page.data.filter { ArtistNames.normalized($0.name) == ArtistNames.normalized(name) }
-        // Ambiguous names must not silently select a different musician.
-        guard matches.count == 1, let raw = matches.first?.picture_big,
-              let url = URL(string: raw), url.scheme == "https",
-              let host = url.host?.lowercased(),
-              (host == "dzcdn.net" || host.hasSuffix(".dzcdn.net")),
-              url.user == nil, url.password == nil else { return nil }
-        // Deezer's empty/default artist pictures have no artwork hash.
-        let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
-        guard let index = parts.firstIndex(of: "artist"), parts.count > index + 1,
-              parts[index + 1].count == 32, parts[index + 1].allSatisfy({ $0.isHexDigit })
-        else { return nil }
-        return url
+        guard let page = try? JSONDecoder().decode(ResultPage.self, from: data),
+              let artist = selectArtist(page.data, name: name) else { return nil }
+        return photo(artist)
+    }
+
+    private func request(_ path: String, query: [URLQueryItem] = []) async -> Data? {
+        guard !Task.isCancelled,
+              var components = URLComponents(string: "https://api.deezer.com" + path) else { return nil }
+        if !query.isEmpty { components.queryItems = query }
+        guard let url = components.url else { return nil }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return data
+        } catch { return nil }
+    }
+
+    private func lookup(_ name: String) async -> URL? {
+        let query = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "40")]
+        if let data = await request("/search/artist", query: query),
+           let page = try? JSONDecoder().decode(ResultPage.self, from: data),
+           let artist = Self.selectArtist(page.data, name: name) {
+            if let picture = Self.photo(artist) { return picture }
+            if let id = artist.id, let detail = await request("/artist/" + String(id)),
+               let full = try? JSONDecoder().decode(Artist.self, from: detail),
+               ArtistNames.normalized(full.name) == ArtistNames.normalized(name),
+               let picture = Self.photo(full) { return picture }
+        }
+        // Some artist searches omit a performer that is present in track results.
+        // Match artist metadata only; never use the track's album artwork.
+        if let data = await request("/search", query: query),
+           let page = try? JSONDecoder().decode(TrackPage.self, from: data) {
+            let matching = page.data.compactMap(\.artist).filter {
+                ArtistNames.normalized($0.name) == ArtistNames.normalized(name)
+            }
+            let ids = Set(matching.compactMap(\.id))
+            if ids.count == 1, let id = ids.first,
+               let detail = await request("/artist/" + String(id)),
+               let artist = try? JSONDecoder().decode(Artist.self, from: detail),
+               ArtistNames.normalized(artist.name) == ArtistNames.normalized(name) {
+                return Self.photo(artist)
+            }
+        }
+        return nil
     }
 
     func photoURL(for name: String) async -> URL? {
@@ -2674,15 +2746,8 @@ actor DeviceArtistPhotoDirectory {
         if let raw = saved[key], let url = URL(string: raw) { return url }
         if let deadline = retryAfter[key], deadline > Date() { return nil }
         if let task = pending[key] { return await task.value }
-        var components = URLComponents(string: "https://api.deezer.com/search/artist")!
-        components.queryItems = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "25")]
-        guard let url = components.url else { return nil }
         let task = Task<URL?, Never> {
-            do {
-                let (data, response) = try await session.data(from: url)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-                return Self.matchingPhoto(in: data, name: name)
-            } catch { return nil }
+            await self.lookup(name)
         }
         pending[key] = task
         let result = await task.value
@@ -2694,7 +2759,7 @@ actor DeviceArtistPhotoDirectory {
             UserDefaults.standard.set(cache, forKey: storageKey)
         } else {
             if retryAfter.count >= 512 { retryAfter.removeAll() }
-            retryAfter[key] = Date().addingTimeInterval(300)
+            retryAfter[key] = Date().addingTimeInterval(25)
         }
         return result
     }
@@ -2705,7 +2770,7 @@ actor DeviceArtistPhotoDirectory {
         if cache[key] == url.absoluteString {
             cache.removeValue(forKey: key)
             UserDefaults.standard.set(cache, forKey: storageKey)
-            retryAfter[key] = Date().addingTimeInterval(60)
+            retryAfter[key] = Date().addingTimeInterval(15)
         }
     }
 }
@@ -2805,9 +2870,11 @@ struct ArtistProfileView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            GeometryReader { geometry in
+                let topExtent = geometry.safeAreaInsets.top + 44
+                ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    hero
+                    hero(topExtent: topExtent)
                     VStack(alignment: .leading, spacing: 12) {
                         if loading {
                             HStack(spacing: 10) {
@@ -2853,8 +2920,10 @@ struct ArtistProfileView: View {
                                    startPoint: .top, endPoint: .bottom)
                 }.ignoresSafeArea()
             }
+            .ignoresSafeArea(edges: .top)
+            }
             .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            .overlay(alignment: .top) {
                 HStack {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
@@ -2871,11 +2940,22 @@ struct ArtistProfileView: View {
                 .shadow(color: .black.opacity(0.55), radius: 3, x: 0, y: 1)
                 .padding(.horizontal, 12)
                 .background {
-                    // A soft scrim keeps controls legible without a gray toolbar slab.
-                    LinearGradient(
-                        colors: [.black.opacity(0.76), .black.opacity(0.28), .clear],
-                        startPoint: .top, endPoint: .bottom
-                    )
+                    // Blur the actual full-bleed scroll content, including the status bar.
+                    Group {
+                        if banner != nil || portrait != nil {
+                            Rectangle().fill(.ultraThinMaterial)
+                                .overlay(.black.opacity(0.12))
+                        } else {
+                            Rectangle().fill(.black.opacity(0.65))
+                        }
+                    }
+                    .mask {
+                        LinearGradient(stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black, location: 0.65),
+                            .init(color: .clear, location: 1)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
                     .ignoresSafeArea(edges: .top)
                     .allowsHitTesting(false)
                 }
@@ -2935,7 +3015,7 @@ struct ArtistProfileView: View {
         }
     }
 
-    @ViewBuilder private var hero: some View {
+    @ViewBuilder private func hero(topExtent: CGFloat) -> some View {
         if let image = banner ?? portrait {
             ZStack(alignment: .bottomLeading) {
                 GeometryReader { proxy in
@@ -2951,13 +3031,13 @@ struct ArtistProfileView: View {
                 }
                 artistHeaderContent
             }
-            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 440 : 365)
+            .frame(minHeight: (dynamicTypeSize.isAccessibilitySize ? 440 : 365) + topExtent)
             .clipped()
         } else {
             // Missing or failed artwork is not a portrait. Use the existing
             // screen background and reserve no space for an unloaded image.
             artistHeaderContent
-                .padding(.top, 16)
+                .padding(.top, topExtent + 16)
         }
     }
 

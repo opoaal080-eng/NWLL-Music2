@@ -31,6 +31,15 @@ import UIKit
             name: "Big Baby Tape"))
     }
 
+    func testPhotoLookupAcceptsClearlyDominantExactNameAndAlternateSize() throws {
+        let url = "https://cdn-images.dzcdn.net/images/artist/0123456789abcdef0123456789abcdef/500x500.jpg"
+        let data = try JSONSerialization.data(withJSONObject: ["data": [
+            ["id": 11, "name": "Eminem", "nb_fan": 5000000, "picture_medium": url],
+            ["id": 12, "name": "Eminem", "nb_fan": 20]
+        ]])
+        XCTAssertEqual(DeviceArtistPhotoDirectory.matchingPhoto(in: data, name: "Eminem")?.absoluteString, url)
+    }
+
     func testArtistSheetRendersTrackWithoutAnAmbientTogetherSession() async throws {
         let store = MusicStore()
         let session = NightwellTogetherSession()

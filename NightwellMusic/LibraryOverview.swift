@@ -91,7 +91,12 @@ struct LibraryOverview: View {
         .scrollDismissesKeyboard(.interactively)
         }
         .sheet(isPresented: $showArtists) {
-            SavedArtistLibrary(togetherSession: togetherSession).environmentObject(store).nightwellFeatureSheet()
+            SavedArtistLibrary(togetherSession: togetherSession)
+                .environmentObject(store)
+                .nightwellLiveFeatureTheme()
+                .presentationBackground(.black)
+                .presentationCornerRadius(30)
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showListeningLibrary) {
             ListeningLibraryView().environmentObject(store).nightwellFeatureSheet()
@@ -324,53 +329,96 @@ private struct ListeningLibraryView: View {
 private struct SavedArtistLibrary: View {
     @EnvironmentObject private var store: MusicStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let togetherSession: NightwellTogetherSession
     @State private var selected: ArtistSelection?
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 0), spacing: 16, alignment: .top),
+              count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                if store.savedArtistNames.isEmpty {
-                    ContentUnavailableView("Нет исполнителей", systemImage: "person.2",
-                        description: Text("Добавь исполнителя на его странице."))
-                        .padding(20)
-                } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
-                              alignment: .center, spacing: 16) {
-                        ForEach(store.savedArtistNames, id: \.self) { name in
-                            let known = (store.artistResults + store.searchArtistSuggestions).first {
-                                ArtistNames.normalized($0.name) == ArtistNames.normalized(name) && $0.image_url != nil
-                            }
-                            Button { selected = ArtistSelection(name: name) } label: {
-                                VStack(alignment: .leading, spacing: 9) {
-                                    Color.clear.aspectRatio(1, contentMode: .fit)
-                                        .overlay {
-                                            GeometryReader { proxy in
-                                                ArtistPortrait(name: name, imageURL: known?.image_url,
-                                                               size: proxy.size.width, square: true)
-                                            }
-                                        }
-                                        .clipped()
-                                    Text(name)
-                                        .font(.headline)
-                                        .lineLimit(2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 22) {
+                    Text("Исполнители")
+                        .font(.largeTitle.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    if store.savedArtistNames.isEmpty {
+                        ContentUnavailableView("Нет исполнителей", systemImage: "person.2",
+                            description: Text("Добавь исполнителя на его странице."))
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+                            ForEach(store.savedArtistNames, id: \.self) { name in
+                                let known = (store.artistResults + store.searchArtistSuggestions).first {
+                                    ArtistNames.normalized($0.name) == ArtistNames.normalized(name) && $0.image_url != nil
                                 }
-                                .padding(9)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 24))
-                                .contentShape(RoundedRectangle(cornerRadius: 24))
+                                Button { selected = ArtistSelection(name: name) } label: {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Color.clear.aspectRatio(1, contentMode: .fit)
+                                            .overlay {
+                                                GeometryReader { proxy in
+                                                    ArtistPortrait(name: name, imageURL: known?.image_url,
+                                                                   size: proxy.size.width, square: true)
+                                                }
+                                            }
+                                            .clipShape(RoundedRectangle(cornerRadius: 18))
+                                            .nightwellThemeChrome(18)
+                                        Text(name)
+                                            .font(.headline.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(name)
+                                .contextMenu { Button("Убрать из коллекции", role: .destructive) { store.toggleSavedArtist(name) } }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(name)
-                            .contextMenu { Button("Убрать из коллекции", role: .destructive) { store.toggleSavedArtist(name) } }
                         }
                     }
-                    .padding(16)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Text("Готово")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(appearance.accent)
+                            .padding(.horizontal, 17)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .background {
+                    LinearGradient(colors: [.black.opacity(0.35), .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
                 }
             }
-            .navigationTitle("Исполнители")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { dismiss() } } }
+            .background {
+                NightwellThemedBackground {
+                    LinearGradient(colors: [Color(red: 0.035, green: 0.04, blue: 0.055), .black, .black],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+                .ignoresSafeArea()
+            }
         }
+        .preferredColorScheme(.dark)
         .fullScreenCover(item: $selected) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession).environmentObject(store)
         }
