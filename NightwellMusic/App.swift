@@ -2817,52 +2817,50 @@ struct ArtistProfileView: View {
         }
     }
 
-    private var hero: some View {
-        ZStack(alignment: .bottomLeading) {
-            GeometryReader { proxy in
-                ZStack {
-                    if let image = banner ?? portrait {
-                        Image(uiImage: image).resizable().scaledToFill()
-                            .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                    } else {
-                        // Album artwork is decorative, never presented as a verified portrait.
-                        if let first = tracks.first {
-                            Cover(track: first, origin: store.origin, pixelWidth: 480)
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                                .clipped().blur(radius: 34).opacity(0.65)
-                        } else {
-                            RadialGradient(colors: [appearance.accent.opacity(0.42), .black],
-                                           center: .top, startRadius: 12, endRadius: 420)
+    @ViewBuilder private var hero: some View {
+        if let image = banner ?? portrait {
+            ZStack(alignment: .bottomLeading) {
+                GeometryReader { proxy in
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height).clipped()
+                        .overlay {
+                            LinearGradient(stops: [.init(color: .black.opacity(0.03), location: 0),
+                                                   .init(color: .black.opacity(0.12), location: 0.32),
+                                                   .init(color: .black.opacity(0.80), location: 0.76),
+                                                   .init(color: .black, location: 1)],
+                                           startPoint: .top, endPoint: .bottom)
                         }
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 76, weight: .ultraLight))
-                            .foregroundStyle(.white.opacity(0.28))
-                            .frame(maxHeight: .infinity, alignment: .top).padding(.top, 42)
-                    }
-                    LinearGradient(stops: [.init(color: .black.opacity(0.03), location: 0),
-                                           .init(color: .black.opacity(0.12), location: 0.32),
-                                           .init(color: .black.opacity(0.80), location: 0.76),
-                                           .init(color: .black, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
                 }
+                artistHeaderContent
             }
-            VStack(alignment: .leading, spacing: 12) {
-                Text(name).font(.system(.largeTitle, design: .default).weight(.bold))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityLabel("Исполнитель " + name)
-                HStack(spacing: 8) {
-                    if let followers {
-                        Text(followers.formatted() + " подписчиков")
-                    } else if totalTracks != nil || !tracks.isEmpty {
-                        Text(trackCountText)
-                    }
-                }.font(.subheadline).foregroundStyle(.white.opacity(0.7))
-                playbackActions
-            }.padding(.horizontal, 20).padding(.bottom, 16)
+            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 440 : 365)
+            .clipped()
+        } else {
+            // Missing or failed artwork is not a portrait. Use the existing
+            // screen background and reserve no space for an unloaded image.
+            artistHeaderContent
+                .padding(.top, 16)
         }
-        .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 440 : 365)
-        .clipped()
+    }
+
+    private var artistHeaderContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(name).font(.system(.largeTitle, design: .default).weight(.bold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityLabel("Исполнитель " + name)
+            if let followers {
+                Text(followers.formatted() + " подписчиков")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.7))
+            } else if totalTracks != nil || !tracks.isEmpty {
+                Text(trackCountText)
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.7))
+            }
+            playbackActions
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 16)
     }
 
     private var isSaved: Bool { store.savedArtistNames.contains { ArtistNames.normalized($0) == ArtistNames.normalized(name) } }
