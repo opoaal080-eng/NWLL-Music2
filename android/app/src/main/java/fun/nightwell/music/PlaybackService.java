@@ -491,10 +491,12 @@ public final class PlaybackService extends MediaSessionService {
                 type==C.DATA_TYPE_MANIFEST ? source.createDataSource() : cached.createDataSource());
         androidx.media3.exoplayer.DefaultRenderersFactory renderers = new androidx.media3.exoplayer.DefaultRenderersFactory(this) {
             @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context context,boolean floats,boolean params) {
+                // Each renderer/sink owns its processor buffers and filter history. The preload builder
+                // can create additional renderer instances; only immutable settings are shared.
                 // PCM processors require the PCM path, including for HLS/AAC playback.
                 return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false).setEnableAudioTrackPlaybackParams(params)
-                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{premiumEqualizer,acoustic,new androidx.media3.exoplayer.audio.TeeAudioProcessor(audioMeter)}).build();
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{new PremiumEqualizer(premiumEqualizer),new AcousticProcessor(acoustic),new androidx.media3.exoplayer.audio.TeeAudioProcessor(audioMeter)}).build();
             }
         };
         // Small (350/1000 ms) restart buffers caused repeated audible stalls
@@ -596,6 +598,7 @@ public final class PlaybackService extends MediaSessionService {
                 if(state==Player.STATE_ENDED)refillWave();
             }
             @Override public void onPlayerError(androidx.media3.common.PlaybackException ex) {
+                android.util.Log.e("NightwellMusic","Playback failed: "+ex.getErrorCodeName(),ex);
                 cancelBufferingWatchdog();releaseHandedOff();
                 if (scheduleStreamRetry(ex)) return;
                 player.pause();

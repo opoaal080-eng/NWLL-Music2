@@ -3,17 +3,19 @@ package fun.nightwell.music;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import androidx.media3.common.C;
-import androidx.media3.common.audio.BaseAudioProcessor;
 import androidx.media3.common.audio.AudioProcessor;
 
 /** Always configured on the existing PCM path; zero mix passes PCM unchanged. */
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
-final class AcousticProcessor extends BaseAudioProcessor {
+final class AcousticProcessor extends PcmBufferProcessor {
     private static final class Settings {
         final String key;final double wet;
         Settings(String key,double wet){this.key=key;this.wet=wet;}
     }
     private volatile Settings requested=new Settings("",0);
+    private final AcousticProcessor settings;
+    AcousticProcessor(){settings=this;}
+    AcousticProcessor(AcousticProcessor controller){settings=controller;}
     private String appliedKey="";
     private double appliedWet;
     private AcousticRoom room;
@@ -29,14 +31,14 @@ final class AcousticProcessor extends BaseAudioProcessor {
         return f;
     }
     @Override public void queueInput(ByteBuffer input){
-        Settings next=requested;
+        Settings next=settings.requested;
         if(!appliedKey.equals(next.key)||(appliedWet>0&&next.wet==0)){
             if(room!=null)room.reset();
             appliedKey=next.key;
         }
         appliedWet=next.wet;
         input.order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer output=replaceOutputBuffer(input.remaining()).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer output=outputFor(input).order(ByteOrder.LITTLE_ENDIAN);
         if(appliedWet==0){
             channel=(channel+input.remaining()/2)%channels;
             output.put(input);output.flip();return;
