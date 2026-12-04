@@ -624,7 +624,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;scheduleHomeCoach();ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();if(!smokeMode){BackgroundDownloads.reconcile(this);BackgroundDownloads.resumePreparation(this);}if(artworkGlow!=null)artworkGlow.running(!smokeMode);ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
     @Override protected void onPause(){super.onPause();detachHomeCoach();if(redirectedToFirstRun)return;if(childEditingDialog!=null){childEditingDialog.dismiss();childEditingDialog=null;}ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(artworkGlow!=null)artworkGlow.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(artworkCache!=null)artworkCache.trimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)searchCache.clear();}
-    @Override protected void onDestroy(){detachHomeCoach();if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();searchIO.shutdownNow();artistSearchIO.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
+    @Override protected void onDestroy(){if(artistProfileWindow!=null)artistProfileWindow.dismiss();detachHomeCoach();if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();searchIO.shutdownNow();artistSearchIO.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     boolean isLandscapeLayout(){
         android.content.res.Configuration c=getResources().getConfiguration();
@@ -3028,7 +3028,7 @@ public final class MainActivity extends Activity {
             });}
         });
     }
-    void smokeFixture(String page){try{user="smoke";catalog=new JSONArray();for(int i=0;i<24;i++)catalog.put(new JSONObject().put("id",String.format(java.util.Locale.ROOT,"%032x",i+1)).put("title",i==0?"Очень длинное название трека, которое должно аккуратно поместиться":"Трек "+(i+1)).put("artist","Nightwell Music · Исполнитель"));queue=catalog;playlists=new JSONArray();for(int i=0;i<16;i++)playlists.put(new JSONObject().put("id","fixture"+i).put("name","Мой плейлист "+(i+1)));for(int i=0;i<catalog.length();i++)likes.add(catalog.getJSONObject(i).getString("id"));currentID=catalog.getJSONObject(0).getString("id");miniTitle.setText(catalog.getJSONObject(0).getString("title"));miniArtist.setText("Nightwell Music");if("playback-soak".equals(page)){navigate("Избранное");}else if(page!=null&&page.startsWith("home-coach-")){coachSmoke=true;homeCoachStep=Math.max(1,Math.min(3,Integer.parseInt(page.substring("home-coach-".length()))));navigate("Главная");}else if("transfer".equals(page)){nativeTransfer();}else if("menu".equals(page)){head.post(this::menu);}else if("profile".equals(page))profile();else if("player".equals(page))openPlayer();else if("player-lyrics".equals(page)){activeLyrics=new JSONObject().put("synced",true).put("lines",new JSONArray().put(new JSONObject().put("time",0).put("text","Nightwell Music")).put(new JSONObject().put("time",12).put("text","Синхронный текст песни")));openPlayer();togglePlayerLyrics();}else if("history".equals(page))showRecentLibrary();else if("identity".equals(page))musicIdentity();else if("settings-customization".equals(page))settingsPage("Кастомизация");else if("identity-stories".equals(page))showIdentityStories();else if("themes".equals(page))themesPanel();else if("child-mode".equals(page))childPlaybackPanel(false);else if("settings".equals(page))settings();else if("settings-playback".equals(page))settingsPage("Воспроизведение");else if("premium-sound".equals(page)||"premium-appearance".equals(page)){premiumOwner=user;premiumUntil=System.currentTimeMillis()+3600000;premiumChecked=System.currentTimeMillis();premiumPrefs=new JSONObject().put("bands",new JSONArray("[0,0,0,0,0]")).put("presets",new JSONObject()).put("theme","nightwell").put("ribbon_speed",1).put("ribbon_intensity",1);if("premium-sound".equals(page))equalizerPanel();else appearancePanel();}else if("wave-settings".equals(page))waveSettings();else if("auth".equals(page))auth();else if("queue".equals(page))showQueue();else if("playlist-tracks".equals(page))openPlaylist(playlists.getJSONObject(0));else if("favorites-outside-catalog".equals(page)){
+    void smokeFixture(String page){try{user="smoke";catalog=new JSONArray();for(int i=0;i<24;i++)catalog.put(new JSONObject().put("id",String.format(java.util.Locale.ROOT,"%032x",i+1)).put("title",i==0?"Очень длинное название трека, которое должно аккуратно поместиться":"Трек "+(i+1)).put("artist","Nightwell Music · Исполнитель"));queue=catalog;playlists=new JSONArray();for(int i=0;i<16;i++)playlists.put(new JSONObject().put("id","fixture"+i).put("name","Мой плейлист "+(i+1)));for(int i=0;i<catalog.length();i++)likes.add(catalog.getJSONObject(i).getString("id"));currentID=catalog.getJSONObject(0).getString("id");miniTitle.setText(catalog.getJSONObject(0).getString("title"));miniArtist.setText("Nightwell Music");if("playback-soak".equals(page)){navigate("Избранное");}else if(page!=null&&page.startsWith("home-coach-")){coachSmoke=true;homeCoachStep=Math.max(1,Math.min(3,Integer.parseInt(page.substring("home-coach-".length()))));navigate("Главная");}else if("transfer".equals(page)){nativeTransfer();}else if("menu".equals(page)){head.post(this::menu);}else if("profile".equals(page))profile();else if("player".equals(page))openPlayer();else if("player-lyrics".equals(page)){activeLyrics=new JSONObject().put("synced",true).put("lines",new JSONArray().put(new JSONObject().put("time",0).put("text","Nightwell Music")).put(new JSONObject().put("time",12).put("text","Синхронный текст песни")));openPlayer();togglePlayerLyrics();}else if("artist-profile".equals(page))openArtistProfile("Nightwell Music");else if("history".equals(page))showRecentLibrary();else if("identity".equals(page))musicIdentity();else if("settings-customization".equals(page))settingsPage("Кастомизация");else if("identity-stories".equals(page))showIdentityStories();else if("themes".equals(page))themesPanel();else if("child-mode".equals(page))childPlaybackPanel(false);else if("settings".equals(page))settings();else if("settings-playback".equals(page))settingsPage("Воспроизведение");else if("premium-sound".equals(page)||"premium-appearance".equals(page)){premiumOwner=user;premiumUntil=System.currentTimeMillis()+3600000;premiumChecked=System.currentTimeMillis();premiumPrefs=new JSONObject().put("bands",new JSONArray("[0,0,0,0,0]")).put("presets",new JSONObject()).put("theme","nightwell").put("ribbon_speed",1).put("ribbon_intensity",1);if("premium-sound".equals(page))equalizerPanel();else appearancePanel();}else if("wave-settings".equals(page))waveSettings();else if("auth".equals(page))auth();else if("queue".equals(page))showQueue();else if("playlist-tracks".equals(page))openPlaylist(playlists.getJSONObject(0));else if("favorites-outside-catalog".equals(page)){
                 JSONObject external=new JSONObject().put("id","external_test_9999").put("title","Трек из поиска, которого нет в каталоге").put("artist","Nightwell QA");
                 likes.add(external.optString("id"));favoriteTracks.remember(external);favoriteTracks.promote(external.optString("id"));
                 navigate("Избранное");
@@ -3562,100 +3562,249 @@ public final class MainActivity extends Activity {
         styleSheet(dialog);dialog.show();
     }
 
+    /** Artist profile owns the whole viewport, not a nested sheet. */
+    private Dialog artistProfileWindow;
+
+    private NativeIconButton artistControl(String symbol,String description,int size,int color,Runnable click){
+        NativeIconButton button=new NativeIconButton(this);
+        button.setText(symbol);button.setTextSize(size);button.setTextColor(color);
+        button.setGravity(Gravity.CENTER);button.setContentDescription(description);
+        button.setBackgroundColor(Color.TRANSPARENT);button.setOnClickListener(v->click.run());
+        return button;
+    }
+
+    private LinearLayout artistAction(String symbol,String label,Runnable click){
+        LinearLayout control=column();control.setGravity(Gravity.CENTER);
+        NativeIconButton icon=artistControl(symbol,label,29,Color.WHITE,click);
+        control.addView(icon,new LinearLayout.LayoutParams(dp(44),dp(40)));
+        TextView caption=text(label,12);caption.setGravity(Gravity.CENTER);
+        caption.setSingleLine(true);caption.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        caption.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        control.addView(caption,new LinearLayout.LayoutParams(-1,dp(22)));
+        control.setOnClickListener(v->click.run());
+        return control;
+    }
+
     private void openArtistProfile(String name) {
         final String artistName=name.trim();
-        if(artistName.isEmpty())return;
-        LinearLayout content=column();content.setBackground(NightwellMaterial.shape(this,artistBackground(),0));
+        if(artistName.isEmpty()||showDeviceLimitDialog())return;
+        if(artistProfileWindow!=null)artistProfileWindow.dismiss();
+        final Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        artistProfileWindow=dialog;
+        final String owner=user,server=origin;
+        final NativeAPI client=api;
+        dialog.setOnDismissListener(d->{if(artistProfileWindow==dialog)artistProfileWindow=null;});
+        final int bg=0xff000000;
+        FrameLayout root=new FrameLayout(this);root.setBackgroundColor(bg);
+        root.setFocusableInTouchMode(true);
+        ScrollView scroll=new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);scroll.setFillViewport(true);scroll.setClipToPadding(false);
+        LinearLayout content=column();content.setBackgroundColor(bg);
+        scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
+        root.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+
         FrameLayout hero=new FrameLayout(this);
+        hero.setBackground(NightwellMaterial.shape(this,artistBackground(),0));
         ImageView photo=new ImageView(this);photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
         hero.addView(photo,new FrameLayout.LayoutParams(-1,-1));
-        View shade=new View(this);shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0x22000000,0x00000000,0x88000000,0xff000000}));
+        View shade=new View(this);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0x66000000,0x08000000,0x18000000,0x99000000,bg}));
         hero.addView(shade,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout meta=column();meta.setPadding(dp(18),dp(12),dp(18),dp(18));
-        TextView title=text(artistName,31);title.setTypeface(null,android.graphics.Typeface.BOLD);meta.addView(title);
-        TextView info=text("Загружаем треки…",13);info.setTextColor(0xbbffffff);info.setPadding(0,dp(8),0,dp(16));meta.addView(info);
-        LinearLayout actions=row();
+        LinearLayout meta=column();meta.setPadding(dp(20),0,dp(20),dp(18));
+        TextView title=text(artistName,32);title.setTypeface(null,android.graphics.Typeface.BOLD);
+        title.setMaxLines(3);title.setAutoSizeTextTypeUniformWithConfiguration(23,32,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        meta.addView(title,new LinearLayout.LayoutParams(-1,dp(88)));
+        title.setGravity(Gravity.BOTTOM);
+        TextView info=text("Обновляем каталог…",14);info.setTextColor(0xbbffffff);
+        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,-2);ip.topMargin=dp(8);ip.bottomMargin=dp(14);meta.addView(info,ip);
+
         final JSONArray[] current={new JSONArray()};
-        TextView save=action(artistSaved(artistName)?"♥ Добавлен":"♡ Добавить",()->{});
-        save.setBackgroundColor(Color.TRANSPARENT);save.setOnClickListener(v->{toggleSavedArtist(artistName);save.setText(artistSaved(artistName)?"♥ Добавлен":"♡ Добавить");});
-        actions.addView(save,new LinearLayout.LayoutParams(0,dp(48),1));
-        TextView shuffle=action("Перемешать",()->{});shuffle.setBackgroundColor(Color.TRANSPARENT);
-        actions.addView(shuffle,new LinearLayout.LayoutParams(0,dp(48),1));
-        TextView playButton=action("▶",()->{});actions.addView(playButton,new LinearLayout.LayoutParams(dp(54),dp(48)));
-        meta.addView(actions);
-        hero.addView(meta,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));content.addView(hero,new LinearLayout.LayoutParams(-1,dp(350)));
-        LinearLayout trackSection=column();trackSection.setPadding(dp(18),dp(16),dp(18),dp(20));
-        TextView heading=text("Все треки",22);heading.setTypeface(null,android.graphics.Typeface.BOLD);trackSection.addView(heading);
-        EditText searchField=new EditText(this);searchField.setSingleLine(true);searchField.setHint("Найти трек");styleField(searchField);
-        trackSection.addView(searchField,new LinearLayout.LayoutParams(-1,dp(48)));
-        LinearLayout songs=column();trackSection.addView(songs);content.addView(trackSection);
-        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.addView(content);
-        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(artistName).setView(scroll).create().tall().artistSurface();
-        dialog.show();
-        playButton.setOnClickListener(v->{JSONObject first=current[0].optJSONObject(0);if(first!=null){dialog.dismiss();play(first,current[0],false);}});
-        shuffle.setOnClickListener(v->{ArrayList<JSONObject> list=new ArrayList<>();for(int i=0;i<current[0].length();i++){JSONObject t=current[0].optJSONObject(i);if(t!=null)list.add(t);}Collections.shuffle(list);if(!list.isEmpty()){dialog.dismiss();play(list.get(0),new JSONArray(list),false);}});
+        LinearLayout actions=row();actions.setGravity(Gravity.CENTER_VERTICAL);
+        final Runnable toggleSave=()->toggleSavedArtist(artistName);
+        final LinearLayout[] saveRef=new LinearLayout[1];
+        Runnable saveAction=()->{
+            toggleSave.run();
+            if(saveRef[0]!=null){
+                boolean saved=artistSaved(artistName);
+                ((TextView)saveRef[0].getChildAt(0)).setText(saved?"♥":"♡");
+                ((TextView)saveRef[0].getChildAt(0)).setContentDescription(saved?"Убрать из коллекции":"Добавить в коллекцию");
+                ((TextView)saveRef[0].getChildAt(1)).setText(saved?"Добавлен":"Добавить");
+            }
+        };
+        LinearLayout save=artistAction(artistSaved(artistName)?"♥":"♡",artistSaved(artistName)?"Добавлен":"Добавить",saveAction);saveRef[0]=save;
+        Runnable shuffled=()->{
+            ArrayList<JSONObject> items=new ArrayList<>();
+            for(int i=0;i<current[0].length();i++){JSONObject t=current[0].optJSONObject(i);if(t!=null)items.add(t);}
+            if(items.isEmpty())return;
+            Collections.shuffle(items);dialog.dismiss();play(items.get(0),new JSONArray(items),false);
+        };
+        LinearLayout shuffle=artistAction("⇄","Перемешать",shuffled);
+        actions.addView(save,new LinearLayout.LayoutParams(0,dp(66),1));
+        actions.addView(shuffle,new LinearLayout.LayoutParams(0,dp(66),1));
+        actions.addView(new View(this),new LinearLayout.LayoutParams(0,1,.55f));
+        NativeIconButton playButton=artistControl("▶","Воспроизвести",30,Color.BLACK,()->{
+            JSONObject first=current[0].optJSONObject(0);
+            if(first!=null){dialog.dismiss();play(first,current[0],false);}
+        });
+        GradientDrawable playCircle=new GradientDrawable();playCircle.setColor(Color.WHITE);playCircle.setCornerRadius(dp(32));playButton.setBackground(playCircle);
+        actions.addView(playButton,new LinearLayout.LayoutParams(dp(62),dp(62)));
+        meta.addView(actions,new LinearLayout.LayoutParams(-1,dp(66)));
+        hero.addView(meta,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+        int width=getResources().getDisplayMetrics().widthPixels;
+        int heroHeight=Math.max(dp(410),Math.min(dp(510),width+dp(45)));
+        content.addView(hero,new LinearLayout.LayoutParams(-1,heroHeight));
+
+        LinearLayout trackSection=column();trackSection.setPadding(dp(20),dp(8),dp(20),dp(22));
+        LinearLayout headingRow=row();
+        TextView heading=text("Все треки",24);heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        headingRow.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        TextView count=text("",14);count.setTextColor(0x88ffffff);headingRow.addView(count);
+        trackSection.addView(headingRow,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout searchPill=row();searchPill.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable pill=new GradientDrawable();pill.setColor(0x16ffffff);pill.setCornerRadius(dp(24));searchPill.setBackground(pill);
+        NativeIconButton searchIcon=artistControl("⌕","Поиск по трекам",22,0xbbffffff,()->{});
+        searchIcon.setClickable(false);
+        searchPill.addView(searchIcon,new LinearLayout.LayoutParams(dp(42),dp(44)));
+        EditText searchField=new EditText(this);searchField.setSingleLine(true);searchField.setHint("Найти трек");
+        searchField.setTextColor(Color.WHITE);searchField.setHintTextColor(0x88ffffff);
+        searchField.setTextSize(15);searchField.setBackgroundColor(Color.TRANSPARENT);searchField.setPadding(0,0,dp(12),0);
+        searchField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchPill.addView(searchField,new LinearLayout.LayoutParams(0,dp(44),1));
+        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,dp(48));sp.topMargin=dp(12);sp.bottomMargin=dp(12);trackSection.addView(searchPill,sp);
+        TextView feedback=text("",14);feedback.setTextColor(0x99ffffff);feedback.setPadding(dp(4),dp(12),dp(4),dp(12));feedback.setVisibility(View.GONE);
+        trackSection.addView(feedback);
+        LinearLayout songs=column();trackSection.addView(songs);
+        content.addView(trackSection,new LinearLayout.LayoutParams(-1,-2));
+
+        // One transparent toolbar over the actual photo. No separate bitmap strip,
+        // duplicate artist name or dialog margins.
+        FrameLayout toolbar=new FrameLayout(this);
+        View toolbarShade=new View(this);toolbarShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xb8000000,0x44000000,0x00000000}));
+        toolbar.addView(toolbarShade,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout nav=row();nav.setGravity(Gravity.CENTER_VERTICAL);nav.setPadding(dp(10),0,dp(10),0);
+        NativeIconButton back=artistControl("‹","Назад",28,Color.WHITE,dialog::dismiss);
+        nav.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        nav.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        NativeIconButton more=artistControl("⋯","Действия с исполнителем",25,Color.WHITE,()->{
+            String favorite=artistSaved(artistName)?"Убрать из коллекции":"Добавить в коллекцию";
+            NightwellDialog menu=new NightwellDialog.Builder(this).setTitle(artistName)
+                .setItems(new String[]{favorite,"Поделиться"},(d,index)->{
+                    if(index==0)saveAction.run();
+                    else{
+                        Intent share=new Intent(Intent.ACTION_SEND);share.setType("text/plain");
+                        share.putExtra(Intent.EXTRA_TEXT,artistName+" · Nightwell Music");
+                        startActivity(Intent.createChooser(share,"Поделиться"));
+                    }
+                }).create();menu.show();
+        });
+        nav.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        toolbar.addView(nav,new FrameLayout.LayoutParams(-1,dp(48),Gravity.BOTTOM));
+        root.addView(toolbar,new FrameLayout.LayoutParams(-1,dp(76),Gravity.TOP));
+        scroll.setOnScrollChangeListener((view,x,y,ox,oy)->{
+            float f=Math.max(0,Math.min(1,(float)y/Math.max(1,heroHeight-dp(100))));
+            toolbar.setBackgroundColor(((int)(f*235))<<24);
+        });
+
         Runnable render=()->{
             songs.removeAllViews();String needle=RecommendationOrder.key(searchField.getText().toString());
+            int shownCount=0;
             for(int i=0;i<current[0].length();i++){
                 JSONObject track=current[0].optJSONObject(i);if(track==null)continue;
                 if(!needle.isEmpty()&&!RecommendationOrder.key(track.optString("title")).contains(needle))continue;
-                LinearLayout line=row();line.setPadding(dp(8),dp(10),dp(8),dp(10));line.setBackground(NightwellMaterial.trackRow(this,false));
+                shownCount++;
+                LinearLayout line=row();line.setGravity(Gravity.CENTER_VERTICAL);line.setPadding(dp(9),dp(8),dp(6),dp(8));
+                GradientDrawable rowShape=new GradientDrawable();rowShape.setColor(track.optString("id").equals(currentID)?0x21ffffff:0x0cffffff);rowShape.setCornerRadius(dp(16));line.setBackground(rowShape);
                 ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                GradientDrawable corners=new GradientDrawable();corners.setColor(0xff15151a);corners.setCornerRadius(dp(10));cover.setBackground(corners);cover.setClipToOutline(true);
+                GradientDrawable corners=new GradientDrawable();corners.setColor(0xff17191d);corners.setCornerRadius(dp(10));cover.setBackground(corners);cover.setClipToOutline(true);
                 line.addView(cover,new LinearLayout.LayoutParams(dp(48),dp(48)));if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));
-                LinearLayout labels=column();labels.setPadding(dp(12),0,0,0);TextView song=text(track.optString("title"),16);song.setMaxLines(2);
-                TextView artist=text(track.optString("artist"),13);artist.setTextColor(0x99ffffff);labels.addView(song);labels.addView(artist);line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+                LinearLayout labels=column();labels.setPadding(dp(12),0,dp(6),0);
+                TextView song=text(track.optString("title"),16);song.setTypeface(null,android.graphics.Typeface.BOLD);song.setMaxLines(2);song.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                TextView artist=text(track.optString("artist"),13);artist.setTextColor(0x99ffffff);artist.setMaxLines(1);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                labels.addView(song);labels.addView(artist);line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+                NativeIconButton options=artistControl("⋯","Действия с треком",21,Color.WHITE,()->trackMenu(track));
+                line.addView(options,new LinearLayout.LayoutParams(dp(42),dp(44)));
                 LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(6);
                 line.setOnClickListener(v->{dialog.dismiss();play(track,current[0],false);});songs.addView(line,params);
             }
+            count.setText(String.valueOf(current[0].length()));
+            if(!needle.isEmpty()){feedback.setText(shownCount==0?"Ничего не найдено":"");feedback.setVisibility(shownCount==0?View.VISIBLE:View.GONE);}
+            else if(current[0].length()>0)feedback.setVisibility(View.GONE);
+            boolean ready=current[0].length()>0;playButton.setEnabled(ready);playButton.setAlpha(ready?1f:.45f);shuffle.setAlpha(ready?1f:.45f);
         };
         searchField.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render.run();}public void afterTextChanged(Editable s){}});
-        if(artworkCache!=null)artworkCache.loadArtistByName(photo,artistName,"",bitmap->{
-            if(!dialog.isShowing())return;
-            dialog.artistPhoto(bitmap);
-        });
-        String owner=user;
-        io.execute(()->{
-            JSONObject profile=null;
-            JSONArray candidates=null;
-            try {
-                String encoded=java.net.URLEncoder.encode(artistName,"UTF-8");
-                try {
-                    profile=api.request("api/artists/profile?name="+encoded);
-                    candidates=profile.optJSONArray("tracks");
-                }catch(Exception ex){
-                    // Older server may not have this route.
-                }
-                boolean anyCredited=false;
-                if(candidates!=null)for(int i=0;i<candidates.length();i++){
-                    JSONObject item=candidates.optJSONObject(i);
-                    if(trackByArtist(item,artistName)){anyCredited=true;break;}
-                }
-                if(!anyCredited){
-                    // Old directory indexed the uploader. Do not use its avatar/count.
-                    profile=null;
-                    JSONObject fallback=api.request("api/tracks?q="+encoded);
-                    candidates=fallback.optJSONArray("tracks");
-                }
-            } catch(Exception ex) {}
-            JSONArray filtered=new JSONArray();
-            if(candidates!=null)for(int i=0;i<candidates.length()&&filtered.length()<250;i++){
-                JSONObject track=candidates.optJSONObject(i);
-                if(trackByArtist(track,artistName))filtered.put(track);
+
+        // Render known tracks immediately, then merge exact artist matches from the server.
+        LinkedHashMap<String,JSONObject> cached=new LinkedHashMap<>();
+        for(JSONArray source:new JSONArray[]{catalog,shown,queue,favoriteTracks.visible(likes,catalog,queue,new JSONArray())}){
+            if(source==null)continue;
+            for(int i=0;i<source.length()&&cached.size()<250;i++){
+                JSONObject track=source.optJSONObject(i);
+                if(trackByArtist(track,artistName)&&!track.optString("id").isEmpty())cached.putIfAbsent(track.optString("id"),track);
             }
-            final JSONArray finalTracks=filtered;
-            final JSONObject finalProfile=profile;
-            ui.post(()->{
-                if(!dialog.isShowing()||!owner.equals(user))return;
-                JSONObject artist=finalProfile==null?null:finalProfile.optJSONObject("artist");
-                if(artist!=null&&photo.getDrawable()==null&&artworkCache!=null){
-                    artworkCache.loadArtistByName(photo,artistName,artist.optString("image_url"),bitmap->{if(dialog.isShowing())dialog.artistPhoto(bitmap);});
+        }
+        current[0]=new JSONArray(cached.values());
+        if(current[0].length()>0)info.setText(libraryCount(current[0].length(),"трек","трека","треков")+" · Обновляем");
+        render.run();
+        dialog.setContentView(root);
+        Window window=dialog.getWindow();
+        if(window!=null){
+            window.setBackgroundDrawableResource(android.R.color.black);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+            window.setStatusBarColor(Color.TRANSPARENT);window.setNavigationBarColor(Color.BLACK);
+            if(Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false);
+            else window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+        root.setOnApplyWindowInsetsListener((view,insets)->{
+            int top,bottom,left,right;
+            if(Build.VERSION.SDK_INT>=30){
+                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                top=bars.top;bottom=Math.max(bars.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom);left=bars.left;right=bars.right;
+            }else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();left=insets.getSystemWindowInsetLeft();right=insets.getSystemWindowInsetRight();}
+            FrameLayout.LayoutParams tp=(FrameLayout.LayoutParams)toolbar.getLayoutParams();tp.height=top+dp(48);toolbar.setLayoutParams(tp);
+            nav.setPadding(dp(10)+left,0,dp(10)+right,0);
+            scroll.setPadding(left,0,right,bottom);
+            return insets;
+        });
+        dialog.show();
+        if(window!=null){window.setLayout(-1,-1);if(Build.VERSION.SDK_INT>=30&&window.getInsetsController()!=null)window.getInsetsController().setSystemBarsAppearance(0,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}
+        root.requestFocus();root.requestApplyInsets();
+        if(artworkCache!=null)photo.post(()->{if(dialog.isShowing())artworkCache.loadArtistByName(photo,artistName,"");});
+        if(smokeMode){info.setText(libraryCount(current[0].length(),"трек","трека","треков"));return;}
+        io.execute(()->{
+            JSONObject profile=null;JSONArray candidates=null;Exception failure=null;
+            try{
+                String encoded=java.net.URLEncoder.encode(artistName,"UTF-8");
+                try{profile=client.request("api/artists/profile?name="+encoded);candidates=profile.optJSONArray("tracks");}
+                catch(Exception ex){if(deviceLimitError(ex))throw ex;}
+                boolean credited=false;
+                if(candidates!=null)for(int i=0;i<candidates.length();i++)if(trackByArtist(candidates.optJSONObject(i),artistName)){credited=true;break;}
+                if(!credited){
+                    profile=null;candidates=client.request("api/tracks?q="+encoded).optJSONArray("tracks");
                 }
+            }catch(Exception ex){failure=ex;}
+            LinkedHashMap<String,JSONObject> merged=new LinkedHashMap<>();
+            if(candidates!=null)for(int i=0;i<candidates.length()&&merged.size()<250;i++){
+                JSONObject track=candidates.optJSONObject(i);
+                if(trackByArtist(track,artistName)&&!track.optString("id").isEmpty())merged.put(track.optString("id"),track);
+            }
+            for(Map.Entry<String,JSONObject> entry:cached.entrySet())if(merged.size()<250)merged.putIfAbsent(entry.getKey(),entry.getValue());
+            final JSONArray finalTracks=new JSONArray(merged.values());final JSONObject finalProfile=profile;final Exception error=failure;
+            ui.post(()->{
+                if(!dialog.isShowing()||isDestroyed()||!owner.equals(user)||!server.equals(origin)||client!=api)return;
+                if(error!=null&&deviceLimitError(error)){dialog.dismiss();markDeviceLimit(friendly(error));showDeviceLimitDialog();return;}
+                JSONObject artist=finalProfile==null?null:finalProfile.optJSONObject("artist");
+                if(artist!=null&&photo.getDrawable()==null&&artworkCache!=null)artworkCache.loadArtistByName(photo,artistName,artist.optString("image_url"));
                 current[0]=finalTracks;
-                int total=finalProfile==null?finalTracks.length():finalProfile.optInt("total",finalTracks.length());
-                info.setText(total==0?"Треки пока не найдены":"Треки · "+total);
-                heading.setText("Все треки · "+finalTracks.length());render.run();
+                info.setText(libraryCount(finalTracks.length(),"трек","трека","треков"));
+                render.run();
+                if(error!=null||finalTracks.length()==0){
+                    feedback.setText(error!=null?"Не удалось обновить каталог. Нажми, чтобы повторить.":"Треки пока не найдены.");
+                    feedback.setVisibility(View.VISIBLE);
+                    if(error!=null)feedback.setOnClickListener(v->openArtistProfile(artistName));
+                }
             });
         });
     }
