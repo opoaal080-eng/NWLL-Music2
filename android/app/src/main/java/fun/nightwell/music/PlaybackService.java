@@ -58,6 +58,18 @@ public final class PlaybackService extends MediaSessionService {
     private long cachedQueueRevision=-1;
     private JSONArray cachedQueueTracks=new JSONArray(),cachedQueueIds=new JSONArray();
     private int bufferChoiceSeconds = 0; // 0: automatic time/size-based buffering
+    private boolean unmeteredConnection() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            return cm != null && !cm.isActiveNetworkMetered();
+        } catch (RuntimeException ignored) { return false; }
+    }
+    private long preferredPreloadUs() {
+        // Keep native Media3 preloading, not an additional download/decoder.
+        // On metered or unknown networks use the smaller existing budget.
+        return unmeteredConnection() ? 12_000_000L : 5_000_000L;
+    }
 
     // Share the actual prepared media source with the sole audible ExoPlayer.
     // No silent second decoder, repeated HLS manifest or throwaway playback buffer.
@@ -138,7 +150,7 @@ public final class PlaybackService extends MediaSessionService {
             if(preloadListener!=null){nextPreloader.removeListener(preloadListener);preloadListener=null;}
             if(pendingNextItem!=null){nextPreloader.remove(pendingNextItem);pendingNextItem=null;nextPreloader.invalidate();}
         }
-        if(player!=null&&handedOffItem==null)player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(5_000_000L));
+        if(player!=null&&handedOffItem==null)player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
     }
     void requestPrevious(boolean restart){
         cancelQueueBuild();
@@ -234,7 +246,7 @@ public final class PlaybackService extends MediaSessionService {
     }
     private void releaseHandedOff(){
         if(handedOffItem!=null&&nextPreloader!=null){nextPreloader.remove(handedOffItem);handedOffItem=null;nextPreloader.invalidate();}
-        if(player!=null&&pendingNextItem==null)player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(5_000_000L));
+        if(player!=null&&pendingNextItem==null)player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
     }
     private void commitPreparedNext(int ticket){
         if(!nextPreparing||ticket!=pendingNextGeneration||pendingNextItem==null)return;
@@ -502,7 +514,7 @@ public final class PlaybackService extends MediaSessionService {
         // Small (350/1000 ms) restart buffers caused repeated audible stalls
         // on bursty HLS streams. Keep a larger safety margin after rebuffers.
         // Auto balances startup time against buffered bytes. Manual choices prioritize time.
-        int playbackBufferMs = bufferChoiceSeconds == 0 ? 1000 : bufferChoiceSeconds * 1000;
+        int playbackBufferMs = bufferChoiceSeconds == 0 ? (unmeteredConnection() ? 1000 : 1500) : bufferChoiceSeconds * 1000;
         androidx.media3.exoplayer.DefaultLoadControl buffering = new androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(20000,60000,playbackBufferMs,Math.max(3000,playbackBufferMs))
             .setPrioritizeTimeOverSizeThresholds(bufferChoiceSeconds!=0).build();
@@ -514,7 +526,7 @@ public final class PlaybackService extends MediaSessionService {
                 .setMediaSourceFactory(fileSources).setLoadControl(buffering).setRenderersFactory(renderers);
         nextPreloader=preloadBuilder.build();
         player=preloadBuilder.buildExoPlayer();
-        player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(5_000_000L));
+        player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true);
         player.setHandleAudioBecomingNoisy(true);
@@ -557,7 +569,10 @@ public final class PlaybackService extends MediaSessionService {
                 if(playing) {
                     if(audibleAfterMs < 0 && startupAt > 0)
                         audibleAfterMs = Math.max(0,android.os.SystemClock.elapsedRealtime()-startupAt);
-                    // The native player preloads its own next playlist period.
+                    // Refresh the native preload budget on resume or after a network stall.
+                    // Do not interfere with an explicit prepared-source handoff.
+                    if(pendingNextItem==null&&handedOffItem==null)
+                        player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
                 }
                 waveHandler.removeCallbacks(fadeTick);if(playing)waveHandler.post(fadeTick);
             }

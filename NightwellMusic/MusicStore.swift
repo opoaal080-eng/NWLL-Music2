@@ -1230,8 +1230,9 @@ struct NightwellAccountDevicesResponse: Decodable {
             preloadTask?.cancel()
             preloadTask = nil
             if let at = clock.queue.firstIndex(where: { $0.id == clock.id }), account != nil, hasNetworkPath {
-                // Send the next 12 tracks; the server gives only the nearest two full audio prefetch.
-                let upcoming = Array(clock.queue.dropFirst(at + 1).prefix(12))
+                // The stream engine warms the nearest track's segments and
+                // two following manifests; avoid a long speculative queue.
+                let upcoming = Array(clock.queue.dropFirst(at + 1).prefix(3))
                 let api = api, origin = origin, playingID = clock.id
                 let ids = upcoming.map(\.id)
                 let shouldPreload = ids != lastPreloadIDs || Date().timeIntervalSince(lastPreloadAt) > 45
@@ -1239,7 +1240,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     preloadTask = Task(priority: .utility) {
                         // Don't start server-side preloads alongside the first stream request.
                         // Speculative downloads previously competed with audio for bandwidth.
-                        do { try await Task.sleep(nanoseconds: 650_000_000) } catch { return }
+                        do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
                         guard !Task.isCancelled, clock.id == playingID else { return }
                         lastPreloadIDs = ids
                         lastPreloadAt = Date()

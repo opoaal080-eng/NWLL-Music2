@@ -134,6 +134,7 @@ final class NativePlayer {
     private var nextAssetID: String?
     private var nextAssetWarmup: Task<Void, Never>?
     private var warmupGeneration = UUID()
+    private var nextWarmAttempt = 0.0
     private struct VerifiedNextAudio {
         let asset: AVURLAsset
         let requestIdentity: Int
@@ -157,6 +158,7 @@ final class NativePlayer {
         warmupGeneration = UUID()
         nextAssetWarmup?.cancel(); nextAssetWarmup = nil
         nextAsset = nil; nextAssetID = nil; verifiedNextAudio = nil
+        nextWarmAttempt = 0
     }
 
     // Only one AVPlayer owns decoding. Preparing the next AVURLAsset
@@ -714,6 +716,7 @@ final class NativePlayer {
     private var readyAfterSeconds: Double?
     private var audibleAfterSeconds: Double?
     private var streamStalls = 0
+    private var lastAdaptiveBufferCheck = 0.0
     var startupDiagnostics: String {
         let ready = readyAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
         let sound = audibleAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
@@ -779,7 +782,7 @@ final class NativePlayer {
                     // Start with a small forward buffer, then restore the user's
                     // full jitter-resistance preference after audio begins.
                     if self.current?.offline != true, let item = player.currentItem {
-                        item.preferredForwardBufferDuration = self.streamBufferSeconds
+                        self.updateAdaptiveBuffer(item, force: true)
                     }
                     if let item = player.currentItem {
                         self.scheduleLiveMeterActivation(for: item)
@@ -817,6 +820,13 @@ final class NativePlayer {
             }
             if self.checkMomentBoundary() { return }
             self.updateLoudnessLeveling()
+            if let item = self.player.currentItem, self.wantsPlay, self.audible {
+                self.updateAdaptiveBuffer(item)
+                if self.nextAssetWarmup == nil && ProcessInfo.processInfo.systemUptime >= self.nextWarmAttempt &&
+                    (self.verifiedNextAudio == nil || !AudioStreamPrefetch.isFresh(self.verifiedNextAudio!.checkedAt)) {
+                    self.prewarmNextAsset()
+                }
+            }
             self.refreshIndependentMeter(); self.refillWave(); self.publish()
         }
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
@@ -1077,6 +1087,27 @@ final class NativePlayer {
         return "api/stream/" + track.id + "?cache=1&format=" + format
     }
 
+    // Use real AVPlayer bandwidth observations rather than assuming Wi-Fi
+    // is always fast. Leave explicit user buffer settings unchanged.
+    private func updateAdaptiveBuffer(_ item: AVPlayerItem, force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard current?.offline != true, item.asset is AVURLAsset,
+              let asset = item.asset as? AVURLAsset, !asset.url.isFileURL,
+              force || now - lastAdaptiveBufferCheck >= 4 else { return }
+        lastAdaptiveBufferCheck = now
+        let target: Double
+        if streamBufferSeconds > 0 { target = streamBufferSeconds }
+        else if streamStalls > 0 { target = 8 }
+        else if let event = item.accessLog()?.events.last,
+                event.observedBitrate > 0, event.indicatedBitrate > 0 {
+            let ratio = event.observedBitrate / event.indicatedBitrate
+            target = ratio >= 4 ? 4 : (ratio >= 2 ? 6 : 8)
+        } else { target = 0 } // Preserve native automatic estimation until measured.
+        if abs(item.preferredForwardBufferDuration - target) > 0.1 {
+            item.preferredForwardBufferDuration = target
+        }
+    }
+
     private func prewarmNextAsset() {
         // Respect the user's explicit "play next" queue; never guess a
         // shuffle destination or prefetch an unrelated stream.
@@ -1108,7 +1139,9 @@ final class NativePlayer {
             let key = origin.absoluteString + "|" + offlineAccount + "|" + next.offlineAccount + "|" + next.id
             independentMeter.prewarm(key: key, local: saved)
         }
-        guard nextAssetWarmup == nil, wantsPlay else { return }
+        guard nextAssetWarmup == nil, wantsPlay,
+              ProcessInfo.processInfo.systemUptime >= nextWarmAttempt else { return }
+        nextWarmAttempt = ProcessInfo.processInfo.systemUptime + 12
         let ticket = UUID()
         warmupGeneration = ticket
         let sourceID = current?.id
@@ -1119,6 +1152,11 @@ final class NativePlayer {
             guard let self, !Task.isCancelled, self.warmupGeneration == ticket else { return }
             guard self.wantsPlay, self.audible, self.current?.id == sourceID,
                   self.nextAsset === asset else {
+                self.nextAssetWarmup = nil
+                return
+            }
+            if saved == nil, !self.enginePlayback.ready,
+               self.player.currentItem?.isPlaybackLikelyToKeepUp != true {
                 self.nextAssetWarmup = nil
                 return
             }
@@ -1171,6 +1209,7 @@ final class NativePlayer {
         warmupGeneration = UUID()
         nextAssetWarmup?.cancel(); nextAssetWarmup = nil
         startupUptime = ProcessInfo.processInfo.systemUptime
+        lastAdaptiveBufferCheck = 0; nextWarmAttempt = 0
         readyAfterSeconds = nil; audibleAfterSeconds = nil
         if !recovering { streamStalls = 0; recovery.cancel(resetBudget: true); independentMeter.cancel(); resumeAfterInterruption = false }
         loudnessAverage = 0; loudnessGain = 1
@@ -1306,6 +1345,10 @@ final class NativePlayer {
             object: item, queue: .main) { [weak self] _ in
                 guard let self, self.wantsPlay, self.itemGeneration == generation else { return }
                 self.streamStalls += 1
+                if self.streamBufferSeconds == 0 { self.updateAdaptiveBuffer(item, force: true) }
+                self.nextAssetWarmup?.cancel(); self.nextAssetWarmup = nil
+                self.warmupGeneration = UUID()
+                self.nextWarmAttempt = ProcessInfo.processInfo.systemUptime + 8
                 self.stallCheck?.cancel()
                 let stalledAt = self.player.currentTime().seconds
                 let check = DispatchWorkItem { [weak self] in
