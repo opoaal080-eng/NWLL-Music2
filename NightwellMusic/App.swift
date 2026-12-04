@@ -2761,8 +2761,18 @@ struct ArtistProfileView: View {
                     }.accessibilityLabel("Действия с исполнителем")
                 }
                 .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.55), radius: 3, x: 0, y: 1)
                 .padding(.horizontal, 12)
-                .background(.ultraThinMaterial)
+                .background {
+                    // A soft scrim keeps controls legible without a gray toolbar slab.
+                    LinearGradient(
+                        colors: [.black.opacity(0.76), .black.opacity(0.28), .clear],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                }
             }
         }
         .environmentObject(togetherSession)
