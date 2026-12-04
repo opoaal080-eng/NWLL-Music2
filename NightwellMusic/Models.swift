@@ -214,8 +214,7 @@ actor MusicAPI: LyricsService {
             "name": NightwellClientDevice.label,
             "device_id": NightwellClientDevice.id
         ]
-        if let saved {
-            parameters["device_id"] = saved.device_id
+        if let saved, saved.device_id == NightwellClientDevice.id {
             parameters["device_token"] = saved.device_token
             deviceToken = saved.device_token
         }
@@ -262,7 +261,8 @@ actor MusicAPI: LyricsService {
                 let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                 let message = payload?["error"] as? String ?? payload?["detail"] as? String
                 throw RequestRetry.HTTPFailure(status: http.statusCode,
-                    message: message ?? "Сервер недоступен. Повтори попытку.")
+                    message: message ?? "Сервер недоступен. Повтори попытку.",
+                    code: payload?["code"] as? String)
             }
             if data.isEmpty, method != "GET", let empty = OK(ok: true) as? T { return empty }
             return try JSONDecoder().decode(T.self, from: data)
@@ -271,6 +271,8 @@ actor MusicAPI: LyricsService {
     func downloadSupportAttachment(ticketID: String, attachmentID: String) async throws -> URL {
         guard let url = URL(string: "api/support/tickets/" + ticketID + "/attachments/" + attachmentID, relativeTo: origin) else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         if !deviceToken.isEmpty { request.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {

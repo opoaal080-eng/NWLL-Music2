@@ -243,47 +243,106 @@ struct NightwellAccountDevicesResponse: Decodable {
     @Published var accountDeviceNotice = ""
     @Published private(set) var accountDeviceSupported = false
 
+    @Published private(set) var deviceLimitReached = false
+    @Published private(set) var deviceAccessChecking = false
+    @Published private(set) var deviceLimitMessage = ""
+    private var deviceRegistrationRevision = UUID()
+
+    private func clearDeviceLimit() {
+        deviceLimitReached = false
+        deviceLimitMessage = ""
+    }
+
+    private func markDeviceLimit(_ failure: Error) {
+        let changed = !deviceLimitReached
+        deviceLimitReached = true
+        deviceLimitMessage = failure.localizedDescription
+        if changed {
+            libraryRefresh.cancel()
+            cancelWavePreparation()
+            searchTask?.cancel()
+            artistSearchTask?.cancel()
+            searchGeneration = UUID()
+            preloadTask?.cancel()
+            preloadTask = nil
+            stopLiveSync()
+            // Keep downloaded music available, but don't continue an online queue.
+            if clock.current?._offline != true {
+                NativePlayer.shared.stop()
+            }
+            lastConnectivityOnline = nil
+            syncPlaybackConnectivity()
+        }
+    }
+
+    private func handleDeviceLimit(_ failure: Error) {
+        if let response = failure as? RequestRetry.HTTPFailure, response.deviceLimit {
+            markDeviceLimit(response)
+        }
+    }
+
     func registerAccountDevice() async {
-        guard let user = account else { return }
+        guard let user = account else { clearDeviceLimit(); return }
+        let generation = sessionGeneration, server = origin, client = api
+        let revision = UUID()
+        deviceRegistrationRevision = revision
+        deviceAccessChecking = true
+        defer { if deviceRegistrationRevision == revision { deviceAccessChecking = false } }
         do {
-            try await api.bindDevice(account: user.id)
+            try await client.bindDevice(account: user.id)
+            guard sessionGeneration == generation, account?.id == user.id,
+                  origin == server, deviceRegistrationRevision == revision, !Task.isCancelled else { return }
+            clearDeviceLimit()
             accountDeviceSupported = true
             accountDeviceNotice = ""
             await refreshAccountDevices()
         } catch {
-            if let server = error as? RequestRetry.HTTPFailure, server.status == 404 {
-                accountDeviceSupported = false
-                accountDeviceNotice = "Обнови сервер Nightwell, чтобы управлять устройствами."
-            } else {
-                accountDeviceNotice = error.localizedDescription
-                if let server = error as? RequestRetry.HTTPFailure, server.status == 409 {
-                    self.error = "Достигнут лимит устройств. Открой профиль и отключи старое устройство."
-                }
+            guard sessionGeneration == generation, account?.id == user.id,
+                  origin == server, deviceRegistrationRevision == revision, !Task.isCancelled else { return }
+            accountDeviceNotice = error.localizedDescription
+            if let response = error as? RequestRetry.HTTPFailure,
+               response.deviceLimit || response.status == 409 {
+                markDeviceLimit(response)
+                await refreshAccountDevices()
             }
         }
     }
 
+    func recheckDeviceAccess() async {
+        guard !deviceAccessChecking, account != nil else { return }
+        await registerAccountDevice()
+        guard !deviceLimitReached else { return }
+        markServerReachable()
+        startLiveSync()
+        prepareNextWaveIfNeeded()
+        await refresh()
+    }
+
     func refreshAccountDevices() async {
-        guard account != nil else { accountDevices = []; accountDeviceSupported = false; return }
+        guard let owner = account?.id else { accountDevices = []; accountDeviceSupported = false; return }
+        let client = api, generation = sessionGeneration
         do {
-            let result: NightwellAccountDevicesResponse = try await api.request("/api/devices", timeout: 10)
+            let result: NightwellAccountDevicesResponse = try await client.request("/api/devices", timeout: 10)
+            guard generation == sessionGeneration, account?.id == owner else { return }
             accountDevices = result.devices
             accountDeviceLimit = result.limit
             accountDeviceSupported = true
-            accountDeviceNotice = ""
+            if !deviceLimitReached { accountDeviceNotice = "" }
         } catch {
+            guard generation == sessionGeneration, account?.id == owner else { return }
             accountDeviceSupported = false
             accountDeviceNotice = error.localizedDescription
         }
     }
 
     func removeAccountDevice(_ id: String) async {
-        guard account != nil, !id.isEmpty else { return }
+        guard let owner = account?.id, !id.isEmpty else { return }
+        let generation = sessionGeneration
         do {
             let _: OK = try await api.request("/api/devices/" + id, method: "DELETE", timeout: 10)
+            guard generation == sessionGeneration, account?.id == owner else { return }
             if id != NightwellClientDevice.id {
-                // A newly signed-in device can claim the freed slot immediately.
-                await registerAccountDevice()
+                await recheckDeviceAccess()
             } else {
                 await refreshAccountDevices()
             }
@@ -357,6 +416,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         remotePlaybackState = nil; hasRemotePlayback = false
     }
     private func startLiveSync() {
+        guard !deviceLimitReached else { return }
         stopLiveSync()
         guard account != nil else { return }
         let expected = account?.id
@@ -757,7 +817,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     // into its original online queue. An NWPath alone is not sufficient.
     private func syncPlaybackConnectivity() {
         let online: Bool
-        if !hasNetworkPath || connectionStatus == "Оффлайн" || connectionStatus == "Ограничен" { online = false }
+        if deviceLimitReached || !hasNetworkPath || connectionStatus == "Оффлайн" || connectionStatus == "Ограничен" { online = false }
         else if connectionStatus == "Онлайн" { online = true }
         else { return }
         guard lastConnectivityOnline != online || lastConnectivityRevision != offlineRevision else { return }
@@ -837,6 +897,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                 let wasOffline = self.connectionStatus == "Оффлайн" || self.connectionStatus == "Ограничен"
                 let changedAccount = self.account?.id != identity.user?.id
                 if changedAccount {
+                    self.clearDeviceLimit()
                     self.cancelWavePreparation()
                     self.waveStarterHistory.removeAll()
                     self.libraryRefresh.cancel()
@@ -853,8 +914,8 @@ struct NightwellAccountDevicesResponse: Decodable {
                 if changedAccount { self.restoreAutoFavoritesSetting(); self.startLiveSync() }
                 await client.setCSRF(identity.csrf)
                 if changedAccount || wasOffline {
-                    if let user = identity.user {
-                        try await client.bindDevice(account: user.id)
+                    if identity.user != nil {
+                        await self.registerAccountDevice()
                     } else {
                         await client.clearDeviceSession()
                     }
@@ -890,6 +951,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                       self.connectionCheckGeneration == checkID,
                       self.hasNetworkPath else { return }
                 if responded {
+                    self.handleDeviceLimit(error)
                     self.markServerReachable()
                 } else {
                     self.consecutiveConnectionFailures += 1
@@ -1065,6 +1127,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             let identity: Identity = try await client.request("/api/me", timeout: 10)
             guard generation == sessionGeneration, !Task.isCancelled else { return }
             if account?.id != identity.user?.id || (identity.user == nil && savedAccount != nil) {
+                clearDeviceLimit()
                 libraryRefresh.cancel()
                 catalog = []; likes = []; favoriteOrder = []; favoriteTrackDetails = []; playlists = []; lastWave = []; results = []
                 searchTask?.cancel(); artistSearchTask?.cancel(); searchGeneration = UUID(); searchCache.removeAll(); artistResults = []; artistSearchCache.removeAll()
@@ -1161,12 +1224,13 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
     private func restorePlayback(offlineOnly: Bool = false) {
         guard clock.current == nil, let memory = PlaybackMemory.read(origin, account?.id ?? "device") else { return }
+        let localOnly = offlineOnly || deviceLimitReached
         let local = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let items = memory.tracks.compactMap { track -> Track? in
-            if offlineOnly { return local[track.id] }; return track
+            if localOnly { return local[track.id] }; return track
         }
         let eligible = memory.holidayWave == true ? items.filter(HolidayWave.matches) : items
-        guard let selected = eligible.first(where: { $0.id == memory.id }) ?? (offlineOnly ? eligible.first : nil) else { return }
+        guard let selected = eligible.first(where: { $0.id == memory.id }) ?? (localOnly ? eligible.first : nil) else { return }
         NativePlayer.shared.prepare(["id": selected.id, "queue": eligible.map(\.dictionary), "account": account?.id ?? "device", "position": selected.id == memory.id ? memory.position * 1000 : 0, "wave": memory.wave, "holiday_wave": memory.holidayWave == true, "queued_ids": memory.queuedIDs ?? [], "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [])
         NativePlayer.shared.modes(repeatMode: memory.repeatMode, shuffle: memory.shuffle)
     }
@@ -1316,13 +1380,13 @@ struct NightwellAccountDevicesResponse: Decodable {
         previousPlaying = clock.playing; listeningDuration = clock.duration; listeningPosition = clock.position
     }
     func refresh() async {
-        guard let owner = account?.id else { return }
+        guard !deviceLimitReached, let owner = account?.id else { return }
         let client = api, server = origin, generation = sessionGeneration
         let network = networkGeneration
         await libraryRefresh.run { [weak self] in
             guard let self else { return }
             @MainActor func current() -> Bool {
-                !Task.isCancelled && self.hasNetworkPath &&
+                !Task.isCancelled && !self.deviceLimitReached && self.hasNetworkPath &&
                     self.networkGeneration == network && self.sessionGeneration == generation &&
                     self.account?.id == owner && self.origin == server
             }
@@ -1345,7 +1409,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     successes += 1
                     self.markServerReachable()
                     self.saveSessionSnapshot()
-                } catch { if current() { failures.append(error.localizedDescription) } }
+                } catch { if current() { failures.append(error.localizedDescription); self.handleDeviceLimit(error) } }
             }, likes: {
                 do {
                     let revision = self.likeRevision
@@ -1359,7 +1423,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     successes += 1
                     self.markServerReachable()
                     self.saveSessionSnapshot()
-                } catch { if current() { failures.append(error.localizedDescription) } }
+                } catch { if current() { failures.append(error.localizedDescription); self.handleDeviceLimit(error) } }
             }, playlists: {
                 do {
                     let value: PlaylistResult = try await client.request("/api/playlists", timeout: 10)
@@ -1369,7 +1433,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     successes += 1
                     self.markServerReachable()
                     self.saveSessionSnapshot()
-                } catch { if current() { failures.append(error.localizedDescription) } }
+                } catch { if current() { failures.append(error.localizedDescription); self.handleDeviceLimit(error) } }
             })
             guard current() else { return }
             // Persist known liked records before a future catalog refresh can
@@ -1424,6 +1488,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         connectionCheck = nil
         connectionCheckGeneration = UUID()
         if account?.id != user.id {
+            clearDeviceLimit()
             NativePlayer.shared.stop()
             catalog = []; likes = []; favoriteOrder = []; playlists = []; lastWave = []; results = []
             searchTask?.cancel(); artistSearchTask?.cancel(); searchGeneration = UUID(); searchCache = [:]; artistResults = []; artistSearchCache = [:]
@@ -1501,6 +1566,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             connectionCheck?.cancel(); connectionCheck = nil; connectionCheckGeneration = UUID(); sessionReady = false
             stopLiveSync()
             accountDevices = []; accountDeviceNotice = ""; accountDeviceSupported = false
+            clearDeviceLimit(); deviceAccessChecking = false; deviceRegistrationRevision = UUID()
             await api.clearDeviceSession()
             account = nil; profileNickname = ""; profileAvatar = nil; restoreAutoFavoritesSetting(); mixRecentIDs = []; cacheAccount(); catalog = []; results = []; likes = []; favoriteOrder = []; playlists = []; lastWave = []; query = ""; await api.setCSRF(nil)
         } catch { self.error = error.localizedDescription }
@@ -1585,6 +1651,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         }
     }
     func search() {
+        guard !deviceLimitReached else { return }
         ensureLibrarySearchIndex()
         searchTask?.cancel(); artistSearchTask?.cancel(); searchArtistSuggestionTask?.cancel()
         searchGeneration = UUID()
@@ -1846,9 +1913,14 @@ struct NightwellAccountDevicesResponse: Decodable {
         // Reuse the downloaded audio for tracks listed in favorites or playlists.
         let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard let selected = playbackSelection(track, downloaded: downloaded) else { return }
+        if deviceLimitReached && downloaded[selected.id] == nil {
+            error = deviceLimitMessage
+            return
+        }
         // Old restored queues may contain an _offline marker for a file that no
         // longer exists. Fall back to the online source instead of silence.
-        let localQueue = queue.map { item -> Track in
+        let permittedQueue = deviceLimitReached ? queue.filter { downloaded[$0.id] != nil } : queue
+        let localQueue = permittedQueue.map { item -> Track in
             if item.id == selected.id { return selected }
             if let local = downloaded[item.id] { return local }
             // The verified library snapshot is enough for upcoming entries;
@@ -1893,6 +1965,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     private func playSeededRhythm(seeds: [Track], startWithSeed: Track?) async {
+        guard !deviceLimitReached else { error = deviceLimitMessage; return }
         guard account != nil else { authPresented = true; return }
         guard !loading else { return }
         guard !seeds.isEmpty else { return }
@@ -2011,7 +2084,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var waveRetryAt = Date.distantPast
 
     private var waveScope: WaveScope? {
-        guard let owner = account?.id else { return nil }
+        guard !deviceLimitReached, let owner = account?.id else { return nil }
         return WaveScope(owner: owner, origin: origin, session: sessionGeneration,
                          settings: WaveSettings.read(origin, owner))
     }
@@ -2220,6 +2293,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     func wave() async {
+        guard !deviceLimitReached else { error = deviceLimitMessage; return }
         guard !loading else { return }
         guard let scope = waveScope else { authPresented = true; return }
         loading = true
@@ -2807,6 +2881,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         }
     }
     func download(_ list: [Track]) async {
+        guard !deviceLimitReached else { error = deviceLimitMessage; return }
         guard !list.isEmpty else { return }
         guard let account else { authPresented = true; return }
         // The user may lock the phone immediately after pressing Download.
@@ -2921,6 +2996,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         NativePlayer.shared.stop(); preloadTask?.cancel(); preloadTask = nil; lastPreloadIDs = []; lastPreloadAt = .distantPast; leaveSearch(); catalog = []; results = []; artistResults = []; playlists = []; likes = []; account = nil; profileNickname = ""; profileAvatar = nil; searchCache = [:]; artistSearchCache = [:]
         sessionGeneration = UUID(); starting = false; snapshotSaveTask?.cancel(); libraryRefresh.cancel(); connectionCheck?.cancel(); connectionCheck = nil; connectionCheckGeneration = UUID(); sessionReady = false
         stopLiveSync()
+        clearDeviceLimit(); deviceAccessChecking = false; deviceRegistrationRevision = UUID()
         origin = url; api = MusicAPI(origin: url); lastWave = []; restoreAutoFavoritesSetting(); cacheAccount(); await api.setCSRF(nil); UserDefaults.standard.set(url.absoluteString, forKey: "nightwell.server"); await start()
     }
 }
