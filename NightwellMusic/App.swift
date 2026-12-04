@@ -911,7 +911,8 @@ struct NativeRoot: View {
                     .nightwellEdgeBack { profileStatisticsPresented = false }
             }
             .fullScreenCover(isPresented: $profileAccessPresented) {
-                AccountAccessView(api: store.api, accountID: store.account?.id)
+                AccountAccessView(api: store.api, accountID: store.account?.id,
+                                      onDevicesChanged: { await store.recheckDeviceAccess() })
                     .nightwellEdgeBack { profileAccessPresented = false }
             }
             .sheet(isPresented: $widgetSetupPresented) {
@@ -921,7 +922,8 @@ struct NativeRoot: View {
             }
         }
         .fullScreenCover(isPresented: $accountAccessPresented) {
-            AccountAccessView(api: store.api, accountID: store.account?.id)
+            AccountAccessView(api: store.api, accountID: store.account?.id,
+                                      onDevicesChanged: { await store.recheckDeviceAccess() })
                 .nightwellEdgeBack { accountAccessPresented = false }
         }
         .sheet(isPresented: $widgetLinkSetupPresented) {
@@ -1712,7 +1714,10 @@ struct NativeRoot: View {
         // in place, so audio and artwork updates never jolt the whole layout.
         // Views from the outgoing screen are released after the brief fade.
         ZStack(alignment: .top) {
-            if store.screen == .playlists, let playlist = selectedPlaylist {
+            if store.deviceLimitReached && store.screen != .offline {
+                deviceLimitContent(bottomContentInset: bottomContentInset)
+                    .transition(screenChangeTransition)
+            } else if store.screen == .playlists, let playlist = selectedPlaylist {
                 PlaylistScreen(close: { closePlaylist() }, playlist: playlist,
                                embedded: true, bottomInset: bottomContentInset,
                                collapsed: $playlistDetailScrolled)
@@ -1727,6 +1732,52 @@ struct NativeRoot: View {
         .clipped()
         .ignoresSafeArea(.container, edges: .bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func deviceLimitContent(bottomContentInset: CGFloat) -> some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Image(systemName: "iphone.and.arrow.forward")
+                    .font(.system(size: 45, weight: .light))
+                    .foregroundStyle(appearance.accent)
+                    .padding(.bottom, 4)
+                Text("Лимит устройств достигнут")
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                Text(store.deviceLimitMessage.isEmpty
+                     ? "Удали неиспользуемое устройство, чтобы подключить этот iPhone."
+                     : store.deviceLimitMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button { accountAccessPresented = true } label: {
+                    Text("Мои устройства")
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .buttonStyle(NightwellFeatureButtonStyle(primary: true))
+                Button {
+                    Task { await store.recheckDeviceAccess() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if store.deviceAccessChecking { ProgressView().tint(appearance.accent) }
+                        Text(store.deviceAccessChecking ? "Проверяем доступ…" : "Проверить доступ")
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                }
+                .buttonStyle(NightwellFeatureButtonStyle())
+                .disabled(store.deviceAccessChecking)
+                Button("Офлайн-треки") { navigate(to: .offline) }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 38)
+            .padding(.bottom, max(24, bottomContentInset))
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
     }
 
     @ViewBuilder private func screenContent(for screen: MusicStore.Screen, bottomContentInset: CGFloat) -> some View {

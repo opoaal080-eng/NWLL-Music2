@@ -110,6 +110,7 @@ struct AccountAccessView: View {
     @Environment(\.nightwellAppearance) private var appearance
     let api: MusicAPI
     let accountID: String?
+    var onDevicesChanged: (@MainActor () async -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var devices: AccessDeviceList?
@@ -518,10 +519,19 @@ struct AccountAccessView: View {
         defer { loading = false }
         do {
             let registered: AccessDeviceList = try await api.request("api/devices")
-            let current: AccessFamilyState = try await api.request("api/family")
+            // Device management is exempt from the limit. A denied family
+            // request must never hide the list needed to free a device slot.
             devices = registered
-            family = current
             message = ""
+            do {
+                let current: AccessFamilyState = try await api.request("api/family")
+                family = current
+            } catch {
+                family = nil
+                if (error as? RequestRetry.HTTPFailure)?.deviceLimit != true {
+                    message = error.localizedDescription
+                }
+            }
         } catch {
             message = error.localizedDescription
         }
@@ -531,6 +541,9 @@ struct AccountAccessView: View {
         loading = true
         do {
             let _: OK = try await api.request(path, method: method)
+            if path.hasPrefix("api/devices/") && method == "DELETE" {
+                await onDevicesChanged?()
+            }
             loading = false
             await refresh()
         } catch {

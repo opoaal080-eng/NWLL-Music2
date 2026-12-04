@@ -2213,6 +2213,11 @@ final class NativePlayer {
         var request = URLRequest(url: origin.appendingPathComponent("api/offline-export/" + current.id))
         request.url = URL(string: "api/offline-export/" + current.id + "?download=true&wait=true", relativeTo: origin)
         request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
+        if let credential = try? AccountDeviceVault.read(origin: origin, account: offlineAccount) {
+            request.setValue(credential.device_token, forHTTPHeaderField: "X-NW-Device-Token")
+        }
         let download = EnvelopeDownload(origin: origin)
         eqDownload = download
         download.start(request) { [weak self] result in
@@ -2308,6 +2313,8 @@ final class NativePlayer {
         request.url = URL(string: "api/offline-export/" + current.id + "?download=true&wait=true", relativeTo: origin)
         request.timeoutInterval = 90
         for (name, value) in HTTPCookie.requestHeaderFields(with: cookies) { request.setValue(value, forHTTPHeaderField: name) }
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         independentMeter.prepare(key: key, local: local, request: request, origin: origin)
     }
     private func routeChanged(_ note: Notification) {

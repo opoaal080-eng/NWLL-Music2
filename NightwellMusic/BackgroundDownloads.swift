@@ -294,6 +294,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
         var request = URLRequest(url: job.origin.appendingPathComponent("api/offline-export/" + job.track.id))
         request.url = URL(string: "api/offline-export/" + job.track.id + "?download=true&wait=true", relativeTo: job.origin)
         request.timeoutInterval = 45
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         if let credential = try? AccountDeviceVault.read(origin: job.origin, account: job.account) {
             request.setValue(credential.device_token, forHTTPHeaderField: "X-NW-Device-Token")
         }
