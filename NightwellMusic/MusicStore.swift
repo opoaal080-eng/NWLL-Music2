@@ -768,10 +768,11 @@ struct NightwellAccountDevicesResponse: Decodable {
         // The old key stored only the host. Migrate it only for the standard server.
         let legacy = origin.host == "music.nightwell.fun" && origin.port == nil
             ? UserDefaults.standard.data(forKey: legacyKey) : nil
-        guard let data = UserDefaults.standard.data(forKey: key) ?? legacy ?? LocalFirstCache.shared.read(key) else { return }
+        guard let data = UserDefaults.standard.data(forKey: key) ?? LocalFirstCache.shared.read(key) ?? legacy else { return }
         guard let cache = try? JSONDecoder().decode(SessionSnapshot.self, from: data),
               cache.savedAt.timeIntervalSinceNow > -365 * 24 * 60 * 60,
               cache.savedAt.timeIntervalSinceNow < 5 * 60 else {
+            UserDefaults.standard.removeObject(forKey: key)
             UserDefaults.standard.removeObject(forKey: legacyKey)
             LocalFirstCache.shared.remove(key)
             return
