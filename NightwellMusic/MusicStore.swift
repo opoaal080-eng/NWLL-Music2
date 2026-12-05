@@ -939,7 +939,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     Task { [weak self] in
                         guard let self, self.sessionGeneration == session, self.origin == server,
                               self.hasNetworkPath else { return }
-                        await self.refresh()
+                        await self.refresh(forceCatalog: false)
                     }
                 }
             } catch {
@@ -1160,7 +1160,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             if account != nil {
                 Task { [weak self] in
                     guard let self, self.sessionGeneration == generation else { return }
-                    await self.refresh()
+                    await self.refresh(forceCatalog: false)
                 }
             }
         } catch {
@@ -1355,7 +1355,10 @@ struct NightwellAccountDevicesResponse: Decodable {
                         }
                         guard !Task.isCancelled, clock.id == playingID,
                               NativePlayer.shared.snapshot(includeQueue: false)["audible"] as? Bool == true else { return }
-                        let _: OK? = try? await api.request("/api/preload", method: "POST", body: ["ids": ids, "current_id": playingID], timeout: 10)
+                        let remoteIDs = upcoming.filter { !self.isDownloaded($0) }.map(\.id)
+                        if !remoteIDs.isEmpty {
+                            let _: OK? = try? await api.request("/api/preload", method: "POST", body: ["ids": remoteIDs, "current_id": playingID], timeout: 10)
+                        }
                         guard !Task.isCancelled, clock.id == playingID else { return }
                         await coverTask.value
                         await lyricTask.value
@@ -1379,7 +1382,10 @@ struct NightwellAccountDevicesResponse: Decodable {
         previousWave = state["wave"] as? Bool ?? false
         previousPlaying = clock.playing; listeningDuration = clock.duration; listeningPosition = clock.position
     }
-    func refresh() async {
+    // Keep global catalog refreshes separate from small account-data refreshes.
+    private var lastCatalogRefreshScope = ""
+    private var lastCatalogRefreshUptime = -Double.infinity
+    func refresh(forceCatalog: Bool = true) async {
         guard !deviceLimitReached, let owner = account?.id else { return }
         let client = api, server = origin, generation = sessionGeneration
         let network = networkGeneration
@@ -1391,16 +1397,22 @@ struct NightwellAccountDevicesResponse: Decodable {
                     self.account?.id == owner && self.origin == server
             }
             guard current() else { return }
+            let scope = server.absoluteString + "|" + owner + "|" + generation.uuidString
+            let catalogIsFresh = !self.catalog.isEmpty && self.lastCatalogRefreshScope == scope &&
+                ProcessInfo.processInfo.systemUptime - self.lastCatalogRefreshUptime < 300
             var successes = 0
             var failures: [String] = []
             // Each response updates its own section immediately; a slow catalogue
             // must not hold back favourites or playlists.
             await LibraryRefreshCoordinator.load(tracks: {
+                guard forceCatalog || !catalogIsFresh else { return }
                 do {
                     let value: TrackResult = try await client.request("/api/tracks", timeout: 15)
                     guard current() else { return }
                     let previous = self.favoriteDisplayTracks
                     self.catalog = value.tracks
+                    self.lastCatalogRefreshScope = scope
+                    self.lastCatalogRefreshUptime = ProcessInfo.processInfo.systemUptime
                     // Keep liked tracks that temporarily disappear from the catalog.
                     let savedIDs = Set(self.favoriteTrackDetails.map(\.id))
                     self.favoriteTrackDetails.append(contentsOf: previous.filter { !savedIDs.contains($0.id) })
@@ -1514,7 +1526,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         let generation = sessionGeneration
         Task { [weak self] in
             guard let self, self.sessionGeneration == generation else { return }
-            await self.refresh()
+            await self.refresh(forceCatalog: false)
         }
         if let id = pendingSharedTrackID {
             pendingSharedTrackID = nil
@@ -2520,12 +2532,17 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     func playlistTracks(_ id: String) async throws -> [Track] {
-        let key = playlistCacheKey(id)
+        let key = playlistCacheKey(id), generation = sessionGeneration, client = api, server = origin
         do {
-            let value: TrackResult = try await api.request("/api/playlists/" + id + "/tracks", timeout: 10)
+            let value: TrackResult = try await client.request("/api/playlists/" + id + "/tracks", timeout: 10)
+            guard !Task.isCancelled, generation == sessionGeneration, server == origin,
+                  key == playlistCacheKey(id) else { throw CancellationError() }
             if key != nil { persistPlaylistTracks(value.tracks, playlist: id) }
             return orderedPlaylistTracks(value.tracks, playlist: id)
         } catch {
+            guard !Task.isCancelled, generation == sessionGeneration, server == origin,
+                  key == playlistCacheKey(id) else { throw CancellationError() }
+            handleDeviceLimit(error)
             if key != nil, let saved = cachedPlaylistTracks(id) {
                 return saved
             }
@@ -2538,7 +2555,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             playlists.append(created)
             librarySearchIndexScope = ""
             saveSessionSnapshot()
-            await refresh()
+            await refresh(forceCatalog: false)
         } catch { self.error = error.localizedDescription }
     }
     // Copy with existing API routes. Never modify or delete the original.
@@ -2573,7 +2590,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                 error = "Копия создана, но сервер подтвердил не все треки. Проверь новый плейлист."
                 return
             }
-            await refresh()
+            await refresh(forceCatalog: false)
         } catch {
             guard current() else { return }
             if let copy {
@@ -2597,7 +2614,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             if let key = playlistCacheKey(id) { UserDefaults.standard.removeObject(forKey: key) }
             saveReplacementOrder([], collection: "playlist|" + id)
             saveSessionSnapshot()
-            await refresh()
+            await refresh(forceCatalog: false)
         } catch { self.error = error.localizedDescription }
     }
     func add(_ track: Track, playlist: Playlist, remove: Bool = false) async {
