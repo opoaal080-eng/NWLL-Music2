@@ -2022,6 +2022,7 @@ struct AuthSheet: View {
     @Environment(\.nightwellAppearance) private var appearance
     let close: () -> Void
     var required = false
+    var onSuccess: ((Bool) -> Void)? = nil
     @State private var revealPassword = false
     @EnvironmentObject var store: MusicStore
     @State private var email = ""
@@ -2064,7 +2065,8 @@ struct AuthSheet: View {
         .task {
             withAnimation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.65)) { checkVisible = true }
             do { try await Task.sleep(nanoseconds: 1_800_000_000) } catch { return }
-            close()
+            if let onSuccess { onSuccess(success == true) }
+            else { close() }
         }
     }
 

@@ -22,12 +22,14 @@ import UniformTypeIdentifiers
                     .task {
                         await store.start()
                         firstAuthCompleted = store.account != nil
+                        if firstAuthCompleted { firstRunCompleted = true }
                         firstSessionChecked = true
                     }
                 } else if !firstAuthCompleted {
-                    AuthSheet(close: {
-                        if store.account != nil { firstAuthCompleted = true }
-                    }, required: true)
+                    AuthSheet(close: {}, required: true, onSuccess: { registered in
+                        firstAuthCompleted = true
+                        if !registered { firstRunCompleted = true }
+                    })
                 } else {
                     NightwellFirstLaunch { firstRunCompleted = true }
                 }
@@ -399,6 +401,7 @@ private struct NightwellLibraryScrollTracker: ViewModifier {
 
 // Anchors are supplied by NativeHome itself; no fixed screen coordinates.
 struct NativeRoot: View {
+    @State private var registrationSetupPresented = false
     @Environment(\.nightwellAppearance) private var appearance
     @EnvironmentObject var store: MusicStore
     @State private var feature: PremiumFeatureView.Kind?
@@ -663,8 +666,15 @@ struct NativeRoot: View {
     }
 
     @ViewBuilder private var modalScene: some View {
-            if store.authPresented {
-                AuthSheet(close: { store.authPresented = false }, required: store.account == nil)
+            if registrationSetupPresented {
+                NightwellFirstLaunch { registrationSetupPresented = false }
+                    .background(Color.black.ignoresSafeArea())
+                    .zIndex(102)
+            } else if store.authPresented {
+                AuthSheet(close: { store.authPresented = false }, required: store.account == nil, onSuccess: { registered in
+                    store.authPresented = false
+                    registrationSetupPresented = registered
+                })
                     .transition(.opacity)
                     .zIndex(101)
             } else if supportPresented {
