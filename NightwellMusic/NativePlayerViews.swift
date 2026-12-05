@@ -2564,8 +2564,6 @@ struct NativeSettings: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     if let page = activePage {
-                        NightwellPanelIntro(icon: page.icon, title: page.rawValue,
-                                           subtitle: page.subtitle, tint: appearance.accent)
                         pageContents(for: page)
                     } else {
                         NightwellPanelIntro(icon: "gearshape", title: "Твой Nightwell",
