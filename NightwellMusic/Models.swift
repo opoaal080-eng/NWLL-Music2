@@ -194,6 +194,9 @@ actor MusicAPI: LyricsService {
     private let session: URLSession
     private var csrf = ""
     private var deviceToken = ""
+    private var waveAudioCache: [WaveStartupAudio] = []
+    private var audioCacheOwner = ""
+    private var audioCacheGeneration = UUID()
     init(origin: URL) {
         self.origin = origin
         let config = URLSessionConfiguration.default
@@ -204,9 +207,14 @@ actor MusicAPI: LyricsService {
         session = URLSession(configuration: config)
     }
     func setCSRF(_ value: String?) { csrf = value ?? "" }
-    func clearDeviceSession() { deviceToken = "" }
+    func clearDeviceSession() {
+        deviceToken = ""; audioCacheOwner = ""; audioCacheGeneration = UUID(); waveAudioCache.removeAll()
+    }
 
     func bindDevice(account: String) async throws {
+        if audioCacheOwner != account {
+            audioCacheOwner = account; audioCacheGeneration = UUID(); waveAudioCache.removeAll()
+        }
         deviceToken = ""
         let saved = try AccountDeviceVault.read(origin: origin, account: account)
         var parameters: [String: Any] = [
@@ -313,6 +321,13 @@ actor MusicAPI: LyricsService {
               !id.isEmpty, id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
               let url = URL(string: "api/offline-export/" + id + "?download=true&wait=true", relativeTo: origin)?.absoluteURL
         else { return nil }
+        // Reuse only complete audio already fetched by this account in the same quality.
+        // This cache never initiates additional downloads and is intentionally bounded.
+        waveAudioCache.removeAll { Date().timeIntervalSince($0.created) > 1800 || $0.owner != owner }
+        if let index = waveAudioCache.firstIndex(where: { $0.matches(id: id, origin: origin, owner: owner, quality: quality) }) {
+            let saved = waveAudioCache.remove(at: index); waveAudioCache.append(saved); return saved
+        }
+        let generation = audioCacheGeneration
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = .shared
         config.httpShouldSetCookies = true
@@ -344,6 +359,10 @@ actor MusicAPI: LyricsService {
             let result = WaveStartupAudio(id: id, origin: origin, owner: owner,
                                           quality: quality, url: target, asset: asset)
             destination = nil
+            if generation == audioCacheGeneration, audioCacheOwner == owner {
+                waveAudioCache.append(result)
+                if waveAudioCache.count > 3 { waveAudioCache.removeFirst(waveAudioCache.count - 3) }
+            }
             return result
         } catch {
             if let destination { try? FileManager.default.removeItem(at: destination) }

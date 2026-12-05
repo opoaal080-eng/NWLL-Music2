@@ -1802,24 +1802,24 @@ struct NativeRoot: View {
         case .likes:
             let tracks = favoriteTracks
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
                     collectionScrollMarker
 
                     // Match the opened-playlist layout, but display the actual
                     // gradient heart from the library instead of a cover mosaic.
                     HStack(alignment: .center, spacing: 16) {
-                        NightwellFavoriteHeartArtwork(width: 104, height: 108)
-                            .frame(width: 126, height: 130)
+                        NightwellFavoriteHeartArtwork(width: 78, height: 81)
+                            .frame(width: 94, height: 96)
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Text("Избранное")
-                                .font(.system(size: 28, weight: .bold, design: .rounded))
+                                .font(.system(size: 25, weight: .bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityAddTraits(.isHeader)
                             Text(favoritesCountLabel(tracks.count))
-                                .font(.system(size: 17, weight: .medium))
+                                .font(.system(size: 14, weight: .regular))
                                 .foregroundStyle(.white.opacity(0.60))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1828,50 +1828,20 @@ struct NativeRoot: View {
 
                     HStack(spacing: 10) {
                         Button {
-                            guard let first = tracks.first else { return }
-                            store.play(first, in: tracks)
-                        } label: {
-                            Label("Слушать", systemImage: "play.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: 52)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.black)
-                        .background(
-                            appearance.primaryFill,
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .disabled(tracks.isEmpty)
-                        .opacity(tracks.isEmpty ? 0.55 : 1)
-
+                            if let first = tracks.first { store.play(first, in: tracks) }
+                        } label: { CollectionPlayIcon(fill: appearance.primaryFill) }
+                            .disabled(tracks.isEmpty)
+                            .accessibilityLabel("Слушать")
+                        Button {
+                            let queue = tracks.shuffled()
+                            if let first = queue.first { store.play(first, in: queue) }
+                        } label: { CollectionActionIcon(symbol: "shuffle") }
+                            .disabled(tracks.isEmpty).accessibilityLabel("Перемешать")
                         Button {
                             Task { await store.rhythm(around: tracks) }
-                        } label: {
-                            Label("Твой ритм", systemImage: "waveform.path")
-                                .font(.system(size: 14, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: 52)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .background(
-                            appearance == .vice ? NightwellAppearance.pink.opacity(0.28) : Color.white.opacity(0.10),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .disabled(tracks.isEmpty || store.loading)
-                        .opacity(tracks.isEmpty ? 0.55 : 1)
-                    }
-
-                    HStack(spacing: 6) {
-                        Text("ТРЕКИ")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .tracking(1.5)
-                            .foregroundStyle(.white.opacity(0.74))
-                        Text("\(tracks.count)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.46))
-                            .monospacedDigit()
-                            .padding(.leading, 4)
-                        Spacer()
+                        } label: { CollectionActionIcon(symbol: "waveform.path") }
+                            .disabled(tracks.isEmpty || store.loading).accessibilityLabel("Твой ритм")
+                        Spacer(minLength: 0)
                         Menu {
                             Button("Недавно добавленные", systemImage: favoriteSort == "recent" ? "checkmark" : "clock") {
                                 changeFavoriteSort("recent")
@@ -1914,22 +1884,10 @@ struct NativeRoot: View {
                         }
                         .accessibilityLabel("Действия с избранным")
                     }
+                    .buttonStyle(.plain)
                     .foregroundStyle(.white.opacity(0.9))
-                    .padding(.top, 4)
 
-                    if store.likes.count > tracks.count {
-                        HStack(spacing: 8) {
-                            Image(systemName: "info.circle")
-                            Text("Не загружено: \(store.likes.count - tracks.count)")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Button("Обновить") { Task { await store.refresh() } }
-                                .buttonStyle(.plain)
-                                .fontWeight(.semibold)
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.65))
-                    }
-                    CollectionTrackSearch(tracks: tracks)
+                    CollectionTrackSearch(tracks: tracks, quiet: true, heading: "Треки")
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
@@ -1943,12 +1901,12 @@ struct NativeRoot: View {
             .id(librarySession.revision(for: .likes))
         case .playlists:
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     collectionScrollMarker
 
                     HStack(spacing: 12) {
                         Text("Плейлисты")
-                            .font(.system(size: 34, weight: .bold))
+                            .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(.white)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 0)
@@ -1957,12 +1915,6 @@ struct NativeRoot: View {
                                 .font(.system(size: 19, weight: .medium))
                                 .foregroundStyle(.white)
                                 .frame(width: 44, height: 44)
-                                .background(Color.white.opacity(0.075),
-                                            in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                        .strokeBorder(.white.opacity(0.11), lineWidth: 0.8)
-                                }
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Новый плейлист")
@@ -1970,15 +1922,10 @@ struct NativeRoot: View {
                     .padding(.top, 6)
 
                     HStack(spacing: 10) {
-                        Text("Мои плейлисты")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.86))
-                            .accessibilityAddTraits(.isHeader)
+                        Text("\(store.playlists.count) плейлистов")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                         Spacer()
-                        Text("\(store.playlists.count)")
-                            .font(.system(size: 12, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.47))
                         Menu {
                             Button("Исходный порядок", systemImage: activePlaylistOrganization.sort == .original ? "checkmark" : "list.bullet") {
                                 changePlaylistOrganization { $0.sort = .original }
@@ -2001,16 +1948,7 @@ struct NativeRoot: View {
                                             .font(.system(size: 19, weight: .regular))
                                             .foregroundStyle(.white.opacity(0.9))
                                             .frame(width: 44, height: 44)
-                                            .background {
-                                                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                                    .fill(LinearGradient(
-                                                        colors: [.white.opacity(0.14), .white.opacity(0.045)],
-                                                        startPoint: .topLeading, endPoint: .bottomTrailing))
-                                            }
-                                            .overlay {
-                                                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                                    .strokeBorder(.white.opacity(0.12), lineWidth: 0.75)
-                                            }
+                                            .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
                                             .overlay {
                                                 PlaylistDownloadRing(playlistID: playlist.id)
                                             }
@@ -2030,7 +1968,7 @@ struct NativeRoot: View {
                                         }
                                         Spacer(minLength: 0)
                                     }
-                                    .padding(.leading, 10)
+                                    .padding(.leading, 0)
                                     .padding(.vertical, 7)
                                     .contentShape(Rectangle())
                                 }
@@ -2080,17 +2018,6 @@ struct NativeRoot: View {
                                 .accessibilityLabel("Действия с плейлистом \(playlist.name)")
                             }
                             .frame(maxWidth: .infinity, minHeight: 62)
-                            .background {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(LinearGradient(
-                                        colors: [.white.opacity(0.075), .white.opacity(0.032)],
-                                        startPoint: .topLeading, endPoint: .bottomTrailing))
-                            }
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(.white.opacity(0.10), lineWidth: 0.8)
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .id(playlist.id)
                         }
                     }
@@ -2244,11 +2171,35 @@ enum CollectionSelection {
     }
 }
 
+private struct CollectionActionIcon: View {
+    let symbol: String
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 21, weight: .medium))
+            .frame(width: 44, height: 48)
+            .contentShape(Rectangle())
+    }
+}
+
+private struct CollectionPlayIcon: View {
+    let fill: Color
+    var body: some View {
+        Image(systemName: "play.fill")
+            .font(.system(size: 22, weight: .semibold))
+            .frame(width: 54, height: 54)
+            .background(fill, in: Circle())
+            .foregroundStyle(.black)
+    }
+}
+
 private struct CollectionTrackSearch: View {
     @EnvironmentObject private var store: MusicStore
     @Environment(\.nightwellAppearance) private var appearance
     let tracks: [Track]
     var playlist: Playlist? = nil
+    var quiet = false
+    var heading = "Треки"
+    @AppStorage("nw-collection-track-cards") private var trackCards = false
     @State private var query = ""
     @State private var expanded = false
     @State private var selecting = false
@@ -2262,7 +2213,10 @@ private struct CollectionTrackSearch: View {
     var body: some View {
         let results = CollectionTrackFilter.matching(tracks, query: query)
         VStack(alignment: .leading, spacing: 10) {
-            if !tracks.isEmpty {
+            if quiet {
+                quietSearchHeader(results: results)
+                if expanded { quietSearchField }
+            } else if !tracks.isEmpty {
                 HStack(spacing: 8) {
                     if expanded {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -2271,43 +2225,19 @@ private struct CollectionTrackSearch: View {
                             .submitLabel(.search)
                             .autocorrectionDisabled()
                             .accessibilityLabel("Поиск по трекам")
-                        Button {
-                            query = ""; focused = false; expanded = false
-                        } label: {
+                        Button(action: closeSearch) {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                                 .frame(width: 32, height: 36)
                         }.buttonStyle(.plain).accessibilityLabel("Закрыть поиск")
                     } else {
-                        Button {
-                            expanded = true; focused = true
-                        } label: {
+                        Button(action: openSearch) {
                             Label("Найти трек", systemImage: "magnifyingglass")
                                 .font(.subheadline)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .frame(minHeight: 40)
                         }.buttonStyle(.plain)
                     }
-                    Menu {
-                        Button("Выбрать треки", systemImage: "checkmark.circle") {
-                            selecting = true; selected = []; selectionMessage = ""
-                        }
-                        Button("Перемешать все", systemImage: "shuffle") {
-                            let queue = tracks.shuffled()
-                            if let first = queue.first { store.play(first, in: queue) }
-                        }
-                        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !results.isEmpty {
-                            Button("Слушать найденное", systemImage: "play.fill") {
-                                if let first = results.first { store.play(first, in: results) }
-                            }
-                            Button("Перемешать найденное", systemImage: "shuffle") {
-                                let queue = results.shuffled()
-                                if let first = queue.first { store.play(first, in: queue) }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "shuffle").frame(width: 40, height: 40)
-                            .contentShape(Rectangle())
-                    }.accessibilityLabel("Варианты воспроизведения")
+                    collectionMenu(results: results)
                 }
                 .padding(.horizontal, 10)
                 .nightwellFeatureCard(18, selected: expanded)
@@ -2349,7 +2279,7 @@ private struct CollectionTrackSearch: View {
                 Text("Ничего не найдено").font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 90)
             } else {
-                TrackList(tracks: results, playlist: playlist, embedded: true, playbackQueue: tracks)
+                TrackList(tracks: results, playlist: playlist, embedded: true, playbackQueue: tracks, quiet: quiet, cards: trackCards)
             }
         }
         .onChange(of: scope) { _, _ in
@@ -2357,6 +2287,94 @@ private struct CollectionTrackSearch: View {
             selecting = false; selected = []; copying = false
             operation = UUID(); selectionMessage = ""
         }
+    }
+
+    private func openSearch() {
+        expanded = true
+        focused = true
+    }
+
+    private func closeSearch() {
+        query = ""
+        focused = false
+        expanded = false
+    }
+
+    private func quietSearchHeader(results: [Track]) -> some View {
+        HStack(spacing: 2) {
+            Text(heading)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if !expanded {
+                Button(action: openSearch) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Найти трек")
+            }
+            collectionMenu(results: results)
+        }
+        .foregroundStyle(.white.opacity(0.9))
+    }
+
+    private var quietSearchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("Найти трек", text: $query)
+                .font(.subheadline)
+                .focused($focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .accessibilityLabel("Поиск по трекам")
+                .frame(maxWidth: .infinity)
+                .onSubmit { focused = false }
+            Button(action: closeSearch) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Закрыть поиск")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .frame(minHeight: 44)
+        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onAppear { focused = true }
+    }
+
+    private func collectionMenu(results: [Track]) -> some View {
+                    Menu {
+                        Button("Выбрать треки", systemImage: "checkmark.circle") {
+                            selecting = true; selected = []; selectionMessage = ""
+                        }
+                        Button("Перемешать все", systemImage: "shuffle") {
+                            let queue = tracks.shuffled()
+                            if let first = queue.first { store.play(first, in: queue) }
+                        }
+                        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !results.isEmpty {
+                            Button("Слушать найденное", systemImage: "play.fill") {
+                                if let first = results.first { store.play(first, in: results) }
+                            }
+                            Button("Перемешать найденное", systemImage: "shuffle") {
+                                let queue = results.shuffled()
+                                if let first = queue.first { store.play(first, in: queue) }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: quiet ? "ellipsis" : "shuffle")
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }.accessibilityLabel("Варианты воспроизведения")
     }
 
     private func selectionControls(visible: [Track]) -> some View {
@@ -2421,9 +2439,37 @@ struct TrackList: View {
     var playlist: Playlist? = nil
     var embedded = false
     var playbackQueue: [Track]? = nil
+    var quiet = false
+    var cards = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var cardColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 0), spacing: 16, alignment: .top),
+              count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
+    }
+
+    private var cardGrid: some View {
+        LazyVGrid(columns: cardColumns, alignment: .leading, spacing: 20) {
+            ForEach(tracks) { track in
+                NativeTrackRow(track: track, queue: playbackQueue ?? tracks,
+                               status: store.clock.status, playlist: playlist,
+                               quiet: quiet, card: true)
+                    .id(track.id)
+            }
+        }
+        .scrollTargetLayout()
+    }
+
+    @ViewBuilder private var collectionContent: some View {
+        if cards && !tracks.isEmpty {
+            cardGrid
+        } else {
+            rows
+        }
+    }
 
     private var rows: some View {
-        LazyVStack(spacing: 6) {
+        LazyVStack(spacing: quiet ? 2 : 6) {
             if tracks.isEmpty {
                 Text(store.account == nil && store.screen != .offline
                      ? "Войди в аккаунт или открой офлайн-файлы"
@@ -2432,7 +2478,7 @@ struct TrackList: View {
                     .padding(.top, 30)
             }
             ForEach(tracks) { track in
-                NativeTrackRow(track: track, queue: playbackQueue ?? tracks, status: store.clock.status, playlist: playlist)
+                NativeTrackRow(track: track, queue: playbackQueue ?? tracks, status: store.clock.status, playlist: playlist, quiet: quiet)
                     .id(track.id)
             }
         }
@@ -2442,9 +2488,9 @@ struct TrackList: View {
     @ViewBuilder var body: some View {
         Group {
             if embedded {
-                rows
+                collectionContent
             } else {
-                ScrollView { rows }
+                ScrollView { collectionContent }
                     .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
                     .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
                     .scrollDismissesKeyboard(.interactively)
@@ -2468,54 +2514,96 @@ struct NativeTrackRow: View {
     var playlist: Playlist?
     var onPlay: (() -> Void)? = nil
     var libraryPreview = false
+    var quiet = false
+    var card = false
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var showPlaylistTrackActions = false
     @State private var trackTool: TrackTool?
-    var body: some View {
-        HStack(spacing: 0) {
-            // One large hit target so tapping the thumbnail, title, artist,
-            // playback indicator, or empty area starts the song.
+    private var titleFont: Font {
+        if libraryPreview { return .body.weight(.medium) }
+        return .subheadline.weight(quiet ? .medium : .semibold)
+    }
+    private var coverSize: CGFloat { libraryPreview ? 56 : 46 }
+    private var coverRadius: CGFloat { libraryPreview || quiet ? 8 : 12 }
+    private var titleLines: Int { libraryPreview || quiet ? 1 : 2 }
+    private var verticalInset: CGFloat { quiet ? 5 : (libraryPreview ? 8 : 9) }
+    private var leadingInset: CGFloat { quiet ? 8 : (libraryPreview ? 0 : 12) }
+    private var rowMinimumHeight: CGFloat { quiet ? 50 : (libraryPreview ? 56 : 54) }
+    private var menuHeight: CGFloat { quiet ? 60 : (libraryPreview ? 72 : 70) }
+    private var rowFill: Color {
+        let active = status.id == track.id
+        if quiet { return active ? appearance.accent.opacity(0.075) : .clear }
+        if appearance == .vice {
+            if active { return NightwellAppearance.pink.opacity(0.13) }
+            return libraryPreview ? .clear : Color(red: 0.18, green: 0.075, blue: 0.28).opacity(0.78)
+        }
+        if active { return .white.opacity(0.065) }
+        return libraryPreview ? .clear : .white.opacity(0.035)
+    }
+
+    private var playControl: some View {
             Button {
                 if let onPlay { onPlay() }
                 else { store.play(track, in: queue) }
             } label: {
                 HStack(spacing: 12) {
                     Cover(track: track, origin: store.origin, pixelWidth: libraryPreview ? 224 : 160,
-                          cornerRadius: libraryPreview ? 8 : 12)
-                        .frame(width: libraryPreview ? 56 : 46, height: libraryPreview ? 56 : 46)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(track.title).font(libraryPreview ? .body.weight(.medium) : .subheadline.weight(.semibold))
-                            .lineLimit(libraryPreview ? 1 : 2)
+                          cornerRadius: coverRadius)
+                        .frame(width: coverSize, height: coverSize)
+                        .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
+                    VStack(alignment: .leading, spacing: quiet ? 3 : 5) {
+                        Text(track.title).font(titleFont)
+                            .lineLimit(titleLines)
                         Text(track.artist).font(libraryPreview ? .subheadline : .caption).foregroundStyle(.secondary)
                             .lineLimit(libraryPreview ? 1 : 2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if store.isDownloaded(track) {
                         Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 18, weight: .medium))
+                            .font(.system(size: quiet ? 14 : 18, weight: .medium))
                             .foregroundStyle(.white.opacity(0.72))
                             .frame(width: 20, height: 20)
                             .accessibilityLabel("Скачан, доступен офлайн")
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: libraryPreview ? 56 : 54, alignment: .leading)
-                .padding(.leading, libraryPreview ? 0 : 12)
-                .padding(.vertical, libraryPreview ? 8 : 9)
+                .frame(maxWidth: .infinity, minHeight: rowMinimumHeight, alignment: .leading)
+                .padding(.leading, leadingInset)
+                .padding(.vertical, verticalInset)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Воспроизвести " + track.title)
+            .contextMenu {
+                trackMenuContent
+            }
+    }
+
+    private var actionControl: some View {
             Group {
                 if playlist != nil {
                     Button { showPlaylistTrackActions = true } label: {
                         Image(systemName: "ellipsis")
-                            .frame(width: 44, height: libraryPreview ? 72 : 70)
+                            .frame(width: 44, height: menuHeight)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 } else {
             Menu {
+                trackMenuContent
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 44, height: menuHeight)
+                    .contentShape(Rectangle())
+            }
+
+                }
+            }
+            .padding(.trailing, 5)
+            .accessibilityLabel("Действия с треком " + track.title)
+    }
+
+    @ViewBuilder private var trackMenuContent: some View {
                 QueueTrackActions(track: track)
                 Menu("Этот трек", systemImage: "music.note") {
                     Button(TrackTool.sound.title, systemImage: TrackTool.sound.symbol) { trackTool = .sound }
@@ -2560,30 +2648,110 @@ struct NativeTrackRow: View {
                 }
                 Menu("Добавить в плейлист") { ForEach(store.playlists) { p in Button(p.name) { Task { await store.add(track, playlist: p) } } } }
                 if let playlist { Button("Убрать из плейлиста", role: .destructive) { Task { await store.add(track, playlist: playlist, remove: true) } } }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 44, height: libraryPreview ? 72 : 70)
-                    .contentShape(Rectangle())
-            }
+    }
 
+    private var cardArtwork: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                Cover(track: track, origin: store.origin, pixelWidth: 480,
+                      cornerRadius: 18)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                if status.id == track.id {
+                    PlayingTrackOutline(playing: status.playing,
+                                        tint: appearance.progressTint,
+                                        secondaryTint: appearance == .vice ? appearance.accent : appearance.progressTint)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
-            .padding(.trailing, 5)
-            .accessibilityLabel("Действия с треком " + track.title)
+    }
+
+    private var cardTitle: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(track.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            HStack(spacing: 5) {
+                Text(track.artist)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if store.isDownloaded(track) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Скачан, доступен офлайн")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func startTrack() {
+        if let onPlay { onPlay() }
+        else { store.play(track, in: queue) }
+    }
+
+    private var cardActionControl: some View {
+        Group {
+            if playlist != nil {
+                Button { showPlaylistTrackActions = true } label: { cardActionLabel }
+                    .buttonStyle(.plain)
+            } else {
+                Menu { trackMenuContent } label: { cardActionLabel }
+            }
+        }
+        .accessibilityLabel("Действия с треком " + track.title)
+    }
+
+    private var cardActionLabel: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private var cardContent: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button(action: startTrack) {
+                cardArtwork
+                    .contentShape(RoundedRectangle(cornerRadius: 18))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Воспроизвести " + track.title)
+            .contextMenu { trackMenuContent }
+
+            HStack(spacing: 0) {
+                Button(action: startTrack) { cardTitle }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Воспроизвести " + track.title)
+                    .contextMenu { trackMenuContent }
+                cardActionControl
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .accessibilityValue(status.id == track.id ? (status.playing ? "Сейчас играет" : "На паузе") : "")
+    }
+
+    @ViewBuilder private var presentedContent: some View {
+        if card { cardContent } else { rowContent }
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 0) {
+            playControl
+            actionControl
         }
         .padding(.horizontal, libraryPreview ? 8 : 0)
-        .background(
-            appearance == .vice
-                ? (status.id == track.id
-                    ? NightwellAppearance.pink.opacity(0.13)
-                    : (libraryPreview ? Color.clear
-                        : Color(red: 0.18, green: 0.075, blue: 0.28).opacity(0.78)))
-                : (status.id == track.id
-                    ? Color.white.opacity(0.065)
-                    : (libraryPreview ? Color.clear : Color.white.opacity(0.035))),
-            in: RoundedRectangle(cornerRadius: 18)
-        )
-        .nightwellThemeChrome(18)
+        .background(rowFill, in: RoundedRectangle(cornerRadius: 18))
+        .background {
+            if !quiet { Color.clear.nightwellThemeChrome(18) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
             if status.id == track.id {
                 PlayingTrackOutline(playing: status.playing, tint: appearance.progressTint,
@@ -2593,6 +2761,10 @@ struct NativeTrackRow: View {
             }
         }
         .accessibilityValue(status.id == track.id ? (status.playing ? "Сейчас играет" : "На паузе") : "")
+    }
+
+    var body: some View {
+        presentedContent
         .confirmationDialog("Выбери исполнителя", isPresented: $showArtistChoices, titleVisibility: .visible) {
             ForEach(ArtistNames.split(track.artist), id: \.self) { name in
                 Button(name) { selectedArtist = ArtistSelection(name: name) }
@@ -2940,13 +3112,7 @@ struct ArtistProfileView: View {
                                 .disabled(loading).font(.subheadline.weight(.semibold))
                         }
                         if !tracks.isEmpty {
-                            HStack {
-                                Text("Все треки").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                                Spacer()
-                                Text("\(tracks.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                            }
-                            // Exactly the same expandable search and track rows as Favorites.
-                            CollectionTrackSearch(tracks: tracks)
+                            CollectionTrackSearch(tracks: tracks, quiet: true, heading: "Все треки")
                         } else if !loading && message.isEmpty {
                             ContentUnavailableView("Треки не найдены", systemImage: "music.note",
                                 description: Text("Попробуй открыть исполнителя позже."))
@@ -3106,26 +3272,16 @@ struct ArtistProfileView: View {
 
     private var isSaved: Bool { store.savedArtistNames.contains { ArtistNames.normalized($0) == ArtistNames.normalized(name) } }
     private var playbackActions: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
-        return layout {
+        HStack(spacing: 12) {
             Button { store.toggleSavedArtist(name) } label: {
-                VStack(spacing: 6) {
-                    Image(systemName: isSaved ? "heart.fill" : "heart").font(.system(size: 25))
-                    Text(isSaved ? "Добавлен" : "Добавить").font(.caption)
-                }.frame(minWidth: 64, minHeight: 54)
+                CollectionActionIcon(symbol: isSaved ? "heart.fill" : "heart")
             }.accessibilityLabel(isSaved ? "Убрать из коллекции" : "Добавить в коллекцию")
             Button { playAll(shuffled: true) } label: {
-                VStack(spacing: 6) {
-                    Image(systemName: "shuffle").font(.system(size: 25))
-                    Text("Перемешать").font(.caption)
-                }.frame(minWidth: 64, minHeight: 54)
-            }.disabled(tracks.isEmpty)
+                CollectionActionIcon(symbol: "shuffle")
+            }.disabled(tracks.isEmpty).accessibilityLabel("Перемешать")
             Spacer(minLength: 0)
             Button { playAll(shuffled: false) } label: {
-                Image(systemName: "play.fill").font(.system(size: 27, weight: .semibold))
-                    .frame(width: 65, height: 65)
-                    .background(.white, in: Circle()).foregroundStyle(.black)
+                CollectionPlayIcon(fill: appearance.primaryFill)
             }.disabled(tracks.isEmpty).accessibilityLabel("Слушать всё")
         }.buttonStyle(.plain)
     }
@@ -3704,7 +3860,7 @@ struct PlaylistScreen: View {
             }
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
                     if embedded {
                         GeometryReader { geometry in
                             Color.clear.preference(key: CollectionScrollOffsetKey.self,
@@ -3713,15 +3869,16 @@ struct PlaylistScreen: View {
                     }
                     HStack(alignment: .center, spacing: 16) {
                         playlistArtwork
-                            .frame(width: embedded ? 126 : 116, height: embedded ? 130 : 116)
-                        VStack(alignment: .leading, spacing: embedded ? 10 : 8) {
+                            .scaleEffect(96.0 / 116.0)
+                            .frame(width: 96, height: 96)
+                        VStack(alignment: .leading, spacing: 5) {
                             Text(playlist.name)
-                                .font(.system(size: embedded ? 28 : 24, weight: .bold, design: .rounded))
+                                .font(.system(size: 25, weight: .bold))
                                 .accessibilityAddTraits(.isHeader)
                                 .lineLimit(3)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(trackCountLabel)
-                                .font(.system(size: embedded ? 17 : 13, weight: .medium))
+                                .font(.system(size: 14, weight: .regular))
                                 .foregroundStyle(.white.opacity(0.60))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3730,62 +3887,23 @@ struct PlaylistScreen: View {
 
                     HStack(spacing: 10) {
                         Button {
-                            guard let first = tracks.first else { return }
-                            store.play(first, in: tracks)
-                        } label: {
-                            Label("Слушать", systemImage: "play.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: embedded ? 52 : 50)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Color.black)
-                        .background(
-                            appearance.primaryFill,
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .disabled(tracks.isEmpty)
-                        .opacity(tracks.isEmpty ? 0.55 : 1)
-
+                            if let first = tracks.first { store.play(first, in: tracks) }
+                        } label: { CollectionPlayIcon(fill: appearance.primaryFill) }
+                            .disabled(tracks.isEmpty).accessibilityLabel("Слушать")
+                        Button {
+                            let queue = tracks.shuffled()
+                            if let first = queue.first { store.play(first, in: queue) }
+                        } label: { CollectionActionIcon(symbol: "shuffle") }
+                            .disabled(tracks.isEmpty).accessibilityLabel("Перемешать")
                         Button {
                             let selected = playlist
                             let dailyTracks = previewTracks
                             if !embedded { close() }
-                            if let dailyTracks {
-                                Task { await store.rhythm(around: dailyTracks) }
-                            } else {
-                                Task { await store.rhythm(around: selected) }
-                            }
-                        } label: {
-                            Label("Твой ритм", systemImage: "waveform.path")
-                                .font(.system(size: 14, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: embedded ? 52 : 50)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .background(
-                            appearance == .vice
-                                ? NightwellAppearance.pink.opacity(0.28)
-                                : Color.white.opacity(0.10),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .nightwellThemeChrome(18)
-                        .disabled(tracks.isEmpty || store.loading)
-                    }
-
-                    PlaylistDownloadProgressView(progress: store.downloadProgressPresentation, tracks: tracks)
-
-                    HStack(spacing: 6) {
-                        Text("ТРЕКИ")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .tracking(1.5)
-                            .foregroundStyle(.white.opacity(0.74))
-                        Text("\(tracks.count)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.46))
-                            .monospacedDigit()
-                            .padding(.leading, 4)
-                        Spacer()
-                        if embedded {
+                            if let dailyTracks { Task { await store.rhythm(around: dailyTracks) } }
+                            else { Task { await store.rhythm(around: selected) } }
+                        } label: { CollectionActionIcon(symbol: "waveform.path") }
+                            .disabled(tracks.isEmpty || store.loading).accessibilityLabel("Твой ритм")
+                        Spacer(minLength: 0)
                             Menu {
                                 Button(allDownloaded ? "Удалить загрузки" : "Скачать всё",
                                        systemImage: allDownloaded ? "trash" : "arrow.down.to.line") {
@@ -3803,10 +3921,10 @@ struct PlaylistScreen: View {
                                     .frame(width: 42, height: 42)
                                     .contentShape(Rectangle())
                             }.accessibilityLabel("Действия с плейлистом")
-                        }
                     }
+                    .buttonStyle(.plain)
                     .foregroundStyle(.white.opacity(0.9))
-                    .padding(.top, 4)
+                    PlaylistDownloadProgressView(progress: store.downloadProgressPresentation, tracks: tracks)
 
                     if tracks.isEmpty {
                         VStack(spacing: 12) {
@@ -3820,7 +3938,7 @@ struct PlaylistScreen: View {
                                 Text(loadFailed ? "Не удалось загрузить треки" : "В плейлисте пока нет треков")
                                 if loadFailed {
                                     Button("Попробовать ещё") {
-                                        Task { await refreshPlaylist() }
+                                        Task { await refreshPlaylist(force: true) }
                                     }
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(.white)
@@ -3831,7 +3949,7 @@ struct PlaylistScreen: View {
                         .foregroundStyle(.white.opacity(0.60))
                         .frame(maxWidth: .infinity, minHeight: 130)
                     } else {
-                        CollectionTrackSearch(tracks: tracks, playlist: previewTracks == nil ? playlist : nil)
+                        CollectionTrackSearch(tracks: tracks, playlist: previewTracks == nil ? playlist : nil, quiet: true, heading: "Треки")
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -3912,7 +4030,7 @@ struct PlaylistScreen: View {
         }
     }
 
-    private func refreshPlaylist() async {
+    private func refreshPlaylist(force: Bool = false) async {
         if let previewTracks {
             // The daily playlist is a read-only snapshot, not a stored user
             // playlist. Never try /api/playlists/<daily-id>/tracks here.
@@ -3936,7 +4054,7 @@ struct PlaylistScreen: View {
         isLoading = cached == nil
         loadFailed = false
         do {
-            let fresh = try await store.playlistTracks(playlist.id)
+            let fresh = try await store.playlistTracks(playlist.id, allowFreshCache: !force)
             guard !Task.isCancelled else { return }
             tracks = fresh
         } catch {
