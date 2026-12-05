@@ -4,6 +4,12 @@ import MediaToolbox
 /// One PCM tap for the visualizer and optional Premium sound processing.
 final class LocalAudioMeter {
     let equalizer = PremiumDSP()
+    private let room = StreamRoomDSP()
+    private var attaching = false
+    func setSound(_ bands: [Double], until: Double, acoustic: Double) {
+        equalizer.set(bands, until: until)
+        room.set(acoustic)
+    }
     private let lock = NSLock()
     private var value = 0.0
     private var rawRMS = 0.0
@@ -20,24 +26,34 @@ final class LocalAudioMeter {
     private var attachmentGeneration = UUID()
 
     func attach(to item: AVPlayerItem) {
+        guard !attached, !attaching else { return }
+        attaching = true
         attachmentGeneration = UUID(); let generation = attachmentGeneration
+        #if canImport(NowPlaying)
+        if #available(iOS 27.0, *) {
+            install(on: item, track: nil, entireMix: true)
+            attaching = false
+            return
+        }
+        #endif
         // A real audio track is required for the mix to target the playing audio.
         // Track ID 0 on iOS 27 does not reliably invoke the audio tap.
         Task {
-            guard let tracks = try? await item.asset.loadTracks(withMediaType: .audio),
-                  let track = tracks.first else { return }
+            let track = try? await item.asset.loadTracks(withMediaType: .audio).first
             await MainActor.run {
                 guard self.attachmentGeneration == generation else { return }
+                self.attaching = false
+                guard let track else { return }
                 self.install(on: item, track: track)
             }
         }
     }
     func detach(from item: AVPlayerItem) {
-        attachmentGeneration = UUID(); attached = false
+        attachmentGeneration = UUID(); attached = false; attaching = false
         if item.audioMix != nil { item.audioMix = nil }
         lock.lock(); value = 0; rawRMS = 0; updated = 0; lock.unlock()
     }
-    private func install(on item: AVPlayerItem, track: AVAssetTrack?) {
+    private func install(on item: AVPlayerItem, track: AVAssetTrack?, entireMix: Bool = false) {
         var callbacks = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: Unmanaged.passRetained(self).toOpaque(),
             init: { _, client, storage in storage.pointee = client },
@@ -68,6 +84,11 @@ final class LocalAudioMeter {
             Unmanaged<LocalAudioMeter>.fromOpaque(callbacks.clientInfo!).release(); return
         }
         let parameters = AVMutableAudioMixInputParameters(track: track)
+        #if canImport(NowPlaying)
+        if #available(iOS 27.0, *), entireMix {
+            parameters.trackID = AVAudioMixInputParametersTrackID.mixID.rawValue
+        }
+        #endif
         parameters.audioTapProcessor = tap
         let mix = AVMutableAudioMix(); mix.inputParameters = [parameters]
         item.audioMix = mix; attached = true
@@ -84,6 +105,7 @@ final class LocalAudioMeter {
             return
         }
         let rate = description.mSampleRate
+        room.configure(rate: rate, channels: Int(description.mChannelsPerFrame))
         window = max(1, Int(rate / 20)); frames = 0; low = 0; dc = 0; sum = 0; bassSum = 0
         lowAlpha = 1 - exp(-2 * .pi * 220 / rate); dcAlpha = 1 - exp(-2 * .pi * 30 / rate)
         midAlpha = 1 - exp(-2 * .pi * 1500 / rate)
@@ -99,19 +121,30 @@ final class LocalAudioMeter {
         let bits = Int(format.mBitsPerChannel), bytes = bits / 8
         guard (floating && bits == 32) || (!floating && bits == 16) else { return }
         let buffers = UnsafeMutableAudioBufferListPointer(pointer)
-        // The live tap only drives visuals. Sound EQ is rendered by
-        // NativeEQPlayback, so do not run a five-band DSP or write back to
-        // decoder buffers on the real-time audio callback.
+        let channelCount = Int(format.mChannelsPerFrame)
+        equalizer.prepare(rate: format.mSampleRate, channels: channelCount)
+        room.prepare()
+        let effects = equalizer.processing || room.processing
+        // One callback owns PCM filter history. No network or disk work here.
         for frame in 0..<count {
             var mono = 0.0, power = 0.0, channels = 0
+            var channelBase = 0
             for buffer in buffers {
-                guard let data = buffer.mData else { continue }
                 let n = Int(buffer.mNumberChannels)
+                defer { channelBase += n }
+                guard let data = buffer.mData else { continue }
                 for channel in 0..<n {
                     let offset = (frame * n + channel) * bytes
                     guard offset + bytes <= Int(buffer.mDataByteSize) else { continue }
                     let raw = floating ? Double(data.load(fromByteOffset: offset, as: Float.self)) : Double(data.load(fromByteOffset: offset, as: Int16.self)) / 32768
-                    let sample = raw.isFinite ? raw : 0
+                    var sample = raw.isFinite ? raw : 0
+                    if effects {
+                        let channelIndex = channelBase + channel
+                        sample = room.sample(equalizer.sample(sample, channel: channelIndex), channel: channelIndex)
+                        sample = min(1, max(-1, sample))
+                        if floating { data.storeBytes(of: Float(sample), toByteOffset: offset, as: Float.self) }
+                        else { data.storeBytes(of: Int16(max(-32768, min(32767, sample * 32768))), toByteOffset: offset, as: Int16.self) }
+                    }
                     mono += sample; power += sample * sample; channels += 1
                 }
             }

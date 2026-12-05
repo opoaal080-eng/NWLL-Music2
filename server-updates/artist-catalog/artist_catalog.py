@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
+from fastapi.responses import FileResponse
 from artist_metadata import clean_track, has_performer
 
 MAX_TRACKS_PER_RESPONSE = 3000
@@ -64,10 +65,11 @@ def safe_image_url(url, allowed_hosts):
 
 
 class ArtistDirectory:
-    def __init__(self, db_path, image_map=None, image_hosts=None):
+    def __init__(self, db_path, image_map=None, image_hosts=None, portrait_dir=None):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.image_map_path = Path(image_map) if image_map else None
+        self.portrait_dir = Path(portrait_dir).resolve() if portrait_dir else None
         self.image_hosts = {v.strip().lower() for v in (image_hosts or []) if v.strip()}
         self._images = {}
         self._metadata_images = {}
@@ -89,6 +91,9 @@ class ArtistDirectory:
                     PRIMARY KEY(owner, artist_id, track_id));
                 CREATE INDEX IF NOT EXISTS idx_directory_artist_tracks_track
                     ON artist_directory_artist_tracks(owner, track_id);
+                CREATE TABLE IF NOT EXISTS artist_directory_photos (
+                    owner TEXT NOT NULL, name_key TEXT NOT NULL, image_url TEXT NOT NULL,
+                    updated REAL NOT NULL, PRIMARY KEY(owner, name_key));
             """)
 
     def connect(self):
@@ -151,7 +156,13 @@ class ArtistDirectory:
                 if image and isinstance(image_name, str):
                     for artist_name in names:
                         if normalized(image_name) == normalized(artist_name):
-                            self._metadata_images[(owner, normalized(artist_name))] = image
+                            key = normalized(artist_name)
+                            self._metadata_images[(owner, key)] = image
+                            db.execute(
+                                "INSERT INTO artist_directory_photos(owner,name_key,image_url,updated) "
+                                "VALUES (?,?,?,?) ON CONFLICT(owner,name_key) DO UPDATE SET "
+                                "image_url=excluded.image_url,updated=excluded.updated",
+                                (owner, key, image, time.time()))
                 if len(self._metadata_images) > 5000:
                     self._metadata_images.clear()
                 for name in names:
@@ -185,21 +196,67 @@ class ArtistDirectory:
             clean = {}
             for name, value in list(data.items())[:50000]:
                 key = normalized(name)
-                url = safe_image_url(value, self.image_hosts)
-                if key and url:
-                    clean[key] = url
+                if not key:
+                    continue
+                if isinstance(value, dict):
+                    url = safe_image_url(value.get("image_url") or value.get("avatar_url"), self.image_hosts)
+                    banner = safe_image_url(value.get("banner_url"), self.image_hosts)
+                    followers = value.get("followers_count")
+                    if not isinstance(followers, int) or isinstance(followers, bool) or followers < 0:
+                        followers = None
+                    if url or banner or followers is not None:
+                        clean[key] = {"image_url": url, "banner_url": banner, "followers_count": followers}
+                else:
+                    url = safe_image_url(value, self.image_hosts)
+                    if url:
+                        clean[key] = {"image_url": url}
             self._images, self._image_updated = clean, stamp
         except (OSError, ValueError, json.JSONDecodeError):
             # A bad config must never break music playback or artist search.
             pass
 
+    def portrait_file(self, aid, kind="portrait"):
+        if (self.portrait_dir is None or not isinstance(aid, str) or
+                not re.fullmatch(r"[a-f0-9]{24}", aid) or kind not in ("portrait", "banner")):
+            return None
+        stem = aid + ("-banner" if kind == "banner" else "")
+        for suffix in (".jpg", ".jpeg", ".png", ".webp"):
+            path = self.portrait_dir / (stem + suffix)
+            try:
+                if path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 8 * 1024 * 1024:
+                    return path
+            except OSError:
+                continue
+        return None
+
+    def portrait_url(self, aid, kind):
+        path = self.portrait_file(aid, kind)
+        if path is None:
+            return None
+        try:
+            return "/api/artists/image/" + aid + "/" + kind + "?v=" + str(path.stat().st_mtime_ns)
+        except OSError:
+            return None
+
     def item(self, row, owner=None):
         self.refresh_image_map()
         key = row["name_key"]
-        photo = self._images.get(key) or self._metadata_images.get((owner, key))
+        configured = self._images.get(key, {})
+        photo = configured.get("image_url") or self.portrait_url(row["artist_id"], "portrait")
+        if not photo:
+            photo = safe_image_url(self._metadata_images.get((owner, key)), self.image_hosts)
+        if not photo and owner:
+            with self.connect() as db:
+                saved = db.execute(
+                    "SELECT image_url FROM artist_directory_photos WHERE owner=? AND name_key=?",
+                    (owner, key)).fetchone()
+            if saved:
+                photo = safe_image_url(saved["image_url"], self.image_hosts)
         return {
             "id": row["artist_id"], "name": row["name"],
             "image_url": photo,
+            "banner_url": configured.get("banner_url") or self.portrait_url(row["artist_id"], "banner"),
+            "followers_count": configured.get("followers_count"),
             "track_count": int(row["cnt"]), "source": "nightwell"
         }
 
@@ -265,11 +322,15 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
     across accounts. The existing /api/tracks remains the only playable-track source.
     """
     if image_hosts is None:
-        image_hosts = os.environ.get("NW_ARTIST_IMAGE_HOSTS", "").split(",")
+        image_hosts = os.environ.get("NW_ARTIST_IMAGE_HOSTS", "music.nightwell.fun").split(",")
     if image_map is None:
         image_map = os.environ.get("NW_ARTIST_IMAGE_MAP") or str(
             Path(__file__).resolve().with_name("artist_images.json"))
-    directory = ArtistDirectory(db_path, image_map=image_map, image_hosts=image_hosts)
+    portrait_dir = os.environ.get("NW_ARTIST_PORTRAIT_DIR") or str(
+        Path(__file__).resolve().with_name("artist_portraits"))
+    Path(portrait_dir).mkdir(parents=True, exist_ok=True)
+    directory = ArtistDirectory(db_path, image_map=image_map, image_hosts=image_hosts,
+                                portrait_dir=portrait_dir)
 
     async def account_for(request):
         account = identity(request)
@@ -312,6 +373,18 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
         else:
             await ingest(request, owner, q)
         return {"artists": await asyncio.to_thread(directory.search, owner, q, limit)}
+
+    @app.get("/api/artists/image/{aid}/{kind}")
+    async def artist_image(request: Request, aid: str, kind: str):
+        await account_for(request)
+        path = directory.portrait_file(aid, kind)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Фото не найдено")
+        media = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+                 ".webp": "image/webp"}[path.suffix.lower()]
+        return FileResponse(path, media_type=media,
+                            headers={"Cache-Control": "private, max-age=3600",
+                                     "X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/artists/profile")
     async def artist_profile(request: Request, name: str = ""):

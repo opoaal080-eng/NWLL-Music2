@@ -1,6 +1,7 @@
 import AVFoundation
 import MediaPlayer
 import UIKit
+import CryptoKit
 
 struct NativeTrack {
     let id: String
@@ -17,16 +18,123 @@ struct NativeTrack {
     var offlineLyrics: [String: Any]? = nil
 }
 
+enum OfflineRhythmRanker {
+    static func rank(_ tracks: [NativeTrack], history: [MusicIdentityEntry], favorites: Set<String>,
+                     skipped: Set<String>, hidden: Set<String>, blocked: Set<String>, now: Date = Date()) -> [NativeTrack] {
+        let recent = history.filter { now.timeIntervalSince($0.day) < 30 * 86400 }
+        var affinity: [String: Double] = [:]
+        var lastHeard: [String: Date] = [:]
+        for item in recent {
+            affinity[RecommendationOrder.key(item.artist), default: 0] += max(0, item.seconds) / 60
+            lastHeard[item.trackID] = max(lastHeard[item.trackID] ?? .distantPast, item.day)
+        }
+        func score(_ track: NativeTrack) -> Double {
+            let age = now.timeIntervalSince(lastHeard[track.id] ?? .distantPast) / 86400
+            let artistScore: Double = min(12.0, affinity[RecommendationOrder.key(track.artist)] ?? 0.0)
+            let favoriteScore: Double = favorites.contains(track.id) ? 5.0 : 0.0
+            let freshness: Double = min(6.0, max(0.0, age))
+            let penalty: Double = skipped.contains(track.id) ? 30.0 : 0.0
+            return artistScore + favoriteScore + freshness - penalty
+        }
+        var ranked: [(offset: Int, track: NativeTrack, score: Double)] = []
+        ranked.reserveCapacity(tracks.count)
+        for (offset, track) in tracks.enumerated() {
+            if hidden.contains(track.id) { continue }
+            if blocked.contains(RecommendationOrder.key(track.artist)) { continue }
+            ranked.append((offset: offset, track: track, score: score(track)))
+        }
+        ranked.sort { left, right in
+            if left.score == right.score { return left.offset < right.offset }
+            return left.score > right.score
+        }
+        return ranked.map { $0.track }
+    }
+}
+
+/// Persistent cover cache for the iOS lock screen and Dynamic Island.
+/// A successfully loaded original image stays available after app suspension.
+/// Never store the generated NW placeholder or alter album artwork pixels.
+enum LockScreenArtworkCache {
+    private static let lock = NSLock()
+    private static let maxFiles = 160
+
+    private static func file(origin: URL, track: NativeTrack) -> URL? {
+        guard !track.id.isEmpty,
+              let caches = FileManager.default.urls(
+                for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let key = origin.absoluteString + "|" + track.id + "|" + (track.cover ?? "")
+        let digest = SHA256.hash(data: Data(key.utf8))
+        let name = digest.map { String(format: "%02x", $0) }.joined() + ".jpg"
+        return caches.appendingPathComponent("nw-lock-screen-artwork-v1", isDirectory: true)
+            .appendingPathComponent(name)
+    }
+
+    static func load(origin: URL, track: NativeTrack) -> UIImage? {
+        guard let path = file(origin: origin, track: track) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        guard let length = (try? path.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+              length > 0 && length <= 3 * 1024 * 1024,
+              let bytes = try? Data(contentsOf: path, options: .mappedIfSafe)
+        else { return nil }
+        return UIImage(data: bytes)
+    }
+
+    static func save(_ image: UIImage, origin: URL, track: NativeTrack) {
+        guard let path = file(origin: origin, track: track),
+              let bytes = image.jpegData(compressionQuality: 0.87),
+              bytes.count > 0 && bytes.count <= 3 * 1024 * 1024 else { return }
+        lock.lock(); defer { lock.unlock() }
+        do {
+            let parent = path.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            try bytes.write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            var file = path
+            var resources = URLResourceValues()
+            resources.isExcludedFromBackup = true
+            try? file.setResourceValues(resources)
+            let files = (try? FileManager.default.contentsOfDirectory(
+                at: parent, includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles])) ?? []
+            if files.count > maxFiles {
+                let oldFirst = files.sorted {
+                    let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    return a < b
+                }
+                for stale in oldFirst.prefix(files.count - maxFiles) {
+                    try? FileManager.default.removeItem(at: stale)
+                }
+            }
+        } catch {
+            // Artwork persistence is best effort, never block audio.
+        }
+    }
+}
+
 // Manually publish playback state: the local EQ engine and the streaming
 // AVPlayer can each be the audible source, but share one remote command center.
 // All state changes and AVPlayer commands run on the main thread.
+enum PlaybackSleepTimer {
+    static func deadline(minutes: Int, now: Date = Date()) -> Date? {
+        guard (1...180).contains(minutes) else { return nil }
+        return now.addingTimeInterval(Double(minutes) * 60)
+    }
+    static func remaining(_ deadline: Date?, now: Date = Date()) -> Int {
+        guard let deadline else { return 0 }
+        return Int(max(0, min(10800, ceil(deadline.timeIntervalSince(now)))))
+    }
+}
+
 final class NativePlayer {
     static let shared = NativePlayer()
     let player = AVPlayer()
     private var nextAsset: AVURLAsset?
+    private var pendingWaveAudio: WaveStartupAudio?
+    private var activeWaveAudio: WaveStartupAudio?
     private var nextAssetID: String?
     private var nextAssetWarmup: Task<Void, Never>?
     private var warmupGeneration = UUID()
+    private var nextWarmAttempt = 0.0
     private struct VerifiedNextAudio {
         let asset: AVURLAsset
         let requestIdentity: Int
@@ -50,6 +158,7 @@ final class NativePlayer {
         warmupGeneration = UUID()
         nextAssetWarmup?.cancel(); nextAssetWarmup = nil
         nextAsset = nil; nextAssetID = nil; verifiedNextAudio = nil
+        nextWarmAttempt = 0
     }
 
     // Only one AVPlayer owns decoding. Preparing the next AVURLAsset
@@ -148,6 +257,7 @@ final class NativePlayer {
         pendingManualSelection = manual
         pendingForwardButton = forwardButton
         let track = tracks[destination]
+        guard childAllows(track.id) else { return }
         let saved = OfflineStore.audio(origin: origin,
             account: track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount,
             id: track.id)
@@ -162,8 +272,8 @@ final class NativePlayer {
         pendingNextIndex = destination
         pendingNextGeneration = UUID()
         let ticket = pendingNextGeneration
-        let asset = nextAssetID == track.id && nextAsset?.url == url
-            ? nextAsset! : AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
+        let asset = nextAssetID == track.id && nextAsset?.url == NWZResourceLoader.assetURL(url)
+            ? nextAsset! : NWZResourceLoader.asset(url, cookies: cookies)
         let identity = streamRequestIdentity(track: track, url: url, origin: origin)
         let trustWarm = verifiedNextAudio.map {
             $0.asset === asset && $0.requestIdentity == identity &&
@@ -299,12 +409,47 @@ final class NativePlayer {
     private var audioMeter = LocalAudioMeter()
     private let enginePlayback = NativeEQPlayback()
     private var eqDownload: EnvelopeDownload?
-    private var eqRequested = false
+    private var premiumEQRequested = false
+    private var trackSound = TrackSoundProfile()
+    private var eqRequested: Bool { premiumEQRequested || trackSound.needsEngine }
+    private var repeatTrackID: String?
+    private var repeatsRemaining = 0
+    private var activeMoment: TrackMoment?
+    private var momentTrackID: String?
+    private var loopMoment = false
+    private var personalTrackID: String?
+    private var personalTrackScope = ""
     private var eqGeneration = UUID()
     private var eqAttempted = false
     private var eqBands = [Double](repeating: 0, count: 5)
     private var eqExpiry = 0.0
     private var engineTimer: Timer?
+    private(set) var sleepDeadline: Date?
+    private var sleepTimer: Timer?
+
+    func setSleepTimer(minutes: Int) {
+        guard let deadline = PlaybackSleepTimer.deadline(minutes: minutes) else { return }
+        cancelSleepTimer()
+        sleepDeadline = deadline
+        let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+            _ = self?.checkSleepTimer()
+        }
+        sleepTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func cancelSleepTimer() {
+        sleepTimer?.invalidate()
+        sleepTimer = nil
+        sleepDeadline = nil
+    }
+
+    @discardableResult private func checkSleepTimer() -> Bool {
+        guard let deadline = sleepDeadline, deadline <= Date() else { return false }
+        cancelSleepTimer()
+        pause()
+        return true
+    }
     private(set) var premiumSoundStatus = "Запустите трек и выберите пресет."
     // Keep the last real playhead when AVPlayer/AVAudioPlayerNode stop advancing on pause.
     private var playbackPosition: Double {
@@ -329,6 +474,157 @@ final class NativePlayer {
             queuedIDs: queuedIDs.subtracting(unavailableIDs), id: { $0.id })
     }
     private(set) var queueRevision = 0
+
+    // The online queue is held separately while a confirmed, prolonged outage
+    // changes only the upcoming songs. All transitions remain on the main queue.
+    private struct OnlineQueueBeforeOutage {
+        let tracks: [NativeTrack]
+        let index: Int
+        let queuedIDs: Set<String>
+        let waveActive: Bool
+    }
+    private var onlineQueueBeforeOutage: OnlineQueueBeforeOutage?
+    private var connectionOnline = true
+    // A decoder failure is not the same as the user pressing Pause.
+    private var playbackRequested = false
+    private var offlineCandidates: [NativeTrack] = []
+    private var offlineFavoriteIDs: Set<String> = []
+    private var offlineSwitchWork: DispatchWorkItem?
+    private var resumeOriginalQueueAfterSong = false
+    private let offlineSwitchDelay: TimeInterval = 12
+
+    var isOfflineQueueActive: Bool { onlineQueueBeforeOutage != nil }
+
+    // Called by MusicStore's existing NWPathMonitor / verified API checks.
+    // A network path alone is not treated as proof that the server recovered.
+    func updateConnectivity(online: Bool, downloaded: [[String: Any]], favoriteIDs: Set<String> = []) {
+        offlineFavoriteIDs = favoriteIDs
+        offlineCandidates = downloaded.compactMap { nativeTrack(from: $0) }
+            .filter { $0.offline }
+        let changed = connectionOnline != online
+        connectionOnline = online
+        if online {
+            offlineSwitchWork?.cancel()
+            offlineSwitchWork = nil
+            // Restore the online *upcoming* queue immediately after the server
+            // is reachable. The local/current audio item keeps playing until
+            // its natural end; only the subsequent songs change.
+            if onlineQueueBeforeOutage != nil {
+                restoreOriginalQueueAfterCurrent()
+            }
+        } else if changed || (onlineQueueBeforeOutage == nil && offlineSwitchWork == nil) {
+            scheduleOfflineQueue()
+        }
+    }
+
+    private func scheduleOfflineQueue() {
+        guard !connectionOnline, onlineQueueBeforeOutage == nil,
+              offlineSwitchWork == nil, current != nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.offlineSwitchWork = nil
+            guard !self.connectionOnline, self.onlineQueueBeforeOutage == nil else { return }
+            self.activateOfflineQueue()
+        }
+        offlineSwitchWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + offlineSwitchDelay, execute: work)
+    }
+
+    private func activateOfflineQueue() {
+        guard let current, origin != nil, tracks.indices.contains(index) else { return }
+        var verified: [NativeTrack] = []
+        var seen = Set<String>()
+        // MusicStore has already verified the files off the main thread.
+        // Avoid scanning every audio file again during a UI queue handoff.
+        for track in offlineCandidates where childAllows(track.id) &&
+            (!holidayWaveActive || HolidayWave.matches(title: track.title, artist: track.artist)) &&
+            seen.insert(track.id).inserted {
+            verified.append(track)
+        }
+        let byID = Dictionary(uniqueKeysWithValues: verified.map { ($0.id, $0) })
+        let currentLocal = byID[current.id] ?? (current.offline ? current : nil)
+        var following: [NativeTrack] = []
+        var selected = Set([current.id])
+        // Prefer the offline copies of songs already planned to play next.
+        for track in tracks.dropFirst(index + 1) {
+            if let local = byID[track.id], selected.insert(local.id).inserted {
+                following.append(local)
+            }
+        }
+        // Rank remaining verified downloads without a network request.
+        // Never reorder the explicitly queued, locally available songs.
+        if let origin = origin {
+            let history = MusicIdentityHistory.shared.snapshot(origin: origin, owner: offlineAccount)
+            let hidden = Set(UserDefaults.standard.stringArray(forKey: "nw-hidden-recommendations|" + origin.absoluteString + "|" + offlineAccount) ?? [])
+            let blocked = Set(UserDefaults.standard.stringArray(forKey: "nw-hidden-artists|" + origin.absoluteString + "|" + offlineAccount) ?? [])
+            let skipped = SkipFeedback.recentIDs(origin: origin, account: offlineAccount)
+            let ranked = OfflineRhythmRanker.rank(verified, history: history, favorites: offlineFavoriteIDs,
+                skipped: Set(skipped), hidden: hidden, blocked: blocked)
+            for local in ranked where selected.insert(local.id).inserted { following.append(local) }
+        } else {
+            for local in verified where selected.insert(local.id).inserted { following.append(local) }
+        }
+        guard currentLocal != nil || !following.isEmpty else { return }
+
+        onlineQueueBeforeOutage = OnlineQueueBeforeOutage(
+            tracks: tracks, index: index, queuedIDs: queuedIDs, waveActive: waveActive)
+        cancelPendingNext()
+        invalidateNextAudioWarmup()
+        waveTask?.cancel(); waveTask = nil; waveGeneration = UUID()
+        waveWaiting = false
+        waveActive = false
+        unavailableIDs.removeAll()
+        queuedIDs.removeAll()
+        tracks = [currentLocal ?? current] + following
+        index = 0
+        queueRevision += 1
+        // Never cut off an audible buffered stream. If the stream has already
+        // stalled, start the first local file rather than retry remote tracks.
+        if (wantsPlay || playbackRequested) && !audible {
+            recovery.cancel(resetBudget: true)
+            if currentLocal != nil {
+                load(position: playbackPosition)
+                play()
+            } else if tracks.count > 1 {
+                switchDirectly(to: 1)
+            }
+        }
+        // A buffered online song may continue playing during the handoff.
+        // Reload its locally saved artwork without restarting the audio item.
+        if currentLocal != nil && audible {
+            fetchArtwork(tracks[0], generation: itemGeneration, preferOffline: true)
+        }
+        prewarmNextAsset()
+        publish()
+    }
+
+    // Switch the visible/upcoming queue back without replacing the decoder.
+    // The current local song finishes normally before the first online song.
+    private func restoreOriginalQueueAfterCurrent() {
+        guard let saved = onlineQueueBeforeOutage, let playingTrack = current else { return }
+        cancelPendingNext()
+        invalidateNextAudioWarmup()
+        let prefix = Array(saved.tracks.prefix(saved.index)).filter { $0.id != playingTrack.id }
+        let remainder = saved.tracks.dropFirst(saved.index + 1)
+            .filter { $0.id != playingTrack.id }
+        tracks = prefix + [playingTrack] + remainder
+        index = prefix.count
+        queuedIDs = saved.queuedIDs.intersection(Set(remainder.map(\.id)))
+        waveActive = saved.waveActive
+        waveWaiting = false
+        unavailableIDs.removeAll()
+        onlineQueueBeforeOutage = nil
+        resumeOriginalQueueAfterSong = true
+        queueRevision += 1
+        prewarmNextAsset()
+        publish()
+        // Offline queue may already be exhausted before connection recovers.
+        if ended && playbackRequested && index + 1 < tracks.count {
+            resumeOriginalQueueAfterSong = false
+            switchDirectly(to: index + 1)
+        }
+    }
+
     private var appIsActive = UIApplication.shared.applicationState == .active
     private var usesNowPlaying27: Bool {
         #if canImport(NowPlaying)
@@ -376,11 +672,14 @@ final class NativePlayer {
     private var error = ""
     private var waveSettings = WaveSettings()
     private var waveActive = false
+    private var holidayWaveActive = false
+    private var holidaySearchIndex = 0
     private var waveSeedArtists: [String] = []
     private var waveSeen: [String] = []
     private var waveTask: URLSessionDataTask?
     private var waveGeneration = UUID()
     private var waveRetryAt = Date.distantPast
+    private var waveRefillFailures = 0
     private var waveWaiting = false
     private var waveTimer: Timer?
     private var itemObservation: NSKeyValueObservation?
@@ -417,6 +716,7 @@ final class NativePlayer {
     private var readyAfterSeconds: Double?
     private var audibleAfterSeconds: Double?
     private var streamStalls = 0
+    private var lastAdaptiveBufferCheck = 0.0
     var startupDiagnostics: String {
         let ready = readyAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
         let sound = audibleAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
@@ -433,6 +733,14 @@ final class NativePlayer {
     }
     private var fadeObserver: Any?
     private var baseVolume: Float = 1
+    // Separate transport envelope preserves the user, EQ and track gains.
+    private var transportGain: Float = 0
+    private var transportRampTimer: Timer?
+    private var transportRampID = UUID()
+    private var transportPausePending = false
+    private var awaitingTransportResume = false
+    private let pauseFadeDuration: TimeInterval = 0.20
+    private let resumeFadeDuration: TimeInterval = 0.30
     private var loudnessStrength = UserDefaults.standard.object(forKey: "nw-equal-volume") == nil ? 1.0 : min(1, max(0, UserDefaults.standard.double(forKey: "nw-equal-volume") / 100))
     private var loudnessAverage = 0.0
     private var loudnessGain = 1.0
@@ -441,7 +749,16 @@ final class NativePlayer {
     private var fadeNextAutomatically = false
     private var timeObserver: Any?
     private var artwork: MPMediaItemArtwork?
-    private lazy var placeholderArtwork = makeArtwork(placeholder())
+    private var artworkImage: UIImage?
+    private var artworkTrackID: String?
+    private var artworkIdentity: String?
+    private var artworkResolution = 0
+    private var systemArtwork: MPMediaItemArtwork? {
+        guard let current, let origin, artworkTrackID == current.id,
+              artworkIdentity == DisplayedSystemArtwork.key(origin: origin, id: current.id, cover: current.cover)
+        else { return nil }
+        return artwork
+    }
     private var artworkLoadTask: Task<Void, Never>?
     private var itemGeneration = UUID()
     private var seekGeneration = UUID()
@@ -451,7 +768,6 @@ final class NativePlayer {
     private var callResumeAttempts = 0
     private var observers: [NSObjectProtocol] = []
     private var current: NativeTrack? { tracks.indices.contains(index) ? tracks[index] : nil }
-
     private init() {
         // Buffer intermittent HLS/HTTP streams instead of forcing immediate playback
         // and risking short rebuffering gaps on fluctuating connections.
@@ -461,11 +777,12 @@ final class NativePlayer {
         playbackStatusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if player.timeControlStatus == .playing {
+                if player.timeControlStatus == .playing && self.wantsPlay {
+                    self.beginTransportResumeIfReady()
                     // Start with a small forward buffer, then restore the user's
                     // full jitter-resistance preference after audio begins.
                     if self.current?.offline != true, let item = player.currentItem {
-                        item.preferredForwardBufferDuration = self.streamBufferSeconds
+                        self.updateAdaptiveBuffer(item, force: true)
                     }
                     if let item = player.currentItem {
                         self.scheduleLiveMeterActivation(for: item)
@@ -490,6 +807,8 @@ final class NativePlayer {
             // The EQ source has its own clock. Publishing both clocks made the
             // complete playback/UI pipeline run twice for the same audio source.
             guard let self, !self.enginePlayback.ready else { return }
+            if self.checkSleepTimer() { return }
+            self.beginTransportResumeIfReady()
             if self.wantsPlay && !self.waitingForReady && self.player.currentItem?.status == .readyToPlay {
                 let position = self.playbackPosition
                 if position.isFinite && position >= 0 { self.lastPosition = position }
@@ -499,16 +818,29 @@ final class NativePlayer {
                 self.directForwardTrackID = nil
                 self.startupTimeout?.cancel(); self.startupTimeout = nil
             }
+            if self.checkMomentBoundary() { return }
             self.updateLoudnessLeveling()
+            if let item = self.player.currentItem, self.wantsPlay, self.audible {
+                self.updateAdaptiveBuffer(item)
+                if self.eqRequested && !self.eqAttempted { self.prepareEqualizerPlayback() }
+                if self.nextAssetWarmup == nil && ProcessInfo.processInfo.systemUptime >= self.nextWarmAttempt &&
+                    (self.verifiedNextAudio == nil || !AudioStreamPrefetch.isFresh(self.verifiedNextAudio!.checkedAt)) {
+                    self.prewarmNextAsset()
+                }
+            }
             self.refreshIndependentMeter(); self.refillWave(); self.publish()
         }
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.appIsActive = true
+                if self.checkSleepTimer() { return }
                 self.endBackgroundHandoff()
                 if self.callInterruptionEnded { self.attemptCallResume() }
                 self.refreshIndependentMeter()
+                if self.systemArtwork == nil, let track = self.current {
+                    self.fetchArtwork(track, generation: self.itemGeneration, preferOffline: track.offline)
+                }
                 // Never remove Now Playing on foreground entry. iOS owns the
                 // Dynamic Island's presentation; the lock screen, Control
                 // Center and connected accessories need the same media session.
@@ -525,7 +857,15 @@ final class NativePlayer {
             object: nil, queue: .main) { [weak self] _ in
                 // Refresh playback position on background transition without
                 // recreating or withdrawing the system media session.
-                self?.publish()
+                if let self {
+                    if self.transportPausePending { self.finishTransportPause() }
+                    else if self.transportRampTimer != nil {
+                        self.cancelTransportRamp()
+                        self.transportGain = self.wantsPlay ? 1 : 0
+                        self.updateFade()
+                    }
+                    self.publish()
+                }
             })
         fadeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.04, preferredTimescale: 600), queue: .main) { [weak self] _ in
             guard let self, self.transitionSeconds > 0, self.wantsPlay,
@@ -578,8 +918,10 @@ final class NativePlayer {
         enginePlayback.onEnd = { [weak self] in self?.finishTrack() }
         engineTimer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             guard let self else { return }
+            if self.checkSleepTimer() { return }
             self.enginePlayback.apply()
             if self.enginePlayback.ready {
+                self.beginTransportResumeIfReady()
                 if self.wantsPlay && self.enginePlayback.playing {
                     let position = self.enginePlayback.position
                     if position.isFinite && position >= 0 { self.lastPosition = position }
@@ -588,6 +930,7 @@ final class NativePlayer {
                         self.directForwardTrackID = nil
                     }
                 }
+                if self.checkMomentBoundary() { return }
                 self.updateFade(); self.refillWave(); self.refreshIndependentMeter(); self.publish()
             }
         }
@@ -595,9 +938,30 @@ final class NativePlayer {
         publish()
     }
 
-    func prepare(_ data: [String: Any], origin: URL, cookies: [HTTPCookie]) {
-        guard let raw = data["queue"] as? [[String: Any]], let selected = data["id"] as? String else { return }
-        let queue = raw.prefix(1000).compactMap { nativeTrack(from: $0) }
+    func prepare(_ data: [String: Any], origin: URL, cookies: [HTTPCookie],
+                 typedQueue: [Track]? = nil, waveAudio: WaveStartupAudio? = nil) {
+        guard let selected = data["id"] as? String else { return }
+        let policy = ChildPlaybackPolicy.read()
+        let owner = data["account"] as? String ?? ""
+        guard policy.allows(id: selected, origin: origin, owner: owner) else {
+            stop()
+            error = "Трек не одобрен для детского режима."
+            publish()
+            return
+        }
+        let incoming: [NativeTrack]
+        if let typedQueue {
+            incoming = typedQueue.prefix(1000).compactMap { nativeTrack(from: $0) }
+        } else {
+            guard let raw = data["queue"] as? [[String: Any]] else { return }
+            incoming = raw.prefix(1000).compactMap { nativeTrack(from: $0) }
+        }
+        let seasonal = !policy.enabled && (data["holiday_wave"] as? Bool == true)
+        let queue = incoming.filter {
+            policy.allows(id: $0.id, origin: origin, owner: owner) &&
+            (!seasonal || HolidayWave.matches(title: $0.title, artist: $0.artist))
+        }
+        guard let selectedIndex = queue.firstIndex(where: { $0.id == selected }) else { return }
         cancelPendingNext()
         invalidateNextAudioWarmup()
         directForwardTrackID = nil
@@ -605,8 +969,13 @@ final class NativePlayer {
         attemptedTrackID = ""; attemptedTrackLoads = 0
         startupTimeout?.cancel(); startupTimeout = nil
         fadeInActive = false; fadeNextAutomatically = false
-        guard let selectedIndex = queue.firstIndex(where: { $0.id == selected }) else { return }
-        self.offlineAccount = data["account"] as? String ?? ""
+        offlineSwitchWork?.cancel(); offlineSwitchWork = nil
+        onlineQueueBeforeOutage = nil
+        resumeOriginalQueueAfterSong = false
+        playbackRequested = false
+        let nextAccount = data["account"] as? String ?? ""
+        if self.offlineAccount != nextAccount || self.origin != origin { cancelSleepTimer() }
+        self.offlineAccount = nextAccount
         let previousOrigin = self.origin
         self.origin = origin
         self.cookies = cookies.filter { cookie in
@@ -626,17 +995,50 @@ final class NativePlayer {
             self.cookies.removeAll(where: { $0.name == "nw_device_token" })
             self.cookies.append(tokenCookie)
         }
-        let nextWave = data["wave"] as? Bool ?? false
+        let nextWave = !policy.enabled && ((data["wave"] as? Bool ?? false) || seasonal)
         if !waveActive || !nextWave || previousOrigin != origin { waveSeen = [] }
         waveTask?.cancel(); waveTask = nil; waveGeneration = UUID()
         waveSettings = WaveSettings(data["wave_preferences"] as? [String: Any] ?? [:])
         waveActive = nextWave
+        holidayWaveActive = seasonal
+        holidaySearchIndex = Int.random(in: 0..<HolidayWave.queries.count * 2)
         waveSeedArtists = Array((data["wave_seed_artists"] as? [String] ?? []).prefix(5))
-        waveWaiting = false; waveRetryAt = .distantPast
+        waveWaiting = false; waveRetryAt = .distantPast; waveRefillFailures = 0
+        pendingWaveAudio = waveAudio
         tracks = queue; queueRevision += 1; index = selectedIndex; wantsPlay = false
         queuedIDs = Set(data["queued_ids"] as? [String] ?? [])
             .intersection(queue.dropFirst(selectedIndex + 1).map { $0.id })
         load(position: max(0, ((data["position"] as? NSNumber)?.doubleValue ?? 0) / 1000))
+        if !connectionOnline { scheduleOfflineQueue() }
+    }
+
+    private func nativeTrack(from track: Track) -> NativeTrack? {
+        // Preserve the existing normalization for any unverified metadata.
+        if track._artist_checked != true { return nativeTrack(from: track.dictionary) }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+        guard !track.id.isEmpty, track.id.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+        var lyrics: [String: Any]?
+        if let value = track._offline_lyrics, let data = try? JSONEncoder().encode(value) {
+            lyrics = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        return NativeTrack(id: track.id, title: track.title, artist: track.artist,
+            album: track.album ?? "", duration: track.duration ?? 0, cover: track.cover_url,
+            source: track.source, sourceURL: track.source_url, remote: track.is_remote ?? false,
+            offline: track._offline ?? false, offlineAccount: track._offline_account ?? "", offlineLyrics: lyrics)
+    }
+
+    func presentationQueue() -> [Track] {
+        tracks.map { item in
+            var lyrics: Lyrics?
+            if let raw = item.offlineLyrics, let data = try? JSONSerialization.data(withJSONObject: raw) {
+                lyrics = try? JSONDecoder().decode(Lyrics.self, from: data)
+            }
+            return Track(id: item.id, title: item.title, artist: item.artist,
+                album: item.album, duration: item.duration, cover_url: item.cover,
+                source: item.source, source_url: item.sourceURL, is_remote: item.remote,
+                _offline: item.offline, _offline_account: item.offlineAccount,
+                _offline_lyrics: lyrics, _artist_checked: true)
+        }
     }
 
     private func nativeTrack(from item: [String: Any]) -> NativeTrack? {
@@ -671,7 +1073,7 @@ final class NativePlayer {
     }
 
     private func streamPath(for track: NativeTrack) -> String {
-        let format = (track.remote || track.source == "soundcloud") ? "hls" : "file"
+        let format = (track.remote || track.source?.lowercased().contains("soundcloud") == true) ? "hls" : "file"
         let choice = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
         let quality = (choice == "low" || choice == "economy") ? "economy" :
             (choice == "medium" || choice == "high") ? "high" : "auto"
@@ -684,6 +1086,27 @@ final class NativePlayer {
                 "?quality=" + quality + "&format=hls"
         }
         return "api/stream/" + track.id + "?cache=1&format=" + format
+    }
+
+    // Use real AVPlayer bandwidth observations rather than assuming Wi-Fi
+    // is always fast. Leave explicit user buffer settings unchanged.
+    private func updateAdaptiveBuffer(_ item: AVPlayerItem, force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard current?.offline != true, item.asset is AVURLAsset,
+              let asset = item.asset as? AVURLAsset, !asset.url.isFileURL,
+              force || now - lastAdaptiveBufferCheck >= 4 else { return }
+        lastAdaptiveBufferCheck = now
+        let target: Double
+        if streamBufferSeconds > 0 { target = streamBufferSeconds }
+        else if streamStalls > 0 { target = 8 }
+        else if let event = item.accessLog()?.events.last,
+                event.observedBitrate > 0, event.indicatedBitrate > 0 {
+            let ratio = event.observedBitrate / event.indicatedBitrate
+            target = ratio >= 4 ? 4 : (ratio >= 2 ? 6 : 8)
+        } else { target = 0 } // Preserve native automatic estimation until measured.
+        if abs(item.preferredForwardBufferDuration - target) > 0.1 {
+            item.preferredForwardBufferDuration = target
+        }
     }
 
     private func prewarmNextAsset() {
@@ -703,9 +1126,9 @@ final class NativePlayer {
             invalidateNextAudioWarmup()
             return
         }
-        if nextAssetID != next.id || nextAsset?.url != url {
+        if nextAssetID != next.id || nextAsset?.url != NWZResourceLoader.assetURL(url) {
             invalidateNextAudioWarmup()
-            nextAsset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
+            nextAsset = NWZResourceLoader.asset(url, cookies: cookies)
             nextAssetID = next.id
         }
         guard let asset = nextAsset else { return }
@@ -717,7 +1140,9 @@ final class NativePlayer {
             let key = origin.absoluteString + "|" + offlineAccount + "|" + next.offlineAccount + "|" + next.id
             independentMeter.prewarm(key: key, local: saved)
         }
-        guard nextAssetWarmup == nil, wantsPlay else { return }
+        guard nextAssetWarmup == nil, wantsPlay,
+              ProcessInfo.processInfo.systemUptime >= nextWarmAttempt else { return }
+        nextWarmAttempt = ProcessInfo.processInfo.systemUptime + 12
         let ticket = UUID()
         warmupGeneration = ticket
         let sourceID = current?.id
@@ -728,6 +1153,11 @@ final class NativePlayer {
             guard let self, !Task.isCancelled, self.warmupGeneration == ticket else { return }
             guard self.wantsPlay, self.audible, self.current?.id == sourceID,
                   self.nextAsset === asset else {
+                self.nextAssetWarmup = nil
+                return
+            }
+            if saved == nil, !self.enginePlayback.ready,
+               self.player.currentItem?.isPlaybackLikelyToKeepUp != true {
                 self.nextAssetWarmup = nil
                 return
             }
@@ -766,11 +1196,21 @@ final class NativePlayer {
     }
 
     private func load(position: Double = 0, recovering: Bool = false) {
+        let resumeOnReady = wantsPlay && (awaitingTransportResume || transportRampTimer != nil)
+        let previousGain = transportGain
+        if transportPausePending {
+            enginePlayback.pause()
+            player.pause()
+        }
+        cancelTransportRamp()
+        transportGain = wantsPlay ? (resumeOnReady ? previousGain : 1) : 0
+        awaitingTransportResume = resumeOnReady
         startupTimeout?.cancel(); startupTimeout = nil
         meterActivation?.cancel(); meterActivation = nil
         warmupGeneration = UUID()
         nextAssetWarmup?.cancel(); nextAssetWarmup = nil
         startupUptime = ProcessInfo.processInfo.systemUptime
+        lastAdaptiveBufferCheck = 0; nextWarmAttempt = 0
         readyAfterSeconds = nil; audibleAfterSeconds = nil
         if !recovering { streamStalls = 0; recovery.cancel(resetBudget: true); independentMeter.cancel(); resumeAfterInterruption = false }
         loudnessAverage = 0; loudnessGain = 1
@@ -778,6 +1218,39 @@ final class NativePlayer {
         stallCheck?.cancel(); stallCheck = nil
         itemGeneration = UUID(); let generation = itemGeneration
         guard let current, let origin else { return }
+        guard childAllows(current.id) else {
+            stop()
+            error = "Трек не одобрен для детского режима."
+            publish()
+            return
+        }
+        let personalScope = origin.absoluteString + "|" + offlineAccount
+        if personalTrackID != current.id || personalTrackScope != personalScope || !recovering {
+            if personalTrackID != current.id || personalTrackScope != personalScope {
+                repeatTrackID = nil; repeatsRemaining = 0
+                activeMoment = nil; momentTrackID = nil
+            }
+            personalTrackID = current.id
+            personalTrackScope = personalScope
+            trackSound = TrackPersonalization.sound(origin: origin, owner: offlineAccount, id: current.id)
+            applyTrackSound()
+        }
+        // Missing artwork is represented by nil, not a branded image.
+        // Keep genuine artwork during a retry of the same recording only.
+        if systemArtwork == nil {
+            artwork = nil; artworkImage = nil; artworkTrackID = nil; artworkIdentity = nil; artworkResolution = 0
+        }
+        if let image = DisplayedSystemArtwork.image(origin: origin, id: current.id, cover: current.cover),
+           installSystemArtwork(image, track: current, origin: origin, notify: false) {
+            let track = current
+            let owner = track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount
+            Task.detached(priority: .utility) {
+                LockScreenArtworkCache.save(image, origin: origin, track: track)
+                if track.offline {
+                    try? OfflineStore.saveCover(image, origin: origin, account: owner, id: track.id)
+                }
+            }
+        }
         if attemptedTrackID != current.id {
             attemptedTrackID = current.id
             attemptedTrackLoads = 0
@@ -793,26 +1266,32 @@ final class NativePlayer {
             wantsPlay = false; waitingForReady = false; requestedPosition = max(0, position); lastPosition = requestedPosition
             error = "Офлайн-файл не найден. Скачай трек заново."; endBackgroundHandoff(); publish(); return
         }
-        guard let url = saved ?? URL(string: streamPath(for: current), relativeTo: origin)?.absoluteURL else { return }
+        let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
+        let warm = (pendingWaveAudio ?? activeWaveAudio).flatMap {
+            $0.matches(id: current.id, origin: origin, owner: offlineAccount, quality: quality) ? $0 : nil
+        }
+        pendingWaveAudio = nil
+        let previousWaveAudio = activeWaveAudio
+        let cached = saved == nil ? warm : nil
+        guard let url = saved ?? cached?.url ?? URL(string: streamPath(for: current), relativeTo: origin)?.absoluteURL else { return }
         beginBackgroundHandoff()
         if waveActive && !recovering { waveSeen.append(current.id); waveSeen = Array(waveSeen.suffix(120)) }
         fadeInActive = appIsActive && fadeNextAutomatically && transitionSeconds > 0; fadeNextAutomatically = false
-        player.volume = fadeInActive ? 0 : baseVolume
+        player.volume = (fadeInActive ? 0 : baseVolume) * transportGain
         requestedPosition = position; lastPosition = position; waitingForReady = true
         ended = false; error = ""; artworkLoadTask?.cancel()
-        // Avoid flashing a placeholder when the same track is being rebuffered.
-        if !recovering || artwork == nil { artwork = placeholderArtwork }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
         if let stallObserver { NotificationCenter.default.removeObserver(stallObserver); self.stallObserver = nil }
         itemObservation = nil
-        let asset = nextAssetID == current.id && nextAsset?.url == url
-            ? nextAsset! : AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
+        let asset = cached?.asset ?? (nextAssetID == current.id && nextAsset?.url == NWZResourceLoader.assetURL(url)
+            ? nextAsset! : NWZResourceLoader.asset(url, cookies: cookies))
         nextAsset = nil; nextAssetID = nil; verifiedNextAudio = nil
         let item = AVPlayerItem(asset: asset)
+        item.audioTimePitchAlgorithm = .timeDomain
         // Give remote streams enough audio ahead to absorb network jitter.
         // Locally downloaded tracks do not need forward network buffering.
-        item.preferredForwardBufferDuration = saved == nil ? min(1.5, streamBufferSeconds) : 0
+        item.preferredForwardBufferDuration = (saved == nil && cached == nil) ? min(1.5, streamBufferSeconds) : 0
         // Respect AVPlayer's buffering decisions rather than forcing playback
         // immediately with too little media in the buffer.
         // Keep the old processing tap alive until the old AVPlayerItem
@@ -821,10 +1300,15 @@ final class NativePlayer {
         let previousItem = player.currentItem
         let previousMeter = audioMeter
         audioMeter = LocalAudioMeter()
+        configureStreamSound()
         liveMeterStartUptime = ProcessInfo.processInfo.systemUptime
         // Attach optional audio analysis only after audible playback starts.
         player.replaceCurrentItem(with: item)
-        if let previousItem { previousMeter.detach(from: previousItem) }
+        activeWaveAudio = cached
+        // Keep the retired file alive until its AVPlayerItem is detached.
+        withExtendedLifetime(previousWaveAudio) {
+            if let previousItem { previousMeter.detach(from: previousItem) }
+        }
         itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, self.itemGeneration == generation else { return }
@@ -863,6 +1347,10 @@ final class NativePlayer {
             object: item, queue: .main) { [weak self] _ in
                 guard let self, self.wantsPlay, self.itemGeneration == generation else { return }
                 self.streamStalls += 1
+                if self.streamBufferSeconds == 0 { self.updateAdaptiveBuffer(item, force: true) }
+                self.nextAssetWarmup?.cancel(); self.nextAssetWarmup = nil
+                self.warmupGeneration = UUID()
+                self.nextWarmAttempt = ProcessInfo.processInfo.systemUptime + 8
                 self.stallCheck?.cancel()
                 let stalledAt = self.player.currentTime().seconds
                 let check = DispatchWorkItem { [weak self] in
@@ -880,11 +1368,12 @@ final class NativePlayer {
         if wantsPlay { monitorStartup(generation: generation) }
         // Offline EQ can start immediately; remote EQ export is delayed
         // until the normal stream starts playing.
-        prepareEqualizerPlayback(); fetchArtwork(current, generation: generation); publish()
+        prepareEqualizerPlayback(); fetchArtwork(current, generation: generation, preferOffline: saved != nil); publish()
     }
 
     private func playbackFailed(_ failure: Error?, generation: UUID) {
         guard generation == itemGeneration, !enginePlayback.ready else { return }
+        if transportPausePending { finishTransportPause() }
         let failedDuringStartup = waitingForReady || audibleAfterSeconds == nil
         startupTimeout?.cancel(); startupTimeout = nil
         if !waitingForReady {
@@ -893,6 +1382,12 @@ final class NativePlayer {
         }
         requestedPosition = lastPosition; waitingForReady = false
         player.pause()
+        if wantsPlay, !connectionOnline, onlineQueueBeforeOutage != nil,
+           current?.offline != true, index + 1 < tracks.count {
+            recovery.cancel(resetBudget: true)
+            switchDirectly(to: index + 1)
+            return
+        }
         if wantsPlay, current?.offline != true, PlaybackRecovery.isTransient(failure),
            (!failedDuringStartup || attemptedTrackLoads < 2),
            recovery.schedule({ [weak self] in
@@ -923,8 +1418,28 @@ final class NativePlayer {
         publish()
     }
 
+    private func childAllows(_ id: String) -> Bool {
+        ChildPlaybackPolicy.read().allows(id: id, origin: origin, owner: offlineAccount)
+    }
+
     func play() {
-        guard current != nil else { return }
+        if checkSleepTimer() { return }
+        guard let current else { return }
+        guard childAllows(current.id) else {
+            pause(smooth: false)
+            error = "Трек не одобрен для детского режима."
+            publish()
+            return
+        }
+        playbackRequested = true
+        let resuming = !wantsPlay
+        if resuming {
+            let reversing = transportPausePending && audible
+            cancelTransportRamp()
+            if !reversing { transportGain = 0 }
+            awaitingTransportResume = true
+            updateFade()
+        }
         if enginePlayback.ready {
             do {
                 try AVAudioSession.sharedInstance().setActive(true)
@@ -934,7 +1449,9 @@ final class NativePlayer {
                 // The local EQ engine now owns the audible stream. Do not keep
                 // a second network decoder running silently alongside it.
                 player.isMuted = true; player.pause()
-                updateFade(); publish(); return
+                updateFade()
+                beginTransportResumeIfReady()
+                publish(); return
             } catch { fallbackFromEngine() }
         }
         do {
@@ -945,22 +1462,36 @@ final class NativePlayer {
             try session.setActive(true)
             // The audio tap is attached after playback starts, not here.
         }
-        catch { wantsPlay = false; self.error = "Не удалось включить аудиосессию."; publish(); return }
+        catch {
+            wantsPlay = false
+            finishTransportPause()
+            self.error = "Не удалось включить аудиосессию."
+            publish(); return
+        }
         let rebuild = player.currentItem == nil || player.currentItem?.status == .failed || recovery.pending || !error.isEmpty
         recovery.cancel(resetBudget: true)
         resumeAfterInterruption = false
         wantsPlay = true; ended = false; error = ""
         if rebuild { load(position: lastPosition) }
         guard wantsPlay else { return }
+        if resuming && rebuild {
+            transportGain = 0
+            awaitingTransportResume = true
+        }
         updateFade()
         // Queue AVPlayer playback before a zero-position stream is ready.
         // Waiting for status KVO can strand the app after a background transition.
         if !waitingForReady || requestedPosition <= 0 { player.play() }
         if waitingForReady { monitorStartup(generation: itemGeneration) }
+        beginTransportResumeIfReady()
         refreshIndependentMeter()
         refillWave(); publish()
     }
-    func pause() {
+    func pause(clearIntent: Bool = true, smooth: Bool = true) {
+        if clearIntent { playbackRequested = false }
+        if transportPausePending && smooth { return }
+        let shouldFade = smooth && wantsPlay && audible && transportGain > 0.001
+        cancelTransportRamp()
         meterActivation?.cancel(); meterActivation = nil
         cancelPendingNext()
         warmupGeneration = UUID()
@@ -981,8 +1512,74 @@ final class NativePlayer {
         resumeAfterInterruption = false; recovery.cancel()
         independentMeter.cancel(keepingEnvelope: true)
         wantsPlay = false; waveWaiting = false
-        enginePlayback.pause(); player.pause(); publish()
+        if shouldFade {
+            // Publish paused intent immediately; only the audio renderer
+            // continues for the short, cancellable fade tail.
+            transportPausePending = true
+            rampTransport(to: 0, duration: pauseFadeDuration)
+            publish()
+        } else {
+            finishTransportPause()
+        }
     }
+
+    private func cancelTransportRamp() {
+        transportRampTimer?.invalidate()
+        transportRampTimer = nil
+        transportRampID = UUID()
+        transportPausePending = false
+        awaitingTransportResume = false
+    }
+
+    private func finishTransportPause() {
+        guard !wantsPlay else { return }
+        // Capture the last audible sample before stopping either decoder.
+        if !waitingForReady, audible {
+            let position = enginePlayback.ready ? enginePlayback.position : player.currentTime().seconds
+            if position.isFinite && position >= 0 { lastPosition = max(lastPosition, position) }
+        }
+        cancelTransportRamp()
+        transportGain = 0
+        updateFade()
+        enginePlayback.pause()
+        player.pause()
+        publish()
+    }
+
+    private func beginTransportResumeIfReady() {
+        guard awaitingTransportResume, wantsPlay, audible else { return }
+        awaitingTransportResume = false
+        rampTransport(to: 1, duration: resumeFadeDuration)
+    }
+
+    private func rampTransport(to target: Float, duration: TimeInterval) {
+        transportRampTimer?.invalidate()
+        transportRampTimer = nil
+        let ticket = UUID()
+        transportRampID = ticket
+        let initial = transportGain
+        let span = max(0.04, duration * Double(abs(target - initial)))
+        let began = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 0.01, repeats: true) { [weak self] timer in
+            guard let self, self.transportRampID == ticket else {
+                timer.invalidate()
+                return
+            }
+            let t = min(1, max(0, (ProcessInfo.processInfo.systemUptime - began) / span))
+            let eased = Float(t * t * (3 - 2 * t))
+            self.transportGain = initial + (target - initial) * eased
+            self.updateFade()
+            guard t >= 1 else { return }
+            timer.invalidate()
+            self.transportRampTimer = nil
+            if target == 0 && self.transportPausePending {
+                self.finishTransportPause()
+            }
+        }
+        transportRampTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     func setStreamBufferDuration(_ value: Double) {
         guard value.isFinite else { return }
         streamBufferSeconds = min(12, max(0, value))
@@ -993,27 +1590,38 @@ final class NativePlayer {
         }
     }
     func stop() {
+        cancelSleepTimer()
+        offlineSwitchWork?.cancel(); offlineSwitchWork = nil
+        onlineQueueBeforeOutage = nil
+        resumeOriginalQueueAfterSong = false
         cancelPendingNext()
         directForwardTrackID = nil
         startupTimeout?.cancel(); startupTimeout = nil
         unavailableIDs.removeAll()
         attemptedTrackID = ""; attemptedTrackLoads = 0
-        waveActive = false; waveSeedArtists = []
+        waveActive = false; holidayWaveActive = false; waveSeedArtists = []
         waveTask?.cancel(); waveTask = nil; waveGeneration = UUID(); waveSeen = []
         invalidateNextAudioWarmup()
-        pause(); stallCheck?.cancel(); stallCheck = nil; itemGeneration = UUID(); itemObservation = nil; artworkLoadTask?.cancel()
+        pause(smooth: false); stallCheck?.cancel(); stallCheck = nil; itemGeneration = UUID(); itemObservation = nil; artworkLoadTask?.cancel()
         if let endObserver { NotificationCenter.default.removeObserver(endObserver); self.endObserver = nil }
         if let failureObserver { NotificationCenter.default.removeObserver(failureObserver); self.failureObserver = nil }
         independentMeter.cancel()
         eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; enginePlayback.stop(); player.isMuted = false
+        artwork = nil; artworkImage = nil; artworkTrackID = nil; artworkIdentity = nil; artworkResolution = 0
         tracks = []; queuedIDs.removeAll(); waitingForReady = false; requestedPosition = 0; lastPosition = 0; error = ""
-        queueRevision += 1; player.replaceCurrentItem(with: nil); publish()
+        queueRevision += 1; player.replaceCurrentItem(with: nil)
+        pendingWaveAudio = nil; activeWaveAudio = nil
+        repeatTrackID = nil; repeatsRemaining = 0
+        activeMoment = nil; momentTrackID = nil; personalTrackID = nil
+        trackSound = TrackSoundProfile(); applyTrackSound()
+        publish()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
     func seek(_ seconds: Double) {
         guard seconds.isFinite else { return }
+        if transportPausePending { finishTransportPause() }
         cancelPendingNext()
-        fadeInActive = false; fadeNextAutomatically = false; player.volume = baseVolume
+        fadeInActive = false; fadeNextAutomatically = false; updateFade()
         ended = false; requestedPosition = max(0, seconds); lastPosition = requestedPosition
         if enginePlayback.ready {
             do { try enginePlayback.seek(requestedPosition, playing: wantsPlay) }
@@ -1072,7 +1680,7 @@ final class NativePlayer {
             if enginePlayback.ready { enginePlayback.volume = player.volume; player.isMuted = true }
             else { player.isMuted = false }
         }
-        let leveledVolume = baseVolume * Float(loudnessGain)
+        let leveledVolume = baseVolume * Float(loudnessGain) * Float(trackSound.enabled ? trackSound.volume : 1) * transportGain
         // Foreground animations may pause in the background. Never depend on
         // a periodic timer to lift a new track from zero volume.
         guard appIsActive else {
@@ -1081,19 +1689,25 @@ final class NativePlayer {
             return
         }
         guard transitionSeconds > 0 else { fadeInActive = false; player.volume = leveledVolume; return }
-        guard wantsPlay, !waitingForReady else { player.volume = fadeInActive ? 0 : leveledVolume; return }
+        guard (wantsPlay || transportPausePending), !waitingForReady else {
+            player.volume = fadeInActive ? 0 : leveledVolume
+            return
+        }
         let position = playbackPosition
         let duration = player.currentItem?.duration.seconds ?? .nan
         guard position.isFinite else { return }
         let known = duration.isFinite && duration > 0.2
         let span = known ? min(transitionSeconds, duration / 4) : transitionSeconds
         if fadeInActive && position >= span { fadeInActive = false }
-        let hasNext = repeatMode != 0 || waveActive || index + 1 < tracks.count || (shuffle && tracks.count > 1)
+        let hasNext = (repeatTrackID == current?.id && repeatsRemaining > 0) || repeatMode != 0 || waveActive || index + 1 < tracks.count || (shuffle && tracks.count > 1)
         let entry = fadeInActive ? max(0, min(1, position / span)) : 1
         let exit = known && hasNext && pendingNextIndex == nil ? max(0, min(1, (duration - position) / span)) : 1
         player.volume = leveledVolume * Float(min(entry, exit))
     }
-    deinit { if let fadeObserver { player.removeTimeObserver(fadeObserver) } }
+    deinit {
+        transportRampTimer?.invalidate()
+        if let fadeObserver { player.removeTimeObserver(fadeObserver) }
+    }
 
     // Changes only future tracks. The currently playing track keeps its
     // decoder, position and playback state.
@@ -1108,6 +1722,24 @@ final class NativePlayer {
         publish()
     }
 
+    @discardableResult
+    func removeUpcomingTracks(ids: Set<String>) -> Bool {
+        guard pendingNextIndex == nil, !waveWaiting,
+              let edit = PlaybackQueueInsertion.removing(ids: ids, from: tracks,
+                  currentIndex: index, queuedIDs: queuedIDs, id: { $0.id }) else { return false }
+        let removed = Set(tracks.dropFirst(index + 1).map(\.id)).intersection(ids)
+        if waveActive { waveSeen.append(contentsOf: removed.filter { !waveSeen.contains($0) }.sorted()) }
+        if let saved = onlineQueueBeforeOutage,
+           let savedEdit = PlaybackQueueInsertion.removing(ids: removed, from: saved.tracks,
+               currentIndex: saved.index, queuedIDs: saved.queuedIDs, id: { $0.id }) {
+            onlineQueueBeforeOutage = OnlineQueueBeforeOutage(tracks: savedEdit.tracks,
+                index: savedEdit.index, queuedIDs: savedEdit.queuedIDs, waveActive: saved.waveActive)
+        }
+        invalidateNextAudioWarmup()
+        applyQueueEdit(edit)
+        return true
+    }
+
     func playNextFromQueue(at source: Int) {
         guard tracks.indices.contains(source), source > index,
               pendingNextIndex == nil, !waveWaiting else { return }
@@ -1117,11 +1749,43 @@ final class NativePlayer {
         }
     }
 
+    // Replace the existing queue slots rather than starting a one-song queue.
+    // Preserve playback mode, index and pause state; refuse during handoff or
+    // an offline fallback to avoid corrupting its separately saved online queue.
+    func replaceQueueRecording(id original: String, with item: [String: Any]) -> Bool {
+        guard pendingNextIndex == nil, !waveWaiting, onlineQueueBeforeOutage == nil,
+              let replacement = nativeTrack(from: item), replacement.id != original,
+              childAllows(replacement.id),
+              (!holidayWaveActive || HolidayWave.matches(title: replacement.title, artist: replacement.artist)),
+              tracks.contains(where: { $0.id == original }) else { return false }
+        let replacingCurrent = current?.id == original
+        let wasPlaying = wantsPlay
+        invalidateNextAudioWarmup()
+        tracks = tracks.map { $0.id == original ? replacement : $0 }
+        if queuedIDs.remove(original) != nil { queuedIDs.insert(replacement.id) }
+        if waveActive && !waveSeen.contains(replacement.id) { waveSeen.append(replacement.id) }
+        queueRevision += 1
+        if replacingCurrent {
+            cancelPendingNext()
+            directForwardTrackID = nil
+            unavailableIDs.remove(replacement.id)
+            ended = false
+            load()
+            if wasPlaying { play() } else { pause() }
+        } else {
+            prewarmNextAsset()
+            publish()
+        }
+        return true
+    }
+
     // Never call prepare/load/play here: a queue edit must leave the current
     // audio item, playhead, pause state and source recommendation mode intact.
     @discardableResult
     func enqueue(_ item: [String: Any], next: Bool = false) -> Bool {
         guard pendingNextIndex == nil, !waveWaiting, let track = nativeTrack(from: item),
+              childAllows(track.id),
+              (!holidayWaveActive || HolidayWave.matches(title: track.title, artist: track.artist)),
               let edit = PlaybackQueueInsertion.inserting(track, into: tracks,
                 currentIndex: index, queuedIDs: queuedIDs, next: next, id: { $0.id }) else { return false }
         applyQueueEdit(edit)
@@ -1172,6 +1836,7 @@ final class NativePlayer {
 
     func modes(repeatMode: Int, shuffle: Bool) {
         self.repeatMode = max(0, min(2, repeatMode))
+        repeatTrackID = nil; repeatsRemaining = 0
         // Preserve smart mode when playback is restored from an older
         // boolean-only state or handed off from a different device.
         let saved = UserDefaults.standard.integer(forKey: "nw-shuffle-mode")
@@ -1189,7 +1854,8 @@ final class NativePlayer {
     private var previousRestartAt: TimeInterval = -Double.infinity
     func step(_ direction: Int, restartCurrent: Bool = true) {
         guard !tracks.isEmpty, tracks.indices.contains(index) else { return }
-        // Repeated Next is ignored while loading. It can skip only after
+        if transportPausePending { finishTransportPause() }
+         // Repeated Next is ignored while loading. It can skip only after
         // the player has shown the actual loading-failure message.
         if direction > 0, pendingNextIndex == nil, !waveWaiting,
            let failedID = failedForwardTrackID,
@@ -1231,6 +1897,9 @@ final class NativePlayer {
             // Ignore every repeated Next while the same request is outstanding.
             guard pendingNextIndex == nil, !waveWaiting else { return }
             if waveActive && index + 1 >= tracks.count {
+                waveRefillFailures = 0
+                waveRetryAt = .distantPast
+                wantsPlay = true; playbackRequested = true
                 waveWaiting = true
                 refillWave(force: true)
                 publish()
@@ -1265,22 +1934,40 @@ final class NativePlayer {
     }
     private func restartSmoothly() {
         if enginePlayback.ready { seek(0); return }
-        fadeInActive = transitionSeconds > 0; requestedPosition = 0; lastPosition = 0; ended = false; player.volume = fadeInActive ? 0 : baseVolume
+        fadeInActive = transitionSeconds > 0; requestedPosition = 0; lastPosition = 0; ended = false; player.volume = (fadeInActive ? 0 : baseVolume) * transportGain
         seekCurrentItem(to: 0)
     }
     private func finishTrack() {
+        if transportPausePending { finishTransportPause(); return }
+        if checkSleepTimer() { return }
         // A second callback from AVPlayer or the EQ engine must not start
         // another transition while the first is already in progress.
         guard wantsPlay, !ended, !tracks.isEmpty else { return }
+        if momentTrackID == current?.id, let value = activeMoment {
+            if loopMoment { seek(value.start); return }
+            activeMoment = nil; momentTrackID = nil; pause(); return
+        }
         ended = true
         if pendingNextIndex != nil {
             // A manual Next may already be preparing. Its completion
             // remains responsible for the single handoff.
             return
         }
-        if repeatMode == 2 {
+        // The first song after an outage must come from the saved online queue,
+        // even if repeat-one was previously enabled.
+        let resumeFollowing = resumeOriginalQueueAfterSong
+        resumeOriginalQueueAfterSong = false
+        if repeatTrackID == current?.id && repeatsRemaining > 0 && !resumeFollowing {
+            repeatsRemaining -= 1
+            restartSmoothly()
+            publish()
+            return
+        }
+        repeatTrackID = nil; repeatsRemaining = 0
+        if repeatMode == 2 && !resumeFollowing {
             restartSmoothly()
         } else if waveActive && index + 1 >= tracks.count {
+            waveRefillFailures = 0
             waveWaiting = true
             enginePlayback.pause(); player.pause()
             refillWave(force: true)
@@ -1296,20 +1983,16 @@ final class NativePlayer {
             // Switch immediately on the primary AVPlayer, no second player.
             switchDirectly(to: next)
         } else {
-            pause()
+            pause(clearIntent: connectionOnline)
         }
     }
     private func refillWave(force: Bool = false) {
-        guard waveActive, wantsPlay, waveTask == nil, let origin, current != nil,
-              Date() >= waveRetryAt, force || tracks.count - index - 1 <= 16 else {
-            // A rejected/throttled request must not permanently disable Next.
-            if waveWaiting && waveTask == nil {
-                waveWaiting = false
-                error = "Не удалось пополнить очередь. Попробуй «Далее» ещё раз."
-                publish()
-            }
+        guard !ChildPlaybackPolicy.read().enabled, waveActive, wantsPlay, let origin, current != nil else {
+            if waveWaiting { waveWaiting = false; publish() }
             return
         }
+        guard waveTask == nil, (force || Date() >= waveRetryAt),
+              force || waveWaiting || tracks.count - index - 1 <= 16 else { return }
         let hiddenKey = "nw-hidden-recommendations|" + origin.absoluteString + "|" + offlineAccount
         let artistKey = "nw-hidden-artists|" + origin.absoluteString + "|" + offlineAccount
         let hiddenArtists = Set(UserDefaults.standard.stringArray(forKey: artistKey) ?? [])
@@ -1322,16 +2005,33 @@ final class NativePlayer {
         excluded.append(contentsOf: hidden.sorted().prefix(70))
         var seen = Set<String>()
         excluded = excluded.filter { seen.insert($0).inserted }
-        guard let base = URL(string: "api/wave", relativeTo: origin)?.absoluteURL,
+        let endpoint = holidayWaveActive ? "api/tracks" : "api/wave"
+        guard let base = URL(string: endpoint, relativeTo: origin)?.absoluteURL,
               var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return }
-        components.queryItems = [URLQueryItem(name: "exclude", value: Array(excluded.suffix(200)).joined(separator: ","))] + WaveSettings.keys.map { URLQueryItem(name: $0, value: waveSettings.dictionary[$0]) } + [URLQueryItem(name: "artists", value: (waveSeedArtists.isEmpty
-            ? RecommendationOrder.preferredArtists() : waveSeedArtists).joined(separator: ","))]
+        if holidayWaveActive {
+            let slot = holidaySearchIndex % (HolidayWave.queries.count * 2)
+            holidaySearchIndex = (holidaySearchIndex + 1) % (HolidayWave.queries.count * 2)
+            components.queryItems = [
+                URLQueryItem(name: "q", value: HolidayWave.queries[slot / 2]),
+                URLQueryItem(name: "provider", value: slot.isMultiple(of: 2) ? "soundcloud" : "audius")
+            ]
+        } else {
+            components.queryItems = [URLQueryItem(name: "exclude", value: Array(excluded.suffix(200)).joined(separator: ","))] + WaveSettings.keys.map { URLQueryItem(name: $0, value: waveSettings.dictionary[$0]) } + [URLQueryItem(name: "artists", value: (waveSeedArtists.isEmpty
+                ? RecommendationOrder.preferredArtists() : waveSeedArtists).joined(separator: ","))]
+        }
         guard let url = components.url else {
             if waveWaiting { waveWaiting = false; publish() }
             return
         }
-        var request = URLRequest(url: url); request.timeoutInterval = 25
+        var request = URLRequest(url: url)
+        request.timeoutInterval = holidayWaveActive ? 7 : 12
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
+        if let credential = try? AccountDeviceVault.read(origin: origin, account: offlineAccount) {
+            request.setValue(credential.device_token, forHTTPHeaderField: "X-NW-Device-Token")
+        }
         let generation = waveGeneration
         waveTask = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
@@ -1340,27 +2040,29 @@ final class NativePlayer {
                 self.waveTask = nil; self.waveRetryAt = Date().addingTimeInterval(5)
                 guard let response = response as? HTTPURLResponse, response.statusCode == 200,
                       let data, data.count <= 2 * 1024 * 1024, let raw = json?["tracks"] as? [[String: Any]] else {
-                    self.waveWaiting = false
-                    self.error = "Не удалось пополнить волну. Повторим запрос."; self.publish(); return
+                    self.handleWaveRefillFailure("Не удалось пополнить подборку.")
+                    return
                 }
                 let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
                 let waiting = Set(self.tracks.dropFirst(self.index).map { $0.id })
                 var added = Set<String>()
-                let fresh = raw.prefix(20).compactMap { item -> NativeTrack? in
+                let fresh = raw.prefix(self.holidayWaveActive ? 120 : 20).compactMap { item -> NativeTrack? in
                     guard let id = item["id"] as? String, !id.isEmpty, id.count <= 80,
                           id.unicodeScalars.allSatisfy({ allowed.contains($0) }),
                           !waiting.contains(id), !hidden.contains(id), !hiddenArtists.contains(RecommendationOrder.key(item["artist"] as? String ?? "")), !self.waveSeen.contains(id), added.insert(id).inserted else { return nil }
                     let performer = self.artistCredit(for: item)
+                    guard !self.holidayWaveActive || HolidayWave.matches(title: performer.title, artist: performer.artist) else { return nil }
                     return NativeTrack(id: id, title: performer.title,
                         artist: performer.artist, album: item["album"] as? String ?? "",
                         duration: (item["duration"] as? NSNumber)?.doubleValue ?? 0, cover: item["cover_url"] as? String, source: item["source"] as? String,
                 sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool ?? false, offline: item["_offline"] as? Bool ?? false, offlineAccount: item["_offline_account"] as? String ?? "", offlineLyrics: item["_offline_lyrics"] as? [String: Any])
                 }
                 if fresh.isEmpty {
-                    self.waveWaiting = false
-                    self.error = json?["message"] as? String ?? "Новые треки пока не найдены."; self.publish(); return
+                    self.handleWaveRefillFailure(self.holidayWaveActive ? "Новые новогодние треки пока не найдены." : (json?["message"] as? String ?? "Новые треки пока не найдены."))
+                    return
                 }
-                self.error = ""; self.waveRetryAt = Date().addingTimeInterval(30)
+                self.error = ""; self.waveRefillFailures = 0
+                self.waveRetryAt = Date().addingTimeInterval(self.tracks.count - self.index - 1 + fresh.count < 8 ? 2 : 30)
                 let removeCount = max(0, self.index - 5)
                 if removeCount > 0 && self.pendingNextIndex == nil {
                     self.tracks.removeFirst(removeCount); self.index -= removeCount
@@ -1377,31 +2079,145 @@ final class NativePlayer {
         }
         waveTask?.resume()
     }
+    private func handleWaveRefillFailure(_ message: String) {
+        waveRefillFailures += 1
+        waveRetryAt = Date().addingTimeInterval(waveWaiting ? 1 : 8)
+        guard waveWaiting else { return }
+        if waveRefillFailures >= 4 {
+            pause(smooth: false)
+            error = message + " Нажми «Далее», чтобы повторить."
+        }
+        publish()
+    }
     func setPremiumSound(_ values: [Double], until: Double) {
         eqBands = values; eqExpiry = until
-        eqRequested = Date().timeIntervalSince1970 < until
-        enginePlayback.set(values, until: until)
-        // The tap only measures aura. EQ is applied once in the audible engine.
-        audioMeter.equalizer.set([0,0,0,0,0], until: 0)
+        premiumEQRequested = Date().timeIntervalSince1970 < until
+        applyTrackSound()
         if eqRequested { prepareEqualizerPlayback() }
         else { eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; eqAttempted = false }
     }
-    var premiumSoundAvailable: Bool { enginePlayback.ready }
+    private func applyTrackSound() {
+        let custom = trackSound.enabled
+        let speed = custom ? trackSound.speed : 1
+        player.defaultRate = Float(speed)
+        if wantsPlay && player.rate != 0 && !enginePlayback.ready { player.rate = Float(speed) }
+        do {
+            try enginePlayback.setSpeed(speed, pitch: custom ? trackSound.pitch : 0,
+                                        acoustic: custom ? trackSound.acousticAmount : 0)
+        }
+        catch { fallbackFromEngine() }
+        enginePlayback.set(custom ? trackSound.bands : eqBands,
+                           until: custom ? Date.distantFuture.timeIntervalSince1970 : eqExpiry)
+        configureStreamSound()
+        updateFade()
+    }
+
+    func setTrackSound(_ profile: TrackSoundProfile, trackID: String) {
+        guard current?.id == trackID else { return }
+        trackSound = profile.safe
+        applyTrackSound()
+        if eqRequested { prepareEqualizerPlayback() }
+        else { eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; eqAttempted = false }
+        publish()
+    }
+
+    func setSmartRepeat(trackID: String, total: Int) {
+        guard current?.id == trackID else { return }
+        repeatMode = 0
+        repeatTrackID = total > 1 ? trackID : nil
+        repeatsRemaining = max(0, min(99, total) - 1)
+        publish()
+    }
+
+    func playMoment(_ value: TrackMoment, trackID: String, loop: Bool) {
+        guard current?.id == trackID, value.valid else { return }
+        activeMoment = value; momentTrackID = trackID; loopMoment = loop
+        seek(value.start)
+        play()
+    }
+    func clearMoment(trackID: String) {
+        guard momentTrackID == trackID else { return }
+        activeMoment = nil; momentTrackID = nil
+        publish()
+    }
+    private func checkMomentBoundary() -> Bool {
+        guard wantsPlay, !waitingForReady, momentTrackID == current?.id,
+              let value = activeMoment, playbackPosition >= value.end else { return false }
+        if loopMoment { seek(value.start) }
+        else { activeMoment = nil; momentTrackID = nil; pause() }
+        return true
+    }
+
+    private var canUseStreamSound: Bool {
+        #if canImport(NowPlaying)
+        if #available(iOS 27.0, *) {
+            let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+            return AudioOutputPolicy.usesAudioTap(outputs) && !(trackSound.enabled && trackSound.pitch != 0)
+        }
+        #endif
+        return false
+    }
+    private func configureStreamSound() {
+        let custom = trackSound.enabled
+        if canUseStreamSound && !enginePlayback.ready {
+            audioMeter.setSound(custom ? trackSound.bands : eqBands,
+                until: custom ? Date.distantFuture.timeIntervalSince1970 : eqExpiry,
+                acoustic: custom ? trackSound.acousticAmount : 0)
+        } else {
+            audioMeter.setSound([0,0,0,0,0], until: 0, acoustic: 0)
+        }
+    }
+    var premiumSoundAvailable: Bool { enginePlayback.ready || (canUseStreamSound && audioMeter.processing) }
     private func prepareEqualizerPlayback() {
         guard eqRequested, !eqAttempted, let current, let origin else { return }
-        let local = OfflineStore.audio(origin: origin, account: current.offlineAccount.isEmpty ? offlineAccount : current.offlineAccount, id: current.id)
-        // Downloading a full remote file for EQ in parallel with the first
-        // HLS request can delay startup on both the device and our server.
-        // The player remains the initial audible source.
+        let local = OfflineStore.audio(origin: origin, account: current.offlineAccount.isEmpty ? offlineAccount : current.offlineAccount, id: current.id) ?? activeWaveAudio?.url
+        // iOS 27 supports processing the decoded HLS mix. Keep the
+        // established file engine for downloaded tracks, pitch and legacy routes.
+        if local == nil, canUseStreamSound, !enginePlayback.ready {
+            configureStreamSound()
+            if let item = player.currentItem, audible { configureAudioMeter(for: item) }
+            premiumSoundStatus = audioMeter.processing
+                ? "Обработка звука в потоке."
+                : "Подключаем потоковую обработку звука."
+            if audioMeter.processing || ProcessInfo.processInfo.systemUptime - liveMeterStartUptime < 6 {
+                return
+            }
+            // Unsupported formats or a tap that never receives PCM fall back
+            // to the established file engine, rather than silently losing EQ.
+        }
         guard local != nil || audible else { return }
         eqAttempted = true
         let requestGeneration = eqGeneration
         let generation = itemGeneration
-        if let local { activateEqualizerFile(local, temporary: false, generation: generation); return }
+        if let local {
+            if NWZResourceLoader.compressed(local) {
+                // Preserve AVAudioEngine EQ with a protected, short-lived
+                // compatibility file. Ordinary AVPlayer never needs it.
+                premiumSoundStatus = "Готовим локальный файл для эквалайзера. Музыка продолжает играть."
+                Task.detached(priority: .utility) { [weak self] in
+                    let file = try? NWZ.compatibilityFile(local)
+                    await MainActor.run { [weak self] in
+                        guard let self, self.itemGeneration == generation,
+                              self.eqGeneration == requestGeneration, self.eqRequested else {
+                            if let file { try? FileManager.default.removeItem(at: file) }
+                            return
+                        }
+                        if let file { self.activateEqualizerFile(file, temporary: true, generation: generation) }
+                        else { self.eqAttempted = false; self.premiumSoundStatus = "Не удалось подготовить локальный файл для EQ." }
+                    }
+                }
+            } else { activateEqualizerFile(local, temporary: false, generation: generation) }
+            return
+        }
         premiumSoundStatus = "Готовим аудиофайл для эквалайзера. Музыка продолжает играть."
         var request = URLRequest(url: origin.appendingPathComponent("api/offline-export/" + current.id))
         request.url = URL(string: "api/offline-export/" + current.id + "?download=true&wait=true", relativeTo: origin)
         request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
+        if let credential = try? AccountDeviceVault.read(origin: origin, account: offlineAccount) {
+            request.setValue(credential.device_token, forHTTPHeaderField: "X-NW-Device-Token")
+        }
         let download = EnvelopeDownload(origin: origin)
         eqDownload = download
         download.start(request) { [weak self] result in
@@ -1420,18 +2236,22 @@ final class NativePlayer {
     }
     private func activateEqualizerFile(_ file: URL, temporary: Bool, generation: UUID) {
         guard itemGeneration == generation else { if temporary { try? FileManager.default.removeItem(at: file) }; return }
+        if transportPausePending { finishTransportPause() }
         let position = waitingForReady ? requestedPosition : playbackPosition
         do {
             // Keep AVPlayer audible until the EQ engine has actually started.
             // Muting it before loading the file caused a short silence at the
             // moment the downloaded EQ file became available.
+            enginePlayback.volume = player.volume
             try enginePlayback.load(file, temporary: temporary, position: position.isFinite ? position : lastPosition, playing: wantsPlay)
-            enginePlayback.set(eqBands, until: eqExpiry)
+            applyTrackSound()
             player.isMuted = true
             player.pause()
             waitingForReady = false
             premiumSoundStatus = "Эквалайзер подключён к аудиовыходу."
-            updateFade(); if enginePlayback.playing { endBackgroundHandoff() }; publish()
+            updateFade()
+            beginTransportResumeIfReady()
+            if enginePlayback.playing { endBackgroundHandoff() }; publish()
         } catch {
             if temporary { try? FileManager.default.removeItem(at: file) }
             player.isMuted = false
@@ -1463,6 +2283,7 @@ final class NativePlayer {
     private func configureAudioMeter(for item: AVPlayerItem) {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
         usesLiveMeter = AudioOutputPolicy.usesAudioTap(outputs)
+        configureStreamSound()
         if !usesLiveMeter {
             audioMeter.detach(from: item)
         } else if !audioMeter.attached {
@@ -1483,10 +2304,17 @@ final class NativePlayer {
         let key = origin.absoluteString + "|" + offlineAccount + "|" + current.offlineAccount + "|" + current.id
         guard independentMeter.needsPreparation(for: key) else { return }
         let local = OfflineStore.audio(origin: origin, account: current.offlineAccount.isEmpty ? offlineAccount : current.offlineAccount, id: current.id)
+        // A decorative visualizer must not compete for the same audio-export
+        // worker while the user's explicit offline batch is downloading.
+        // Decorative analysis must not trigger a second full audio download
+        // while a remote stream is playing. Use live PCM or a saved file.
+        if local == nil { return }
         var request = URLRequest(url: origin.appendingPathComponent("api/offline-export/" + current.id))
         request.url = URL(string: "api/offline-export/" + current.id + "?download=true&wait=true", relativeTo: origin)
         request.timeoutInterval = 90
         for (name, value) in HTTPCookie.requestHeaderFields(with: cookies) { request.setValue(value, forHTTPHeaderField: name) }
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         independentMeter.prepare(key: key, local: local, request: request, origin: origin)
     }
     private func routeChanged(_ note: Notification) {
@@ -1508,10 +2336,11 @@ final class NativePlayer {
             let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType }
             let nowOnSpeaker = outputs.contains(.builtInSpeaker) || outputs.contains(.builtInReceiver)
             if wasHeadphones && nowOnSpeaker {
-                pause()
+                pause(smooth: false)
                 return
             }
         }
+        if transportPausePending { finishTransportPause() }
         if enginePlayback.ready {
             do { try enginePlayback.rebuild(playing: wantsPlay) }
             catch { fallbackFromEngine() }
@@ -1537,7 +2366,7 @@ final class NativePlayer {
             let wasPlaying = wantsPlay || resumeAfterInterruption
             let saved = playbackPosition
             callResumeRetry?.cancel(); callResumeRetry = nil
-            pause()
+            pause(smooth: false)
             if saved.isFinite && saved >= 0 { lastPosition = max(lastPosition, saved) }
             resumeAfterInterruption = wasPlaying
             callInterruptionEnded = false
@@ -1577,69 +2406,165 @@ final class NativePlayer {
         callResumeRetry = retry
         DispatchQueue.main.asyncAfter(deadline: .now() + Double(callResumeAttempts), execute: retry)
     }
-    private func fetchArtwork(_ track: NativeTrack, generation: UUID, attempt: Int = 0) {
+    private func fetchArtwork(_ track: NativeTrack, generation: UUID, attempt: Int = 0, preferOffline: Bool = false) {
         if attempt == 0 { artworkLoadTask?.cancel() }
-        if let cover = track.cover, cover.hasPrefix("data:image/"), let comma = cover.firstIndex(of: ","),
+        guard itemGeneration == generation, current?.id == track.id, let origin else { return }
+        let owner = track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount
+        let identity = DisplayedSystemArtwork.key(origin: origin, id: track.id, cover: track.cover)
+        if let displayed = DisplayedSystemArtwork.image(origin: origin, id: track.id, cover: track.cover) {
+            installSystemArtwork(displayed, track: track, origin: origin)
+        }
+
+        if let cover = track.cover, cover.hasPrefix("data:image/"),
+           let comma = cover.firstIndex(of: ","),
            let data = Data(base64Encoded: String(cover[cover.index(after: comma)...])),
            data.count < 2 * 1024 * 1024, let image = UIImage(data: data) {
-            artwork = makeArtwork(image); publish(); return
+            installSystemArtwork(image, track: track, origin: origin)
+            Task.detached(priority: .utility) {
+                LockScreenArtworkCache.save(image, origin: origin, track: track)
+                if track.offline {
+                    try? OfflineStore.saveCover(image, origin: origin,
+                                                account: owner, id: track.id)
+                }
+            }
+            return
         }
-        guard let origin else { return }
-        let cover = track.cover?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        // Some remote records lack cover_url even when /api/covers/<id> is available.
-        let address = cover.isEmpty && (track.remote || track.source == "soundcloud")
-            ? "/api/covers/" + track.id : cover
-        guard !address.isEmpty, let url = URL(string: address, relativeTo: origin)?.absoluteURL,
-              url.scheme?.lowercased() == "https",
-              url.user == nil, url.password == nil else { return }
-        // The system artwork used to ignore EVERY SoundCloud CDN cover, because
-        // only same-origin /api/covers/ URLs were allowed. Reuse the same image
-        // pipeline as the visible player, including its disk cache and deduplication.
+
+        let raw = track.cover?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let address = raw.isEmpty && !track.id.hasPrefix("local_")
+            ? "/api/covers/" + track.id : raw
+        let url = address.isEmpty ? nil : URL(string: address, relativeTo: origin)?.absoluteURL
+        let trustedURL = url.flatMap { item -> URL? in
+            guard item.scheme?.lowercased() == "https", item.user == nil, item.password == nil
+            else { return nil }
+            return item
+        }
+        // A downloaded local song might have no cover URL. It can still have
+        // artwork stored next to its audio, so never return before reading it.
         artworkLoadTask = Task { [weak self] in
-            var image = await CoverImagePipeline.shared.image(for: url, maxPixel: 512, retryFailure: attempt > 0)
-            // Internal /api/covers may require the Nightwell session cookie.
-            // Retry authenticated only for this server, never for an external CDN.
-            if image == nil && !Task.isCancelled && ServerAddress.sameOrigin(origin, url) {
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 10
-                request.cachePolicy = .returnCacheDataElseLoad
-                request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: self?.cookies ?? [])
-                if let (data, response) = try? await URLSession.shared.data(for: request),
-                   let http = response as? HTTPURLResponse, http.statusCode == 200,
-                   data.count <= 6 * 1024 * 1024 {
-                    image = UIImage(data: data)
+            // Local saved art is available immediately after device lock,
+            // without waiting for an external CDN or a suspended URLSession.
+            var image: UIImage? = await Task.detached(priority: .utility) {
+                if track.offline || preferOffline {
+                    return OfflineStore.cover(origin: origin, account: owner, id: track.id)
+                        ?? LockScreenArtworkCache.load(origin: origin, track: track)
+                }
+                return LockScreenArtworkCache.load(origin: origin, track: track)
+            }.value
+            if let cached = image, !Task.isCancelled {
+                await MainActor.run { [weak self] in
+                    guard let self, self.itemGeneration == generation else { return }
+                    guard self.current?.id == track.id else { return }
+                    self.installSystemArtwork(cached, track: track, origin: origin)
+                }
+                // A small row thumbnail is sufficient immediately; keep
+                // looking for a higher-resolution original if available.
+                if max(cached.size.width * cached.scale, cached.size.height * cached.scale) >= 384 ||
+                    trustedURL == nil { return }
+            }
+            if let url = trustedURL {
+                if let cached = await CoverImagePipeline.shared.cachedArtwork(for: url) {
+                    await MainActor.run { [weak self] in
+                        guard let self, self.itemGeneration == generation, self.current?.id == track.id else { return }
+                        self.installSystemArtwork(cached, track: track, origin: origin)
+                    }
+                }
+                image = await CoverImagePipeline.shared.image(for: url, maxPixel: 512,
+                                                               retryFailure: true)
+                if image == nil { image = await CoverImagePipeline.shared.cachedArtwork(for: url) }
+                // A server-origin cover may need the current scoped cookie.
+                // Never send Nightwell credentials to an external image CDN.
+                if image == nil && !Task.isCancelled && ServerAddress.sameOrigin(origin, url) {
+                    var request = URLRequest(url: url)
+                    request.timeoutInterval = 10
+                    request.cachePolicy = .returnCacheDataElseLoad
+                    request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(
+                        with: self?.cookies ?? [])
+                    if let (data, response) = try? await URLSession.shared.data(for: request),
+                       let http = response as? HTTPURLResponse, http.statusCode == 200,
+                       data.count <= 6 * 1024 * 1024 {
+                        image = UIImage(data: data)
+                    }
                 }
             }
             guard !Task.isCancelled else { return }
+            if image == nil && !Task.isCancelled && !track.id.hasPrefix("local_"),
+               let fallback = URL(string: "/api/covers/" + track.id, relativeTo: origin)?.absoluteURL,
+               fallback != trustedURL {
+                image = await CoverImagePipeline.shared.image(for: fallback, maxPixel: 512,
+                                                               retryFailure: attempt > 0)
+            }
+            guard !Task.isCancelled else { return }
             if let image {
-                await MainActor.run {
-                    guard let self, self.itemGeneration == generation else { return }
-                    self.artwork = self.makeArtwork(image)
-                    self.publish()
+                // Publish the cover before any JPEG encoding or disk cleanup.
+                await MainActor.run { [weak self] in
+                    guard let self, self.itemGeneration == generation, self.current?.id == track.id else { return }
+                    self.installSystemArtwork(image, track: track, origin: origin)
                 }
-            } else if attempt < 2 {
-                // The audio stream may be ready before a remote artwork CDN.
-                // Retry only for the same song; never show a previous song's cover.
+                Task.detached(priority: .utility) {
+                    LockScreenArtworkCache.save(image, origin: origin, track: track)
+                    if track.offline || preferOffline {
+                        try? OfflineStore.saveCover(image, origin: origin,
+                                                    account: owner, id: track.id)
+                    }
+                }
+            } else if attempt < 2 && self?.systemArtwork == nil && (trustedURL != nil || !track.id.hasPrefix("local_")) {
+                // Existing downloads with no permanent image can still migrate
+                // previously cached CDN artwork if connectivity returns.
                 try? await Task.sleep(nanoseconds: attempt == 0 ? 750_000_000 : 2_000_000_000)
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard let self, self.itemGeneration == generation else { return }
-                    self.fetchArtwork(track, generation: generation, attempt: attempt + 1)
+                await MainActor.run { [weak self] in
+                    guard let self, self.itemGeneration == generation, self.systemArtwork == nil,
+                          let current = self.current, let activeOrigin = self.origin,
+                          DisplayedSystemArtwork.key(origin: activeOrigin, id: current.id, cover: current.cover) == identity else { return }
+                    self.fetchArtwork(track, generation: generation, attempt: attempt + 1, preferOffline: preferOffline)
                 }
             }
         }
     }
-    private func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
-        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    // Cover views can already hold the correct thumbnail (including offline
+    // artwork) while a separate Now Playing fetch has failed. Accept only
+    // real artwork for the actual current song and the active server.
+    func acceptDisplayedArtwork(_ image: UIImage, trackID: String, origin: URL, cover: String? = nil) {
+        DisplayedSystemArtwork.store(image, origin: origin, id: trackID, cover: cover)
+        guard let activeOrigin = self.origin, let current, current.id == trackID,
+              ServerAddress.sameOrigin(activeOrigin, origin),
+              DisplayedSystemArtwork.matches(origin: activeOrigin, id: trackID, first: current.cover, second: cover)
+        else { return }
+        if installSystemArtwork(image, track: current, origin: activeOrigin) {
+            let owner = current.offlineAccount.isEmpty ? offlineAccount : current.offlineAccount
+            Task.detached(priority: .utility) {
+                LockScreenArtworkCache.save(image, origin: activeOrigin, track: current)
+                if current.offline {
+                    try? OfflineStore.saveCover(image, origin: activeOrigin, account: owner, id: current.id)
+                }
+            }
+        }
     }
-    private func placeholder() -> UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: 512, height: 512)).image { context in
-            UIColor(red: 0.12, green: 0.08, blue: 0.2, alpha: 1).setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
-            let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 150),
-                .foregroundColor: UIColor(red: 0.73, green: 0.6, blue: 1, alpha: 1)]
-            let label = NSAttributedString(string: "NW", attributes: attrs)
-            let size = label.size(); label.draw(at: CGPoint(x: (512-size.width)/2, y: (512-size.height)/2))
+
+    @discardableResult
+    private func installSystemArtwork(_ image: UIImage, track: NativeTrack, origin: URL,
+                                      notify: Bool = true) -> Bool {
+        guard let active = current, let activeOrigin = self.origin,
+              DisplayedSystemArtwork.key(origin: activeOrigin, id: active.id, cover: active.cover) ==
+                DisplayedSystemArtwork.key(origin: origin, id: track.id, cover: track.cover),
+              image.size.width.isFinite, image.size.height.isFinite,
+              image.size.width > 0, image.size.height > 0 else { return false }
+        let resolution = Int(min(8192, max(image.size.width, image.size.height) * image.scale))
+        guard systemArtwork == nil || resolution > artworkResolution else { return false }
+        artworkImage = image
+        artwork = makeArtwork(image)
+        artworkTrackID = track.id
+        artworkIdentity = DisplayedSystemArtwork.key(origin: origin, id: track.id, cover: track.cover)
+        artworkResolution = resolution
+        if notify { publish() }
+        return true
+    }
+
+    private func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+        let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        return MPMediaItemArtwork(boundsSize: size) { requested in
+            SystemArtworkEncoding.raster(image, maxPixel: min(1024, max(requested.width, requested.height))) ?? image
         }
     }
     func auraLevels() -> [Double] {
@@ -1706,11 +2631,12 @@ final class NativePlayer {
             "origin": origin?.absoluteString ?? "",
             "position": position.isFinite ? max(0, position) : 0.0,
             "duration": duration.isFinite ? max(0, duration) : (current?.duration ?? 0),
-            "playing": wantsPlay, "audible": audible, "preparing": preparing,
+            "playing": wantsPlay, "audible": wantsPlay && audible, "preparing": preparing,
             "bufferFraction": preview != nil ? 0.0 : bufferFraction,
-            "nextPreparing": pendingNextIndex != nil || waveWaiting, "account": offlineAccount, "ended": ended, "repeat": repeatMode, "shuffle": shuffle, "shuffleMode": shuffleStyle,
+            "nextPreparing": pendingNextIndex != nil || waveWaiting, "account": offlineAccount, "ended": ended, "repeat": repeatMode, "smartRepeatCount": repeatTrackID == current?.id && repeatTrackID != nil ? repeatsRemaining + 1 : 0, "shuffle": shuffle, "shuffleMode": shuffleStyle,
             "volume": baseVolume, "smoothTransitions": true, "transitionSeconds": transitionSeconds, "queueRevision": queueRevision, "queueIds": includeQueue ? tracks.map { $0.id } : [], "error": error,
-            "wave": waveActive, "waveSupported": true,
+            "wave": waveActive, "holidayWave": holidayWaveActive, "waveSupported": true,
+            "offlineQueueActive": onlineQueueBeforeOutage != nil,
             "queuedIds": includeQueuedIDs ? tracks.dropFirst(index + 1).filter { queuedIDs.contains($0.id) }.map { $0.id } : [],
             "audioOutput": includeDiagnostics ? AVAudioSession.sharedInstance().currentRoute.outputs.map { ["type": $0.portType.rawValue, "name": $0.portName] } : [],
             "audioTap": audioMeter.attached, "independentAuraReady": independentMeter.envelope != nil,
@@ -1742,7 +2668,7 @@ final class NativePlayer {
                         playing: wantsPlay && audible,
                         playbackIntent: wantsPlay,
                         elapsed: playbackPosition,
-                        artwork: artwork,
+                        artwork: systemArtwork == nil ? nil : artworkImage,
                         queueCount: tracks.count
                     )
                 }
@@ -1765,12 +2691,12 @@ final class NativePlayer {
             if let current {
                 let now = ProcessInfo.processInfo.systemUptime
                 let position = playbackPosition
-                let stateCode = (wantsPlay ? 1 : 0) + (audible ? 2 : 0)
+                let stateCode = (wantsPlay ? 1 : 0) + (wantsPlay && audible ? 2 : 0)
                 let stateChanged = current.id != lastNowPlayingID ||
                     index != lastNowPlayingIndex ||
                     queueRevision != lastNowPlayingQueueRevision ||
                     stateCode != lastNowPlayingState ||
-                    lastNowPlayingArtwork !== artwork
+                    lastNowPlayingArtwork !== systemArtwork
                 let playheadChanged = position.isFinite &&
                     abs(position - lastNowPlayingPosition) >= 1.0
                 if stateChanged || playheadChanged || now - lastNowPlayingUpdate >= 1.5 {
@@ -1787,7 +2713,7 @@ final class NativePlayer {
                     MPNowPlayingInfoPropertyPlaybackQueueIndex: index,
                     MPNowPlayingInfoPropertyPlaybackQueueCount: tracks.count,
                     MPNowPlayingInfoPropertyExternalContentIdentifier: current.id]
-                    if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+                    if let artwork = systemArtwork { info[MPMediaItemPropertyArtwork] = artwork }
                     nowPlayingCenter.nowPlayingInfo = info
                     lastNowPlayingID = current.id
                     lastNowPlayingIndex = index
@@ -1795,7 +2721,7 @@ final class NativePlayer {
                     lastNowPlayingState = stateCode
                     lastNowPlayingPosition = position.isFinite ? position : 0
                     lastNowPlayingUpdate = now
-                    lastNowPlayingArtwork = artwork
+                    lastNowPlayingArtwork = systemArtwork
                 }
             } else if !lastNowPlayingID.isEmpty {
                 nowPlayingCenter.nowPlayingInfo = nil

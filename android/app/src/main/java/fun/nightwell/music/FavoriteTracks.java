@@ -89,6 +89,8 @@ final class FavoriteTracks {
         details.remove(id);
     }
 
+    void applyOrder(JSONArray ids,Set<String> liked){order.clear();HashSet<String> seen=new HashSet<>();for(int i=0;i<ids.length();i++){String id=ids.optString(i);if(liked.contains(id)&&seen.add(id))order.add(id);}}
+
     void promote(String id) {
         if(!validId(id))return;
         order.remove(id);

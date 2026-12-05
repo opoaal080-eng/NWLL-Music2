@@ -33,7 +33,7 @@ final class IndependentAudioMeter {
         worker = Task.detached(priority: .utility) { [weak self] in
             let cached = EnvelopeCache.read(key)
             guard !Task.isCancelled else { return }
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self, self.generation == expected else { return }
                 self.worker = nil
                 if let cached { self.accept(cached, key: key); return }
@@ -61,12 +61,21 @@ final class IndependentAudioMeter {
         let currentKey = key
         worker = Task.detached(priority: .utility) { [weak self] in
             defer { if temporary { try? FileManager.default.removeItem(at: file) } }
-            guard let value = try? TrackEnvelope.analyse(file, cancelled: { Task.isCancelled }), !Task.isCancelled else {
-                await MainActor.run { self?.failed(expected: expected) }
+            let input: URL
+            if NWZResourceLoader.compressed(file) {
+                guard let decoded = try? NWZ.compatibilityFile(file, cancelled: { Task.isCancelled }) else {
+                    await MainActor.run { [weak self] in self?.failed(expected: expected) }
+                    return
+                }
+                input = decoded
+            } else { input = file }
+            defer { if input != file { try? FileManager.default.removeItem(at: input) } }
+            guard let value = try? TrackEnvelope.analyse(input, cancelled: { Task.isCancelled }), !Task.isCancelled else {
+                await MainActor.run { [weak self] in self?.failed(expected: expected) }
                 return
             }
             EnvelopeCache.write(value, key: currentKey)
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self, self.generation == expected else { return }
                 self.worker = nil; self.accept(value, key: currentKey)
             }
@@ -86,7 +95,9 @@ final class IndependentAudioMeter {
     private var prewarmWorker: Task<Void, Never>?
     private var prewarmKey = ""
     func prewarm(key: String, local: URL?) {
-        guard let local else { return }
+        // Avoid writing a second full temporary file before a compressed
+        // track becomes current. The live tap or current envelope handles it.
+        guard let local, !NWZResourceLoader.compressed(local) else { return }
         if prewarmKey == key { return }
         prewarmWorker?.cancel()
         prewarmKey = key

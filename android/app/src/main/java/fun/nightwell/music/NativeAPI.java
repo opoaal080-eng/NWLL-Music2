@@ -100,6 +100,20 @@ final class NativeAPI {
             finally{synchronized(this){if(activeSearch==c)activeSearch=null;}c.disconnect();}
         });
     }
+    JSONObject fastSearch(String path)throws Exception {
+        final long generation;
+        synchronized(this){generation=searchGeneration;}
+        HttpURLConnection c=connection(path);
+        c.setConnectTimeout(1800);c.setReadTimeout(1800);
+        synchronized(this){if(closed||searchGeneration!=generation){c.disconnect();throw new InterruptedIOException("Поиск отменён");}activeSearch=c;}
+        try{return response(c);}
+        finally{synchronized(this){if(activeSearch==c)activeSearch=null;}c.disconnect();}
+    }
+    JSONObject seasonalSearch(String path,int timeout)throws Exception {
+        HttpURLConnection c=connection(path);
+        c.setConnectTimeout(timeout);c.setReadTimeout(timeout);
+        try{return response(c);}finally{c.disconnect();}
+    }
     JSONObject request(String path,String method,JSONObject body) throws Exception {
         return NetworkRetry.run(method.equals("GET"),()->closed,()->requestOnce(path,method,body));
     }
@@ -128,11 +142,15 @@ final class NativeAPI {
     }
     private JSONObject response(HttpURLConnection c)throws Exception {
         int code=c.getResponseCode();
-        if(code>=400){
-            String message="Ошибка сервера: "+code;
-            try{message=new JSONObject(new String(read(c.getErrorStream(),4*1024*1024),StandardCharsets.UTF_8)).optString("error",message);}
+        if(code>=300){
+            String message="Ошибка сервера: "+code, errorCode="";
+            try{
+                JSONObject error=new JSONObject(new String(read(c.getErrorStream(),64*1024),StandardCharsets.UTF_8));
+                message=error.optString("error",error.optString("detail",message));
+                errorCode=error.optString("code","");
+            }
             catch(Exception ignored){} // HTML/empty error bodies must retain the HTTP status.
-            throw new NetworkRetry.HttpFailure(code,message);
+            throw new NetworkRetry.HttpFailure(code,message,errorCode);
         }
         if(code==204||code==205||c.getContentLengthLong()==0)return new JSONObject();
         int limit=c.getURL().getPath().equals("/api/tracks")?32*1024*1024:4*1024*1024;

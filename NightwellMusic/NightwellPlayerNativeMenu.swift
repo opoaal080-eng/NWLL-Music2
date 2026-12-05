@@ -5,7 +5,8 @@ import UIKit
 /// progress tick or from a blocking SwiftUI sheet presentation.
 struct NightwellPlayerNativeMenu: UIViewRepresentable {
     let snapshot: NightwellPlayerActionSnapshot?
-    let onEqualizer: () -> Void
+    let onSleepTimer: () -> Void
+    let onTrackTools: (Track, TrackTool) -> Void
     let onSeededRhythm: (Track) -> Void
     let onLyrics: () -> Void
     let onClip: (URL?, Track) -> Void
@@ -32,7 +33,8 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
 
     func updateUIView(_ button: UIButton, context: Context) {
         let coordinator = context.coordinator
-        coordinator.onEqualizer = onEqualizer
+        coordinator.onSleepTimer = onSleepTimer
+        coordinator.onTrackTools = onTrackTools
         coordinator.onSeededRhythm = onSeededRhythm
         coordinator.onLyrics = onLyrics
         coordinator.onClip = onClip
@@ -50,7 +52,8 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
 
     final class Coordinator {
         var snapshot: NightwellPlayerActionSnapshot?
-        var onEqualizer: (() -> Void)?
+        var onSleepTimer: (() -> Void)?
+        var onTrackTools: ((Track, TrackTool) -> Void)?
         var onSeededRhythm: ((Track) -> Void)?
         var onLyrics: (() -> Void)?
         var onClip: ((URL?, Track) -> Void)?
@@ -73,9 +76,8 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
             ])
             var actions: [UIMenuElement] = [
                 quality,
-                UIAction(title: "Эквалайзер",
-                         image: UIImage(systemName: "slider.vertical.3")) { [weak self] _ in
-                    self?.onEqualizer?()
+                UIAction(title: "Таймер сна", image: UIImage(systemName: "moon.zzz")) { [weak self] _ in
+                    self?.onSleepTimer?()
                 },
                 UIAction(title: snapshot?.lyricsVisible == true ? "Обложка" : "Текст песни",
                          image: UIImage(systemName: "text.alignleft")) { [weak self] _ in
@@ -94,6 +96,13 @@ struct NightwellPlayerNativeMenu: UIViewRepresentable {
                 })
             }
             if let track = snapshot?.track {
+                let moments = UIAction(title: "Моменты", image: UIImage(systemName: TrackTool.moments.symbol)) { [weak self] _ in
+                    self?.onTrackTools?(track, .moments)
+                }
+                let replacement = UIAction(title: "Найти замену", image: UIImage(systemName: TrackTool.replacement.symbol)) { [weak self] _ in
+                    self?.onTrackTools?(track, .replacement)
+                }
+                actions.append(UIMenu(title: "Этот трек", image: UIImage(systemName: "music.note"), children: [moments, replacement]))
                 actions.append(UIAction(title: "Играть следующим",
                                         image: UIImage(systemName: "text.line.first.and.arrowtriangle.forward")) { [weak self] _ in
                     self?.onEnqueue?(track, true)

@@ -84,7 +84,7 @@ struct NativeSupportView: View {
                         Picker("Режим", selection: $adminMode) {
                             Text("Мои").tag(false)
                             Text("Администрирование").tag(true)
-                        }.pickerStyle(.segmented).padding(8).frostedGlass().onChange(of: adminMode) { _ in selected = nil; Task { await refresh() } }
+                        }.pickerStyle(.segmented).padding(8).frostedGlass().onChange(of: adminMode) { _, _ in selected = nil; Task { await refresh() } }
                     }
                     if !error.isEmpty { Text(error).foregroundStyle(pumpkin) }
                     if let ticket = selected {
@@ -164,7 +164,7 @@ struct NativeSupportView: View {
             Button("Выбрать из галереи") { showGallery = true }
         }
         .photosPicker(isPresented: $showGallery, selection: $selectedPhoto, matching: .images)
-        .onChange(of: selectedPhoto) { item in
+        .onChange(of: selectedPhoto) { _, item in
             guard let item, let ticket = selected else { return }
             Task {
                 uploading = true

@@ -24,13 +24,27 @@ final class ArtworkCache {
     private final LruCache<String, Bitmap> memory = new LruCache<String, Bitmap>(32 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap bitmap) { return bitmap.getByteCount(); }
     };
-    private final ExecutorService io = Executors.newFixedThreadPool(4);
+    private final java.util.concurrent.ThreadPoolExecutor io=new java.util.concurrent.ThreadPoolExecutor(4,4,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(48));
+    private static int sizeFor(ImageView view){
+        int w=view.getWidth(),h=view.getHeight();
+        android.view.ViewGroup.LayoutParams lp=view.getLayoutParams();
+        if(w<=0&&lp!=null)w=lp.width;if(h<=0&&lp!=null)h=lp.height;
+        int largest=Math.max(w,h);
+        return largest<=0?900:largest<=200?200:largest<=480?480:900;
+    }
+    private CompletableFuture<Bitmap> submit(java.util.function.Supplier<Bitmap> action){
+        try{return CompletableFuture.supplyAsync(action,io);}
+        catch(java.util.concurrent.RejectedExecutionException rejected){return CompletableFuture.completedFuture(null);}
+    }
+    void trimMemory(int level){if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)memory.trimToSize(8*1024*1024);}
     private final ConcurrentHashMap<String, CompletableFuture<Bitmap>> inFlight = new ConcurrentHashMap<>();
     // A missing provider cover must not be re-downloaded whenever a ListView
     // recycles its row. Use monotonic time so clock changes cannot extend it.
     private final ConcurrentHashMap<String,Long> retryAfter = new ConcurrentHashMap<>();
     private static final long FAILURE_BACKOFF_MS = 8000;
-    private int savedCount;
+    private final java.util.concurrent.atomic.AtomicInteger savedCount=new java.util.concurrent.atomic.AtomicInteger();
+    private volatile boolean closed;
+    private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
 
     private boolean temporarilyUnavailable(String identity) {
         Long until = retryAfter.get(identity);
@@ -55,47 +69,55 @@ final class ArtworkCache {
 
     ArtworkCache(Context context) { this.context = context.getApplicationContext(); }
     private boolean valid(String path) { return path != null && path.startsWith("/api/covers/"); }
-    private String key(String origin, String path) { return origin + path; }
+    private String key(String origin, String path,int size) { return origin + path+"|"+size; }
     void load(ImageView target, String origin, String path) {
+        if(closed)return;
         if (!valid(path)) { target.setTag(null); target.setImageDrawable(null); return; }
-        String identity = key(origin,path);
+        int size=sizeFor(target);String identity = key(origin,path,size);
         if(identity.equals(target.getTag())&&target.getDrawable()!=null)return;
         if(!identity.equals(target.getTag()))target.setImageDrawable(null);
         target.setTag(identity);
         Bitmap cached = memory.get(identity);
         if (cached != null) { target.setImageBitmap(cached); return; }
         if (temporarilyUnavailable(identity)) return;
-        CompletableFuture<Bitmap> job = request(origin,path);
-        job.thenAccept(bitmap -> {
-            if (bitmap == null) return;
-            target.post(() -> {
-                if (identity.equals(target.getTag()) && target.isAttachedToWindow())
-                    target.setImageBitmap(bitmap);
-            });
-        });
+        if(io.getQueue().remainingCapacity()==0){java.lang.ref.WeakReference<ImageView> ref=new java.lang.ref.WeakReference<>(target);main.postDelayed(()->{ImageView view=ref.get();if(!closed&&view!=null&&view.isShown()&&identity.equals(view.getTag())&&view.getDrawable()==null)load(view,origin,path);},400);return;}
+        CompletableFuture<Bitmap> job = request(origin,path,size);
+        deliver(target,identity,job);
+    }
+    private void deliver(ImageView target,String identity,CompletableFuture<Bitmap> job){
+        java.lang.ref.WeakReference<ImageView> ref=new java.lang.ref.WeakReference<>(target);
+        job.thenAccept(bitmap->{if(bitmap==null||closed)return;main.post(()->{ImageView view=ref.get();if(!closed&&view!=null&&identity.equals(view.getTag()))view.setImageBitmap(bitmap);});});
+    }
+    void loadGlowPalette(String origin,String path,java.util.function.Consumer<ArtworkGlowPalette> callback){
+        if(closed||!valid(path)){main.post(()->callback.accept(null));return;}
+        String identity=key(origin,path,200);Bitmap cached=memory.get(identity);
+        CompletableFuture<Bitmap> job=cached==null?request(origin,path,200):CompletableFuture.completedFuture(cached);
+        job.thenApplyAsync(bitmap->bitmap==null?null:ArtworkGlowPalette.extract(bitmap),io).whenComplete((palette,error)->main.post(()->{if(!closed)callback.accept(error==null?palette:null);}));
     }
     void prefetch(String origin, String path) {
-        if (valid(path) && memory.get(key(origin,path)) == null) request(origin,path);
+        if(closed)return;
+        if (io.getQueue().size()<12 && valid(path) && memory.get(key(origin,path,200)) == null) request(origin,path,200);
     }
-    private CompletableFuture<Bitmap> request(String origin, String path) {
-        String identity = key(origin,path);
+    private CompletableFuture<Bitmap> request(String origin, String path,int size) {
+        String identity = key(origin,path,size);
+        if(closed)return CompletableFuture.completedFuture(null);
         if (temporarilyUnavailable(identity)) return CompletableFuture.completedFuture(null);
         CompletableFuture<Bitmap> job = inFlight.computeIfAbsent(identity,
-            k -> CompletableFuture.supplyAsync(() -> decodeAndFetch(origin,path,identity),io));
+            k -> submit(() -> decodeAndFetch(origin,path,identity,size)));
         job.whenComplete((result,error) -> {
             inFlight.remove(identity,job);
-            if (error != null || result == null) markUnavailable(identity);
+            if (error != null || result == null) {if(io.getQueue().remainingCapacity()>0)markUnavailable(identity);}
             else retryAfter.remove(identity);
         });
         return job;
     }
-    private Bitmap decodeAndFetch(String origin, String path, String identity) {
+    private Bitmap decodeAndFetch(String origin, String path, String identity,int size) {
         File folder = new File(context.getCacheDir(),"nightwell-covers-v1");
-        File saved = new File(folder,digest(identity)+".image");
+        File saved = new File(folder,digest(origin+path)+".image");
         try {
             if (saved.isFile() && saved.length() <= 5 * 1024 * 1024 &&
                 System.currentTimeMillis()-saved.lastModified() < 45L*24*60*60*1000) {
-                Bitmap bitmap = decode(java.nio.file.Files.readAllBytes(saved.toPath()));
+                Bitmap bitmap = decode(java.nio.file.Files.readAllBytes(saved.toPath()),size);
                 if (bitmap != null) { memory.put(identity,bitmap); return bitmap; }
             }
             URL url = new URL(new URL(origin),path);
@@ -111,34 +133,35 @@ final class ArtworkCache {
                 if (type!=null&&!type.toLowerCase(java.util.Locale.ROOT).startsWith("image/"))return null;
                 bytes=NativeAPI.read(c.getInputStream(),5*1024*1024);
             } finally { c.disconnect(); }
-            Bitmap bitmap=decode(bytes);
+            Bitmap bitmap=decode(bytes,size);
             if (bitmap==null)return null;
+            if(closed)return null;
             memory.put(identity,bitmap);
             if (folder.exists() || folder.mkdirs()) {
-                File tmp = new File(folder,digest(identity)+"."+java.util.UUID.randomUUID()+".tmp");
-                try (FileOutputStream out=new FileOutputStream(tmp)) {out.write(bytes);}
-                if (!tmp.renameTo(saved)) tmp.delete();
-                if (++savedCount%20==0) prune(folder);
+                File tmp = new File(folder,digest(origin+path)+"."+java.util.UUID.randomUUID()+".tmp");
+                try {try (FileOutputStream out=new FileOutputStream(tmp)) {out.write(bytes);}tmp.renameTo(saved);}finally{tmp.delete();}
+                if (savedCount.incrementAndGet()%10==0) prune(folder);
             }
             return bitmap;
         } catch (Exception ignored) {
             try {
                 if (saved.isFile()&&saved.length()<=5*1024*1024) {
-                    Bitmap bitmap=decode(java.nio.file.Files.readAllBytes(saved.toPath()));
-                    if(bitmap!=null)memory.put(identity,bitmap);
+                    Bitmap bitmap=decode(java.nio.file.Files.readAllBytes(saved.toPath()),size);
+                    if(bitmap!=null&&!closed)memory.put(identity,bitmap);
                     return bitmap;
                 }
             } catch (Exception ignoredToo) {}
             return null;
         }
     }
-    private static Bitmap decode(byte[] data) {
+    private static Bitmap decode(byte[] data,int size) {
         BitmapFactory.Options options=new BitmapFactory.Options();
         options.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(data,0,data.length,options);
         if (options.outWidth<=0||options.outHeight<=0)return null;
         int largest=Math.max(options.outWidth,options.outHeight),sample=1;
-        while(largest/sample>900)sample*=2;
+        if(largest>32768)return null;
+        while(largest/sample>size&&largest/(sample*2)>=size/2)sample*=2;
         options.inJustDecodeBounds=false;
         options.inSampleSize=sample;
         return BitmapFactory.decodeByteArray(data,0,data.length,options);
@@ -153,18 +176,65 @@ final class ArtworkCache {
     }
     private static void prune(File folder) {
         File[] files=folder.listFiles((dir,name)->name.endsWith(".image"));
-        if(files==null||files.length<120)return;
+        if(files==null)return;
+        long bytes=0;for(File file:files)bytes+=file.length();
+        if(files.length<=100&&bytes<=128L*1024*1024)return;
         Arrays.sort(files,Comparator.comparingLong(File::lastModified));
-        for(int i=0;i<files.length-100;i++)files[i].delete();
+        for(int i=0;i<files.length&&(files.length-i>100||bytes>128L*1024*1024);i++){long length=files[i].length();if(files[i].delete())bytes-=length;}
     }
+    /** Independent artist lookup and bounded on-device image cache. */
+    void loadArtistByName(ImageView target,String name,String knownUrl) {
+        loadArtistByName(target,name,knownUrl,null);
+    }
+    void loadArtistByName(ImageView target,String name,String knownUrl,java.util.function.Consumer<Bitmap> callback) {
+        if(closed||name==null||name.trim().isEmpty())return;
+        int size=sizeFor(target);
+        String identity="artist-name-v2|"+RecommendationOrder.key(name)+"|"+size;
+        if(!identity.equals(target.getTag()))target.setImageDrawable(null);
+        target.setTag(identity);
+        Bitmap cached=memory.get(identity);
+        if(cached!=null){target.setImageBitmap(cached);if(callback!=null)callback.accept(cached);return;}
+        if(temporarilyUnavailable(identity))return;
+        CompletableFuture<Bitmap> job=inFlight.computeIfAbsent(identity,k->submit(()->{
+            File folder=new File(context.getCacheDir(),"nightwell-artist-photos-v2");
+            File saved=new File(folder,digest(identity)+".image");
+            try{
+                if(saved.isFile()&&saved.length()<=5*1024*1024){
+                    Bitmap bitmap=decode(java.nio.file.Files.readAllBytes(saved.toPath()),size);
+                    if(bitmap!=null){memory.put(identity,bitmap);return bitmap;}
+                }
+            }catch(Exception ignored){}
+            String direct=DeviceArtistPhotos.lookup(name);
+            Bitmap bitmap=direct.isEmpty()?null:fetchArtistImage(direct,size,identity);
+            if(bitmap==null&&knownUrl!=null&&knownUrl.startsWith("https://"))bitmap=fetchArtistImage(knownUrl,size,identity);
+            if(bitmap!=null&&!closed&&(folder.exists()||folder.mkdirs())){
+                File temp=new File(folder,digest(identity)+"."+java.util.UUID.randomUUID()+".tmp");
+                try{try(FileOutputStream out=new FileOutputStream(temp)){bitmap.compress(Bitmap.CompressFormat.JPEG,90,out);}temp.renameTo(saved);}
+                catch(Exception ignored){}finally{temp.delete();}
+                if(savedCount.incrementAndGet()%10==0)prune(folder);
+            }
+            return bitmap;
+        }));
+        java.lang.ref.WeakReference<ImageView> ref=new java.lang.ref.WeakReference<>(target);
+        job.whenComplete((bitmap,error)->{
+            inFlight.remove(identity,job);
+            if(bitmap==null||error!=null){if(!closed)markUnavailable(identity);return;}
+            retryAfter.remove(identity);
+            main.post(()->{ImageView view=ref.get();if(!closed&&view!=null&&identity.equals(view.getTag())){
+                view.setImageBitmap(bitmap);if(callback!=null)callback.accept(bitmap);
+            }});
+        });
+    }
+
     /** Load a server-approved HTTPS artist portrait, never track cover art. */
     void loadArtist(ImageView target, String imageUrl) {
+        if(closed)return;
         if (imageUrl == null || imageUrl.length() > 2048 || !imageUrl.startsWith("https://")) {
             target.setTag(null);
             target.setImageDrawable(null);
             return;
         }
-        String identity = "artist|" + imageUrl;
+        int size=sizeFor(target);String identity = "artist|" + imageUrl+"|"+size;
         if(identity.equals(target.getTag())&&target.getDrawable()!=null)return;
         if(!identity.equals(target.getTag()))target.setImageDrawable(null);
         target.setTag(identity);
@@ -175,7 +245,7 @@ final class ArtworkCache {
         }
         if (temporarilyUnavailable(identity)) return;
         CompletableFuture<Bitmap> job = inFlight.computeIfAbsent(identity,
-            key -> CompletableFuture.supplyAsync(() -> fetchArtistImage(imageUrl), io));
+            key -> submit(() -> fetchArtistImage(imageUrl,size,identity)));
         job.whenComplete((bitmap, error) -> {
             inFlight.remove(identity, job);
             if (bitmap == null || error != null) {
@@ -183,13 +253,10 @@ final class ArtworkCache {
                 return;
             }
             retryAfter.remove(identity);
-            target.post(() -> {
-                if (identity.equals(target.getTag()) && target.isAttachedToWindow())
-                    target.setImageBitmap(bitmap);
-            });
         });
+        deliver(target,identity,job);
     }
-    private Bitmap fetchArtistImage(String address) {
+    private Bitmap fetchArtistImage(String address,int size,String identity) {
         HttpURLConnection connection = null;
         try {
             URL url = new URL(address);
@@ -202,11 +269,11 @@ final class ArtworkCache {
                     connection.getContentLengthLong() > 5 * 1024 * 1024) return null;
             String type = connection.getContentType();
             if (type == null || !type.toLowerCase(java.util.Locale.ROOT).startsWith("image/")) return null;
-            Bitmap bitmap = decode(NativeAPI.read(connection.getInputStream(), 5 * 1024 * 1024));
-            if (bitmap != null) memory.put("artist|" + address, bitmap);
+            Bitmap bitmap = decode(NativeAPI.read(connection.getInputStream(), 5 * 1024 * 1024),size);
+            if (bitmap != null) memory.put(identity, bitmap);
             return bitmap;
         } catch (Exception ignored) { return null; }
         finally { if (connection != null) connection.disconnect(); }
     }
-    void close() { io.shutdownNow(); inFlight.clear(); retryAfter.clear(); memory.evictAll(); }
+    void close() { closed=true;main.removeCallbacksAndMessages(null);io.shutdownNow(); inFlight.clear(); retryAfter.clear(); memory.evictAll(); }
 }
