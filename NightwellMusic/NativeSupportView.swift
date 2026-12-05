@@ -187,64 +187,27 @@ struct NativeSupportView: View {
         .task { await refresh() }
     }
     private var header: some View {
-        HStack(spacing: 4) {
-            if selected != nil || composing {
-                Button {
-                    if !busy && !uploading {
-                        selected = nil
-                        composing = false
-                        replyDraft = ""
-                        error = ""
-                        attachmentStatus = ""
-                        replyFocused = false
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 19, weight: .medium))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(busy || uploading)
-                .accessibilityLabel("К списку обращений")
-            }
-            Text(selected != nil ? "Обращение" : (composing ? "Новое обращение" : "Поддержка"))
-                .font(.system(size: 21, weight: .bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 4)
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Закрыть поддержку")
-        }
-        .padding(.leading, selected != nil || composing ? 10 : 20)
-        .padding(.trailing, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        NightwellPanelHeader(
+            title: selected != nil ? "Обращение" : (composing ? "Новое обращение" : "Поддержка"),
+            showsBack: selected != nil || composing,
+            backLabel: "К списку обращений", closeLabel: "Закрыть поддержку",
+            backDisabled: busy || uploading,
+            onBack: {
+                selected = nil
+                composing = false
+                replyDraft = ""
+                error = ""
+                attachmentStatus = ""
+                replyFocused = false
+            }, onClose: close
+        )
     }
 
     private var ticketList: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 14) {
-                Image(systemName: "bubble.left.and.bubble.right")
-                    .font(.system(size: 35, weight: .medium))
-                    .foregroundStyle(appearance.accent)
-                    .frame(width: 64, height: 70)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Мы на связи").font(.title2.bold())
-                    Text("Вопросы, ошибки и предложения")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            NightwellPanelIntro(icon: "bubble.left.and.bubble.right",
+                               title: "Мы на связи", subtitle: "Вопросы, ошибки и предложения",
+                               tint: appearance.accent)
             if isAdmin {
                 NightwellFeatureSegments(selection: $adminMode, options: [("Мои", false), ("Администрирование", true)])
                     .onChange(of: adminMode) { _, _ in
@@ -303,27 +266,9 @@ struct NativeSupportView: View {
                                 openingTicket = false
                             }
                         } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: statusIcon(item.status))
-                                    .font(.system(size: 21, weight: .medium))
-                                    .foregroundStyle(statusColor(item.status))
-                                    .frame(width: 44, height: 44)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(item.subject).font(.subheadline.weight(.semibold))
-                                        .lineLimit(2)
-                                    Text(statusNames[item.status] ?? item.status)
-                                        .font(.caption)
-                                        .foregroundStyle(statusColor(item.status))
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 8)
-                            .padding(.trailing, 4)
-                            .frame(minHeight: 60)
-                            .contentShape(Rectangle())
+                            NightwellPanelRow(icon: statusIcon(item.status), title: item.subject,
+                                              subtitle: statusNames[item.status] ?? item.status,
+                                              tint: statusColor(item.status), subtitleTint: statusColor(item.status))
                         }
                         .buttonStyle(.plain)
                         .disabled(openingTicket || loadingTickets)
@@ -598,5 +543,108 @@ struct NativeSupportView: View {
             let _: OK = try await store.api.request(path(id) + "/status", method: "PATCH", body: ["status": status])
             await open(id); await refresh()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+ // Shared presentation primitives keep support and settings visually identical.
+struct NightwellPanelHeader: View {
+    let title: String
+    let showsBack: Bool
+    let backLabel: String
+    let closeLabel: String
+    var backDisabled = false
+    let onBack: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if showsBack {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 19, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(backDisabled)
+                .accessibilityLabel(backLabel)
+            }
+            Text(title)
+                .font(.system(size: 21, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(closeLabel)
+        }
+        .padding(.leading, showsBack ? 10 : 20)
+        .padding(.trailing, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+}
+
+struct NightwellPanelIntro: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let tint: Color
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 35, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 64, height: 70)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.title2.bold())
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct NightwellPanelRow: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let tint: Color
+    var subtitleTint: Color? = nil
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                if let subtitleTint {
+                    Text(subtitle).font(.caption).foregroundStyle(subtitleTint)
+                } else {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 8)
+        .padding(.trailing, 4)
+        .frame(minHeight: 60)
+        .contentShape(Rectangle())
     }
 }

@@ -2363,8 +2363,8 @@ struct NativeSettings: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Расположение вкладок: " + navigationLayout.title)
                     Text(navigationLayout.detail)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     sectionHeading("Плеер и медиатека", icon: "square.stack")
                     Text("Стиль обложки в плеере")
                         .font(.subheadline.weight(.medium))
@@ -2373,18 +2373,18 @@ struct NativeSettings: View {
                     Text(coverStyle == "classic"
                         ? "Большая квадратная обложка с закруглёнными углами, как в классическом музыкальном плеере."
                         : "Обложка занимает всю высоту экрана, верх и низ плавно переходят в фон.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Toggle("Карточки треков", isOn: $trackCards)
                     Text("Квадратные обложки в два столбца в избранном, плейлистах, у исполнителей и в офлайне.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Объёмная очередь", isOn: $depthQueue)
                     Text("Стопка обложек следующих песен. Свайпом меняй их порядок, удержанием ставь песню следующей.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                        .font(.caption).foregroundStyle(.secondary)
                     sectionHeading("Тексты песен", icon: "quote.bubble")
                     Toggle("Кинетический текст песен", isOn: $kineticLyrics)
                     Text("Плавная подсветка слов и строк. Если точных таймкодов слов нет, движение рассчитывается по времени строки.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Текст на главном экране", isOn: $ambientLyrics)
                         .onChange(of: ambientLyrics) { _, enabled in
                             if enabled {
@@ -2393,7 +2393,7 @@ struct NativeSettings: View {
                             }
                         }
                     Text("Показывать строки песни на главной. По умолчанию включено.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Текст под обложкой в плеере", isOn: $playerInlineLyrics)
                         .onChange(of: playerInlineLyrics) { _, enabled in
                             if enabled {
@@ -2402,11 +2402,11 @@ struct NativeSettings: View {
                             }
                         }
                     Text("Синхронизированная строка под обложкой с плавным уменьшением обложки. По умолчанию включено.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                        .font(.caption).foregroundStyle(.secondary)
                     sectionHeading("Анимации и фон", icon: "sparkles")
                     Toggle("Переливание фона на паузе", isOn: $animatePausedAmbient)
                     Text("Плавный цветной градиент продолжает двигаться, даже если музыка остановлена.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Text("Чувствительность активного фона")
                         Spacer()
@@ -2420,7 +2420,7 @@ struct NativeSettings: View {
                                 label: "Чувствительность активного фона",
                                 valueText: String(format: "%.2fx", ambientSensitivity))
                     Text("Усиливает реакцию на тихие звуки. На паузе работает только плавный градиент.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .toggleStyle(NightwellSettingsToggleStyle(accent: appearance.accent))
@@ -2465,8 +2465,8 @@ struct NativeSettings: View {
                             NativePlayer.shared.setKeepCurrentUntilNextReady(enabled)
                         }
                     Text("При переключении название, исполнитель и обложка меняются сразу. Пока новый трек готовится, предыдущий продолжает звучать. Если выключить, переключение прервёт его сразу.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.50))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Toggle("Автоматически скачивать избранное", isOn: Binding(
                         get: { store.automaticFavoritesDownload },
                         set: { store.setAutomaticFavoritesDownload($0) }
@@ -2475,13 +2475,13 @@ struct NativeSettings: View {
                     Text((premium.allowed || !premium.entitlementVerified)
                         ? "Новые избранные треки сохраняются для офлайна."
                         : "Новые избранные треки сохраняются для офлайна. Требуется активный Premium.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.50))
+                        .font(.caption).foregroundStyle(.secondary)
                     sectionHeading("Параметры воспроизведения", icon: "slider.horizontal.3")
                     HStack { Text("Переход между треками"); Spacer(minLength: 4); Text(transition == 0 ? "Выкл." : String(format: "%.1f с", transition)).foregroundStyle(Color.white) }
                     GlassSlider(value: $transition, range: 0...5, step: 0.1, accessibilityStep: 0.1, label: "Переход между треками", valueText: String(format: "%.1f с", transition))
                         .padding(.vertical, 2)
                         .onChange(of: transition) { _, value in NativePlayer.shared.transitionDuration(value) }
-                    Text("Плавное затухание и нарастание громкости.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.43))
+                    Text("Плавное затухание и нарастание громкости.").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Text("Буфер потока")
                         Spacer(minLength: 4)
@@ -2493,7 +2493,7 @@ struct NativeSettings: View {
                                 valueText: String(format: "%.0f с", streamBufferSeconds))
                         .onChange(of: streamBufferSeconds) { _, value in NativePlayer.shared.setStreamBufferDuration(value) }
                     Text("Меньше буфер: быстрее старт, но выше риск пауз на слабой сети. При обрывах выбери 8 или 12 секунд.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.43))
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Text("Одинаковая громкость")
                         Spacer()
@@ -2505,7 +2505,7 @@ struct NativeSettings: View {
                                 valueText: String(format: "%.0f%%", equalVolume))
                         .onChange(of: equalVolume) { _, value in NativePlayer.shared.setEqualVolume(value) }
                     Text("Мягко уменьшает громкость более громких треков. На Bluetooth выравнивание становится доступно после анализа записи.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.43))
+                        .font(.caption).foregroundStyle(.secondary)
                     Text("Диагностика: " + playbackDiagnostics)
                         .font(.system(size: 12)).monospacedDigit().foregroundStyle(.white.opacity(0.6))
                         .task {
@@ -2522,11 +2522,7 @@ struct NativeSettings: View {
             ChildPlaybackSettings().environmentObject(store)
         case .about:
             VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: "music.note")
-                    .font(.system(size: 38, weight: .medium))
-                    .foregroundStyle(appearance.accent)
-                    .accessibilityHidden(true)
-                Text("Nightwell Music").font(.title2.bold())
+                Text("Nightwell Music").font(.headline)
                 Text(buildCaption)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.white.opacity(0.75))
@@ -2540,8 +2536,8 @@ struct NativeSettings: View {
     private func sectionHeading(_ title: String, icon: String) -> some View {
         Label(title, systemImage: icon)
             .font(.headline)
-            .foregroundStyle(appearance.accent)
-            .padding(.top, 12)
+            .foregroundStyle(.white)
+            .padding(.top, 10)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -2549,73 +2545,34 @@ struct NativeSettings: View {
         Button {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { activePage = page }
         } label: {
-            HStack(spacing: 14) {
-                Image(systemName: page.icon)
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(appearance.accent)
-                    .frame(width: 44, height: 44)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(page.rawValue)
-                        .font(.system(size: 16, weight: .semibold))
-                    Text(page.subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                Spacer(minLength: 5)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.42))
-            }
-            .foregroundStyle(.white)
-            .frame(minHeight: 60)
-            .padding(.vertical, 5)
-            .padding(.trailing, 4)
-            .contentShape(Rectangle())
+            NightwellPanelRow(icon: page.icon, title: page.rawValue,
+                              subtitle: page.subtitle, tint: appearance.accent)
         }
         .buttonStyle(.plain)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                if activePage != nil {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { activePage = nil }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Назад к настройкам")
-                }
-                Text(activePage?.rawValue ?? "Настройки")
-                    .font(.system(size: 21, weight: .bold))
-                    .accessibilityAddTraits(.isHeader)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Закрыть настройки")
-            }
-            .padding(.leading, activePage == nil ? 20 : 10)
-            .padding(.trailing, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
+            NightwellPanelHeader(title: activePage?.rawValue ?? "Настройки",
+                                 showsBack: activePage != nil,
+                                 backLabel: "Назад к настройкам",
+                                 closeLabel: "Закрыть настройки",
+                                 onBack: {
+                                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { activePage = nil }
+                                 }, onClose: close)
 
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 12) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     if let page = activePage {
+                        NightwellPanelIntro(icon: page.icon, title: page.rawValue,
+                                           subtitle: page.subtitle, tint: appearance.accent)
                         pageContents(for: page)
                     } else {
-                        VStack(spacing: 2) {
+                        NightwellPanelIntro(icon: "gearshape", title: "Твой Nightwell",
+                                           subtitle: "Оформление, звук и воспроизведение",
+                                           tint: appearance.accent)
+                        Text("Разделы").font(.headline).accessibilityAddTraits(.isHeader)
+                        LazyVStack(spacing: 2) {
                             ForEach(SettingsPage.allCases, id: \.self) { page in
                                 categoryRow(page)
                             }
@@ -2635,14 +2592,9 @@ struct NativeSettings: View {
             .id(activePage)
             .scrollDismissesKeyboard(.interactively)
         }
-        .font(.subheadline)
         .foregroundStyle(.white)
-        .background {
-            NightwellThemedBackground {
-                LinearGradient(colors: [Color(white: 0.075), Color(white: 0.025), .black],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-        }
+        .background(Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
         .tint(appearance.accent)
         .sheet(isPresented: $generalEqualizerPresented) {
             PremiumFeatureView(kind: .sound)
