@@ -170,10 +170,33 @@ public partial class MainWindow {
    var save=new Button{Content="♡ Сохранить в мои плейлисты"};panel.Children.Add(save);save.Click+=async(_,_)=>await Guard(async()=>{save.IsEnabled=false;try{await api.Request((daily?"api/daily-public-playlists/":"api/community-playlists/")+id+"/save","POST",daily?new{track_ids=entry.GetProperty("tracks").Deserialize<List<Track>>()!.Select(t=>t.id).ToArray()}:null);save.Content="Сохранено";await LoadAccount();}catch{save.IsEnabled=true;throw;}});
   }
  }
- string listeningID="",listeningSession=Guid.NewGuid().ToString("N");double listenedSeconds;long lastListenTick=Environment.TickCount64,lastListeningReport;
- void RecordTrackStart(){if(listeningID.Length>0)_=ReportListening(true);listeningID=currentID;listenedSeconds=0;listeningSession=Guid.NewGuid().ToString("N");lastListenTick=Environment.TickCount64;BeginIdentity();}
- void UpdateListening(){var now=Environment.TickCount64;if(audioPlaying)listenedSeconds+=Math.Clamp((now-lastListenTick)/1000.0,0,1);lastListenTick=now;if(now-lastListeningReport>30000){lastListeningReport=now;_=ReportListening(false);}}
- async Task ReportListening(bool skipped){CaptureIdentity();if(account.Length==0||listeningID.Length==0||listenedSeconds<1)return;var body=new{session_id=listeningSession,track_id=listeningID,seconds=listenedSeconds,skipped};try{await api.Request("api/listening","POST",body,lifetime.Token);}catch{}}
+ string listeningID="",listeningSession=Guid.NewGuid().ToString("N"),listeningOwner="",listeningOrigin="",acknowledgedListeningSession="";
+ double listenedSeconds,submittedListeningSeconds;
+ long lastListenTick=Environment.TickCount64,lastListeningReport;
+ bool wasListeningAudible;
+ void RecordTrackStart(){
+  if(listeningID.Length>0)_=ReportListening(true);
+  listeningID=currentID;listenedSeconds=0;submittedListeningSeconds=0;
+  listeningSession=Guid.NewGuid().ToString("N");listeningOwner=account;listeningOrigin=origin;
+  acknowledgedListeningSession="";lastListenTick=lastListeningReport=Environment.TickCount64;wasListeningAudible=false;BeginIdentity();
+ }
+ void UpdateListening(){
+  var now=Environment.TickCount64;
+  if(audioPlaying)listenedSeconds+=Math.Clamp((now-lastListenTick)/1000.0,0,1);
+  lastListenTick=now;
+  var interval=acknowledgedListeningSession==listeningSession?60000:25000;
+  if((audioPlaying&&now-lastListeningReport>=interval)||(wasListeningAudible&&!audioPlaying))_=ReportListening(false);
+  wasListeningAudible=audioPlaying;
+ }
+ async Task ReportListening(bool skipped){
+  CaptureIdentity();lastListeningReport=Environment.TickCount64;
+  if(account.Length==0||account!=listeningOwner||origin!=listeningOrigin||listeningID.Length==0||listenedSeconds<1||
+     (!skipped&&listenedSeconds<=submittedListeningSeconds+0.05))return;
+  var sid=listeningSession;var seconds=listenedSeconds;submittedListeningSeconds=seconds;
+  var body=new{session_id=sid,track_id=listeningID,seconds,skipped};
+  try{await api.Request("api/listening","POST",body,lifetime.Token);if(listeningSession==sid)acknowledgedListeningSession=sid;}
+  catch{if(listeningSession==sid&&submittedListeningSeconds==seconds)submittedListeningSeconds=0;}
+ }
  static bool ValidAudio(string path){try{using var stream=File.OpenRead(path);if(stream.Length<128)return false;Span<byte> header=stackalloc byte[12];if(stream.Read(header)<12)return false;return header[0]==0xff||(header[0]==73&&header[1]==68&&header[2]==51)||System.Text.Encoding.ASCII.GetString(header[4..8])=="ftyp"||System.Text.Encoding.ASCII.GetString(header[..4]) is "OggS" or "fLaC" or "RIFF";}catch{return false;}}
  async Task ContinueHere(){
   var remote=await api.Request("api/playback/state");var id=remote.GetProperty("track_id").GetString();if(string.IsNullOrEmpty(id)){Status.Text="На других устройствах пока ничего не играет";return;}
