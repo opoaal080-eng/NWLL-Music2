@@ -2021,6 +2021,8 @@ struct LyricsView: View {
 struct AuthSheet: View {
     @Environment(\.nightwellAppearance) private var appearance
     let close: () -> Void
+    var required = false
+    @State private var revealPassword = false
     @EnvironmentObject var store: MusicStore
     @State private var email = ""
     @State private var password = ""
@@ -2035,21 +2037,39 @@ struct AuthSheet: View {
     }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Image("BrandLogo").resizable().scaledToFit().frame(width: 56, height: 56)
+        GeometryReader { geo in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack {
+                        Spacer()
+                        if !required {
+                            Button(action: close) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(width: 44, height: 44)
+                                    .nightwellLiquidGlass(22)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(busy)
+                            .accessibilityLabel("Закрыть")
+                        }
+                    }
+                    .frame(minHeight: 44)
+                    VStack(spacing: 14) {
+                        Image("BrandLogo").resizable().scaledToFit().frame(width: 82, height: 82)
+                        Text("Nightwell Music")
+                            .font(.system(size: 15, weight: .semibold))
+                            .tracking(2)
+                            .foregroundStyle(.secondary)
                         Text(verifying ? "Проверь почту" : register ? "Создать аккаунт" : "С возвращением")
-                            .font(.system(size: 26, weight: .bold))
-                        Text(verifying ? "Введи код из письма Nightwell Music" : register ? "Создай аккаунт Nightwell Music" : "Твоя музыка снова рядом")
+                            .font(.system(size: 32, weight: .bold))
+                            .multilineTextAlignment(.center)
+                        Text(verifying ? "Введи код из письма Nightwell Music" : register ? "Твоя музыка начинается здесь" : "Войди, чтобы продолжить слушать")
                             .font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                     }
-                    Spacer()
-                    Button { close() } label: {
-                        Image(systemName: "xmark").font(.headline).frame(width: 42, height: 42).glass(21)
-                    }
-                }
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 12)
                 VStack(spacing: 14) {
                     if let challenge = store.emailChallenge {
                         Text("Письмо отправлено на " + challenge.email_hint)
@@ -2093,12 +2113,28 @@ struct AuthSheet: View {
                         }
                         VStack(alignment: .leading, spacing: 7) {
                             Text("Пароль").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            SecureField("Пароль", text: $password)
+                            HStack(spacing: 10) {
+                                Group {
+                                    if revealPassword { TextField("Пароль", text: $password) }
+                                    else { SecureField("Пароль", text: $password) }
+                                }
                                 .textContentType(register ? .newPassword : .password)
-                                .padding(15).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                Button { revealPassword.toggle() } label: {
+                                    Image(systemName: revealPassword ? "eye.slash" : "eye")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 44, height: 44)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(revealPassword ? "Скрыть пароль" : "Показать пароль")
+                            }
+                            .padding(.leading, 15).padding(.trailing, 4)
+                            .frame(minHeight: 52)
+                            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
                         }
                     }
-                }.disabled(busy).padding(16).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 25))
+                }.disabled(busy)
                 if !failure.isEmpty {
                     Text(failure).font(.subheadline).foregroundStyle(.white).padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2123,7 +2159,7 @@ struct AuthSheet: View {
                         if busy { ProgressView().tint(.black) }
                         Text(verifying ? "Подтвердить код" : register ? "Создать аккаунт" : "Войти").font(.headline)
                         Spacer()
-                    }.frame(height: 48).foregroundStyle(Color.black)
+                    }.frame(height: 54).foregroundStyle(Color.black)
                         .background(appearance == .vice ? NightwellAppearance.pink : Color.white,
                                     in: RoundedRectangle(cornerRadius: 18))
                 }.disabled(cannotSubmit).opacity(cannotSubmit ? 0.5 : 1)
@@ -2135,8 +2171,30 @@ struct AuthSheet: View {
                     }
                 }.disabled(busy).font(.subheadline.weight(.semibold)).foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity)
-            }.padding(.horizontal, 22).padding(.top, 28).padding(.bottom, 40)
-        }.tint(appearance.accent).onDisappear { store.emailChallenge = nil; code = ""; password = "" }
+                }
+                .frame(maxWidth: 440)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 32)
+                .frame(minHeight: geo.size.height, alignment: .center)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            ZStack {
+                Color.black
+                if appearance == .vice { NightwellViceBackdrop() }
+                else if appearance == .winter { NightwellWinterBackdrop() }
+                else {
+                    RadialGradient(colors: [.white.opacity(0.10), .clear],
+                                   center: .top, startRadius: 0, endRadius: 380)
+                }
+            }.ignoresSafeArea()
+        }
+        .foregroundStyle(.white)
+        .tint(appearance.accent)
+        .onDisappear { store.emailChallenge = nil; code = ""; password = ""; revealPassword = false }
     }
 }
 

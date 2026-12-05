@@ -8,11 +8,29 @@ import UniformTypeIdentifiers
     @StateObject private var store = MusicStore()
     @AppStorage(NightwellAppearance.storageKey) private var themeID = NightwellAppearance.standard.rawValue
     @AppStorage("nw-first-run-completed-v1") private var firstRunCompleted = false
+    @State private var firstSessionChecked = false
+    @State private var firstAuthCompleted = false
     var body: some Scene {
         WindowGroup {
             Group {
                 if firstRunCompleted { NativeRoot() }
-                else { NightwellFirstLaunch { firstRunCompleted = true } }
+                else if !firstSessionChecked {
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        ProgressView().tint(.white)
+                    }
+                    .task {
+                        await store.start()
+                        firstAuthCompleted = store.account != nil
+                        firstSessionChecked = true
+                    }
+                } else if !firstAuthCompleted {
+                    AuthSheet(close: {
+                        if store.account != nil { firstAuthCompleted = true }
+                    }, required: true)
+                } else {
+                    NightwellFirstLaunch { firstRunCompleted = true }
+                }
             }
             .environmentObject(store)
             .environment(\.nightwellAppearance, NightwellAppearance(rawValue: themeID) ?? .standard)
@@ -646,9 +664,9 @@ struct NativeRoot: View {
 
     @ViewBuilder private var modalScene: some View {
             if store.authPresented {
-                NightwellPopup(title: "", close: { store.authPresented = false }) {
-                    AuthSheet(close: { store.authPresented = false })
-                }
+                AuthSheet(close: { store.authPresented = false })
+                    .transition(.opacity)
+                    .zIndex(101)
             } else if supportPresented {
                 NightwellPopup(title: "", maxHeight: 618, dimsBackground: false, centered: true, close: { supportPresented = false }) {
                     NativeSupportView(close: { supportPresented = false })
