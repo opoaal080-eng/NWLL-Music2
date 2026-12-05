@@ -664,7 +664,7 @@ struct NativeRoot: View {
 
     @ViewBuilder private var modalScene: some View {
             if store.authPresented {
-                AuthSheet(close: { store.authPresented = false })
+                AuthSheet(close: { store.authPresented = false }, required: store.account == nil)
                     .transition(.opacity)
                     .zIndex(101)
             } else if supportPresented {
