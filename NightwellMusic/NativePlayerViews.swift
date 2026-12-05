@@ -2427,18 +2427,6 @@ struct NativeSettings: View {
                         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionHeading("Колонки и устройства", icon: "hifispeaker.2")
-                        NightwellAudioOutputControl()
-                        Text("Выбери AirPlay-колонку в меню вывода. Bluetooth-колонки сначала подключаются в настройках iPhone.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Button {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                        } label: { Label("Настройки приложения", systemImage: "gearshape").font(.subheadline).frame(minHeight: 44) }
-                        .buttonStyle(.plain)
-                        Text("Поддерживаются системные аудиомаршруты. Голосовые команды Яндекс Станции и прямое управление Chromecast не реализованы.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
                     sectionHeading("Поток и офлайн", icon: "arrow.down.to.line")
                     Toggle("Играть текущий трек до готовности следующего", isOn: $keepCurrentUntilNextReady)
                         .onChange(of: keepCurrentUntilNextReady) { _, enabled in
