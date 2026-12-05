@@ -365,6 +365,10 @@ public final class MainActivity extends Activity {
                 return size()>24;
             }
         };
+    private final java.util.LinkedHashMap<String,Long> searchCompletedAt =
+        new java.util.LinkedHashMap<String,Long>(24,0.75f,true) {
+            @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,Long> entry){return size()>24;}
+        };
     private LinearLayout root,body,dock,head,landscapeRail;
     private FrameLayout headerHost;
     private LinearLayout headerWordmark;
@@ -3278,6 +3282,7 @@ public final class MainActivity extends Activity {
 
     void search(String value) { search(value,0); }
     void search(String value,int attempt) {
+        if(deviceLimitReached)return;
         final int gen=++generation;
         api.cancelSearch();
         if(pendingSearch!=null)ui.removeCallbacks(pendingSearch);
@@ -3294,6 +3299,9 @@ public final class MainActivity extends Activity {
         }
         final String cacheKey=hiddenRecommendationKey()+"|"+text.toLowerCase(java.util.Locale.ROOT);
         final JSONArray cached=attempt==0?searchCache.get(cacheKey):null;
+        final Long completed=searchCompletedAt.get(cacheKey);
+        final boolean fresh=cached!=null&&cached.length()>0&&completed!=null&&
+            SystemClock.elapsedRealtime()-completed<600000L;
         if(attempt==0) {
             shown=cached==null?new JSONArray():cached;
             updateList();
@@ -3311,9 +3319,11 @@ public final class MainActivity extends Activity {
                         if(gen==generation&&screen.equals("Поиск")) {
                             shown=quick;updateList();
                             showArtistStrip(localArtists);
+                            if(fresh)status.setText("");
                         }
                     });
                 }
+                if(fresh)return;
                 try {
                     if(gen!=generation)return;
                     if(attempt==0&&!user.isEmpty()) {
@@ -3346,7 +3356,7 @@ public final class MainActivity extends Activity {
                             ui.post(()->{
                                 if(gen!=generation||!screen.equals("Поиск"))return;
                                 if(instant.length()>0){shown=instant;updateList();showArtistStrip(instantArtists);}
-                                if(complete){searchCache.put(cacheKey,instant);status.setText("");}
+                                if(complete){searchCache.put(cacheKey,instant);searchCompletedAt.put(cacheKey,SystemClock.elapsedRealtime());status.setText("");}
                                 else if(instant.length()>0)status.setText("Ищем ещё треки…");
                             });
                             if(complete)return;
@@ -3367,7 +3377,7 @@ public final class MainActivity extends Activity {
                             shown=remote;updateList();
                             showArtistStrip(remoteArtists);
                         }
-                        if(!pending)searchCache.put(cacheKey,remote);
+                        if(!pending){searchCache.put(cacheKey,remote);searchCompletedAt.put(cacheKey,SystemClock.elapsedRealtime());}
                         status.setText(found.optString("search_message",""));
                         if(pending&&attempt<11)ui.postDelayed(()->{
                             if(gen==generation)search(text,attempt+1);
