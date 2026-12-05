@@ -76,6 +76,58 @@ public final class PlaybackService extends MediaSessionService {
     private androidx.media3.exoplayer.source.preload.DefaultPreloadManager nextPreloader;
     private androidx.media3.exoplayer.source.preload.PreloadManagerListener preloadListener;
     private MediaItem pendingNextItem,handedOffItem;
+    private final java.util.ArrayList<MediaItem> pausedPreloads = new java.util.ArrayList<>();
+    private boolean pauseBufferRequested, queuePlayRequested = true;
+    private Runnable pausedPreloadWork;
+    private long pausedPreloadRevision = -1;
+    private String pausedPreloadTrack = "";
+
+    private void clearPausedPreloads() {
+        if(pausedPreloadWork!=null){waveHandler.removeCallbacks(pausedPreloadWork);pausedPreloadWork=null;}
+        if(nextPreloader!=null&&!pausedPreloads.isEmpty()){
+            for(MediaItem item:pausedPreloads)nextPreloader.remove(item);
+            pausedPreloads.clear();nextPreloader.invalidate();
+        }
+        pausedPreloadRevision=-1;pausedPreloadTrack="";
+    }
+
+    private void schedulePausedPreloads() {
+        if(!pauseBufferRequested||player==null||player.getPlayWhenReady()||nextPreloader==null
+                ||pendingNextItem!=null||handedOffItem!=null||player.getCurrentMediaItem()==null
+                ||player.getPlaybackState()!=Player.STATE_READY)return;
+        final String current=activeMediaId();
+        if(current.equals(pausedPreloadTrack)&&pausedPreloadRevision==queueRevision)return;
+        if(pausedPreloadWork!=null)return;
+        pausedPreloadWork=()->{
+            pausedPreloadWork=null;
+            if(!pauseBufferRequested||player.getPlayWhenReady()||pendingNextItem!=null||handedOffItem!=null
+                    ||player.getPlaybackState()!=Player.STATE_READY||!current.equals(activeMediaId()))return;
+            long duration=player.getDuration(),remaining=duration==C.TIME_UNSET?Long.MAX_VALUE:Math.max(0,duration-player.getCurrentPosition());
+            if(player.getTotalBufferedDuration()<Math.min(8000L,remaining)){
+                schedulePausedPreloads();return;
+            }
+            clearPausedPreloads();
+            pausedPreloadTrack=current;pausedPreloadRevision=queueRevision;
+            int first=player.getNextMediaItemIndex();
+            if(first==C.INDEX_UNSET||first==player.getCurrentMediaItemIndex())return;
+            int limit=unmeteredConnection()?3:1;
+            for(int offset=0;offset<limit;offset++){
+                // Only the first item is predictable when native shuffle is active.
+                if(offset>0&&(player.getShuffleModeEnabled()||first+offset>=player.getMediaItemCount()))break;
+                MediaItem item=player.getMediaItemAt(first+offset);
+                if(item.localConfiguration==null||"file".equals(item.localConfiguration.uri.getScheme())
+                        ||item.mediaId.equals(current))continue;
+                try{
+                    MediaSource source=mediaSource(item);
+                    nextPreloader.add(source,offset+1);pausedPreloads.add(source.getMediaItem());
+                }catch(RuntimeException ignored){}
+            }
+            if(!pausedPreloads.isEmpty()){
+                nextPreloader.setCurrentPlayingIndex(0);nextPreloader.invalidate();
+            }
+        };
+        waveHandler.postDelayed(pausedPreloadWork,2000);
+    }
     private boolean nextPreparing = false, pendingWaveNext = false;
     private int pendingNextGeneration = 0;
     private int pendingNextIndex = C.INDEX_UNSET;
@@ -139,6 +191,7 @@ public final class PlaybackService extends MediaSessionService {
         }
     }
     private void cancelPreparedNext() {
+        clearPausedPreloads();
         pendingNextGeneration++;
         nextPreparing = false; pendingWaveNext = false;waveNextDeadline=0;waveHandler.removeCallbacks(waveNextTimeout);
         pendingNextIndex = C.INDEX_UNSET; pendingNextId = "";
@@ -531,7 +584,7 @@ public final class PlaybackService extends MediaSessionService {
         player.setHandleAudioBecomingNoisy(true);
         player.setWakeMode(C.WAKE_MODE_NETWORK);
         player.addListener(new Player.Listener() {
-            @Override public void onTimelineChanged(androidx.media3.common.Timeline timeline,int reason){if(reason==Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)queueRevision++;}
+            @Override public void onTimelineChanged(androidx.media3.common.Timeline timeline,int reason){if(reason==Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED){queueRevision++;if(pauseBufferRequested){clearPausedPreloads();schedulePausedPreloads();}}}
             @Override public void onMediaItemTransition(MediaItem item,int reason) {
                 if(!momentID.isEmpty()&&(item==null||!momentID.equals(item.mediaId)))clearMoment(momentID);
                 if(smartRepeat.active()){
@@ -589,7 +642,9 @@ public final class PlaybackService extends MediaSessionService {
                     capturePausePosition();
                     if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)cancelStreamRetry();
                     cancelWaveRequest();
-                }else { pausedPositionMs=-1; refillWave();watchBuffering(); }
+                    if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST){pauseBufferRequested=true;schedulePausedPreloads();refillWave();}
+                    else {pauseBufferRequested=false;clearPausedPreloads();}
+                }else { pauseBufferRequested=false;clearPausedPreloads();pausedPositionMs=-1; refillWave();watchBuffering(); }
             }
             @Override public void onPlaybackStateChanged(int state) {
                 if(state==Player.STATE_ENDED){if(!momentID.isEmpty()){finishMoment();return;}clearSmartRepeat();}
@@ -603,6 +658,7 @@ public final class PlaybackService extends MediaSessionService {
                     if(state==Player.STATE_READY){
                         if(handedOffItem!=null&&handedOffItem.mediaId.equals(activeMediaId()))releaseHandedOff();
                         networkResume.cancel();if(error.startsWith("Нет интернета"))error="";bufferingRecoveries=0;
+                        schedulePausedPreloads();
                         if(error.startsWith("Долгая буферизация")||
                            error.startsWith("Соединение нестабильно"))
                             error="";
@@ -792,6 +848,7 @@ public final class PlaybackService extends MediaSessionService {
         return new PreparedQueue(data,nextOrigin,nextAccount,id,holiday,items,artists,selected);
     }
     void prepareAsync(String json,java.util.function.Consumer<String> completion){
+        queuePlayRequested=true;pauseBufferRequested=false;
         cancelQueueBuild();cancelPreparedNext();cancelWaveRequest();error="";
         final int generation=queueBuildGeneration;queueCompletion=completion;
         queueBuild=queueIO.submit(()->{
@@ -805,7 +862,7 @@ public final class PlaybackService extends MediaSessionService {
                 try{
                     String active=getSharedPreferences("native-api",MODE_PRIVATE).getString("account","");if(active.isEmpty())active="device";
                     if(!active.equals(prepared.account)){if(callback!=null)callback.accept(null);return;}
-                    applyQueue(prepared);play();if(callback!=null)callback.accept("");
+                    boolean start=queuePlayRequested;applyQueue(prepared);if(start)play();else{pauseBufferRequested=true;player.pause();schedulePausedPreloads();}if(callback!=null)callback.accept("");
                 }
                 catch(Exception ex){error="Не удалось загрузить очередь.";android.util.Log.w("NightwellMusic","Queue apply failed",ex);if(callback!=null)callback.accept(error);}
             });
@@ -848,6 +905,7 @@ public final class PlaybackService extends MediaSessionService {
             player.prepare();
     }
     void play() {
+        queuePlayRequested=true;pauseBufferRequested=false;clearPausedPreloads();
         cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; error="";
         if(player.getCurrentMediaItem()!=null && !player.getPlayWhenReady()) {
             startupAt=android.os.SystemClock.elapsedRealtime();
@@ -858,8 +916,8 @@ public final class PlaybackService extends MediaSessionService {
         if(player.getPlaybackState()==Player.STATE_IDLE&&player.getMediaItemCount()>0)player.prepare();
         player.play();refillWave();
     }
-    void pause() { networkResume.cancel();cancelQueueBuild();cancelPreparedNext(); cancelStreamRetry(); capturePausePosition(); player.pause(); }
-    void stop() { networkResume.cancel();cancelQueueBuild();clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
+    void pause() { queuePlayRequested=false;pauseBufferRequested=true;networkResume.cancel();cancelPreparedNext();cancelStreamRetry();capturePausePosition();player.pause();schedulePausedPreloads();refillWave(); }
+    void stop() { pauseBufferRequested=false;queuePlayRequested=false;clearPausedPreloads();networkResume.cancel();cancelQueueBuild();clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
         // The account-scoped LRU cache remains available for fast replay.
     }
     void seek(double seconds) {
@@ -999,7 +1057,7 @@ public final class PlaybackService extends MediaSessionService {
         }catch(Exception ignored){}
     }
     private void refillWave() {
-        if(queueBuild!=null||!waveActive||waveLoading||(!player.getPlayWhenReady()&&!pendingWaveNext)||player.getCurrentMediaItem()==null||System.currentTimeMillis()<waveRetryAt)return;
+        if(queueBuild!=null||!waveActive||waveLoading||(!player.getPlayWhenReady()&&!pendingWaveNext&&!pauseBufferRequested)||player.getCurrentMediaItem()==null||System.currentTimeMillis()<waveRetryAt)return;
         int index=player.getCurrentMediaItemIndex();
         // Maintain a larger cushion: find new recommendations before the
         // listener gets near the last tracks, without fetching audio in bulk.
@@ -1176,6 +1234,7 @@ public final class PlaybackService extends MediaSessionService {
         } catch(Exception ex) { return new JSONObject(); }
     }
     @Override public void onDestroy() {
+        pauseBufferRequested=false;clearPausedPreloads();
         networkResume.cancel();if(connectivity!=null&&connectivityCallback!=null)try{connectivity.unregisterNetworkCallback(connectivityCallback);}catch(RuntimeException ignored){}connectivityCallback=null;
         cancelQueueBuild();queueIO.shutdownNow();cancelPreparedNext();
         cancelStreamRetry();
