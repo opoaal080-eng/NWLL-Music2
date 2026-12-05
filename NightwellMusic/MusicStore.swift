@@ -1904,10 +1904,6 @@ struct NightwellAccountDevicesResponse: Decodable {
     // Use the same download/authentication checks for starting playback and
     // requesting a song without replacing the active source queue.
     private func playbackSelection(_ track: Track, downloaded: [String: Track]) -> Track? {
-        guard ChildPlaybackPolicy.read().allows(id: track.id, origin: origin, owner: account?.id ?? "device") else {
-            error = "Трек не одобрен для детского режима."
-            return nil
-        }
         let selected = downloaded[track.id] ?? track
         let scope = selected._offline_account ?? account?.id ?? "device"
         let damaged = selected._offline == true &&

@@ -257,7 +257,6 @@ final class NativePlayer {
         pendingManualSelection = manual
         pendingForwardButton = forwardButton
         let track = tracks[destination]
-        guard childAllows(track.id) else { return }
         let saved = OfflineStore.audio(origin: origin,
             account: track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount,
             id: track.id)
@@ -536,7 +535,7 @@ final class NativePlayer {
         var seen = Set<String>()
         // MusicStore has already verified the files off the main thread.
         // Avoid scanning every audio file again during a UI queue handoff.
-        for track in offlineCandidates where childAllows(track.id) &&
+        for track in offlineCandidates where
             (!holidayWaveActive || HolidayWave.matches(title: track.title, artist: track.artist)) &&
             seen.insert(track.id).inserted {
             verified.append(track)
@@ -769,6 +768,7 @@ final class NativePlayer {
     private var observers: [NSObjectProtocol] = []
     private var current: NativeTrack? { tracks.indices.contains(index) ? tracks[index] : nil }
     private init() {
+        UserDefaults.standard.removeObject(forKey: "nw-child-playback-policy-v1")
         // Buffer intermittent HLS/HTTP streams instead of forcing immediate playback
         // and risking short rebuffering gaps on fluctuating connections.
         player.automaticallyWaitsToMinimizeStalling = true
@@ -941,14 +941,6 @@ final class NativePlayer {
     func prepare(_ data: [String: Any], origin: URL, cookies: [HTTPCookie],
                  typedQueue: [Track]? = nil, waveAudio: WaveStartupAudio? = nil) {
         guard let selected = data["id"] as? String else { return }
-        let policy = ChildPlaybackPolicy.read()
-        let owner = data["account"] as? String ?? ""
-        guard policy.allows(id: selected, origin: origin, owner: owner) else {
-            stop()
-            error = "Трек не одобрен для детского режима."
-            publish()
-            return
-        }
         let incoming: [NativeTrack]
         if let typedQueue {
             incoming = typedQueue.prefix(1000).compactMap { nativeTrack(from: $0) }
@@ -956,9 +948,8 @@ final class NativePlayer {
             guard let raw = data["queue"] as? [[String: Any]] else { return }
             incoming = raw.prefix(1000).compactMap { nativeTrack(from: $0) }
         }
-        let seasonal = !policy.enabled && (data["holiday_wave"] as? Bool == true)
+        let seasonal = (data["holiday_wave"] as? Bool == true)
         let queue = incoming.filter {
-            policy.allows(id: $0.id, origin: origin, owner: owner) &&
             (!seasonal || HolidayWave.matches(title: $0.title, artist: $0.artist))
         }
         guard let selectedIndex = queue.firstIndex(where: { $0.id == selected }) else { return }
@@ -995,7 +986,7 @@ final class NativePlayer {
             self.cookies.removeAll(where: { $0.name == "nw_device_token" })
             self.cookies.append(tokenCookie)
         }
-        let nextWave = !policy.enabled && ((data["wave"] as? Bool ?? false) || seasonal)
+        let nextWave = ((data["wave"] as? Bool ?? false) || seasonal)
         if !waveActive || !nextWave || previousOrigin != origin { waveSeen = [] }
         waveTask?.cancel(); waveTask = nil; waveGeneration = UUID()
         waveSettings = WaveSettings(data["wave_preferences"] as? [String: Any] ?? [:])
@@ -1218,12 +1209,6 @@ final class NativePlayer {
         stallCheck?.cancel(); stallCheck = nil
         itemGeneration = UUID(); let generation = itemGeneration
         guard let current, let origin else { return }
-        guard childAllows(current.id) else {
-            stop()
-            error = "Трек не одобрен для детского режима."
-            publish()
-            return
-        }
         let personalScope = origin.absoluteString + "|" + offlineAccount
         if personalTrackID != current.id || personalTrackScope != personalScope || !recovering {
             if personalTrackID != current.id || personalTrackScope != personalScope {
@@ -1418,19 +1403,9 @@ final class NativePlayer {
         publish()
     }
 
-    private func childAllows(_ id: String) -> Bool {
-        ChildPlaybackPolicy.read().allows(id: id, origin: origin, owner: offlineAccount)
-    }
-
     func play() {
         if checkSleepTimer() { return }
         guard let current else { return }
-        guard childAllows(current.id) else {
-            pause(smooth: false)
-            error = "Трек не одобрен для детского режима."
-            publish()
-            return
-        }
         playbackRequested = true
         let resuming = !wantsPlay
         if resuming {
@@ -1755,7 +1730,6 @@ final class NativePlayer {
     func replaceQueueRecording(id original: String, with item: [String: Any]) -> Bool {
         guard pendingNextIndex == nil, !waveWaiting, onlineQueueBeforeOutage == nil,
               let replacement = nativeTrack(from: item), replacement.id != original,
-              childAllows(replacement.id),
               (!holidayWaveActive || HolidayWave.matches(title: replacement.title, artist: replacement.artist)),
               tracks.contains(where: { $0.id == original }) else { return false }
         let replacingCurrent = current?.id == original
@@ -1784,7 +1758,6 @@ final class NativePlayer {
     @discardableResult
     func enqueue(_ item: [String: Any], next: Bool = false) -> Bool {
         guard pendingNextIndex == nil, !waveWaiting, let track = nativeTrack(from: item),
-              childAllows(track.id),
               (!holidayWaveActive || HolidayWave.matches(title: track.title, artist: track.artist)),
               let edit = PlaybackQueueInsertion.inserting(track, into: tracks,
                 currentIndex: index, queuedIDs: queuedIDs, next: next, id: { $0.id }) else { return false }
@@ -1987,7 +1960,7 @@ final class NativePlayer {
         }
     }
     private func refillWave(force: Bool = false) {
-        guard !ChildPlaybackPolicy.read().enabled, waveActive, wantsPlay, let origin, current != nil else {
+        guard waveActive, wantsPlay, let origin, current != nil else {
             if waveWaiting { waveWaiting = false; publish() }
             return
         }

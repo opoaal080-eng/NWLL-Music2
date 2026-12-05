@@ -27,7 +27,6 @@ targets:
         NWExternalPremiumPayments: true
         NSSupportsLiveActivities: true
         NSMicrophoneUsageDescription: "Nightwell Music использует микрофон только по твоему запросу для распознавания играющей рядом музыки."
-        NSFaceIDUsageDescription: "Подтверждение владельца iPhone для изменения ограничений детского режима Nightwell Music."
         UIBackgroundModes: [audio]
         CFBundleURLTypes:
           - CFBundleURLName: fun.nightwell.music

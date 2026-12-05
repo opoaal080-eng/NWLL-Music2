@@ -2244,7 +2244,6 @@ struct NativeSettings: View {
         case themes = "Темы"
         case customization = "Кастомизация"
         case playback = "Воспроизведение"
-        case child = "Детский режим"
         case about = "О приложении"
 
         var icon: String {
@@ -2252,7 +2251,6 @@ struct NativeSettings: View {
             case .themes: return "paintpalette"
             case .customization: return "slider.horizontal.3"
             case .playback: return "waveform"
-            case .child: return "lock.shield"
             case .about: return "info.circle"
             }
         }
@@ -2261,7 +2259,6 @@ struct NativeSettings: View {
             case .themes: return "Стандартная, Vice Nights и Winter Edition"
             case .customization: return "Вкладки, обложки, очередь и текст"
             case .playback: return "Звук, буфер, громкость и офлайн"
-            case .child: return "Только одобренные песни на этом iPhone"
             case .about: return "Версия и сведения о сборке"
             }
         }
@@ -2486,8 +2483,6 @@ struct NativeSettings: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .toggleStyle(NightwellSettingsToggleStyle(accent: appearance.accent))
-        case .child:
-            ChildPlaybackSettings().environmentObject(store)
         case .about:
             VStack(alignment: .leading, spacing: 12) {
                 Text("Nightwell Music").font(.headline)
