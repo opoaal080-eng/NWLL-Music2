@@ -2056,7 +2056,7 @@ struct AuthSheet: View {
                     }
                     .frame(minHeight: 44)
                     VStack(spacing: 14) {
-                        Image("BrandLogo").resizable().scaledToFit().frame(width: 82, height: 82)
+                        Image("CurrentMusicLogo").resizable().scaledToFit().frame(width: 82, height: 82).clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
                         Text("Nightwell Music")
                             .font(.system(size: 15, weight: .semibold))
                             .tracking(2)
