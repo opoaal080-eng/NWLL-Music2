@@ -2184,7 +2184,7 @@ enum CollectionSelection {
     }
 }
 
-private private struct CollectionActionIcon: View {
+private struct CollectionActionIcon: View {
     let symbol: String
     var body: some View {
         Image(systemName: symbol)
@@ -2205,7 +2205,7 @@ private struct CollectionPlayIcon: View {
     }
 }
 
-struct CollectionTrackSearch: View {
+private struct CollectionTrackSearch: View {
     @EnvironmentObject private var store: MusicStore
     @Environment(\.nightwellAppearance) private var appearance
     let tracks: [Track]
