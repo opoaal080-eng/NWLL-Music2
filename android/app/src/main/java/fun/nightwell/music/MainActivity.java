@@ -5321,7 +5321,7 @@ public final class MainActivity extends Activity {
     private Dialog childEditingDialog;
     private void childPlaybackPanel(boolean unlocked){
         ChildPlaybackPolicy policy=ChildPlaybackPolicy.read(this);String server=origin,owner=user;
-        LinearLayout outer=column(),card=outer;outer.addView(panelIntro("shield","Детский режим","Только одобренные песни на этом устройстве"));
+        LinearLayout outer=column(),card=outer;
         card.addView(text(policy.enabled?"Включён: только одобренные треки":"Выключен",16));
         TextView info=text("Возрастной маркировки в каталоге пока нет. Режим разрешает только вручную выбранные записи. Это локальное ограничение воспроизведения, не полноценный родительский контроль.",13);info.setTextColor(0xaaffffff);card.addView(info);
         if(!unlocked){
@@ -5359,7 +5359,7 @@ public final class MainActivity extends Activity {
     }
     private String appearanceTheme(){return getSharedPreferences("appearance",MODE_PRIVATE).getString("nw-appearance-theme","standard");}
     private void themesPanel(){
-        LinearLayout outer=column(),card=outer;outer.addView(panelIntro("palette","Темы","Выбери оформление Nightwell Music"));
+        LinearLayout outer=column(),card=outer;
         TextView explanation=text("Стандартная тема остаётся прежней. Выбранное оформление сохраняется и включается сразу.",12);explanation.setTextColor(0x99ffffff);card.addView(explanation);
         String[] ids={"standard","vice","winter"},titles={"Стандартная","Vice Nights","Winter Edition"},subs={"Чёрно-белый Nightwell","Неон и закат в стиле GTA VI","Зимняя ночь и шампанское золото"};
         LinearLayout[] boxes=new LinearLayout[ids.length];
@@ -5393,7 +5393,7 @@ public final class MainActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(panel);
         if("Кастомизация".equals(page)){
-        panel.addView(panelIntro("sliders","Кастомизация","Вкладки, обложки, очередь, текст и фон"));panel.addView(panelHeading("Плеер и медиатека"));
+        panel.addView(panelHeading("Плеер и медиатека"));
         android.widget.Switch cards=new android.widget.Switch(this);cards.setText("Карточки треков");styleSwitch(cards);cards.setChecked(trackCards());cards.setOnCheckedChangeListener((v,enabled)->{getSharedPreferences("appearance",MODE_PRIVATE).edit().putBoolean("nw-collection-track-cards",enabled).apply();if(adapter!=null)adapter.notifyDataSetChanged();});panel.addView(cards);
         final String currentCoverStyle=getSharedPreferences("appearance",MODE_PRIVATE)
             .getString("nw-cover-style","immersive");
@@ -5446,7 +5446,7 @@ public final class MainActivity extends Activity {
             });
             panel.addView(animatedCover);
         }else if("Воспроизведение".equals(page)){
-            panel.addView(panelIntro("wave","Воспроизведение","Звук, буфер, громкость и офлайн"));panel.addView(panelHeading("Звук"));
+            panel.addView(panelHeading("Звук"));
             TextView equalizer=sheetAction("Общий эквалайзер",()->feature("sound"));trackPremiumFeature(equalizer,"Общий эквалайзер");panel.addView(equalizer);panel.addView(panelHeading("Поток и офлайн"));
             android.widget.Switch keepPlaying=new android.widget.Switch(this);
             keepPlaying.setText("Играть текущий трек до готовности следующего");
