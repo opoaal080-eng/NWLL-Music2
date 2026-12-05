@@ -42,7 +42,10 @@ struct ChildPlaybackSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Детский режим", systemImage: "lock.shield").font(.headline).foregroundStyle(appearance.accent)
+            Image(systemName: "lock.shield")
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(appearance.accent)
+                .accessibilityHidden(true)
             Text(policy.enabled ? "Включён: только одобренные треки" : "Выключен")
                 .font(.subheadline.weight(.semibold))
             Text("Возрастной маркировки в каталоге пока нет. Поэтому режим разрешает только вручную выбранные записи. Это локальное ограничение воспроизведения, не полноценный родительский контроль.")
@@ -58,7 +61,7 @@ struct ChildPlaybackSettings: View {
                 if policy.enabled {
                     Button("Выключить детский режим", role: .destructive) {
                         apply(ChildPlaybackPolicy())
-                    }.buttonStyle(.bordered)
+                    }.buttonStyle(.plain).foregroundStyle(.red).frame(minHeight: 44)
                 }
                 Text("Одобрено: " + String(selected.count)).font(.subheadline)
                 NightwellFeatureSearchField(text: $query, placeholder: "Найти трек для одобрения")
@@ -86,11 +89,14 @@ struct ChildPlaybackSettings: View {
                                               owner: owner, approved: selected))
                 }.buttonStyle(NightwellFeatureButtonStyle(primary: true)).disabled(selected.isEmpty)
                 Button("Закрыть настройки") { unlocked = false; selected = []; query = "" }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
             }
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
             Text("Режим действует на этом iPhone и привязан к текущему аккаунту и серверу. Он не скрывает весь контент интерфейса и не защищает другие приложения, браузеры или устройства. Не сообщай ребёнку код устройства.")
                 .font(.caption).foregroundStyle(.secondary)
-        }.padding(16).nightwellFeatureCard(24)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: scope) { _, _ in unlocked = false; selected = []; query = "" }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { unlocked = false; selected = []; query = "" }
