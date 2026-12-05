@@ -133,6 +133,106 @@ final class NativePlayer {
     private var activeWaveAudio: WaveStartupAudio?
     private var nextAssetID: String?
     private var nextAssetWarmup: Task<Void, Never>?
+    private var pausedWarmup: Task<Void, Never>?
+    private var pausedWarmupID = UUID()
+    private var pausedWarmupKey = ""
+    private var pausedAudio: [Int: WaveStartupAudio] = [:]
+    private var pausedAssets: [Int: AVURLAsset] = [:]
+    private var pausedBufferRequested = false
+
+    private func cancelPausedWarmup(clear: Bool = false) {
+        pausedWarmupID = UUID()
+        pausedWarmup?.cancel(); pausedWarmup = nil
+        pausedWarmupKey = ""
+        if clear { pausedAudio.removeAll(); pausedAssets.removeAll() }
+    }
+
+    private func prepareWhilePaused() {
+        guard pausedBufferRequested, !wantsPlay, !transportPausePending,
+              appIsActive, connectionOnline, let current, let origin else { return }
+        if let item = player.currentItem, let asset = item.asset as? AVURLAsset,
+           !asset.url.isFileURL, !enginePlayback.ready {
+            // The current AVPlayerItem remains attached at rate zero.
+            // Increase forward loading without starting a muted decoder.
+            item.preferredForwardBufferDuration = max(60, streamBufferSeconds)
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
+        }
+        let first = nextQueuedIndex ?? (!shuffle && index + 1 < tracks.count ? index + 1 : nil)
+        guard let first, tracks.indices.contains(first) else { return }
+        var indices = [first]
+        if !shuffle {
+            for i in tracks.indices where i > index && i != first && indices.count < 3 {
+                indices.append(i)
+            }
+        }
+        let candidates = indices.map { tracks[$0] }
+        let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
+        let requests = candidates.compactMap { track -> (NativeTrack, URL, Int)? in
+            guard !track.offline,
+                  OfflineStore.audio(origin: origin, account: track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount, id: track.id) == nil,
+                  let url = URL(string: streamPath(for: track), relativeTo: origin)?.absoluteURL else { return nil }
+            return (track, url, streamRequestIdentity(track: track, url: url, origin: origin))
+        }
+        let identities = Set(requests.map { $0.2 })
+        let key = current.id + "|" + String(queueRevision) + "|" + quality + "|" + requests.map { String($0.2) }.joined(separator: ",")
+        guard key != pausedWarmupKey else { return }
+        cancelPausedWarmup()
+        pausedAudio = pausedAudio.filter { identities.contains($0.key) }
+        pausedAssets = pausedAssets.filter { identities.contains($0.key) }
+        pausedWarmupKey = key
+        let ticket = pausedWarmupID
+        let owner = offlineAccount
+        let cookieSnapshot = cookies
+        pausedWarmup = Task(priority: .utility) { @MainActor [weak self] in
+            guard let self else { return }
+            // Current stream gets first opportunity to fill its forward buffer.
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            for (track, url, identity) in requests {
+                guard !Task.isCancelled, self.pausedWarmupID == ticket,
+                      self.pausedBufferRequested, !self.wantsPlay, self.connectionOnline,
+                      self.current?.id == current.id,
+                      self.streamRequestIdentity(track: track, url: url, origin: origin) == identity else { return }
+                if self.pausedAudio[identity] != nil { continue }
+                let asset = NWZResourceLoader.asset(url, cookies: cookieSnapshot)
+                let playable = (try? await asset.load(.isPlayable)) ?? false
+                guard !Task.isCancelled, self.pausedWarmupID == ticket else { return }
+                if playable {
+                    self.pausedAssets[identity] = asset
+                    // Export only compatible short recordings, with a strict
+                    // per-track file cap. HLS that cannot be exported still
+                    // receives the existing manifest/media-byte warmup.
+                    if quality == "auto", track.duration > 0, track.duration <= 720,
+                       let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) {
+                        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nw-pause-" + UUID().uuidString + ".m4a")
+                        exporter.outputURL = temp
+                        exporter.outputFileType = .m4a
+                        exporter.fileLengthLimit = 12 * 1024 * 1024
+                        await withTaskCancellationHandler(operation: {
+                            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                                exporter.exportAsynchronously { continuation.resume() }
+                            }
+                        }, onCancel: { exporter.cancelExport() })
+                        let size = (try? temp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                        if !Task.isCancelled, self.pausedWarmupID == ticket,
+                           exporter.status == .completed, WaveStartupAudio.validSize(size), size <= 12 * 1024 * 1024 {
+                            let local = AVURLAsset(url: temp)
+                            let length = (try? await local.load(.duration).seconds) ?? 0
+                            if !Task.isCancelled, self.pausedWarmupID == ticket, length.isFinite,
+                               length >= track.duration - 2 {
+                                self.pausedAudio[identity] = WaveStartupAudio(id: track.id, origin: origin,
+                                    owner: owner, quality: quality, url: temp, asset: local)
+                                continue
+                            }
+                        }
+                        try? FileManager.default.removeItem(at: temp)
+                    }
+                    guard !Task.isCancelled, self.pausedWarmupID == ticket else { return }
+                    _ = await AudioStreamPrefetch.check(url, origin: origin, cookies: cookieSnapshot)
+                }
+            }
+            if self.pausedWarmupID == ticket { self.pausedWarmup = nil }
+        }
+    }
     private var warmupGeneration = UUID()
     private var nextWarmAttempt = 0.0
     private struct VerifiedNextAudio {
@@ -159,6 +259,7 @@ final class NativePlayer {
         nextAssetWarmup?.cancel(); nextAssetWarmup = nil
         nextAsset = nil; nextAssetID = nil; verifiedNextAudio = nil
         nextWarmAttempt = 0
+        cancelPausedWarmup(clear: true)
     }
 
     // Only one AVPlayer owns decoding. Preparing the next AVURLAsset
@@ -271,9 +372,14 @@ final class NativePlayer {
         pendingNextIndex = destination
         pendingNextGeneration = UUID()
         let ticket = pendingNextGeneration
-        let asset = nextAssetID == track.id && nextAsset?.url == NWZResourceLoader.assetURL(url)
-            ? nextAsset! : NWZResourceLoader.asset(url, cookies: cookies)
         let identity = streamRequestIdentity(track: track, url: url, origin: origin)
+        if let cached = pausedAudio[identity], FileManager.default.fileExists(atPath: cached.url.path) {
+            pendingWaveAudio = cached
+            commitPreparedNext(cached.asset, destination: destination, ticket: ticket)
+            return
+        }
+        let asset = nextAssetID == track.id && nextAsset?.url == NWZResourceLoader.assetURL(url)
+            ? nextAsset! : (pausedAssets[identity] ?? NWZResourceLoader.asset(url, cookies: cookies))
         let trustWarm = verifiedNextAudio.map {
             $0.asset === asset && $0.requestIdentity == identity &&
             AudioStreamPrefetch.isFresh($0.checkedAt)
@@ -838,6 +944,7 @@ final class NativePlayer {
                 self.endBackgroundHandoff()
                 if self.callInterruptionEnded { self.attemptCallResume() }
                 self.refreshIndependentMeter()
+                self.prepareWhilePaused()
                 if self.systemArtwork == nil, let track = self.current {
                     self.fetchArtwork(track, generation: self.itemGeneration, preferOffline: track.offline)
                 }
@@ -849,6 +956,7 @@ final class NativePlayer {
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification,
             object: nil, queue: .main) { [weak self] _ in
                 self?.appIsActive = false
+                self?.cancelPausedWarmup()
                 self?.updateFade()
                 self?.independentMeter.cancel(keepingEnvelope: true)
                 self?.publish()
@@ -1187,6 +1295,7 @@ final class NativePlayer {
     }
 
     private func load(position: Double = 0, recovering: Bool = false) {
+        cancelPausedWarmup()
         let resumeOnReady = wantsPlay && (awaitingTransportResume || transportRampTimer != nil)
         let previousGain = transportGain
         if transportPausePending {
@@ -1252,7 +1361,10 @@ final class NativePlayer {
             error = "Офлайн-файл не найден. Скачай трек заново."; endBackgroundHandoff(); publish(); return
         }
         let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
-        let warm = (pendingWaveAudio ?? activeWaveAudio).flatMap {
+        let pausedFile = URL(string: streamPath(for: current), relativeTo: origin).flatMap { url in
+            pausedAudio.removeValue(forKey: streamRequestIdentity(track: current, url: url.absoluteURL, origin: origin))
+        }
+        let warm = (pendingWaveAudio ?? pausedFile ?? activeWaveAudio).flatMap {
             $0.matches(id: current.id, origin: origin, owner: offlineAccount, quality: quality) ? $0 : nil
         }
         pendingWaveAudio = nil
@@ -1304,6 +1416,7 @@ final class NativePlayer {
                     // Start fallback envelope preparation as soon as the stream is ready.
                     // It runs independently from playback and must never block the first samples.
                     self.prewarmNextAsset()
+                    self.prepareWhilePaused()
                     let length = item.duration.seconds
                     let target = length.isFinite && self.requestedPosition >= length ? 0 : self.requestedPosition
                     self.requestedPosition = target; self.lastPosition = target
@@ -1407,6 +1520,8 @@ final class NativePlayer {
         if checkSleepTimer() { return }
         guard let current else { return }
         playbackRequested = true
+        pausedBufferRequested = false
+        cancelPausedWarmup()
         let resuming = !wantsPlay
         if resuming {
             let reversing = transportPausePending && audible
@@ -1464,6 +1579,7 @@ final class NativePlayer {
     }
     func pause(clearIntent: Bool = true, smooth: Bool = true) {
         if clearIntent { playbackRequested = false }
+        pausedBufferRequested = clearIntent
         if transportPausePending && smooth { return }
         let shouldFade = smooth && wantsPlay && audible && transportGain > 0.001
         cancelTransportRamp()
@@ -1518,6 +1634,8 @@ final class NativePlayer {
         updateFade()
         enginePlayback.pause()
         player.pause()
+        prepareWhilePaused()
+        if pausedBufferRequested { refillWave() }
         publish()
     }
 
@@ -1583,6 +1701,7 @@ final class NativePlayer {
         independentMeter.cancel()
         eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; enginePlayback.stop(); player.isMuted = false
         artwork = nil; artworkImage = nil; artworkTrackID = nil; artworkIdentity = nil; artworkResolution = 0
+        pausedBufferRequested = false; cancelPausedWarmup(clear: true)
         tracks = []; queuedIDs.removeAll(); waitingForReady = false; requestedPosition = 0; lastPosition = 0; error = ""
         queueRevision += 1; player.replaceCurrentItem(with: nil)
         pendingWaveAudio = nil; activeWaveAudio = nil
@@ -1960,7 +2079,7 @@ final class NativePlayer {
         }
     }
     private func refillWave(force: Bool = false) {
-        guard waveActive, wantsPlay, let origin, current != nil else {
+        guard waveActive, (wantsPlay || (pausedBufferRequested && appIsActive)), let origin, current != nil else {
             if waveWaiting { waveWaiting = false; publish() }
             return
         }
@@ -2043,6 +2162,7 @@ final class NativePlayer {
                 let ordered = RecommendationOrder.arrange(fresh, recent: Set(recent), hidden: hidden, hiddenArtists: hiddenArtists,
                     current: self.current?.id ?? "", identity: { $0.id }, title: { $0.title }, artist: { $0.artist }, source: { $0.source })
                 self.tracks.append(contentsOf: ordered); self.queueRevision += 1
+                self.prepareWhilePaused()
                 if self.waveWaiting && self.wantsPlay {
                     self.waveWaiting = false
                     self.switchDirectly(to: min(self.index + 1, self.tracks.count - 1))
