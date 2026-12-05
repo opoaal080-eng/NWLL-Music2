@@ -5803,16 +5803,17 @@ public final class MainActivity extends Activity {
         Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
         activeAuthDialog=dialog;dialog.setCancelable(!user.isEmpty());
         dialog.setOnDismissListener(d->{if(activeAuthDialog==dialog)activeAuthDialog=null;});
-        final boolean[] register={false},busy={false};
+        final boolean[] register={false},busy={false},successScreen={false};
         LinearLayout form=column();form.setGravity(Gravity.CENTER);form.setPadding(dp(28),dp(32),dp(28),dp(32));
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(form,new ScrollView.LayoutParams(-1,-1));
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(true);scroll.setVerticalScrollBarEnabled(false);scroll.addView(form,new ScrollView.LayoutParams(-1,-2));
+        form.setFocusableInTouchMode(true);
         scroll.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff181818,0xff000000,0xff000000}));
         View logo=new View(this){@Override protected void onDraw(android.graphics.Canvas c){super.onDraw(c);android.graphics.Paint p=new android.graphics.Paint(3);p.setColor(0xffe6e6e6);p.setStrokeWidth(getWidth()*.104f);p.setStrokeCap(android.graphics.Paint.Cap.ROUND);p.setStrokeJoin(android.graphics.Paint.Join.ROUND);p.setStyle(android.graphics.Paint.Style.STROKE);android.graphics.Path n=new android.graphics.Path();n.moveTo(getWidth()*.315f,getHeight()*.70f);n.lineTo(getWidth()*.315f,getHeight()*.30f);n.lineTo(getWidth()*.685f,getHeight()*.70f);n.lineTo(getWidth()*.685f,getHeight()*.30f);c.drawPath(n,p);}};
         form.addView(logo,new LinearLayout.LayoutParams(dp(144),dp(144)));
         TextView brand=text("Nightwell Music",15);brand.setLetterSpacing(.15f);brand.setTextColor(0xff999999);brand.setGravity(Gravity.CENTER);form.addView(brand);
         TextView title=text("С возвращением",30);title.setGravity(Gravity.CENTER);title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);title.setPadding(0,dp(20),0,dp(12));form.addView(title);
         TextView caption=text("Войди, чтобы продолжить слушать",15);caption.setGravity(Gravity.CENTER);caption.setTextColor(0xff999999);caption.setPadding(0,0,0,dp(24));form.addView(caption);
-        EditText email=new EditText(this),password=new EditText(this);email.setHint("Email");email.setInputType(33);password.setHint("Пароль");password.setInputType(129);styleField(email);styleField(password);
+        EditText email=new EditText(this),password=new EditText(this);email.setHint("Email");email.setInputType(33);password.setHint("Пароль");password.setInputType(129);email.setSingleLine(true);password.setSingleLine(true);email.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);password.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);styleField(email);styleField(password);
         LinearLayout.LayoutParams field=new LinearLayout.LayoutParams(-1,dp(54));field.bottomMargin=dp(12);form.addView(email,field);form.addView(password,new LinearLayout.LayoutParams(-1,dp(54)));
         TextView feedback=text("",13);feedback.setTextColor(0xffffb1b1);feedback.setPadding(0,dp(8),0,dp(8));form.addView(feedback);
         TextView submit=text("Войти",17);submit.setGravity(Gravity.CENTER);submit.setTextColor(Color.BLACK);GradientDrawable pill=new GradientDrawable();pill.setColor(Color.WHITE);pill.setCornerRadius(dp(18));submit.setBackground(pill);form.addView(submit,new LinearLayout.LayoutParams(-1,dp(54)));
@@ -5821,9 +5822,82 @@ public final class MainActivity extends Activity {
         submit.setOnClickListener(v->{if(busy[0])return;String address=email.getText().toString().trim(),secret=password.getText().toString();if(address.isEmpty()||secret.isEmpty()){feedback.setText("Введи email и пароль.");return;}busy[0]=true;submit.setAlpha(.5f);final boolean signup=register[0];feedback.setText("Подключаемся…");io.execute(()->{try{
             JSONObject response=api.request(signup?"api/register":"api/login","POST",new JSONObject().put("email",address).put("password",secret));
             api.updateCSRF(response.optString("csrf"));JSONObject me=api.request("api/me");if(me.optJSONObject("user")==null)throw new java.io.IOException("Сервер не подтвердил вход");
-            ui.post(()->{if(isDestroyed()||!dialog.isShowing())return;password.setText("");((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(password.getWindowToken(),0);form.removeAllViews();TextView check=text("✓",76);check.setGravity(Gravity.CENTER);form.addView(check,new LinearLayout.LayoutParams(dp(112),dp(112)));TextView success=text(signup?"Регистрация прошла успешно":"Вход выполнен успешно",28);success.setGravity(Gravity.CENTER);success.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);form.addView(success);check.setScaleX(.35f);check.setScaleY(.35f);check.setAlpha(0);check.animate().scaleX(1).scaleY(1).alpha(1).setDuration(450).start();ui.postDelayed(()->{if(isDestroyed()||!dialog.isShowing())return;dialog.dismiss();getSharedPreferences("nw-first-run",MODE_PRIVATE).edit().putBoolean("done-v1",true).apply();if(signup){startActivity(new Intent(this,FirstRunActivity.class));finish();}else load();},1800);});
+            ui.post(()->{if(isDestroyed()||!dialog.isShowing())return;password.setText("");((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(password.getWindowToken(),0);successScreen[0]=true;form.removeAllViews();form.setGravity(Gravity.CENTER);form.setPadding(dp(28),dp(32),dp(28),dp(32));scroll.scrollTo(0,0);TextView check=text("✓",76);check.setGravity(Gravity.CENTER);form.addView(check,new LinearLayout.LayoutParams(dp(112),dp(112)));TextView success=text(signup?"Регистрация прошла успешно":"Вход выполнен успешно",28);success.setGravity(Gravity.CENTER);success.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);form.addView(success);check.setScaleX(.35f);check.setScaleY(.35f);check.setAlpha(0);check.animate().scaleX(1).scaleY(1).alpha(1).setDuration(450).start();ui.postDelayed(()->{if(isDestroyed()||!dialog.isShowing())return;dialog.dismiss();getSharedPreferences("nw-first-run",MODE_PRIVATE).edit().putBoolean("done-v1",true).apply();if(signup){startActivity(new Intent(this,FirstRunActivity.class));finish();}else load();},1800);});
         }catch(Exception ex){ui.post(()->{if(!dialog.isShowing())return;busy[0]=false;submit.setAlpha(1);feedback.setText(friendly(ex));});}});});
-        dialog.setContentView(scroll);dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setStatusBarColor(0xff181818);dialog.getWindow().setNavigationBarColor(Color.BLACK);dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
+        // Keep the entire form scrollable inside the area above the IME.
+        // On edge-to-edge Android, resize alone does not reserve keyboard space.
+        final boolean[] keyboardOpen={false};
+        Runnable revealField=()->{
+            if(!dialog.isShowing()||successScreen[0])return;
+            View focused=form.findFocus();
+            if(focused!=email&&focused!=password)return;
+            android.graphics.Rect target=new android.graphics.Rect();
+            focused.getDrawingRect(target);
+            target.bottom+=dp(16);
+            focused.requestRectangleOnScreen(target,true);
+        };
+        java.util.function.Consumer<Boolean> compact=visible->{
+            if(successScreen[0]||keyboardOpen[0]==visible)return;
+            keyboardOpen[0]=visible;
+            form.setGravity(visible?Gravity.TOP|Gravity.CENTER_HORIZONTAL:Gravity.CENTER);
+            form.setPadding(dp(28),dp(visible?16:32),dp(28),dp(visible?20:32));
+            if(logo.getParent()==form){
+                LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)logo.getLayoutParams();
+                lp.width=dp(visible?64:144);lp.height=lp.width;logo.setLayoutParams(lp);
+                brand.setVisibility(visible?View.GONE:View.VISIBLE);
+                title.setPadding(0,dp(visible?8:20),0,dp(visible?8:12));
+                caption.setPadding(0,0,0,dp(visible?12:24));
+            }
+        };
+        email.setOnFocusChangeListener((v,focused)->{if(focused)scroll.post(revealField);});
+        password.setOnFocusChangeListener((v,focused)->{if(focused)scroll.post(revealField);});
+        email.setOnEditorActionListener((v,action,event)->{
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_NEXT){password.requestFocus();scroll.post(revealField);return true;}return false;
+        });
+        password.setOnEditorActionListener((v,action,event)->{
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){
+                ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(password.getWindowToken(),0);return true;
+            }return false;
+        });
+        scroll.addOnLayoutChangeListener((v,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
+            if(bottom-top!=oldBottom-oldTop&&keyboardOpen[0])scroll.post(revealField);
+        });
+        dialog.setContentView(scroll);
+        Window authWindow=dialog.getWindow();
+        if(authWindow!=null){
+            authWindow.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN|WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+            authWindow.setStatusBarColor(0xff181818);authWindow.setNavigationBarColor(Color.BLACK);
+            authWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+            if(Build.VERSION.SDK_INT>=30){
+                authWindow.setDecorFitsSystemWindows(false);
+                scroll.setOnApplyWindowInsetsListener((v,insets)->{
+                    android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                    android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());
+                    boolean visible=insets.isVisible(WindowInsets.Type.ime());
+                    int bottom=Math.max(bars.bottom,ime.bottom);
+                    if(scroll.getPaddingLeft()!=bars.left||scroll.getPaddingTop()!=bars.top||
+                       scroll.getPaddingRight()!=bars.right||scroll.getPaddingBottom()!=bottom){
+                        scroll.setPadding(bars.left,bars.top,bars.right,bottom);
+                    }
+                    compact.accept(visible);
+                    if(visible)scroll.post(revealField);
+                    return WindowInsets.CONSUMED;
+                });
+            }else{
+                // Older Android: the decor already applies system-bar insets.
+                // Only detect the resized viewport; never add keyboard height twice.
+                scroll.addOnLayoutChangeListener((v,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
+                    android.graphics.Rect visible=new android.graphics.Rect();v.getWindowVisibleDisplayFrame(visible);
+                    int screenHeight=getResources().getDisplayMetrics().heightPixels;
+                    boolean open=screenHeight-visible.height()>dp(150);
+                    compact.accept(open);if(open)scroll.post(revealField);
+                });
+            }
+        }
+        form.requestFocus();
+        dialog.show();
+        if(authWindow!=null)authWindow.setLayout(-1,-1);
+        scroll.requestApplyInsets();
     }
     android.view.GestureDetector gestures(boolean expanded){return new android.view.GestureDetector(this,new android.view.GestureDetector.SimpleOnGestureListener(){public boolean onDown(android.view.MotionEvent e){return true;}public boolean onSingleTapUp(android.view.MotionEvent e){if(!expanded)openPlayer();return true;}public boolean onFling(android.view.MotionEvent start,android.view.MotionEvent end,float vx,float vy){if(start==null||end==null)return false;float dx=end.getX()-start.getX(),dy=end.getY()-start.getY();if(Math.abs(dx)>dp(65)&&Math.abs(dx)>Math.abs(dy)*1.25f){if(playback==null)return false;if(dx<0)nextTrack();else previous();return true;}if(expanded&&dy>dp(90)&&dy>Math.abs(dx)*1.35f){full=false;build();return true;}return false;}});}
     @Override public void onBackPressed(){if(homeCoach!=null){finishHomeCoach(false);return;}if(backgroundOnly){backgroundOnly=false;build();}else if(full){full=false;build();}else if(isCollectionScreen()&&!"Медиатека".equals(screen))backFromLibrary();else if(!screen.equals("Главная"))navigate("Главная");else super.onBackPressed();}
