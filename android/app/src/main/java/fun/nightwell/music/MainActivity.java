@@ -672,33 +672,50 @@ public final class MainActivity extends Activity {
     void styleSheet(NightwellDialog dialog){dialog.presentation(false);}
     void styleNavigationSheet(NightwellDialog dialog){dialog.presentation(true);}
 
-    // Wrap each logical setting in a quiet surface instead of stacking a
-    // wall of loose controls, hints and sliders.
-    private GradientDrawable settingsCardSurface(int radius){return NightwellMaterial.card(this,radius);}
+    // Shared quiet panel primitives for settings, support and history.
+    private GradientDrawable quietFill(int color,int radius){return NightwellMaterial.shape(this,new int[]{color,color},radius);}
+    private TextView panelHeading(String value){TextView v=text(value,17);v.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);v.setPadding(0,dp(12),0,dp(7));return v;}
+    private TextView panelHint(String value){TextView v=text(value,12);v.setTextColor(NightwellMaterial.secondary(this));v.setPadding(0,dp(3),0,dp(9));return v;}
+    private View panelIntro(String icon,String title,String subtitle){
+        LinearLayout line=row();line.setPadding(0,dp(6),0,dp(12));
+        FrameLayout symbol=new FrameLayout(this);symbol.addView(new NavigationMenuIcon(this,icon,NightwellMaterial.accent(this)),new FrameLayout.LayoutParams(dp(35),dp(35),Gravity.CENTER));line.addView(symbol,new LinearLayout.LayoutParams(dp(64),dp(70)));
+        LinearLayout labels=column();labels.setPadding(dp(14),0,0,0);TextView name=text(title,22);name.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);labels.addView(name);TextView hint=text(subtitle,14);hint.setTextColor(NightwellMaterial.secondary(this));hint.setPadding(0,dp(5),0,0);labels.addView(hint);line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));return line;
+    }
+    private View panelRow(String icon,String title,String subtitle,int tint,int subTint,Runnable click){
+        LinearLayout item=row();item.setPadding(0,dp(8),dp(4),dp(8));item.setMinimumHeight(dp(60));
+        FrameLayout symbol=new FrameLayout(this);symbol.addView(new NavigationMenuIcon(this,icon,tint),new FrameLayout.LayoutParams(dp(21),dp(21),Gravity.CENTER));item.addView(symbol,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        LinearLayout names=column();names.setPadding(dp(12),0,dp(8),0);TextView name=text(title,15);name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));name.setMaxLines(2);names.addView(name);TextView hint=text(subtitle,12);hint.setTextColor(subTint);hint.setPadding(0,dp(5),0,0);names.addView(hint);item.addView(names,new LinearLayout.LayoutParams(0,-2,1));
+        NativeIconButton chevron=new NativeIconButton(this);chevron.setText("›");chevron.setTextSize(13);chevron.setTextColor(NightwellMaterial.secondary(this));item.addView(chevron,new LinearLayout.LayoutParams(dp(18),dp(44)));item.setOnClickListener(v->click.run());return item;
+    }
+    private TextView panelPrimary(String label,Runnable click){
+        TextView v=action(label,click);v.setTextColor(Color.BLACK);v.setTextSize(15);v.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);v.setBackground(quietFill(NightwellMaterial.primary(this),23));v.setMinHeight(dp(46));return v;
+    }
+    private void panelField(EditText v){styleField(v);v.setBackground(quietFill(0x12ffffff,14));}
+    private NightwellDialog openPanel(String title,LinearLayout content,Runnable back){
+        if(featureWindow!=null)featureWindow.dismiss();
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(title).setView(content).create().panelSurface();
+        if(back!=null)dialog.back(back);
+        featureWindow=dialog;dialog.setOnDismissListener(x->{if(featureWindow==dialog)featureWindow=null;});dialog.show();return dialog;
+    }
     void arrangeSettingsControls(LinearLayout panel){
-        java.util.List<View> old=new java.util.ArrayList<>();
-        for(int i=0;i<panel.getChildCount();i++)old.add(panel.getChildAt(i));
-        panel.removeAllViews();
-        for(int i=0;i<old.size();i++){
-            View v=old.get(i);
-            LinearLayout card=column();
-            card.setPadding(dp(14),dp(10),dp(14),dp(10));card.setBackground(settingsCardSurface(20));
-            if(v instanceof android.widget.Switch){v.setMinimumHeight(dp(48));}else if(v instanceof TextView&&v.isClickable()){v.setBackground(null);v.setPadding(0,dp(8),0,dp(8));}card.addView(v,new LinearLayout.LayoutParams(-1,-2));
-            if(i+1<old.size()){
-                View next=old.get(i+1);
-                boolean hint=next instanceof TextView &&
-                    ((TextView)next).getTextSize()/getResources().getDisplayMetrics().scaledDensity<14 &&
-                    !(v instanceof TextView && ((TextView)v).getTextSize()/getResources().getDisplayMetrics().scaledDensity<14);
-                boolean seek=next instanceof SeekBar && v instanceof TextView;
-                if(hint||seek){
-                    i++;
-                    LinearLayout.LayoutParams child=new LinearLayout.LayoutParams(-1,-2);
-                    child.topMargin=dp(8);
-                    card.addView(next,child);
+        for(int i=0;i<panel.getChildCount();i++){
+            View v=panel.getChildAt(i);
+            if(v instanceof android.widget.Switch){
+                android.widget.Switch sw=(android.widget.Switch)v;sw.setMinimumHeight(dp(44));
+                android.graphics.drawable.StateListDrawable track=new android.graphics.drawable.StateListDrawable(),thumb=new android.graphics.drawable.StateListDrawable();
+                for(boolean on:new boolean[]{true,false}){
+                    int[] state=on?new int[]{android.R.attr.state_checked}:new int[]{};
+                    GradientDrawable t=quietFill(on?NightwellMaterial.accent(this):0x22ffffff,16);t.setSize(dp(46),dp(27));track.addState(state,t);
+                    GradientDrawable dot=quietFill(on?0xff19191b:0xffdddddf,12);dot.setSize(dp(21),dp(21));thumb.addState(state,dot);
                 }
+                sw.setTrackDrawable(track);sw.setThumbDrawable(thumb);sw.setSwitchMinWidth(dp(46));
+            }else if(v instanceof TextView && v.isClickable()){
+                v.setBackground(null);v.setPadding(0,dp(8),0,dp(8));v.setMinimumHeight(dp(44));
             }
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-            lp.bottomMargin=dp(10);panel.addView(card,lp);
+            if(v instanceof TextView && !(v instanceof android.widget.Switch) && !v.isClickable() && ((TextView)v).getTextSize()/getResources().getDisplayMetrics().scaledDensity<=13){
+                ((TextView)v).setTextColor(NightwellMaterial.secondary(this));
+            }
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(v instanceof SeekBar?4:8);v.setLayoutParams(lp);
         }
     }
 
@@ -712,91 +729,38 @@ public final class MainActivity extends Activity {
     void showQueue(){
         int current=playback==null?-1:playback.player.getCurrentMediaItemIndex();
         depthQueuePage=queue.length()==0?0:Math.min(queue.length()-1,Math.max(0,current+1));
-        boolean depth=getSharedPreferences("appearance",MODE_PRIVATE)
-            .getBoolean("nw-depth-queue",true);
-        if(depth){showDepthQueue();return;}
-        ScrollView scroll=new ScrollView(this);
-        scroll.setFillViewport(false);
-        scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout entries=column();
-        entries.setPadding(dp(15),dp(7),dp(15),dp(12));
-        scroll.addView(entries);
-        int currentIndex=Math.max(0,current);
-        int from=Math.max(0,currentIndex-35);
-        int to=Math.min(queue.length(),Math.max(currentIndex+85,75));
-        if(queue.length()==0){
-            TextView empty=text("В очереди пока нет треков",15);
-            empty.setGravity(Gravity.CENTER);
-            empty.setTextColor(0xffbec0c8);
-            empty.setPadding(dp(12),dp(30),dp(12),dp(30));
-            entries.addView(empty);
-        }
+        if(getSharedPreferences("appearance",MODE_PRIVATE).getBoolean("nw-depth-queue",true)){showDepthQueue();return;}
+        LinearLayout panel=column();
+        panel.addView(panelHint("Треков: "+queue.length()));
+        LinearLayout entries=column();panel.addView(entries);
+        int from=Math.max(0,current-35),to=Math.min(queue.length(),Math.max(current+85,75));
+        if(queue.length()==0)entries.addView(panelHint("В очереди пока нет треков"));
+        final NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Очередь").setView(panel).create().panelSurface();
         final View[] focused={null};
         for(int i=from;i<to;i++){
-            JSONObject track=queue.optJSONObject(i);
-            if(track==null)continue;
-            boolean playing=i==current;
-            if(i==from||i==current||i==current+1){
-                String section=i==current?"СЕЙЧАС ИГРАЕТ":i==current+1?"ДАЛЕЕ":"РАНЕЕ";
-                TextView caption=sectionLabel(section);
-                caption.setTextColor(playing?0xfffafafa:0xffa2a6af);
-                LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);
-                cp.topMargin=dp(i==from?0:12);
-                cp.bottomMargin=dp(5);
-                entries.addView(caption,cp);
-            }
-            LinearLayout line=row();
-            line.setPadding(dp(10),dp(7),dp(10),dp(7));
-            line.setBackground(touchSurface(playing?0xff373940:0xff24262b,17));
-            TextView index=text(playing?"♫":String.valueOf(i+1),12);
-            index.setTextColor(playing?0xfff6f6f8:0xff999da8);
-            index.setGravity(Gravity.CENTER);
-            line.addView(index,new LinearLayout.LayoutParams(dp(25),dp(44)));
-            ImageView artwork=new ImageView(this);
-            artwork.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            GradientDrawable shape=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff4c5057,0xff1f2127});
-            shape.setCornerRadius(dp(9));
-            artwork.setBackground(shape);
-            artwork.setClipToOutline(true);
-            LinearLayout.LayoutParams imageParams=new LinearLayout.LayoutParams(dp(44),dp(44));
-            imageParams.leftMargin=dp(6);
-            line.addView(artwork,imageParams);
-            if(artworkCache!=null)artworkCache.load(artwork,origin,track.optString("cover_url"));
-            LinearLayout names=column();
-            names.setGravity(Gravity.CENTER_VERTICAL);
-            names.setPadding(dp(12),0,0,0);
-            TextView title=text(track.optString("title","Без названия"),14);
-            title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
-            title.setMaxLines(1);
-            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            TextView artist=text(track.optString("artist","Nightwell Music"),12);
-            artist.setTextColor(playing?0xffccd0d9:0xff989ca6);
-            artist.setMaxLines(1);
-            artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            artist.setPadding(0,dp(4),0,0);
-            names.addView(title);
-            names.addView(artist);
-            line.addView(names,new LinearLayout.LayoutParams(0,-2,1));
-            TextView chevron=text(playing?"▮▮":"›",18);
-            chevron.setTextColor(playing?0xfff5f5f7:0xff737781);
-            chevron.setGravity(Gravity.CENTER);
-            line.addView(chevron,new LinearLayout.LayoutParams(dp(26),dp(44)));
-            final JSONObject selected=track;
-            line.setOnClickListener(view->play(selected,queue,false));
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,dp(62));
-            params.bottomMargin=dp(6);
-            entries.addView(line,params);
-            if(playing)focused[0]=line;
+            JSONObject track=queue.optJSONObject(i);if(track==null)continue;final int index=i;
+            if(i==current||i==current+1||i==from)entries.addView(panelHeading(i==current?"Сейчас играет":i>current?"Дальше":"Ранее"));
+            Runnable next=i>current+1&&current>=0?()->{reorderUpcoming(index,current+1);dialog.dismiss();showQueue();}:null;
+            View line=quietTrackRow(track,track.optString("title"),track.optString("artist"),null,i==current,()->{dialog.dismiss();play(track,queue,false);},next,true);
+            entries.addView(line,new LinearLayout.LayoutParams(-1,-2));if(i==current)focused[0]=line;
         }
-        NightwellDialog dialog=new NightwellDialog.Builder(this)
-            .setTitle("Очередь воспроизведения")
-            .setView(scroll)
-            .setPositiveButton("Готово",null).create();
-        styleNavigationSheet(dialog);
         dialog.show();
-        if(focused[0]!=null)scroll.post(()->scroll.scrollTo(0,
-            Math.max(0,focused[0].getTop()-dp(140))));
+    }
+
+    private View quietTrackRow(JSONObject track,String name,String artist,String detail,boolean active,Runnable onPlay,Runnable next,boolean queueSlot){
+        LinearLayout line=row();line.setPadding(dp(8),dp(5),0,dp(5));line.setMinimumHeight(dp(60));
+        if(active){GradientDrawable bg=quietFill((NightwellMaterial.accent(this)&0x00ffffff)|0x15000000,16);bg.setStroke(dp(1),(NightwellMaterial.progress(this)&0x00ffffff)|0x77000000);line.setBackground(bg);}
+        LinearLayout content=row();ImageView artwork=new ImageView(this);artwork.setScaleType(ImageView.ScaleType.CENTER_CROP);artwork.setBackground(quietFill(0x20ffffff,8));artwork.setClipToOutline(true);content.addView(artwork,new LinearLayout.LayoutParams(dp(46),dp(46)));
+        if(track!=null&&artworkCache!=null){String url=track.optString("cover_url");if(url.isEmpty())url="/api/covers/"+track.optString("id");artworkCache.load(artwork,origin,url);}
+        LinearLayout names=column();names.setPadding(dp(12),0,0,0);TextView title=text(name,14);title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));title.setMaxLines(1);title.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(title);
+        TextView sub=text(artist,12);sub.setTextColor(NightwellMaterial.secondary(this));sub.setSingleLine(true);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);sub.setPadding(0,dp(3),0,0);names.addView(sub);
+        if(detail!=null){TextView hint=text(detail,11);hint.setTextColor(NightwellMaterial.secondary(this));hint.setPadding(0,dp(3),0,0);names.addView(hint);}
+        content.addView(names,new LinearLayout.LayoutParams(0,-2,1));line.addView(content,new LinearLayout.LayoutParams(0,-2,1));
+        if(onPlay!=null)content.setOnClickListener(v->onPlay.run());
+        if(track!=null){TextView more=plainIconButton("⋯",()->trackMenu(track));line.addView(more,new LinearLayout.LayoutParams(dp(44),dp(52)));content.setOnLongClickListener(v->{trackMenu(track);return true;});}
+        else{TextView missing=text("Недоступен",11);missing.setTextColor(NightwellMaterial.secondary(this));line.addView(missing);}
+        if(queueSlot){View control=next==null?new View(this):plainIconButton("⇅",next);if(next!=null)control.setContentDescription("Играть следующим");line.addView(control,new LinearLayout.LayoutParams(dp(44),dp(52)));}
+        return line;
     }
     void reorderUpcoming(int from,int to){
         if(playback==null)return;
@@ -832,21 +796,18 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(false);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(panel);
-        TextView eyebrow=text("Т В О Я   М У З Ы К А",10);
-        eyebrow.setLetterSpacing(.1f);
-        eyebrow.setTextColor(0xffaeb1bb);
+        TextView eyebrow=panelHint("Треков: "+total);
         panel.addView(eyebrow);
 
         LinearLayout heading=row();
         heading.setPadding(0,dp(4),0,dp(10));
-        TextView headingTitle=text("Объёмная очередь",22);
+        TextView headingTitle=text("Очередь",24);
         headingTitle.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));
         headingTitle.setSingleLine(true);
         headingTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heading.addView(headingTitle,new LinearLayout.LayoutParams(0,dp(42),1));
-        TextView close=iconButton("×",()->{});
+        TextView close=plainIconButton("×",()->{});
         close.setContentDescription("Закрыть очередь");
-        close.setBackground(touchSurface(0xff303238,15));
         heading.addView(close,new LinearLayout.LayoutParams(dp(43),dp(43)));
         panel.addView(heading);
 
@@ -862,12 +823,12 @@ public final class MainActivity extends Activity {
         final LinearLayout pager=row();
         pager.setGravity(Gravity.CENTER_VERTICAL);
         pager.setPadding(dp(4),dp(4),dp(4),dp(3));
-        TextView previous=iconButton("‹",()->{});
+        TextView previous=plainIconButton("‹",()->{});
         previous.setContentDescription("Предыдущая карточка в очереди");
         TextView counter=text("",13);
         counter.setGravity(Gravity.CENTER);
         counter.setTextColor(0xffc8cbd2);
-        TextView next=iconButton("›",()->{});
+        TextView next=plainIconButton("›",()->{});
         next.setContentDescription("Следующая карточка в очереди");
         pager.addView(previous,new LinearLayout.LayoutParams(dp(46),dp(44)));
         pager.addView(counter,new LinearLayout.LayoutParams(0,dp(44),1));
@@ -1762,7 +1723,7 @@ public final class MainActivity extends Activity {
         if(tab.equals("Nightwell Premium")){premium();return;}
         if(tab.equals("Настройки"))settings();
         else if(tab.equals("Настройка подборки"))waveSettings();
-        else if(tab.equals("Обращения"))supportTickets(false);
+        else if(tab.equals("Обращения")||tab.equals("Обращения и поддержка"))supportTickets(false);
         else if(tab.equals("Профиль"))profile();
         else if(tab.equals("Только фон")||tab.equals("Показать интерфейс"))toggleBackgroundOnly();
         else if(tab.equals("Войти"))auth();
@@ -1770,35 +1731,22 @@ public final class MainActivity extends Activity {
         else navigate(tab);
     }
 
-    View supportCard(String subject,String state,Runnable click){
-        LinearLayout card=column();card.setPadding(dp(16),dp(13),dp(16),dp(13));
-        TextView name=text(subject,16);name.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
-        TextView stateView=text(state.equals("new")?"Новое":state.equals("in_progress")?"В работе":state.equals("waiting_user")?"Ожидает ответа":state.equals("resolved")?"Решено":"Закрыто",12);
-        stateView.setTextColor(0xffe7e7e7);
-        card.addView(name);card.addView(stateView);
-        card.setBackground(touchSurface(0xaa252a33,26));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(8),0,dp(8));card.setLayoutParams(lp);card.setOnClickListener(v->click.run());
-        return card;
-    }
+    private String supportStatus(String state){switch(state){case "new":return "Новое";case "in_progress":return "В работе";case "waiting_user":return "Ожидает ответа";case "resolved":return "Решено";case "closed":return "Закрыто";default:return state;}}
+    private String supportIcon(String state){switch(state){case "new":return "mail";case "in_progress":return "clock";case "waiting_user":return "chat";case "resolved":return "check";case "closed":return "lock";default:return "info";}}
+    private int supportTint(String state){return "resolved".equals(state)?0xff56ce87:"closed".equals(state)?NightwellMaterial.secondary(this):NightwellMaterial.accent(this);}
+    View supportCard(String subject,String state,Runnable click){return panelRow(supportIcon(state),subject,supportStatus(state),supportTint(state),supportTint(state),click);}
     void supportTickets(boolean adminMode){
         if(user.isEmpty()){auth();return;}
         task(()->api.request(adminMode?"api/support/admin/tickets":"api/support/tickets"),data->{
-            JSONArray tickets=data.optJSONArray("tickets");
-            LinearLayout panel=column();panel.setPadding(dp(18),dp(12),dp(18),dp(12));
-            ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-            NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(adminMode?"Управление обращениями":"Обращения").setView(scroll).setNegativeButton("Закрыть",null).create();
-            if(!adminMode)panel.addView(action("＋ Новое обращение",()->{dialog.dismiss();supportCreate();}));
-            panel.addView(action(adminMode?"Мои обращения":"Администрирование",()->{
-                dialog.dismiss();
-                if(adminMode)supportTickets(false);
-                else task(()->api.request("api/support/admin/tickets"),result->supportTickets(true));
-            }));
-            if(tickets!=null)for(int i=0;i<tickets.length();i++){
-                JSONObject item=tickets.optJSONObject(i);if(item==null)continue;
-                String id=item.optString("id");
-                panel.addView(supportCard(item.optString("subject"),item.optString("status"),()->{dialog.dismiss();supportDetail(id,adminMode);}));
-            }
-            styleSheet(dialog);dialog.show();
+            JSONArray tickets=data.optJSONArray("tickets");LinearLayout panel=column();
+            panel.addView(panelIntro("chat","Мы на связи","Вопросы, ошибки и предложения"));
+            final NightwellDialog[] holder={null};
+            if(!adminMode)panel.addView(panelPrimary("＋  Создать обращение",()->{holder[0].dismiss();supportCreate();}));
+            TextView mode=action(adminMode?"Мои обращения":"Администрирование",()->{if(adminMode){holder[0].dismiss();supportTickets(false);}else task(()->api.request("api/support/admin/tickets"),result->{holder[0].dismiss();supportTickets(true);});});mode.setTextSize(13);panel.addView(mode);
+            LinearLayout heading=row();TextView name=panelHeading(adminMode?"Все обращения":"Мои обращения");heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));heading.addView(panelHint(String.valueOf(tickets==null?0:tickets.length())));TextView refresh=plainIconButton("↻",()->supportTickets(adminMode));refresh.setContentDescription("Обновить обращения");heading.addView(refresh,new LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(heading);
+            if(tickets==null||tickets.length()==0){TextView empty=panelHint("Нет обращений\nНовые обращения появятся здесь");empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(30),0,dp(30));panel.addView(empty);}
+            else for(int i=0;i<tickets.length();i++){JSONObject item=tickets.optJSONObject(i);if(item==null)continue;String id=item.optString("id");panel.addView(supportCard(item.optString("subject"),item.optString("status"),()->{holder[0].dismiss();supportDetail(id,adminMode);}));}
+            holder[0]=openPanel("Поддержка",panel,null);
         });
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
@@ -1851,21 +1799,16 @@ public final class MainActivity extends Activity {
             }).setNegativeButton("Отмена",(dialog,which)->supportUploadTicket="").show();
     }
     void supportCreate(){
-        LinearLayout form=column();form.setPadding(dp(16),dp(8),dp(16),dp(8));
-        EditText subject=new EditText(this),body=new EditText(this);
-        subject.setHint("Тема");body.setHint("Описание обращения");body.setMinLines(4);styleField(subject);styleField(body);
-        form.addView(subject);
-        Spinner kindPicker=new NightwellPicker(this);
-        String[] labels={"Вопрос","Ошибка","Предложение","Аккаунт","Другое"};
-        String[] values={"question","bug","suggestion","account","other"};
-        kindPicker.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));kindPicker.setBackground(fieldSurface(0x88262a33,18));
-        form.addView(kindPicker);form.addView(body);
-        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Новое обращение").setView(form).setNegativeButton("Отмена",null).setPositiveButton("Отправить",null).create();
-        styleSheet(dialog);dialog.show();
-        dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            if(subject.length()<4||body.length()<5){Toast.makeText(this,"Заполни тему и описание",Toast.LENGTH_SHORT).show();return;}
-            task(()->api.request("api/support/tickets","POST",new JSONObject().put("subject",subject.getText().toString()).put("body",body.getText().toString()).put("kind",values[kindPicker.getSelectedItemPosition()])),result->{dialog.dismiss();supportTickets(false);});
-        });
+        LinearLayout form=column();form.addView(panelHeading("Расскажи, чем помочь"));form.addView(panelHint("После создания обращения можно прикрепить изображения и документы до 10 МБ."));
+        EditText subject=new EditText(this),body=new EditText(this);subject.setSingleLine(true);subject.setHint("Кратко опиши вопрос");body.setHint("Что произошло?");body.setMinLines(4);body.setGravity(Gravity.TOP|Gravity.START);panelField(subject);panelField(body);
+        form.addView(panelHint("Тема"));form.addView(subject);form.addView(panelHint("Категория"));
+        String[] labels={"Вопрос","Ошибка","Предложение","Аккаунт","Другое"},values={"question","bug","suggestion","account","other"};int[] kind={0};TextView category=sheetAction("Вопрос  ⌄",()->{});category.setBackground(quietFill(0x12ffffff,14));category.setOnClickListener(v->nightwellOptions("Категория",labels,n->{kind[0]=n;category.setText(labels[n]+"  ⌄");}));form.addView(category);
+        form.addView(panelHint("Описание"));form.addView(body);final NightwellDialog[] holder={null};
+        TextView send=panelPrimary("Отправить обращение",()->{
+            String title=subject.getText().toString().trim(),description=body.getText().toString().trim();
+            if(title.length()<4||description.length()<5){Toast.makeText(this,"Заполни тему и описание",Toast.LENGTH_SHORT).show();return;}
+            task(()->api.request("api/support/tickets","POST",new JSONObject().put("subject",title).put("body",description).put("kind",values[kind[0]])),result->{holder[0].dismiss();String id=result.optString("id");if(id.isEmpty())supportTickets(false);else supportDetail(id,false);});
+        });addSpacedAction(form,send,8);holder[0]=openPanel("Новое обращение",form,()->supportTickets(false));
     }
     void downloadSupportFile(String id,JSONObject attachment){
         io.execute(()->{
@@ -1910,45 +1853,30 @@ public final class MainActivity extends Activity {
             }
         });
     }
-    View supportMessage(JSONObject m){
-        boolean administrator="admin".equals(m.optString("author_role"));
-        LinearLayout bubble=column();bubble.setPadding(dp(14),dp(12),dp(14),dp(12));
-        TextView caption=text(administrator?"Поддержка":"Пользователь",12);caption.setTextColor(0xffe7e7e7);
-        bubble.addView(caption);bubble.addView(text(m.optString("body"),15));
-        GradientDrawable bg=new GradientDrawable();bg.setCornerRadius(dp(22));bg.setColor(administrator?0x663e3051:0x55333340);
-        bubble.setBackground(bg);
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(5),0,dp(5));bubble.setLayoutParams(lp);
-        return bubble;
+    View supportMessage(JSONObject m,boolean adminMode){
+        boolean administrator="admin".equals(m.optString("author_role")),own=adminMode?administrator:!administrator;
+        LinearLayout line=row(),bubble=column();line.setGravity(Gravity.TOP);bubble.setPadding(dp(12),dp(10),dp(12),dp(10));
+        TextView caption=text(administrator?"Поддержка":adminMode?"Пользователь":"Ты",12);caption.setTextColor(own?NightwellMaterial.accent(this):NightwellMaterial.secondary(this));caption.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));bubble.addView(caption);TextView content=text(m.optString("body"),14);content.setTextIsSelectable(true);content.setPadding(0,dp(6),0,0);bubble.addView(content);
+        bubble.setBackground(quietFill(own?(NightwellMaterial.accent(this)&0x00ffffff)|0x1f000000:0x10ffffff,16));int gap=dp(24);
+        if(own)line.addView(new View(this),new LinearLayout.LayoutParams(gap,1));line.addView(bubble,new LinearLayout.LayoutParams(0,-2,1));if(!own)line.addView(new View(this),new LinearLayout.LayoutParams(gap,1));line.setPadding(0,dp(4),0,dp(4));return line;
     }
-    View supportAttachment(JSONObject file,Runnable onClick){
-        TextView row=action("📎  "+file.optString("name")+"  ·  "+Math.max(1,(file.optLong("size")+1023)/1024)+" КБ",onClick);
-        row.setMinHeight(dp(48));return row;
-    }
+    View supportAttachment(JSONObject file,Runnable click){return panelRow("file",file.optString("name"),android.text.format.Formatter.formatFileSize(this,file.optLong("size")),NightwellMaterial.accent(this),NightwellMaterial.secondary(this),click);}
     void supportDetail(String id,boolean adminMode){
-        task(()->api.request((adminMode?"api/support/admin/tickets/":"api/support/tickets/")+id),data->{
-            LinearLayout panel=column();panel.setPadding(dp(16),dp(8),dp(16),dp(8));
-            panel.addView(supportCard(data.optString("subject"),data.optString("status"),()->{}));
-            panel.addView(text("Переписка",17));
-            JSONArray messages=data.optJSONArray("messages");
-            if(messages!=null)for(int i=0;i<messages.length();i++){JSONObject m=messages.optJSONObject(i);if(m!=null)panel.addView(supportMessage(m));}
-            JSONArray attachments=data.optJSONArray("attachments");
-            panel.addView(text("Вложения ("+(attachments==null?0:attachments.length())+")",17));
-            if(attachments!=null)for(int a=0;a<attachments.length();a++){
-                JSONObject attachment=attachments.optJSONObject(a);if(attachment==null)continue;
-                panel.addView(supportAttachment(attachment,()->downloadSupportFile(id,attachment)));
-            }
-            ScrollView scroll=new ScrollView(this);scroll.addView(panel);
-            NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(data.optString("subject")).setView(scroll).setNegativeButton("Закрыть",null).create();
-            if(!data.optString("status").equals("closed"))panel.addView(action("Прикрепить файл до 10 МБ",()->{supportUploadTicket=id;supportUploadAdmin=adminMode;dialog.dismiss();chooseSupportAttachment();}));
-            if(!data.optString("status").equals("closed"))panel.addView(action(adminMode?"Ответить":"Дополнить",()->{
-                EditText reply=new EditText(this);reply.setMinLines(3);
-                new NightwellDialog.Builder(this).setTitle("Сообщение").setView(reply).setNegativeButton("Отмена",null).setPositiveButton("Отправить",(d,n)->task(()->api.request((adminMode?"api/support/admin/tickets/":"api/support/tickets/")+id+"/messages","POST",new JSONObject().put("body",reply.getText().toString())),result->{dialog.dismiss();supportDetail(id,adminMode);})).show();
-            }));
-            if(adminMode)panel.addView(action("Изменить статус",()->{
-                String[] statuses={"new","in_progress","waiting_user","resolved","closed"};
-                new NightwellDialog.Builder(this).setItems(statuses,(d,n)->task(()->api.request("api/support/admin/tickets/"+id+"/status","PATCH",new JSONObject().put("status",statuses[n])),result->{dialog.dismiss();supportDetail(id,true);})).show();
-            }));
-            styleSheet(dialog);dialog.show();
+        String path=(adminMode?"api/support/admin/tickets/":"api/support/tickets/")+id;
+        task(()->api.request(path),data->{
+            LinearLayout panel=column();String state=data.optString("status");panel.addView(panelHeading(data.optString("subject")));TextView stateView=panelHint(supportStatus(state));stateView.setTextColor(supportTint(state));panel.addView(stateView);
+            final NightwellDialog[] holder={null};
+            if(adminMode){TextView change=action("Изменить статус  ⌄",()->{String[] statuses={"new","in_progress","waiting_user","resolved","closed"};String[] labels={"Новое","В работе","Ожидает ответа","Решено","Закрыто"};nightwellOptions("Статус",labels,n->task(()->api.request(path+"/status","PATCH",new JSONObject().put("status",statuses[n])),result->{holder[0].dismiss();supportDetail(id,true);}));});change.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);panel.addView(change);}
+            panel.addView(panelHeading("Переписка"));JSONArray messages=data.optJSONArray("messages");
+            if(messages==null||messages.length()==0)panel.addView(panelHint("Сообщений пока нет"));
+            else for(int i=0;i<messages.length();i++){JSONObject m=messages.optJSONObject(i);if(m!=null)panel.addView(supportMessage(m,adminMode));}
+            JSONArray attachments=data.optJSONArray("attachments");if(attachments!=null&&attachments.length()>0){panel.addView(panelHeading("Вложения"));for(int a=0;a<attachments.length();a++){JSONObject file=attachments.optJSONObject(a);if(file!=null)panel.addView(supportAttachment(file,()->downloadSupportFile(id,file)));}}
+            if(!"closed".equals(state)){
+                EditText reply=new EditText(this);reply.setHint(adminMode?"Ответ пользователю":"Дополнить обращение");reply.setMinLines(2);reply.setMaxLines(7);panelField(reply);panel.addView(reply);
+                LinearLayout controls=row();TextView attach=action("＋",()->{supportUploadTicket=id;supportUploadAdmin=adminMode;chooseSupportAttachment();});attach.setContentDescription("Прикрепить файл до 10 МБ");controls.addView(attach,new LinearLayout.LayoutParams(dp(44),dp(44)));TextView limit=panelHint("До 10 МБ");controls.addView(limit,new LinearLayout.LayoutParams(0,-2,1));
+                TextView send=panelPrimary("↑",()->{String message=reply.getText().toString().trim();if(message.isEmpty())return;task(()->api.request(path+"/messages","POST",new JSONObject().put("body",message)),result->{holder[0].dismiss();supportDetail(id,adminMode);});});send.setContentDescription("Отправить сообщение");controls.addView(send,new LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(controls);
+            }else panel.addView(panelHint("Обращение закрыто"));
+            holder[0]=openPanel("Обращение",panel,()->supportTickets(adminMode));
         });
     }
     private boolean autoFavoritesEnabled() {
@@ -2537,8 +2465,8 @@ public final class MainActivity extends Activity {
         parent.addView(button,lp);
     }
     private void showRecentLibrary(){
-        LinearLayout outer=column(),segments=row(),entries=column();addWindowBlock(outer,segments,-2,12);
-        EditText searchField=new EditText(this);searchField.setSingleLine(true);searchField.setHint("Трек или исполнитель");styleField(searchField);addWindowBlock(outer,searchField,50,12);outer.addView(entries,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout outer=column(),segments=row(),entries=column();outer.addView(panelIntro("history","История прослушиваний","Твоя музыка и любимые треки"));addWindowBlock(outer,segments,-2,8);
+        EditText searchField=new EditText(this);searchField.setSingleLine(true);searchField.setHint("Трек или исполнитель");panelField(searchField);searchField.setVisibility(View.GONE);addWindowBlock(outer,searchField,48,8);outer.addView(entries,new LinearLayout.LayoutParams(-1,-2));
         final String server=origin,owner=user;int[] mode={0};
         JSONArray history=MusicIdentityHistory.snapshot(this,server,owner);
         if(smokeMode){for(int i=0;i<8;i++){JSONObject t=catalog.optJSONObject(i);if(t!=null)try{history.put(new JSONObject().put("trackID",t.optString("id")).put("title",t.optString("title")).put("artist",t.optString("artist")).put("day",MusicIdentityHistory.dayStart(System.currentTimeMillis())).put("lastPlayed",System.currentTimeMillis()-i*60000L).put("seconds",120+i*30).put("plays",i+1));}catch(JSONException ignored){}}}
@@ -2549,7 +2477,7 @@ public final class MainActivity extends Activity {
         TextView[] tabs=new TextView[3];Runnable[] render={null};
         render[0]=()->{
             entries.removeAllViews();
-            for(int i=0;i<tabs.length;i++)if(tabs[i]!=null){tabs[i].setTextColor(i==mode[0]?NightwellThemeView.accent(appearanceTheme()):0x99ffffff);tabs[i].setBackground(fieldSurface(i==mode[0]?0x77ffffff:0x15ffffff,18));}
+            for(int i=0;i<tabs.length;i++)if(tabs[i]!=null){tabs[i].setTextColor(i==mode[0]?NightwellThemeView.accent(appearanceTheme()):0x99ffffff);tabs[i].setBackground(i==mode[0]?quietFill(0x16ffffff,14):null);}
             String query=searchField.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
             java.util.Calendar date=java.util.Calendar.getInstance();date.setTimeInMillis(MusicIdentityHistory.dayStart(System.currentTimeMillis()));date.add(java.util.Calendar.DAY_OF_YEAR,mode[0]==1?-6:-29);
             long cutoff=mode[0]==0?0:date.getTimeInMillis();
@@ -2566,28 +2494,31 @@ public final class MainActivity extends Activity {
             ranking.sort((x,y)->{if(mode[0]==0)return Long.compare(latest.get(y).optLong("lastPlayed"),latest.get(x).optLong("lastPlayed"));int cmp=Double.compare(seconds.get(y),seconds.get(x));return cmp!=0?cmp:Integer.compare(plays.get(y),plays.get(x));});
             JSONArray playable=new JSONArray();java.util.HashMap<String,JSONObject> available=new java.util.HashMap<>();
             for(int i=0;i<Math.min(mode[0]==0?150:50,ranking.size());i++){String id=ranking.get(i);JSONObject item=known.get(id);if(item==null)continue;available.put(id,item);playable.put(item);}
+            LinearLayout heading=row();TextView headingTitle=panelHeading(mode[0]==0?"Недавнее":"На повторе");heading.addView(headingTitle,new LinearLayout.LayoutParams(0,-2,1));
+            TextView search=plainIconButton("⌕",()->{boolean show=searchField.getVisibility()!=View.VISIBLE;searchField.setVisibility(show?View.VISIBLE:View.GONE);if(show){searchField.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(searchField,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);}else{searchField.setText("");((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(searchField.getWindowToken(),0);}});search.setContentDescription("Поиск по истории");heading.addView(search,new LinearLayout.LayoutParams(dp(44),dp(44)));
             if(playable.length()>0){
-                LinearLayout actions=row();
-                TextView all=sheetAction(mode[0]==0?"Слушать историю":"Слушать на повторе",()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(playable.optJSONObject(0),playable,false);});all.setGravity(Gravity.CENTER);addWindowSegment(actions,all,48);
-                TextView shuffle=sheetAction("Перемешать",()->{if(!owner.equals(user)||!server.equals(origin))return;java.util.ArrayList<JSONObject> copy=new java.util.ArrayList<>();for(int i=0;i<playable.length();i++)copy.add(playable.optJSONObject(i));java.util.Collections.shuffle(copy);JSONArray q=new JSONArray(copy);if(featureWindow!=null)featureWindow.dismiss();play(q.optJSONObject(0),q,false);});shuffle.setGravity(Gravity.CENTER);addWindowSegment(actions,shuffle,48);addWindowBlock(entries,actions,-2,12);
+                TextView all=plainIconButton("▶",()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(playable.optJSONObject(0),playable,false);});all.setContentDescription("Слушать историю");heading.addView(all,new LinearLayout.LayoutParams(dp(44),dp(44)));
+                TextView shuffle=plainIconButton("⇄",()->{if(!owner.equals(user)||!server.equals(origin))return;java.util.ArrayList<JSONObject> copy=new java.util.ArrayList<>();for(int i=0;i<playable.length();i++)copy.add(playable.optJSONObject(i));java.util.Collections.shuffle(copy);JSONArray q=new JSONArray(copy);if(featureWindow!=null)featureWindow.dismiss();play(q.optJSONObject(0),q,false);});shuffle.setContentDescription("Перемешать историю");heading.addView(shuffle,new LinearLayout.LayoutParams(dp(44),dp(44)));
             }
-            LinearLayout panel=premiumCard(entries,mode[0]==0?"Недавние прослушивания":"На повторе");
-            if(ranking.isEmpty())panel.addView(text(query.isEmpty()?"Пока нет прослушиваний за этот период.":"Ничего не найдено.",14));
+            entries.addView(heading);
+            if(ranking.isEmpty())entries.addView(panelHint(query.isEmpty()?"Пока нет прослушиваний за этот период.":"Ничего не найдено."));
+            LinearLayout pair=null;int tiles=0;
             for(int i=0;i<Math.min(mode[0]==0?150:50,ranking.size());i++){
                 String id=ranking.get(i);JSONObject item=latest.get(id),track=available.get(id);
-                LinearLayout line=row();line.setMinimumHeight(dp(64));line.setPadding(0,dp(7),0,dp(7));LinearLayout labels=column();labels.setPadding(0,0,dp(8),0);
-                TextView title=text(item.optString("title"),15);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(title);
-                TextView artist=text(item.optString("artist"),12);artist.setTextColor(0xaaffffff);artist.setMaxLines(2);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);artist.setPadding(0,dp(4),0,0);labels.addView(artist);
-                TextView detail=text(mode[0]==0?new java.text.SimpleDateFormat("d MMM",new java.util.Locale("ru","RU")).format(new java.util.Date(item.optLong("lastPlayed"))):(int)(seconds.get(id)/60)+" мин · "+plays.get(id)+" просл.",11);detail.setTextColor(0x88ffffff);detail.setPadding(0,dp(4),0,0);labels.addView(detail);line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-                if(track!=null){TextView playButton=action("▶",()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(track,playable,false);});playButton.setBackground(null);playButton.setPadding(0,0,0,0);line.addView(playButton,new LinearLayout.LayoutParams(dp(44),dp(44)));}
-                else{TextView unavailable=text("Недоступен",11);unavailable.setTextColor(0x88ffffff);line.addView(unavailable);}addWindowBlock(panel,line,-2,6);
+                String detail=mode[0]==0?new java.text.SimpleDateFormat("d MMM",new java.util.Locale("ru","RU")).format(new java.util.Date(item.optLong("lastPlayed"))):(int)(seconds.get(id)/60)+" мин · "+plays.get(id)+" просл.";
+                Runnable playAction=track==null?null:()->{if(!owner.equals(user)||!server.equals(origin))return;if(featureWindow!=null)featureWindow.dismiss();play(track,playable,false);};
+                if(trackCards()&&track!=null){
+                    if(pair==null){pair=row();pair.setGravity(Gravity.TOP);entries.addView(pair);}
+                    LinearLayout tile=column();tile.addView(trackCard(track,playable,playAction));TextView time=panelHint(detail);time.setPadding(dp(6),0,dp(6),dp(8));tile.addView(time);pair.addView(tile,new LinearLayout.LayoutParams(0,-2,1));if(++tiles%2==0)pair=null;
+                }else{if(pair!=null){pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));pair=null;tiles=0;}entries.addView(quietTrackRow(track,item.optString("title"),item.optString("artist"),detail,id.equals(currentID),playAction,null,false));}
             }
+            if(pair!=null)pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
             TextView note=text("История этого устройства, включая офлайн. Старые записи сгруппированы по дням.",12);note.setTextColor(0x99ffffff);note.setPadding(0,dp(4),0,dp(4));entries.addView(note);
         };
         String[] names={"Недавнее","7 дней","30 дней"};
         for(int i=0;i<3;i++){final int index=i;tabs[i]=sheetAction(names[i],()->{mode[0]=index;render[0].run();});tabs[i].setGravity(Gravity.CENTER);addWindowSegment(segments,tabs[i],44);}
         searchField.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render[0].run();}public void afterTextChanged(Editable e){}});
-        render[0].run();featureDialog("История",outer);
+        render[0].run();openPanel("История",outer,null);
     }
 
     private void addSpacedAction(LinearLayout parent,TextView button,int bottomMarginDp){
@@ -5378,51 +5309,19 @@ public final class MainActivity extends Activity {
     }
 
     void settings(){
-        LinearLayout list=column();
-        list.setPadding(0,dp(4),0,dp(12));
-        TextView introduction=text("Настрой музыку под себя",13);
-        introduction.setTextColor(0xffadb0b9);
-        introduction.setPadding(dp(4),0,0,dp(18));introduction.setTextSize(14);
-        // iOS settings start with category rows, without a separate introduction.
+        LinearLayout list=column();list.addView(panelIntro("settings","Твой Nightwell","Оформление, звук и воспроизведение"));list.addView(panelHeading("Разделы"));
         final String[] pages={"Темы","Кастомизация","Воспроизведение","Детский режим","О приложении"};
-        final String[] captions={
-            "Стандартная, Vice Nights и Winter Edition",
-            "Вкладки, обложки, очередь, текст и фон",
-            "Звук, буфер, громкость и офлайн",
-            "Только одобренные песни на этом устройстве",
-            "Версия и сведения о сборке"
-        };
+        final String[] captions={"Стандартная, Vice Nights и Winter Edition","Вкладки, обложки, очередь, текст и фон","Звук, буфер, громкость и офлайн","Только одобренные песни на этом устройстве","Версия и сведения о сборке"};
         final String[] symbols={"palette","sliders","wave","shield","info"};
-        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Настройки")
-            .setView(list).create().tall();
-        for(int i=0;i<pages.length;i++){
-            final String selected=pages[i];
-            LinearLayout item=row();
-            item.setPadding(dp(16),dp(6),dp(16),dp(6));
-            item.setBackground(settingsCardSurface(18));
-            FrameLayout iconBox=new FrameLayout(this);NavigationMenuIcon symbol=new NavigationMenuIcon(this,symbols[i],NightwellMaterial.foreground(this));iconBox.addView(symbol,new FrameLayout.LayoutParams(dp(21),dp(21),Gravity.CENTER));item.addView(iconBox,new LinearLayout.LayoutParams(dp(28),dp(42)));
-            LinearLayout names=column();names.setPadding(dp(14),0,0,0);
-            TextView title=text(selected,16);
-            title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
-            TextView subtitle=text(captions[i],12);subtitle.setMaxLines(2);
-            subtitle.setTextColor(NightwellMaterial.secondary(this));subtitle.setPadding(0,dp(4),0,0);
-            names.addView(title);names.addView(subtitle);
-            item.addView(names,new LinearLayout.LayoutParams(0,-2,1));
-            TextView chevron=text("›",21);chevron.setTextColor(0xff9b9da6);
-            item.addView(chevron,new LinearLayout.LayoutParams(dp(18),-2));
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
-            item.setMinimumHeight(dp(68));params.bottomMargin=dp(12);
-            list.addView(item,params);
-            item.setOnClickListener(v->{dialog.dismiss();if("Темы".equals(selected))themesPanel();else if("Детский режим".equals(selected))childPlaybackPanel(false);else settingsPage(selected);});
-        }
-        styleNavigationSheet(dialog);dialog.show();
+        for(int i=0;i<pages.length;i++){final String selected=pages[i];list.addView(panelRow(symbols[i],selected,captions[i],NightwellMaterial.accent(this),NightwellMaterial.secondary(this),()->{if("Темы".equals(selected))themesPanel();else if("Детский режим".equals(selected))childPlaybackPanel(false);else settingsPage(selected);}));}
+        TextView build=panelHint("Nightwell Music "+BuildConfig.VERSION_NAME+" ("+BuildConfig.VERSION_CODE+")");build.setGravity(Gravity.CENTER);list.addView(build);openPanel("Настройки",list,null);
     }
 
     private String childAuthScope="";
     private Dialog childEditingDialog;
     private void childPlaybackPanel(boolean unlocked){
         ChildPlaybackPolicy policy=ChildPlaybackPolicy.read(this);String server=origin,owner=user;
-        LinearLayout outer=column(),card=premiumCard(outer,"Детский режим");
+        LinearLayout outer=column(),card=outer;outer.addView(panelIntro("shield","Детский режим","Только одобренные песни на этом устройстве"));
         card.addView(text(policy.enabled?"Включён: только одобренные треки":"Выключен",16));
         TextView info=text("Возрастной маркировки в каталоге пока нет. Режим разрешает только вручную выбранные записи. Это локальное ограничение воспроизведения, не полноценный родительский контроль.",13);info.setTextColor(0xaaffffff);card.addView(info);
         if(!unlocked){
@@ -5451,7 +5350,7 @@ public final class MainActivity extends Activity {
             field.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render.run();}public void afterTextChanged(Editable e){}});render.run();card.addView(save);card.addView(sheetAction("Закрыть настройки",()->childPlaybackPanel(false)));
         }
         TextView note=text("Режим привязан к аккаунту и серверу на этом устройстве. Он не скрывает весь контент и не защищает другие приложения, браузеры или устройства.",12);note.setTextColor(0x99ffffff);outer.addView(note);
-        featureDialog("Детский режим",outer);if(unlocked)childEditingDialog=featureWindow;
+        openPanel("Детский режим",outer,this::settings);if(unlocked)childEditingDialog=featureWindow;
     }
     private void applyChildPolicy(ChildPlaybackPolicy value,String server,String owner){
         if(!server.equals(origin)||!owner.equals(user)||childEditingDialog==null||!childEditingDialog.isShowing())return;
@@ -5460,14 +5359,14 @@ public final class MainActivity extends Activity {
     }
     private String appearanceTheme(){return getSharedPreferences("appearance",MODE_PRIVATE).getString("nw-appearance-theme","standard");}
     private void themesPanel(){
-        LinearLayout outer=column(),card=premiumCard(outer,"Темы оформления");
+        LinearLayout outer=column(),card=outer;outer.addView(panelIntro("palette","Темы","Выбери оформление Nightwell Music"));
         TextView explanation=text("Стандартная тема остаётся прежней. Выбранное оформление сохраняется и включается сразу.",12);explanation.setTextColor(0x99ffffff);card.addView(explanation);
         String[] ids={"standard","vice","winter"},titles={"Стандартная","Vice Nights","Winter Edition"},subs={"Чёрно-белый Nightwell","Неон и закат в стиле GTA VI","Зимняя ночь и шампанское золото"};
         LinearLayout[] boxes=new LinearLayout[ids.length];
         for(int i=0;i<ids.length;i+=2){
             LinearLayout pair=row();pair.setGravity(Gravity.TOP);
             for(int j=i;j<Math.min(i+2,ids.length);j++){
-                final int k=j;LinearLayout tile=column();boxes[j]=tile;tile.setPadding(dp(8),dp(8),dp(8),dp(8));
+                final int k=j;LinearLayout tile=column();boxes[j]=tile;tile.setPadding(dp(4),dp(4),dp(4),dp(4));
                 tile.setBackground(themeTileSurface(ids[j],ids[j].equals(appearanceTheme())));
                 FrameLayout preview=new FrameLayout(this);GradientDrawable clip=new GradientDrawable();clip.setColor(Color.BLACK);clip.setCornerRadius(dp(16));preview.setBackground(clip);preview.setClipToOutline(true);
                 preview.addView(new NightwellThemeView(this,ids[j],false),new FrameLayout.LayoutParams(-1,-1));
@@ -5481,10 +5380,10 @@ public final class MainActivity extends Activity {
             if(i+1>=ids.length)pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));card.addView(pair);
         }
         TextView note=text("Winter Edition — фирменное сезонное оформление Nightwell Music.",11);note.setTextColor(0x88ffffff);card.addView(note);
-        featureDialog("Темы",outer);
+        openPanel("Темы",outer,this::settings);
     }
     private GradientDrawable themeTileSurface(String id,boolean selected){
-        GradientDrawable d=new GradientDrawable();d.setColor(selected?((NightwellThemeView.accent(id)&0x00ffffff)|0x22000000):0x09ffffff);d.setCornerRadius(dp(20));d.setStroke(dp(1),selected?NightwellThemeView.accent(id):0x1affffff);return d;
+        GradientDrawable d=new GradientDrawable();d.setColor(Color.TRANSPARENT);d.setCornerRadius(dp(16));d.setStroke(dp(1),selected?NightwellThemeView.accent(id):Color.TRANSPARENT);return d;
     }
     void settingsPage(String page){
         LinearLayout panel=column();
@@ -5494,6 +5393,7 @@ public final class MainActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(panel);
         if("Кастомизация".equals(page)){
+        panel.addView(panelIntro("sliders","Кастомизация","Вкладки, обложки, очередь, текст и фон"));panel.addView(panelHeading("Плеер и медиатека"));
         android.widget.Switch cards=new android.widget.Switch(this);cards.setText("Карточки треков");styleSwitch(cards);cards.setChecked(trackCards());cards.setOnCheckedChangeListener((v,enabled)->{getSharedPreferences("appearance",MODE_PRIVATE).edit().putBoolean("nw-collection-track-cards",enabled).apply();if(adapter!=null)adapter.notifyDataSetChanged();});panel.addView(cards);
         final String currentCoverStyle=getSharedPreferences("appearance",MODE_PRIVATE)
             .getString("nw-cover-style","immersive");
@@ -5546,7 +5446,8 @@ public final class MainActivity extends Activity {
             });
             panel.addView(animatedCover);
         }else if("Воспроизведение".equals(page)){
-            TextView equalizer=sheetAction("Эквалайзер",()->feature("sound"));trackPremiumFeature(equalizer,"Эквалайзер");panel.addView(equalizer);
+            panel.addView(panelIntro("wave","Воспроизведение","Звук, буфер, громкость и офлайн"));panel.addView(panelHeading("Звук"));
+            TextView equalizer=sheetAction("Общий эквалайзер",()->feature("sound"));trackPremiumFeature(equalizer,"Общий эквалайзер");panel.addView(equalizer);panel.addView(panelHeading("Поток и офлайн"));
             android.widget.Switch keepPlaying=new android.widget.Switch(this);
             keepPlaying.setText("Играть текущий трек до готовности следующего");
             styleSwitch(keepPlaying);
@@ -5567,6 +5468,7 @@ public final class MainActivity extends Activity {
         autoFavorites.setEnabled(!user.isEmpty());
         autoFavorites.setOnCheckedChangeListener((b,enabled)->setAutoFavoritesEnabled(enabled));
         panel.addView(autoFavorites);
+        panel.addView(panelHeading("Параметры воспроизведения"));
         TextView label=text("Переход между треками · "+getSharedPreferences("playback",MODE_PRIVATE).getFloat("nw-transition-seconds",0f)+" с",15);
         label.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
         panel.addView(label);
@@ -5641,8 +5543,8 @@ public final class MainActivity extends Activity {
         version.setTextColor(0xff9696a1);version.setPadding(0,dp(12),0,0);panel.addView(version);
         }
         arrangeSettingsControls(panel);
-        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(page).setView(scroll).create().tall().back(this::settings);
-        styleNavigationSheet(dialog);dialog.show();
+        scroll.removeView(panel);
+        openPanel(page,panel,this::settings);
     }
 
     private JSONObject premiumPrefs=new JSONObject();private String premiumOwner="";private long premiumUntil,premiumChecked;private boolean premiumLoading,premiumVerified;

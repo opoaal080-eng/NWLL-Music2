@@ -31,6 +31,11 @@ final class NavigationMenuIcon extends View {
             case "info":c.drawCircle(12,12,9,paint);paint.setStyle(Paint.Style.FILL);c.drawCircle(12,7.4f,1.15f,paint);paint.setStyle(Paint.Style.STROKE);c.drawLine(12,10.7f,12,17,paint);break;
             case "sound":for(int i=0;i<3;i++){float x=5+i*7,y=i==1?8:15;c.drawLine(x,3,x,y-2,paint);c.drawLine(x,y+2,x,21,paint);c.drawCircle(x,y,2,paint);}break;
             case "sliders":for(int i=0;i<3;i++){float y=5+i*7,x=i==1?15:8;c.drawLine(3,y,x-2,y,paint);c.drawLine(x+2,y,21,y,paint);c.drawCircle(x,y,2,paint);}break;
+            case "chat":c.drawRoundRect(2,3,17,14,4,4,paint);p.moveTo(6,14);p.lineTo(6,18);p.lineTo(10,14);c.drawArc(8,7,22,20,-90,190,false,paint);p.moveTo(18,19);p.lineTo(21,22);p.lineTo(21,15);break;
+            case "check":c.drawCircle(12,12,9,paint);p.moveTo(7,12);p.lineTo(10.5f,15.5f);p.lineTo(17,8);break;
+            case "lock":c.drawRoundRect(5,10,19,21,3,3,paint);c.drawArc(8,2,16,15,180,180,false,paint);c.drawCircle(12,15,1,paint);break;
+            case "clock":c.drawCircle(12,12,9,paint);p.moveTo(12,6);p.lineTo(12,12);p.lineTo(16,14);break;
+            case "file":p.moveTo(6,2);p.lineTo(14,2);p.lineTo(20,8);p.lineTo(20,22);p.lineTo(6,22);p.close();p.moveTo(14,2);p.lineTo(14,8);p.lineTo(20,8);break;
             case "mail":c.drawRoundRect(3,5,21,19,2,2,paint);p.moveTo(3,6);p.lineTo(12,13);p.lineTo(21,6);break;
             default:c.drawCircle(12,7,4,paint);p.moveTo(4,21);p.cubicTo(4,11,20,11,20,21);break;
         }

@@ -19,6 +19,8 @@ final class NightwellDialog extends Dialog {
     private boolean navigation;
     private boolean tall;
     private boolean artistStyle;
+    private boolean quietPanel;
+    NightwellDialog panelSurface(){quietPanel=true;navigation=true;tall=true;return this;}
     private LinearLayout artistHeader;
     NightwellDialog artistSurface(){artistStyle=true;return this;}
     void artistPhoto(android.graphics.Bitmap bitmap){
@@ -50,14 +52,14 @@ final class NightwellDialog extends Dialog {
             int[] colors;
             switch(NightwellMaterial.theme(getContext())){case "vice":colors=new int[]{0xff241238,0xff10091c,0xff000000};break;case "winter":colors=new int[]{0xff10241d,0xff091511,0xff000000};break;default:colors=new int[]{0xff090b10,0xff000000,0xff000000};}
             shell.setBackground(NightwellMaterial.shape(getContext(),colors,30));
-        }else shell.setBackground(NightwellMaterial.sheet(getContext(),40));
-        View handle=new View(getContext());handle.setBackground(shape(0xff56575c,3));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);shell.addView(handle,hp);
+        }else shell.setBackground(NightwellMaterial.sheet(getContext(),quietPanel?32:40));
+        View handle=new View(getContext());handle.setBackground(shape(0xff56575c,3));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);if(!quietPanel)shell.addView(handle,hp);
         if(spec.title!=null&&spec.title.length()>0){
             LinearLayout header=new LinearLayout(getContext());header.setGravity(Gravity.CENTER_VERTICAL);if(artistStyle)artistHeader=header;
-            if(backAction!=null){NativeIconButton back=new NativeIconButton(getContext());back.setText("‹");back.setTextSize(21);back.setGravity(Gravity.CENTER);back.setTextColor(Color.WHITE);back.setBackground(touch(0x18ffffff,22));back.setContentDescription("Назад");back.setOnClickListener(v->{dismiss();backAction.run();});header.addView(back,new LinearLayout.LayoutParams(dp(44),dp(44)));}else if(!tall)header.addView(new View(getContext()),new LinearLayout.LayoutParams(dp(extraAction!=null?84:44),dp(44)));
-            TextView title=text(spec.title,tall?(backAction==null?28:23):20);title.setGravity(tall?Gravity.CENTER_VERTICAL:Gravity.CENTER);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setMaxLines(tall?1:2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);if(tall)title.setAutoSizeTextTypeUniformWithConfiguration(17,backAction==null?28:23,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setPadding(dp(tall&&backAction!=null?11:4),0,dp(4),0);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-            if(extraAction!=null){NativeIconButton more=new NativeIconButton(getContext());more.setText("⋯");more.setGravity(Gravity.CENTER);more.setTextColor(Color.WHITE);more.setBackground(touch(0x18ffffff,22));more.setContentDescription("Дополнительные настройки");more.setOnClickListener(v->extraAction.run());header.addView(more,new LinearLayout.LayoutParams(dp(40),dp(40)));}
-            NativeIconButton close=new NativeIconButton(getContext());close.setText("×");close.setTextSize(20);close.setTextColor(0xffe6e6e8);close.setGravity(Gravity.CENTER);close.setBackground(touch(0x14ffffff,20));close.setContentDescription("Закрыть");close.setOnClickListener(v->dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
+            if(backAction!=null){NativeIconButton back=new NativeIconButton(getContext());back.setText("‹");back.setTextSize(21);back.setGravity(Gravity.CENTER);back.setTextColor(Color.WHITE);back.setBackground(quietPanel?null:touch(0x18ffffff,22));back.setContentDescription("Назад");back.setOnClickListener(v->{dismiss();backAction.run();});header.addView(back,new LinearLayout.LayoutParams(dp(44),dp(44)));}else if(!tall)header.addView(new View(getContext()),new LinearLayout.LayoutParams(dp(extraAction!=null?84:44),dp(44)));
+            TextView title=text(spec.title,quietPanel?21:tall?(backAction==null?28:23):20);title.setGravity(tall?Gravity.CENTER_VERTICAL:Gravity.CENTER);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setMaxLines(tall?1:2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);if(tall)title.setAutoSizeTextTypeUniformWithConfiguration(17,quietPanel?21:backAction==null?28:23,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setPadding(dp(quietPanel?0:tall&&backAction!=null?11:4),0,dp(4),0);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            if(extraAction!=null){NativeIconButton more=new NativeIconButton(getContext());more.setText("⋯");more.setGravity(Gravity.CENTER);more.setTextColor(Color.WHITE);more.setBackground(quietPanel?null:touch(0x18ffffff,22));more.setContentDescription("Дополнительные настройки");more.setOnClickListener(v->extraAction.run());header.addView(more,new LinearLayout.LayoutParams(dp(40),dp(40)));}
+            NativeIconButton close=new NativeIconButton(getContext());close.setText("×");close.setTextSize(20);close.setTextColor(0xffe6e6e8);close.setGravity(Gravity.CENTER);close.setBackground(quietPanel?null:touch(0x14ffffff,20));close.setContentDescription("Закрыть");close.setOnClickListener(v->dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);shell.addView(header,p);
         }
         LinearLayout content=column();
@@ -80,13 +82,13 @@ final class NightwellDialog extends Dialog {
             }shell.addView(actions,new LinearLayout.LayoutParams(-1,-2));
         }
         setContentView(shell);
-        Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.40f);window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.setNavigationBarColor(0xff111216);if(!artistStyle)NightwellGlass.install(window,shell,40);}
+        Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.40f);window.setGravity(quietPanel?Gravity.CENTER:Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.setNavigationBarColor(0xff111216);if(!artistStyle)NightwellGlass.install(window,shell,quietPanel?32:40);}
     }
     private void normalizeContentInsets(View view){
         if(view instanceof ScrollView){ScrollView scroll=(ScrollView)view;scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);if(scroll.getChildCount()==1)normalizeContentInsets(scroll.getChildAt(0));return;}
         if(view instanceof LinearLayout&&view.getBackground()==null){view.setPadding(0,Math.min(view.getPaddingTop(),dp(8)),0,Math.min(view.getPaddingBottom(),dp(8)));}
     }
-    @Override protected void onStart(){super.onStart();Window w=getWindow();if(w==null)return;int screen=getContext().getResources().getDisplayMetrics().widthPixels;boolean landscape=getContext().getResources().getConfiguration().orientation==2;int width=Math.max(dp(240),Math.min(dp(landscape?600:520),screen-dp(16)));int height=tall?(int)(getContext().getResources().getDisplayMetrics().heightPixels*(landscape?.88f:.82f)):-2;w.setLayout(width,height);WindowManager.LayoutParams lp=w.getAttributes();lp.y=dp(8);lp.windowAnimations=0;w.setAttributes(lp);
+    @Override protected void onStart(){super.onStart();Window w=getWindow();if(w==null)return;int screen=getContext().getResources().getDisplayMetrics().widthPixels;boolean landscape=getContext().getResources().getConfiguration().orientation==2;int width=Math.max(dp(240),Math.min(dp(landscape?600:520),screen-dp(quietPanel?40:16)));int height=quietPanel?Math.min(dp(618),(int)(getContext().getResources().getDisplayMetrics().heightPixels*(landscape?.88f:.84f))):tall?(int)(getContext().getResources().getDisplayMetrics().heightPixels*(landscape?.88f:.82f)):-2;w.setLayout(width,height);WindowManager.LayoutParams lp=w.getAttributes();lp.y=quietPanel?0:dp(8);lp.windowAnimations=0;w.setAttributes(lp);
         if(android.animation.ValueAnimator.areAnimatorsEnabled()){shell.setAlpha(1f);shell.setTranslationY(dp(26));shell.animate().translationY(0).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();}
     }
     private final class BoundedColumn extends LinearLayout{
