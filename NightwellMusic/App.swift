@@ -401,6 +401,7 @@ private struct NightwellLibraryScrollTracker: ViewModifier {
 
 // Anchors are supplied by NativeHome itself; no fixed screen coordinates.
 struct NativeRoot: View {
+    @AppStorage("nw-collection-track-cards") private var collectionCardsEnabled = false
     @State private var registrationSetupPresented = false
     @Environment(\.nightwellAppearance) private var appearance
     @EnvironmentObject var store: MusicStore
@@ -1250,6 +1251,9 @@ struct NativeRoot: View {
     }
 
     private func libraryScrollPosition(for screen: MusicStore.Screen) -> Binding<String?> {
+        // A two-column lazy grid can report alternating IDs for the same row.
+        // Do not feed those IDs back into ScrollView while the user is dragging.
+        if collectionCardsEnabled && (screen == .likes || screen == .offline) { return .constant(nil) }
         let revision = librarySession.revision(for: screen)
         return Binding(get: { librarySession.scrollPosition(for: screen) }, set: { position in
             // Ignore removal callbacks and stale views from before a sort.
@@ -1670,7 +1674,7 @@ struct NativeRoot: View {
         }
         .animation(reducedMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86),
                    value: navigationMenuPresented)
-        .animation(reducedMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86),
+        .animation(reducedMotion || collectionCardsEnabled ? nil : .spring(response: 0.34, dampingFraction: 0.86),
                    value: collectionScrolled)
         .padding(.horizontal, landscape ? 20 : 20)
         .padding(.top, landscape ? 14 : 8)
@@ -2485,7 +2489,7 @@ struct TrackList: View {
                     .id(track.id)
             }
         }
-        .scrollTargetLayout()
+        // Cards scroll naturally; row-based restoration must not snap the grid.
     }
 
     @ViewBuilder private var collectionContent: some View {
