@@ -2203,7 +2203,7 @@ enum CollectionSelection {
     }
 }
 
-private struct CollectionActionIcon: View {
+struct CollectionActionIcon: View {
     let symbol: String
     var body: some View {
         Image(systemName: symbol)
@@ -2213,7 +2213,7 @@ private struct CollectionActionIcon: View {
     }
 }
 
-private struct CollectionPlayIcon: View {
+struct CollectionPlayIcon: View {
     let fill: Color
     var body: some View {
         Image(systemName: "play.fill")
@@ -2548,6 +2548,7 @@ struct NativeTrackRow: View {
     var libraryPreview = false
     var quiet = false
     var card = false
+    var detail: String? = nil
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var showPlaylistTrackActions = false
@@ -2589,6 +2590,9 @@ struct NativeTrackRow: View {
                             .lineLimit(titleLines)
                         Text(track.artist).font(libraryPreview ? .subheadline : .caption).foregroundStyle(.secondary)
                             .lineLimit(libraryPreview ? 1 : 2)
+                        if let detail {
+                            Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if store.isDownloaded(track) {
@@ -2717,6 +2721,9 @@ struct NativeTrackRow: View {
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("Скачан, доступен офлайн")
                 }
+            }
+            if let detail {
+                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
