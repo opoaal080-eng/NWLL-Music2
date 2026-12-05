@@ -48,6 +48,41 @@ jobs:
           gradle-version: '8.11.1'
       - name: Build debug APK and run native unit tests
         run: bash ci-gradle.sh :app:assembleDebug :app:testDebugUnitTest
+      - name: Sign distributable APK with Nightwell upload certificate
+        if: github.event_name != 'pull_request'
+        env:
+          NIGHTWELL_KEYSTORE_BASE64: ${{ secrets.NIGHTWELL_KEYSTORE_BASE64 }}
+          NIGHTWELL_KEYSTORE_PASSWORD: ${{ secrets.NIGHTWELL_KEYSTORE_PASSWORD }}
+          NIGHTWELL_KEY_PASSWORD: ${{ secrets.NIGHTWELL_KEY_PASSWORD }}
+          NIGHTWELL_KEY_ALIAS: ${{ secrets.NIGHTWELL_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$NIGHTWELL_KEYSTORE_BASE64" ] || [ -z "$NIGHTWELL_KEYSTORE_PASSWORD" ] || [ -z "$NIGHTWELL_KEY_PASSWORD" ]; then
+            echo '::warning::Signing secrets are missing. Debug APK is for testing only; sign the distributable APK with the original Nightwell upload key before delivery.'
+            exit 0
+          fi
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/nightwell-upload.XXXXXX.jks")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$NIGHTWELL_KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          mkdir -p app/build/outputs/apk/signed
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          input=app/build/outputs/apk/debug/app-debug.apk
+          output=app/build/outputs/apk/signed/Nightwell-Music-SIGNED.apk
+          "$tools/apksigner" sign --ks "$keyfile" --ks-key-alias "${NIGHTWELL_KEY_ALIAS:-nightwell-upload}" --ks-pass env:NIGHTWELL_KEYSTORE_PASSWORD --key-pass env:NIGHTWELL_KEY_PASSWORD --min-sdk-version 26 --out "$output" "$input"
+          "$tools/zipalign" -c -v 4 "$output"
+          "$tools/apksigner" verify --verbose --print-certs "$output" > "$RUNNER_TEMP/nightwell-apk-verification.txt"
+          cat "$RUNNER_TEMP/nightwell-apk-verification.txt"
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/nightwell-apk-verification.txt" | tr '[:lower:]' '[:upper:]')
+          test "$actual" = '2CAD4A5C19548F5CD595ED7940A146FF698F2BE22E42C4E4EAD6735658095D69' || { rm -f "$output"; echo '::error::Unexpected signing certificate'; exit 1; }
+          echo 'NIGHTWELL_APK_SIGNED=true' >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: env.NIGHTWELL_APK_SIGNED == 'true'
+        with:
+          name: Nightwell-Music-Android-SIGNED
+          path: android/app/build/outputs/apk/signed/Nightwell-Music-SIGNED.apk
+          if-no-files-found: error
+          retention-days: 90
       - name: Record APK checksum and commit
         run: python3 ../scripts/build-provenance.py --platform android --directory app/build/outputs/apk/debug --output ../android-build-provenance.json
       - uses: actions/upload-artifact@v4
