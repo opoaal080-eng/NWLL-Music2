@@ -3601,9 +3601,7 @@ public final class MainActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);scroll.setFillViewport(true);scroll.setClipToPadding(false);
         LinearLayout content=column();content.setBackgroundColor(bg);
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
-        FrameLayout.LayoutParams scrollFrame=new FrameLayout.LayoutParams(-1,-1);
-        scrollFrame.topMargin=dp(76);
-        root.addView(scroll,scrollFrame);
+        root.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
 
         FrameLayout hero=new FrameLayout(this);
         hero.setBackground(NightwellMaterial.shape(this,artistBackground(),0));
@@ -3680,42 +3678,12 @@ public final class MainActivity extends Activity {
         LinearLayout songs=column();trackSection.addView(songs);
         content.addView(trackSection,new LinearLayout.LayoutParams(-1,-2));
 
-        // Separate reserved top region: the sharp portrait starts below it.
+        // A lightweight transparent scrim, never a separate blurred image.
         FrameLayout toolbar=new FrameLayout(this);
-        toolbar.setBackground(NightwellMaterial.shape(this,artistBackground(),0));
-        ImageView topExtension=new ImageView(this);
-        topExtension.setScaleType(ImageView.ScaleType.FIT_XY);
-        topExtension.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        toolbar.addView(topExtension,new FrameLayout.LayoutParams(-1,-1));
         View toolbarShade=new View(this);
-        toolbarShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x59000000,0x08000000}));
+        toolbarShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0x6b000000,0x38000000,0x00000000}));
         toolbar.addView(toolbarShade,new FrameLayout.LayoutParams(-1,-1));
-        if(Build.VERSION.SDK_INT>=31){
-            topExtension.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(14),dp(14),android.graphics.Shader.TileMode.CLAMP));
-        }
-        // Take the top edge of the CENTER_CROP viewport, rather than a second
-        // full face. A tiny filtered strip also provides a soft legacy fallback.
-        final Bitmap[] portraitBitmap={null};
-        Runnable updateExtension=()->{
-            Bitmap bitmap=portraitBitmap[0];
-            int w=photo.getWidth(),height=photo.getHeight();
-            if(bitmap==null||bitmap.isRecycled()||w<=0||height<=0)return;
-            float scale=Math.max(w/(float)bitmap.getWidth(),height/(float)bitmap.getHeight());
-            int visibleWidth=Math.max(1,Math.min(bitmap.getWidth(),Math.round(w/scale)));
-            int visibleHeight=Math.max(1,Math.min(bitmap.getHeight(),Math.round(height/scale)));
-            int x=(bitmap.getWidth()-visibleWidth)/2,y=(bitmap.getHeight()-visibleHeight)/2;
-            int stripHeight=Math.max(1,Math.min(bitmap.getHeight()-y,Math.round(dp(24)/scale)));
-            Bitmap edge=Bitmap.createBitmap(bitmap,x,y,visibleWidth,stripHeight);
-            topExtension.setImageBitmap(Bitmap.createScaledBitmap(edge,24,4,true));
-        };
-        java.util.function.Consumer<Bitmap> onPhoto=bitmap->{
-            if(!dialog.isShowing())return;
-            portraitBitmap[0]=bitmap;
-            updateExtension.run();
-        };
-        photo.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            if(r-l!=or-ol||b-t!=ob-ot)updateExtension.run();
-        });
         LinearLayout nav=row();nav.setGravity(Gravity.CENTER_VERTICAL);nav.setPadding(dp(10),0,dp(10),0);
         NativeIconButton back=artistControl("‹","Назад",28,Color.WHITE,dialog::dismiss);
         nav.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -3735,7 +3703,11 @@ public final class MainActivity extends Activity {
         nav.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));
         toolbar.addView(nav,new FrameLayout.LayoutParams(-1,dp(48),Gravity.BOTTOM));
         root.addView(toolbar,new FrameLayout.LayoutParams(-1,dp(76),Gravity.TOP));
-        // No overlay on scrolling content: both regions have independent bounds.
+        // Fade into a solid background only after the photo has scrolled away.
+        scroll.setOnScrollChangeListener((view,xOffset,yOffset,oldX,oldY)->{
+            float fraction=Math.max(0f,Math.min(1f,(yOffset-(hero.getHeight()-toolbar.getHeight()*2f))/Math.max(1f,toolbar.getHeight())));
+            toolbar.setBackgroundColor(((int)(fraction*235))<<24);
+        });
 
         Runnable render=()->{
             songs.removeAllViews();String needle=RecommendationOrder.key(searchField.getText().toString());
@@ -3795,16 +3767,17 @@ public final class MainActivity extends Activity {
             }else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();left=insets.getSystemWindowInsetLeft();right=insets.getSystemWindowInsetRight();}
             FrameLayout.LayoutParams tp=(FrameLayout.LayoutParams)toolbar.getLayoutParams();tp.height=top+dp(48);toolbar.setLayoutParams(tp);
             nav.setPadding(dp(10)+left,0,dp(10)+right,0);
-            FrameLayout.LayoutParams sf=(FrameLayout.LayoutParams)scroll.getLayoutParams();
             int headerHeight=top+dp(48);
-            if(sf.topMargin!=headerHeight){sf.topMargin=headerHeight;scroll.setLayoutParams(sf);}
+            LinearLayout.LayoutParams heroFrame=(LinearLayout.LayoutParams)hero.getLayoutParams();
+            int totalHeroHeight=heroHeight+headerHeight;
+            if(heroFrame.height!=totalHeroHeight){heroFrame.height=totalHeroHeight;hero.setLayoutParams(heroFrame);}
             scroll.setPadding(left,0,right,bottom);
             return insets;
         });
         dialog.show();
         if(window!=null){window.setLayout(-1,-1);if(Build.VERSION.SDK_INT>=30&&window.getInsetsController()!=null)window.getInsetsController().setSystemBarsAppearance(0,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}
         root.requestFocus();root.requestApplyInsets();
-        if(artworkCache!=null)photo.post(()->{if(dialog.isShowing())artworkCache.loadArtistByName(photo,artistName,"",onPhoto);});
+        if(artworkCache!=null)photo.post(()->{if(dialog.isShowing())artworkCache.loadArtistByName(photo,artistName,"");});
         if(smokeMode){info.setText(libraryCount(current[0].length(),"трек","трека","треков"));return;}
         io.execute(()->{
             JSONObject profile=null;JSONArray candidates=null;Exception failure=null;
@@ -3829,7 +3802,7 @@ public final class MainActivity extends Activity {
                 if(!dialog.isShowing()||isDestroyed()||!owner.equals(user)||!server.equals(origin)||client!=api)return;
                 if(error!=null&&deviceLimitError(error)){dialog.dismiss();markDeviceLimit(friendly(error));showDeviceLimitDialog();return;}
                 JSONObject artist=finalProfile==null?null:finalProfile.optJSONObject("artist");
-                if(artist!=null&&photo.getDrawable()==null&&artworkCache!=null)artworkCache.loadArtistByName(photo,artistName,artist.optString("image_url"),onPhoto);
+                if(artist!=null&&photo.getDrawable()==null&&artworkCache!=null)artworkCache.loadArtistByName(photo,artistName,artist.optString("image_url"));
                 current[0]=finalTracks;
                 info.setText(libraryCount(finalTracks.length(),"трек","трека","треков"));
                 render.run();
