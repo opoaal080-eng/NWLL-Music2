@@ -3818,7 +3818,7 @@ struct PlaylistScreen: View {
                                 Text(loadFailed ? "Не удалось загрузить треки" : "В плейлисте пока нет треков")
                                 if loadFailed {
                                     Button("Попробовать ещё") {
-                                        Task { await refreshPlaylist() }
+                                        Task { await refreshPlaylist(force: true) }
                                     }
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(.white)
@@ -3910,7 +3910,7 @@ struct PlaylistScreen: View {
         }
     }
 
-    private func refreshPlaylist() async {
+    private func refreshPlaylist(force: Bool = false) async {
         if let previewTracks {
             // The daily playlist is a read-only snapshot, not a stored user
             // playlist. Never try /api/playlists/<daily-id>/tracks here.
@@ -3934,7 +3934,7 @@ struct PlaylistScreen: View {
         isLoading = cached == nil
         loadFailed = false
         do {
-            let fresh = try await store.playlistTracks(playlist.id)
+            let fresh = try await store.playlistTracks(playlist.id, allowFreshCache: !force)
             guard !Task.isCancelled else { return }
             tracks = fresh
         } catch {
