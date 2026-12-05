@@ -537,7 +537,6 @@ struct NativeRoot: View {
             active: !settings && !fullPlayer &&
                 !navigationMenuPresented && !profilePresented && !store.authPresented
         )
-        .opacity(store.screen == .likes || store.screen == .playlists ? 0.26 : 1)
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }
@@ -2546,6 +2545,9 @@ struct NativeTrackRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Воспроизвести " + track.title)
+            .contextMenu {
+                trackMenuContent
+            }
     }
 
     private var actionControl: some View {
