@@ -118,6 +118,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   }catch{}finally{try{if(File.Exists(temp))File.Delete(temp);}catch{}}
  }
  void InvalidateLibraryLoad(){
+  searchCancellation?.Cancel();completedSearch.Clear();
   libraryLoadGeneration++;
   lastCatalogRefreshAt=-1;lastCatalogRefreshScope="";
  }
@@ -173,11 +174,41 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   shown=local;Tracks.ItemsSource=local;
  }catch(Exception ex){if(screen=="Офлайн")Status.Text="Не удалось открыть офлайн-файлы: "+ex.Message;}}
  void SearchClick(object sender,RoutedEventArgs e)=>Show("Поиск");
- async void SearchChanged(object sender,TextChangedEventArgs e){if(screen!="Поиск")return;searchCancellation?.Cancel();searchCancellation=new();var cancellation=searchCancellation.Token;string query=SearchBox.Text.Trim();if(query.Length==0){Tracks.ItemsSource=new List<Track>();return;}await Guard(async()=>{await Task.Delay(300,cancellation);var local=await Task.Run(()=>catalog.Where(t=>SearchProviderMatches(t)&&(t.title+" "+t.artist).Contains(query,StringComparison.OrdinalIgnoreCase)).ToList(),cancellation);cancellation.ThrowIfCancellationRequested();shown=local;Tracks.ItemsSource=shown;Status.Text="Ищем полные версии…";for(int i=0;i<30;i++){var result=await api.Request("api/tracks?q="+Uri.EscapeDataString(query)+(searchProvider=="all"?"":"&provider="+searchProvider),cancellation:cancellation);cancellation.ThrowIfCancellationRequested();var latest=await Task.Run(()=>ParseTracks(result).Where(SearchProviderMatches).ToList(),cancellation);
-if(latest.Count!=shown.Count || !latest.Select(t=>(t.id,t.title,t.artist)).SequenceEqual(shown.Select(t=>(t.id,t.title,t.artist)))){
-  shown=latest;Tracks.ItemsSource=shown;
-}
-Status.Text=result.TryGetProperty("search_message",out var message)?message.GetString():"";if(!result.TryGetProperty("search_pending",out var pending)||!pending.GetBoolean())break;await Task.Delay(2000,cancellation);}});}
+ readonly Dictionary<string,(long Timestamp,List<Track> Tracks)> completedSearch=new();
+ async void SearchChanged(object sender,TextChangedEventArgs e){
+  if(screen!="Поиск")return;
+  searchCancellation?.Cancel();searchCancellation=new();
+  var cancellation=searchCancellation.Token;string query=SearchBox.Text.Trim();
+  if(query.Length<2){shown=[];Tracks.ItemsSource=shown;Status.Text="";return;}
+  string owner=account,provider=searchProvider,scope=LibraryScope(owner)+"|"+provider+"|"+query.ToUpperInvariant();
+  var client=api;var source=catalog;
+  bool CurrentSearch()=>!cancellation.IsCancellationRequested&&screen=="Поиск"&&account==owner&&ReferenceEquals(client,api)&&searchProvider==provider;
+  await Guard(async()=>{
+   await Task.Delay(250,cancellation);
+   var local=await Task.Run(()=>source.Where(t=>SearchProviderMatches(t)&&(t.title+" "+t.artist).Contains(query,StringComparison.OrdinalIgnoreCase)).ToList(),cancellation);
+   if(!CurrentSearch())return;
+   if(completedSearch.TryGetValue(scope,out var cached)&&Environment.TickCount64-cached.Timestamp<600000&&cached.Tracks.Count>0){
+    shown=local.Concat(cached.Tracks).DistinctBy(t=>t.id).ToList();Tracks.ItemsSource=shown;Status.Text="";return;
+   }
+   shown=local;Tracks.ItemsSource=shown;Status.Text="Ищем полные версии…";
+   for(int i=0;i<30;i++){
+    var result=await client.Request("api/tracks?q="+Uri.EscapeDataString(query)+(provider=="all"?"":"&provider="+provider),cancellation:cancellation);
+    if(!CurrentSearch())return;
+    var latest=await Task.Run(()=>local.Concat(ParseTracks(result).Where(SearchProviderMatches)).DistinctBy(t=>t.id).ToList(),cancellation);
+    if(!CurrentSearch())return;
+    if(latest.Count!=shown.Count||!latest.Select(t=>(t.id,t.title,t.artist)).SequenceEqual(shown.Select(t=>(t.id,t.title,t.artist)))){
+     shown=latest;Tracks.ItemsSource=shown;
+    }
+    Status.Text=result.TryGetProperty("search_message",out var message)?message.GetString():"";
+    if(!result.TryGetProperty("search_pending",out var pending)||!pending.GetBoolean()){
+     if(completedSearch.Count>=64)completedSearch.Remove(completedSearch.MinBy(pair=>pair.Value.Timestamp).Key);
+     completedSearch[scope]=(Environment.TickCount64,latest);
+     break;
+    }
+    await Task.Delay(2000,cancellation);
+   }
+  });
+ }
 
  async Task SortFavorites(){
   await Guard(async()=>{
