@@ -2030,13 +2030,48 @@ struct AuthSheet: View {
     @State private var register = false
     @State private var busy = false
     @State private var failure = ""
+    @State private var success: Bool? = nil
+    @State private var checkVisible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var verifying: Bool { store.emailChallenge != nil }
     private var cannotSubmit: Bool {
         busy || (verifying ? code.count != 6 : email.isEmpty || password.isEmpty)
     }
 
+    private var successScreen: some View {
+        VStack(spacing: 22) {
+            ZStack {
+                Circle().fill(appearance.accent.opacity(0.12)).frame(width: 112, height: 112)
+                Circle().strokeBorder(appearance.accent.opacity(0.65), lineWidth: 2).frame(width: 112, height: 112)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 46, weight: .semibold))
+                    .foregroundStyle(appearance.accent)
+                    .scaleEffect(checkVisible ? 1 : 0.35)
+                    .opacity(checkVisible ? 1 : 0)
+            }
+            Text(success == true ? "Регистрация прошла успешно" : "Вход выполнен успешно")
+                .font(.system(size: 28, weight: .bold))
+                .multilineTextAlignment(.center)
+            Text(success == true ? "Добро пожаловать в Nightwell Music" : "Приятного прослушивания")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.opacity)
+        .task {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.65)) { checkVisible = true }
+            do { try await Task.sleep(nanoseconds: 1_800_000_000) } catch { return }
+            close()
+        }
+    }
+
     var body: some View {
+        Group {
+        if success != nil { successScreen }
+        else {
         GeometryReader { geo in
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 24) {
@@ -2145,12 +2180,16 @@ struct AuthSheet: View {
                     busy = true
                     failure = ""
                     Task {
+                        let wasRegistration = store.emailChallenge?.action == "register" || (store.emailChallenge == nil && register)
                         let ok: Bool
                         if verifying { ok = await store.confirmEmailCode(code) }
                         else { ok = await store.authenticate(email: email, password: password, register: register) }
                         busy = false
                         if verifying { password = "" }
-                        if ok { close() }
+                        if ok {
+                            password = ""; code = ""
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) { success = wasRegistration }
+                        }
                         else { failure = store.error ?? ""; store.error = nil }
                     }
                 } label: {
@@ -2179,6 +2218,8 @@ struct AuthSheet: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+        }
+        }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
