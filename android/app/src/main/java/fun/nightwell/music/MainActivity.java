@@ -2825,12 +2825,21 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private String librarySnapshotScope(String server,String account){return server+"|"+account;}
     private void restoreLibrarySnapshot(String account) {
         try {
-            String raw=getSharedPreferences("library-snapshot",MODE_PRIVATE).getString("snapshot",null);
+            String scope=librarySnapshotScope(origin,account);
+            android.content.SharedPreferences prefs=getSharedPreferences("library-snapshot",MODE_PRIVATE);
+            String raw=prefs.getString(scope,null);
+            if(raw==null)raw=LocalFirstCache.get(this).read(scope);
+            if(raw==null && "music.nightwell.fun".equals(Uri.parse(origin).getHost()) && Uri.parse(origin).getPort()==-1){
+                String legacy=prefs.getString("snapshot",null);
+                if(legacy!=null&&account.equals(new JSONObject(legacy).optString("account")))raw=legacy;
+            }
             if(raw==null)return;
             JSONObject snapshot=new JSONObject(raw);
             if(!account.equals(snapshot.optString("account")))return;
+            if(snapshot.has("server")&&!origin.equals(snapshot.optString("server")))return;
             JSONArray tracks=snapshot.optJSONArray("tracks");
             if(tracks!=null){
                 for(int i=0;i<tracks.length();i++)NativeAPI.normalizeTrack(tracks.optJSONObject(i));
@@ -2857,28 +2866,31 @@ public final class MainActivity extends Activity {
     }
     private void persistLibrarySnapshot(){
         if(user.isEmpty()||smokeMode||isDestroyed())return;
-        final String owner=user;
+        final String owner=user,server=origin,scope=librarySnapshotScope(server,owner);
         final JSONArray tracks=catalog,lists=playlists,
             ids=favoriteTracks.orderIds(likes);
         io.execute(()->{
             try{
                 JSONObject snapshot=new JSONObject();
-                snapshot.put("account",owner);
+                snapshot.put("account",owner);snapshot.put("server",server);
                 JSONArray trimmed=new JSONArray();
                 for(int i=0;i<Math.min(tracks.length(),1500);i++)trimmed.put(tracks.opt(i));
                 snapshot.put("tracks",trimmed);
                 snapshot.put("playlists",lists);
                 snapshot.put("likes",ids);
                 String value=snapshot.toString();
-                if(value.length()>1250000||!owner.equals(user))return;
-                getSharedPreferences("library-snapshot",MODE_PRIVATE)
-                    .edit().putString("snapshot",value).apply();
+                if(value.length()>2000000||!owner.equals(user)||!server.equals(origin))return;
+                android.content.SharedPreferences prefs=getSharedPreferences("library-snapshot",MODE_PRIVATE);
+                if(LocalFirstCache.get(this).write(scope,value))prefs.edit().remove(scope).remove("snapshot").apply();
+                else prefs.edit().putString(scope,value).apply();
             }catch(Exception ignored){}
         });
     }
     private void clearLibrarySnapshot(){
         lastCatalogRefreshScope="";lastCatalogRefreshAt=-1;
-        getSharedPreferences("library-snapshot",MODE_PRIVATE).edit().remove("snapshot").apply();
+        String scope=librarySnapshotScope(origin,user);
+        LocalFirstCache.get(this).remove(scope);
+        getSharedPreferences("library-snapshot",MODE_PRIVATE).edit().remove(scope).remove("snapshot").apply();
     }
     void load(){
         ui.removeCallbacks(connectionRecovery);
