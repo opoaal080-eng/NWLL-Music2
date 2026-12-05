@@ -2159,6 +2159,7 @@ struct NativeSettings: View {
     @AppStorage("nw-kinetic-lyrics") private var kineticLyrics = true
     @AppStorage(NightwellAppearance.storageKey) private var themeID = NightwellAppearance.standard.rawValue
     @AppStorage(NavigationLayout.storageKey) private var navigationLayout = NavigationLayout.belowPlayer
+    @AppStorage("nw-collection-track-cards") private var trackCards = false
     @State private var playbackDiagnostics = "Нет данных о запуске"
     @State private var childModePresented = false
     @State private var generalEqualizerPresented = false
@@ -2304,6 +2305,9 @@ struct NativeSettings: View {
                         : "Обложка занимает всю высоту экрана, верх и низ плавно переходят в фон.")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.5))
+                    Toggle("Карточки треков", isOn: $trackCards)
+                    Text("Квадратные обложки в два столбца в избранном, плейлистах, у исполнителей и в офлайне.")
+                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                     Toggle("Объёмная очередь", isOn: $depthQueue)
                     Text("Стопка обложек следующих песен. Свайпом меняй их порядок, удержанием ставь песню следующей.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
@@ -2345,44 +2349,6 @@ struct NativeSettings: View {
                                 valueText: String(format: "%.2fx", ambientSensitivity))
                     Text("Усиливает реакцию на тихие звуки. На паузе работает только плавный градиент.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
-
-                    Divider().overlay(.white.opacity(0.10))
-                    Label("Реакция фона на музыку", systemImage: "waveform.path")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text("Настройки звуковой реакции. Варианты тем пока разрабатываются и не отображаются.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
-                    VStack(alignment: .leading, spacing: 12) {
-                        Picker("Скорость анимации", selection: $premium.preferences.ribbon_speed) {
-                            Text("Медленно").tag(0.5)
-                            Text("Обычно").tag(1.0)
-                            Text("Быстро").tag(1.5)
-                        }
-                        .pickerStyle(.menu)
-                        Picker("Выразительность", selection: $premium.preferences.ribbon_intensity) {
-                            Text("Мягко").tag(0.5)
-                            Text("Обычно").tag(1.0)
-                            Text("Ярко").tag(1.5)
-                        }
-                        .pickerStyle(.menu)
-                        Toggle("Голос", isOn: $premium.preferences.aura_voice)
-                        Toggle("Низкие частоты", isOn: $premium.preferences.aura_low)
-                        Toggle("Средние частоты", isOn: $premium.preferences.aura_mid)
-                        Toggle("Высокие частоты", isOn: $premium.preferences.aura_high)
-                        Button("Сохранить настройки фона") {
-                            Task { await premium.saveAppearance(store) }
-                        }
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    .disabled(!premium.allowed)
-                    if !premium.allowed {
-                        Text(premium.entitlementVerified
-                             ? "Изменение реакции фона доступно с Premium."
-                             : "Проверяем статус Premium…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.5))
-                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)

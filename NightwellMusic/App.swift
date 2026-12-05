@@ -2199,6 +2199,7 @@ private struct CollectionTrackSearch: View {
     var playlist: Playlist? = nil
     var quiet = false
     var heading = "Треки"
+    @AppStorage("nw-collection-track-cards") private var trackCards = false
     @State private var query = ""
     @State private var expanded = false
     @State private var selecting = false
@@ -2278,7 +2279,7 @@ private struct CollectionTrackSearch: View {
                 Text("Ничего не найдено").font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 90)
             } else {
-                TrackList(tracks: results, playlist: playlist, embedded: true, playbackQueue: tracks, quiet: quiet)
+                TrackList(tracks: results, playlist: playlist, embedded: true, playbackQueue: tracks, quiet: quiet, cards: trackCards)
             }
         }
         .onChange(of: scope) { _, _ in
@@ -2439,6 +2440,33 @@ struct TrackList: View {
     var embedded = false
     var playbackQueue: [Track]? = nil
     var quiet = false
+    var cards = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var cardColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 0), spacing: 16, alignment: .top),
+              count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
+    }
+
+    private var cardGrid: some View {
+        LazyVGrid(columns: cardColumns, alignment: .leading, spacing: 20) {
+            ForEach(tracks) { track in
+                NativeTrackRow(track: track, queue: playbackQueue ?? tracks,
+                               status: store.clock.status, playlist: playlist,
+                               quiet: quiet, card: true)
+                    .id(track.id)
+            }
+        }
+        .scrollTargetLayout()
+    }
+
+    @ViewBuilder private var collectionContent: some View {
+        if cards && !tracks.isEmpty {
+            cardGrid
+        } else {
+            rows
+        }
+    }
 
     private var rows: some View {
         LazyVStack(spacing: quiet ? 2 : 6) {
@@ -2460,9 +2488,9 @@ struct TrackList: View {
     @ViewBuilder var body: some View {
         Group {
             if embedded {
-                rows
+                collectionContent
             } else {
-                ScrollView { rows }
+                ScrollView { collectionContent }
                     .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
                     .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
                     .scrollDismissesKeyboard(.interactively)
@@ -2487,6 +2515,7 @@ struct NativeTrackRow: View {
     var onPlay: (() -> Void)? = nil
     var libraryPreview = false
     var quiet = false
+    var card = false
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var showPlaylistTrackActions = false
@@ -2621,6 +2650,97 @@ struct NativeTrackRow: View {
                 if let playlist { Button("Убрать из плейлиста", role: .destructive) { Task { await store.add(track, playlist: playlist, remove: true) } } }
     }
 
+    private var cardArtwork: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                Cover(track: track, origin: store.origin, pixelWidth: 480,
+                      cornerRadius: 18)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                if status.id == track.id {
+                    PlayingTrackOutline(playing: status.playing,
+                                        tint: appearance.progressTint,
+                                        secondaryTint: appearance == .vice ? appearance.accent : appearance.progressTint)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
+    private var cardTitle: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(track.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            HStack(spacing: 5) {
+                Text(track.artist)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if store.isDownloaded(track) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Скачан, доступен офлайн")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func startTrack() {
+        if let onPlay { onPlay() }
+        else { store.play(track, in: queue) }
+    }
+
+    private var cardActionControl: some View {
+        Group {
+            if playlist != nil {
+                Button { showPlaylistTrackActions = true } label: { cardActionLabel }
+                    .buttonStyle(.plain)
+            } else {
+                Menu { trackMenuContent } label: { cardActionLabel }
+            }
+        }
+        .accessibilityLabel("Действия с треком " + track.title)
+    }
+
+    private var cardActionLabel: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private var cardContent: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button(action: startTrack) {
+                cardArtwork
+                    .contentShape(RoundedRectangle(cornerRadius: 18))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Воспроизвести " + track.title)
+            .contextMenu { trackMenuContent }
+
+            HStack(spacing: 0) {
+                Button(action: startTrack) { cardTitle }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Воспроизвести " + track.title)
+                    .contextMenu { trackMenuContent }
+                cardActionControl
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .accessibilityValue(status.id == track.id ? (status.playing ? "Сейчас играет" : "На паузе") : "")
+    }
+
+    @ViewBuilder private var presentedContent: some View {
+        if card { cardContent } else { rowContent }
+    }
+
     private var rowContent: some View {
         HStack(spacing: 0) {
             playControl
@@ -2644,7 +2764,7 @@ struct NativeTrackRow: View {
     }
 
     var body: some View {
-        rowContent
+        presentedContent
         .confirmationDialog("Выбери исполнителя", isPresented: $showArtistChoices, titleVisibility: .visible) {
             ForEach(ArtistNames.split(track.artist), id: \.self) { name in
                 Button(name) { selectedArtist = ArtistSelection(name: name) }
