@@ -1676,43 +1676,25 @@ struct PlaybackQueue: View {
         GeometryReader { viewport in
             let compact = viewport.size.height < 570
             ZStack {
-            if appearance == .vice {
-                NightwellViceBackdrop().ignoresSafeArea()
-            } else if appearance == .winter {
-                NightwellWinterBackdrop().ignoresSafeArea()
-            } else {
-                LinearGradient(
-                    stops: [
-                        .init(color: Color(white: 0.16), location: 0),
-                        .init(color: Color(white: 0.085), location: 0.36),
-                        .init(color: Color(white: 0.025), location: 0.76),
-                        .init(color: .black, location: 1)
-                    ],
-                    startPoint: .topTrailing, endPoint: .bottomLeading
-                )
-                .ignoresSafeArea()
+            NightwellThemedBackground {
+                LinearGradient(colors: [Color(white: 0.09), Color(white: 0.025), .black],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
             }
+            .ignoresSafeArea()
 
-            VStack(spacing: compact ? 10 : 22) {
-                HStack(alignment: .center, spacing: compact ? 8 : 12) {
-                    VStack(alignment: .leading, spacing: compact ? 4 : 8) {
-                        Text(clock.offlineQueueActive ? "БЕЗ ИНТЕРНЕТА" : "ТВОЯ МУЗЫКА")
-                            .font(.system(size: compact ? 9 : 10, weight: .semibold))
-                            .tracking(compact ? 1.6 : 3.2)
-                            .foregroundStyle(Color.white.opacity(0.78))
-                        Text(clock.offlineQueueActive ? "Оффлайн подборка" : "Очередь")
-                            .font(.system(size: compact ? 24 : 32, weight: .bold))
-                            .tracking(-0.7)
+            VStack(spacing: compact ? 8 : 14) {
+                HStack(alignment: .center, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(clock.offlineQueueActive ? "Офлайн-подборка" : "Очередь")
+                            .font(.system(size: compact ? 24 : 28, weight: .bold))
                             .foregroundStyle(.white)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Треков: \(clock.queue.count)")
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
-                    Text("\(clock.queue.count)")
-                        .font(.system(size: compact ? 14 : 17, weight: .medium))
-                        .monospacedDigit()
-                        .frame(width: compact ? 44 : 54, height: compact ? 44 : 54)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().strokeBorder(.white.opacity(0.16)))
-                        .accessibilityLabel("В очереди \(clock.queue.count) треков")
                     Menu {
                         Button(editingQueue ? "Готово" : "Редактировать очередь",
                                systemImage: editingQueue ? "checkmark" : "list.bullet") {
@@ -1726,15 +1708,18 @@ struct PlaybackQueue: View {
                         }.disabled(upcoming.isEmpty || clock.offlineQueueActive)
                     } label: {
                         Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium))
-                            .frame(width: 38, height: 44)
-                    }.accessibilityLabel("Действия с очередью")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Действия с очередью")
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 18, weight: .medium))
-                            .frame(width: compact ? 44 : 54, height: compact ? 44 : 54)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .overlay(Circle().strokeBorder(.white.opacity(0.16)))
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Закрыть очередь")
                 }
 
@@ -1760,7 +1745,7 @@ struct PlaybackQueue: View {
                                         .padding(.vertical, 42)
                                 }
                             } else {
-                                LazyVStack(spacing: 8) {
+                                LazyVStack(spacing: 2) {
                                     if clock.queue.isEmpty {
                                         Text("Выбери трек, и здесь появится твоя музыка")
                                             .foregroundStyle(.secondary)
@@ -1768,62 +1753,31 @@ struct PlaybackQueue: View {
                                     }
                                     ForEach(clock.queue.indices, id: \.self) { index in
                                         let track = clock.queue[index]
-                                        VStack(alignment: .leading, spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 4) {
                                             if index == currentIndex {
-                                                Text("СЕЙЧАС ИГРАЕТ")
-                                                    .font(.system(size: 9, weight: .semibold))
-                                                    .tracking(2)
-                                                    .foregroundStyle(.white)
-                                                    .padding(.horizontal, 12)
-                                            } else if index == currentIndex + 1 {
-                                                Text("ДАЛЬШЕ")
-                                                    .font(.system(size: 9, weight: .semibold))
-                                                    .tracking(2)
+                                                Text("Сейчас играет")
+                                                    .font(.subheadline.weight(.semibold))
                                                     .foregroundStyle(.secondary)
-                                                    .padding(.horizontal, 12)
+                                                    .accessibilityAddTraits(.isHeader)
+                                                    .padding(.leading, 8)
+                                            } else if index == currentIndex + 1 {
+                                                Text("Дальше")
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(.secondary)
+                                                    .accessibilityAddTraits(.isHeader)
+                                                    .padding(.leading, 8)
                                                     .padding(.top, 8)
                                             }
-                                            HStack(spacing: 8) {
-                                                NativeTrackRow(
-                                                    track: track, queue: clock.queue,
-                                                    status: clock.status, playlist: nil,
-                                                    onPlay: { NativePlayer.shared.playQueueTrackNow(trackID: track.id) }
-                                                )
-                                                if editingQueue && index > currentIndex && currentIndex >= 0 {
-                                                    Button {
-                                                        queueMessage = store.removeUpcomingTracks([track.id]) ? "" : "Дождись переключения трека."
-                                                    } label: {
-                                                        Image(systemName: "minus.circle.fill")
-                                                            .foregroundStyle(.red)
-                                                            .frame(width: 42, height: 42)
-                                                    }.buttonStyle(.plain)
-                                                     .accessibilityLabel("Убрать из очереди " + track.title)
-                                                } else if index > currentIndex + 1 && currentIndex >= 0 {
-                                                    Button {
-                                                        NativePlayer.shared.playNextFromQueue(at: index)
-                                                    } label: {
-                                                        Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                                                            .frame(width: 42, height: 42)
-                                                            .nightwellLiquidGlass(18)
-                                                    }
-                                                    .accessibilityLabel("Играть следующим")
-                                                }
-                                            }
-                                            .onLongPressGesture {
-                                                if index > currentIndex + 1 {
-                                                    NativePlayer.shared.playNextFromQueue(at: index)
-                                                }
-                                            }
+                                            queueTrackRow(track, index: index)
                                         }
                                         .id(index)
                                     }
                                 }
-                                .padding(.top, 12)
+                                .padding(.top, 4)
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.horizontal, compact ? 8 : 12)
-                        .padding(.bottom, compact ? 4 : 18)
+                        .padding(.bottom, 8)
                     }
                     .onAppear {
                         if (!depthQueue || editingQueue) && currentIndex >= 0 {
@@ -1852,9 +1806,9 @@ struct PlaybackQueue: View {
                         .accessibilityLabel("Тап: играть сейчас. Удержание: следующим. Свайп: листать очередь.")
                 }
             }
-            .padding(.horizontal, compact ? 16 : 20)
-            .padding(.top, compact ? 18 : 30)
-            .padding(.bottom, compact ? 12 : 18)
+            .padding(.horizontal, 20)
+            .padding(.top, compact ? 14 : 20)
+            .padding(.bottom, compact ? 8 : 12)
         }
         .tint(appearance.accent)
         .foregroundStyle(nightwellText)
@@ -1881,6 +1835,28 @@ struct PlaybackQueue: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: { Text("Текущий трек продолжит играть. В режиме «Твой ритм» рекомендации могут снова пополнить очередь.") }
+    }
+
+    private func queueTrackRow(_ track: Track, index: Int) -> some View {
+        let canRemove = editingQueue && currentIndex >= 0 && index > currentIndex
+        let canMove = !editingQueue && currentIndex >= 0 && index > currentIndex + 1
+        let symbol: String? = canRemove ? "minus.circle.fill" :
+            (canMove ? "text.line.first.and.arrowtriangle.forward" : nil)
+        return NativeTrackRow(
+            track: track, queue: clock.queue,
+            status: clock.status, playlist: nil,
+            onPlay: { NativePlayer.shared.playQueueTrackNow(trackID: track.id) },
+            quiet: true, queueControlSlot: true,
+            queueControlSymbol: symbol,
+            queueControlLabel: canRemove ? "Убрать из очереди " + track.title : "Играть следующим",
+            queueControlAction: {
+                if canRemove {
+                    queueMessage = store.removeUpcomingTracks([track.id]) ? "" : "Дождись переключения трека."
+                } else if canMove {
+                    NativePlayer.shared.playNextFromQueue(at: index)
+                }
+            }
+        )
     }
 }
 

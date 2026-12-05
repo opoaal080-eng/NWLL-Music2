@@ -2549,6 +2549,10 @@ struct NativeTrackRow: View {
     var quiet = false
     var card = false
     var detail: String? = nil
+    var queueControlSlot = false
+    var queueControlSymbol: String? = nil
+    var queueControlLabel = ""
+    var queueControlAction: (() -> Void)? = nil
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var showPlaylistTrackActions = false
@@ -2635,7 +2639,7 @@ struct NativeTrackRow: View {
 
                 }
             }
-            .padding(.trailing, 5)
+            .padding(.trailing, queueControlSlot ? 0 : 5)
             .accessibilityLabel("Действия с треком " + track.title)
     }
 
@@ -2784,6 +2788,23 @@ struct NativeTrackRow: View {
         HStack(spacing: 0) {
             playControl
             actionControl
+            if queueControlSlot {
+                if let symbol = queueControlSymbol, let action = queueControlAction {
+                    Button(action: action) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(symbol == "minus.circle.fill" ? Color.red : Color.white.opacity(0.65))
+                            .frame(width: 44, height: menuHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(queueControlLabel)
+                } else {
+                    Color.clear.frame(width: 44, height: menuHeight)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .padding(.horizontal, libraryPreview ? 8 : 0)
         .background(rowFill, in: RoundedRectangle(cornerRadius: 18))
