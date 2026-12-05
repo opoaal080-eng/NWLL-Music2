@@ -655,6 +655,7 @@ public partial class MainWindow
             await Guard(async () =>
             {
                 await api.Request("api/logout", "POST");
+                InvalidateLibraryLoad();
                 api.Clear();
                 await AudioCommand(() => player.Stop());
                 roomCode = "";
