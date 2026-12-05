@@ -2449,21 +2449,40 @@ struct NativeTrackRow: View {
     @State private var showArtistChoices = false
     @State private var showPlaylistTrackActions = false
     @State private var trackTool: TrackTool?
-    var body: some View {
-        HStack(spacing: 0) {
-            // One large hit target so tapping the thumbnail, title, artist,
-            // playback indicator, or empty area starts the song.
+    private var titleFont: Font {
+        if libraryPreview { return .body.weight(.medium) }
+        return .subheadline.weight(quiet ? .medium : .semibold)
+    }
+    private var coverSize: CGFloat { libraryPreview ? 56 : 46 }
+    private var coverRadius: CGFloat { libraryPreview || quiet ? 8 : 12 }
+    private var titleLines: Int { libraryPreview || quiet ? 1 : 2 }
+    private var verticalInset: CGFloat { quiet ? 4 : (libraryPreview ? 8 : 9) }
+    private var leadingInset: CGFloat { libraryPreview || quiet ? 0 : 12 }
+    private var rowMinimumHeight: CGFloat { libraryPreview ? 56 : 54 }
+    private var menuHeight: CGFloat { quiet ? 60 : (libraryPreview ? 72 : 70) }
+    private var rowFill: Color {
+        let active = status.id == track.id
+        if quiet { return active ? appearance.accent.opacity(0.075) : .clear }
+        if appearance == .vice {
+            if active { return NightwellAppearance.pink.opacity(0.13) }
+            return libraryPreview ? .clear : Color(red: 0.18, green: 0.075, blue: 0.28).opacity(0.78)
+        }
+        if active { return .white.opacity(0.065) }
+        return libraryPreview ? .clear : .white.opacity(0.035)
+    }
+
+    private var playControl: some View {
             Button {
                 if let onPlay { onPlay() }
                 else { store.play(track, in: queue) }
             } label: {
                 HStack(spacing: 12) {
                     Cover(track: track, origin: store.origin, pixelWidth: libraryPreview ? 224 : 160,
-                          cornerRadius: libraryPreview || quiet ? 8 : 12)
-                        .frame(width: libraryPreview ? 56 : 46, height: libraryPreview ? 56 : 46)
+                          cornerRadius: coverRadius)
+                        .frame(width: coverSize, height: coverSize)
                     VStack(alignment: .leading, spacing: quiet ? 3 : 5) {
-                        Text(track.title).font(libraryPreview ? .body.weight(.medium) : (quiet ? .subheadline.weight(.medium) : .subheadline.weight(.semibold)))
-                            .lineLimit(libraryPreview || quiet ? 1 : 2)
+                        Text(track.title).font(titleFont)
+                            .lineLimit(titleLines)
                         Text(track.artist).font(libraryPreview ? .subheadline : .caption).foregroundStyle(.secondary)
                             .lineLimit(libraryPreview ? 1 : 2)
                     }
@@ -2476,23 +2495,40 @@ struct NativeTrackRow: View {
                             .accessibilityLabel("Скачан, доступен офлайн")
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: libraryPreview ? 56 : 54, alignment: .leading)
-                .padding(.leading, libraryPreview || quiet ? 0 : 12)
-                .padding(.vertical, quiet ? 4 : (libraryPreview ? 8 : 9))
+                .frame(maxWidth: .infinity, minHeight: rowMinimumHeight, alignment: .leading)
+                .padding(.leading, leadingInset)
+                .padding(.vertical, verticalInset)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Воспроизвести " + track.title)
+    }
+
+    private var actionControl: some View {
             Group {
                 if playlist != nil {
                     Button { showPlaylistTrackActions = true } label: {
                         Image(systemName: "ellipsis")
-                            .frame(width: 44, height: quiet ? 60 : (libraryPreview ? 72 : 70))
+                            .frame(width: 44, height: menuHeight)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 } else {
             Menu {
+                trackMenuContent
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 44, height: menuHeight)
+                    .contentShape(Rectangle())
+            }
+
+                }
+            }
+            .padding(.trailing, 5)
+            .accessibilityLabel("Действия с треком " + track.title)
+    }
+
+    @ViewBuilder private var trackMenuContent: some View {
                 QueueTrackActions(track: track)
                 Menu("Этот трек", systemImage: "music.note") {
                     Button(TrackTool.sound.title, systemImage: TrackTool.sound.symbol) { trackTool = .sound }
@@ -2537,30 +2573,15 @@ struct NativeTrackRow: View {
                 }
                 Menu("Добавить в плейлист") { ForEach(store.playlists) { p in Button(p.name) { Task { await store.add(track, playlist: p) } } } }
                 if let playlist { Button("Убрать из плейлиста", role: .destructive) { Task { await store.add(track, playlist: playlist, remove: true) } } }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 44, height: quiet ? 60 : (libraryPreview ? 72 : 70))
-                    .contentShape(Rectangle())
-            }
+    }
 
-                }
-            }
-            .padding(.trailing, 5)
-            .accessibilityLabel("Действия с треком " + track.title)
+    private var rowContent: some View {
+        HStack(spacing: 0) {
+            playControl
+            actionControl
         }
         .padding(.horizontal, libraryPreview ? 8 : 0)
-        .background(
-            quiet ? (status.id == track.id ? appearance.accent.opacity(0.075) : Color.clear) :
-            appearance == .vice
-                ? (status.id == track.id
-                    ? NightwellAppearance.pink.opacity(0.13)
-                    : (libraryPreview ? Color.clear
-                        : Color(red: 0.18, green: 0.075, blue: 0.28).opacity(0.78)))
-                : (status.id == track.id
-                    ? Color.white.opacity(0.065)
-                    : (libraryPreview ? Color.clear : Color.white.opacity(0.035))),
-            in: RoundedRectangle(cornerRadius: 18)
-        )
+        .background(rowFill, in: RoundedRectangle(cornerRadius: 18))
         .background {
             if !quiet { Color.clear.nightwellThemeChrome(18) }
         }
@@ -2573,6 +2594,10 @@ struct NativeTrackRow: View {
             }
         }
         .accessibilityValue(status.id == track.id ? (status.playing ? "Сейчас играет" : "На паузе") : "")
+    }
+
+    var body: some View {
+        rowContent
         .confirmationDialog("Выбери исполнителя", isPresented: $showArtistChoices, titleVisibility: .visible) {
             ForEach(ArtistNames.split(track.artist), id: \.self) { name in
                 Button(name) { selectedArtist = ArtistSelection(name: name) }
