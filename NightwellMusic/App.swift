@@ -1888,18 +1888,6 @@ struct NativeRoot: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.white.opacity(0.9))
 
-                    if store.likes.count > tracks.count {
-                        HStack(spacing: 8) {
-                            Image(systemName: "info.circle")
-                            Text("Не загружено: \(store.likes.count - tracks.count)")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Button("Обновить") { Task { await store.refresh() } }
-                                .buttonStyle(.plain)
-                                .fontWeight(.semibold)
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.65))
-                    }
                     CollectionTrackSearch(tracks: tracks, quiet: true, heading: "Треки")
                 }
                 .padding(.horizontal, 20)
