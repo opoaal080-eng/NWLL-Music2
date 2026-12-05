@@ -684,7 +684,7 @@ struct NativeRoot: View {
                         .environmentObject(store)
                 }
             } else if settings {
-                NightwellPopup(title: "", maxHeight: 650, dimsBackground: false, centered: true, transparentSettings: true, handlesBackGesture: false, close: { settings = false }) {
+                NightwellPopup(title: "", maxHeight: 618, dimsBackground: false, centered: true, handlesBackGesture: false, close: { settings = false }) {
                     NativeSettings(close: {
                         settings = false
                         openThemesDirectly = false
