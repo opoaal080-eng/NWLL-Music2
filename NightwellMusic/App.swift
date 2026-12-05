@@ -2921,9 +2921,11 @@ struct ArtistProfileView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            GeometryReader { geometry in
+                let topExtent = geometry.safeAreaInsets.top + 44
+                ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    hero
+                    hero(topExtent: topExtent)
                     VStack(alignment: .leading, spacing: 12) {
                         if loading {
                             HStack(spacing: 10) {
@@ -2969,9 +2971,11 @@ struct ArtistProfileView: View {
                                    startPoint: .top, endPoint: .bottom)
                 }.ignoresSafeArea()
             }
+                .ignoresSafeArea(edges: .top)
+            }
             .toolbar(.hidden, for: .navigationBar)
-            // Reserve real layout space; the portrait never scrolls underneath the blur.
-            .safeAreaInset(edge: .top, spacing: 0) {
+            // The navigation controls float over one continuous sharp photograph.
+            .overlay(alignment: .top) {
                 HStack {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
@@ -2988,9 +2992,13 @@ struct ArtistProfileView: View {
                 .shadow(color: .black.opacity(0.55), radius: 3, x: 0, y: 1)
                 .padding(.horizontal, 12)
                 .background {
-                    artistTopExtension
-                        .ignoresSafeArea(edges: .top)
-                        .allowsHitTesting(false)
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(0.42), location: 0),
+                        .init(color: .black.opacity(0.22), location: 0.40),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
                 }
             }
         }
@@ -3050,34 +3058,7 @@ struct ArtistProfileView: View {
 
     private var artistPhotoHeight: CGFloat { dynamicTypeSize.isAccessibilitySize ? 440 : 365 }
 
-    // Sample a narrow slice of the same top edge as the sharp portrait and
-    // stretch it into the navigation area. Blur is clipped to this area only.
-    @ViewBuilder private var artistTopExtension: some View {
-        if let image = banner ?? portrait {
-            GeometryReader { proxy in
-                let strip: CGFloat = 24
-                Image(uiImage: image).resizable().scaledToFill()
-                    .frame(width: proxy.size.width, height: artistPhotoHeight)
-                    .clipped()
-                    .frame(height: strip, alignment: .top)
-                    .clipped()
-                    .scaleEffect(x: 1.04, y: max(1, proxy.size.height / strip), anchor: .center)
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .blur(radius: 16, opaque: true)
-                    .clipped()
-                    .overlay {
-                        LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.03)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-            }
-        } else {
-            NightwellThemedBackground {
-                Color(white: 0.045)
-            }
-        }
-    }
-
-    @ViewBuilder private var hero: some View {
+    @ViewBuilder private func hero(topExtent: CGFloat) -> some View {
         if let image = banner ?? portrait {
             ZStack(alignment: .bottomLeading) {
                 GeometryReader { proxy in
@@ -3093,13 +3074,13 @@ struct ArtistProfileView: View {
                 }
                 artistHeaderContent
             }
-            .frame(minHeight: artistPhotoHeight)
+            .frame(minHeight: artistPhotoHeight + topExtent)
             .clipped()
         } else {
             // Missing or failed artwork is not a portrait. Use the existing
             // screen background and reserve no space for an unloaded image.
             artistHeaderContent
-                .padding(.top, 16)
+                .padding(.top, topExtent + 16)
         }
     }
 
