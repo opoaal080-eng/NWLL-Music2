@@ -1560,7 +1560,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             await self.refreshProfile()
         }
         restoreSessionSnapshot()
-        authPresented = false
+        // AuthSheet closes after its animated success confirmation.
         restorePlayback()
         startLiveSync()
         prepareNextWaveIfNeeded()
@@ -1623,6 +1623,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             clearDeviceLimit(); deviceAccessChecking = false; deviceRegistrationRevision = UUID()
             await api.clearDeviceSession()
             account = nil; profileNickname = ""; profileAvatar = nil; restoreAutoFavoritesSetting(); mixRecentIDs = []; cacheAccount(); catalog = []; results = []; likes = []; favoriteOrder = []; playlists = []; lastWave = []; query = ""; await api.setCSRF(nil)
+            authPresented = true
         } catch { self.error = error.localizedDescription }
     }
     private func refreshSearchArtists(for text: String, generation: UUID) {

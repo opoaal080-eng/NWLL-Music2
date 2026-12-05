@@ -3,6 +3,7 @@ import SwiftUI
 // Shown only on the first launch on this device, independent of account login.
 struct NightwellFirstLaunch: View {
     let completed: () -> Void
+    @EnvironmentObject private var store: MusicStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page = 0
     @State private var artists = Set<String>()
@@ -248,11 +249,11 @@ struct NightwellFirstLaunch: View {
     }
     private func finish() {
         RecommendationOrder.seedTaste(artists: Array(artists), mood: mood)
-        if let origin = URL(string: "https://music.nightwell.fun/") {
-            var settings = WaveSettings.read(origin, "device")
-            settings.mood = mood
-            settings.save(origin, "device")
-        }
+        let origin = store.origin
+        let owner = store.account?.id ?? "device"
+        var settings = WaveSettings.read(origin, owner)
+        settings.mood = mood
+        settings.save(origin, owner)
         completed()
     }
 }
