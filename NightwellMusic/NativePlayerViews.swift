@@ -2229,8 +2229,6 @@ struct NativeSettings: View {
     @AppStorage("nw-keep-current-until-ready") private var keepCurrentUntilNextReady = true
     @AppStorage("nw-ambient-lyrics") private var ambientLyrics = true
     @AppStorage("nw-player-inline-lyrics") private var playerInlineLyrics = true
-    @AppStorage("nw-ambient-animate-when-paused") private var animatePausedAmbient = true
-    @AppStorage("nw-ambient-audio-sensitivity") private var ambientSensitivity = 4.0
     @AppStorage("nw-cover-style") private var coverStyle = "classic"
     @AppStorage("nw-depth-queue") private var depthQueue = true
     @AppStorage("nw-kinetic-lyrics") private var kineticLyrics = true
@@ -2261,7 +2259,7 @@ struct NativeSettings: View {
         var subtitle: String {
             switch self {
             case .themes: return "Стандартная, Vice Nights и Winter Edition"
-            case .customization: return "Вкладки, обложки, очередь, текст и фон"
+            case .customization: return "Вкладки, обложки, очередь и текст"
             case .playback: return "Звук, буфер, громкость и офлайн"
             case .child: return "Только одобренные песни на этом iPhone"
             case .about: return "Версия и сведения о сборке"
@@ -2402,24 +2400,6 @@ struct NativeSettings: View {
                             }
                         }
                     Text("Синхронизированная строка под обложкой с плавным уменьшением обложки. По умолчанию включено.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    sectionHeading("Анимации и фон", icon: "sparkles")
-                    Toggle("Переливание фона на паузе", isOn: $animatePausedAmbient)
-                    Text("Плавный цветной градиент продолжает двигаться, даже если музыка остановлена.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Text("Чувствительность активного фона")
-                        Spacer()
-                        Text(String(format: "%.2fx", ambientSensitivity))
-                            .monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .font(.system(size: 13))
-                    GlassSlider(value: $ambientSensitivity,
-                                range: 0.5...4.0, step: 0.25,
-                                accessibilityStep: 0.25,
-                                label: "Чувствительность активного фона",
-                                valueText: String(format: "%.2fx", ambientSensitivity))
-                    Text("Усиливает реакцию на тихие звуки. На паузе работает только плавный градиент.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
