@@ -1560,7 +1560,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             await self.refreshProfile()
         }
         restoreSessionSnapshot()
-        authPresented = false
+        // AuthSheet closes after its animated success confirmation.
         restorePlayback()
         startLiveSync()
         prepareNextWaveIfNeeded()
