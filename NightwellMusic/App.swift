@@ -2213,7 +2213,10 @@ private struct CollectionTrackSearch: View {
     var body: some View {
         let results = CollectionTrackFilter.matching(tracks, query: query)
         VStack(alignment: .leading, spacing: 10) {
-            if !tracks.isEmpty || quiet {
+            if quiet {
+                quietSearchHeader(results: results)
+                if expanded { quietSearchField }
+            } else if !tracks.isEmpty {
                 HStack(spacing: 8) {
                     if expanded {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -2222,58 +2225,22 @@ private struct CollectionTrackSearch: View {
                             .submitLabel(.search)
                             .autocorrectionDisabled()
                             .accessibilityLabel("Поиск по трекам")
-                        Button {
-                            query = ""; focused = false; expanded = false
-                        } label: {
+                        Button(action: closeSearch) {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                                 .frame(width: 32, height: 36)
                         }.buttonStyle(.plain).accessibilityLabel("Закрыть поиск")
-                    } else if quiet {
-                        Text(heading).font(.headline).accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 0)
-                        Button { expanded = true; focused = true } label: {
-                            CollectionActionIcon(symbol: "magnifyingglass")
-                        }.buttonStyle(.plain).accessibilityLabel("Найти трек")
                     } else {
-                        Button {
-                            expanded = true; focused = true
-                        } label: {
+                        Button(action: openSearch) {
                             Label("Найти трек", systemImage: "magnifyingglass")
                                 .font(.subheadline)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .frame(minHeight: 40)
                         }.buttonStyle(.plain)
                     }
-                    Menu {
-                        Button("Выбрать треки", systemImage: "checkmark.circle") {
-                            selecting = true; selected = []; selectionMessage = ""
-                        }
-                        Button("Перемешать все", systemImage: "shuffle") {
-                            let queue = tracks.shuffled()
-                            if let first = queue.first { store.play(first, in: queue) }
-                        }
-                        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !results.isEmpty {
-                            Button("Слушать найденное", systemImage: "play.fill") {
-                                if let first = results.first { store.play(first, in: results) }
-                            }
-                            Button("Перемешать найденное", systemImage: "shuffle") {
-                                let queue = results.shuffled()
-                                if let first = queue.first { store.play(first, in: queue) }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: quiet ? "ellipsis" : "shuffle").frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }.accessibilityLabel("Варианты воспроизведения")
+                    collectionMenu(results: results)
                 }
-                .padding(.horizontal, quiet ? 0 : 10)
-                .background {
-                    if quiet {
-                        if expanded { RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.055)) }
-                    } else {
-                        Color.clear.nightwellFeatureCard(18, selected: expanded)
-                    }
-                }
+                .padding(.horizontal, 10)
+                .nightwellFeatureCard(18, selected: expanded)
             }
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text("Найдено: " + String(results.count))
@@ -2320,6 +2287,94 @@ private struct CollectionTrackSearch: View {
             selecting = false; selected = []; copying = false
             operation = UUID(); selectionMessage = ""
         }
+    }
+
+    private func openSearch() {
+        expanded = true
+        focused = true
+    }
+
+    private func closeSearch() {
+        query = ""
+        focused = false
+        expanded = false
+    }
+
+    private func quietSearchHeader(results: [Track]) -> some View {
+        HStack(spacing: 2) {
+            Text(heading)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if !expanded {
+                Button(action: openSearch) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Найти трек")
+            }
+            collectionMenu(results: results)
+        }
+        .foregroundStyle(.white.opacity(0.9))
+    }
+
+    private var quietSearchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("Найти трек", text: $query)
+                .font(.subheadline)
+                .focused($focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .accessibilityLabel("Поиск по трекам")
+                .frame(maxWidth: .infinity)
+                .onSubmit { focused = false }
+            Button(action: closeSearch) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Закрыть поиск")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .frame(minHeight: 44)
+        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onAppear { focused = true }
+    }
+
+    private func collectionMenu(results: [Track]) -> some View {
+                    Menu {
+                        Button("Выбрать треки", systemImage: "checkmark.circle") {
+                            selecting = true; selected = []; selectionMessage = ""
+                        }
+                        Button("Перемешать все", systemImage: "shuffle") {
+                            let queue = tracks.shuffled()
+                            if let first = queue.first { store.play(first, in: queue) }
+                        }
+                        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !results.isEmpty {
+                            Button("Слушать найденное", systemImage: "play.fill") {
+                                if let first = results.first { store.play(first, in: results) }
+                            }
+                            Button("Перемешать найденное", systemImage: "shuffle") {
+                                let queue = results.shuffled()
+                                if let first = queue.first { store.play(first, in: queue) }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: quiet ? "ellipsis" : "shuffle")
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }.accessibilityLabel("Варианты воспроизведения")
     }
 
     private func selectionControls(visible: [Track]) -> some View {
@@ -2444,9 +2499,9 @@ struct NativeTrackRow: View {
     private var coverSize: CGFloat { libraryPreview ? 56 : 46 }
     private var coverRadius: CGFloat { libraryPreview || quiet ? 8 : 12 }
     private var titleLines: Int { libraryPreview || quiet ? 1 : 2 }
-    private var verticalInset: CGFloat { quiet ? 4 : (libraryPreview ? 8 : 9) }
-    private var leadingInset: CGFloat { libraryPreview || quiet ? 0 : 12 }
-    private var rowMinimumHeight: CGFloat { libraryPreview ? 56 : 54 }
+    private var verticalInset: CGFloat { quiet ? 5 : (libraryPreview ? 8 : 9) }
+    private var leadingInset: CGFloat { quiet ? 8 : (libraryPreview ? 0 : 12) }
+    private var rowMinimumHeight: CGFloat { quiet ? 50 : (libraryPreview ? 56 : 54) }
     private var menuHeight: CGFloat { quiet ? 60 : (libraryPreview ? 72 : 70) }
     private var rowFill: Color {
         let active = status.id == track.id
@@ -2468,6 +2523,7 @@ struct NativeTrackRow: View {
                     Cover(track: track, origin: store.origin, pixelWidth: libraryPreview ? 224 : 160,
                           cornerRadius: coverRadius)
                         .frame(width: coverSize, height: coverSize)
+                        .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
                     VStack(alignment: .leading, spacing: quiet ? 3 : 5) {
                         Text(track.title).font(titleFont)
                             .lineLimit(titleLines)
@@ -2573,6 +2629,7 @@ struct NativeTrackRow: View {
         .background {
             if !quiet { Color.clear.nightwellThemeChrome(18) }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
             if status.id == track.id {
                 PlayingTrackOutline(playing: status.playing, tint: appearance.progressTint,
