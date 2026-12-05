@@ -757,19 +757,27 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var lastWave: [Track] = []
     private var sessionCacheKey: String? {
         guard let id = account?.id else { return nil }
-        return "nw-session-v1-" + (origin.host ?? "server") + "-" + id
+        return "session|" + origin.absoluteString + "|" + id
     }
     private func restoreSessionSnapshot(forAccountID savedAccountID: String? = nil) {
         restoreRecent()
         let owner = savedAccountID ?? account?.id
-        let key = owner.map { "nw-session-v1-" + (origin.host ?? "server") + "-" + $0 }
-        guard let key,
-              let data = UserDefaults.standard.data(forKey: key) else { return }
+        guard let owner else { return }
+        let key = "session|" + origin.absoluteString + "|" + owner
+        let legacyKey = "nw-session-v1-" + (origin.host ?? "server") + "-" + owner
+        // The old key stored only the host. Migrate it only for the standard server.
+        let legacy = origin.host == "music.nightwell.fun" && origin.port == nil
+            ? UserDefaults.standard.data(forKey: legacyKey) : nil
+        guard let data = UserDefaults.standard.data(forKey: key) ?? legacy ?? LocalFirstCache.shared.read(key) else { return }
         guard let cache = try? JSONDecoder().decode(SessionSnapshot.self, from: data),
               cache.savedAt.timeIntervalSinceNow > -365 * 24 * 60 * 60,
               cache.savedAt.timeIntervalSinceNow < 5 * 60 else {
-            UserDefaults.standard.removeObject(forKey: key)
+            UserDefaults.standard.removeObject(forKey: legacyKey)
+            LocalFirstCache.shared.remove(key)
             return
+        }
+        if legacy != nil, LocalFirstCache.shared.write(data, key: key) {
+            UserDefaults.standard.removeObject(forKey: legacyKey)
         }
         catalog = cache.tracks
         likes = Set(cache.likes)
@@ -779,7 +787,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             let saved = favoriteOrderKey.flatMap { UserDefaults.standard.stringArray(forKey: $0) } ?? []
             var seen = Set<String>()
             favoriteOrder = (saved + cache.likes).filter { likes.contains($0) && seen.insert($0).inserted }
-        } else if let owner {
+        } else {
             // Display the last authorized user's local library without treating
             // the cached identity as an authenticated network session.
             let key = "nw-favorites-order-v3|" + origin.absoluteString + "|" + owner
@@ -804,8 +812,13 @@ struct NightwellAccountDevicesResponse: Decodable {
                                            wave: Array(self.lastWave.prefix(90)))
             let data = await Task.detached(priority: .utility) { try? JSONEncoder().encode(snapshot) }.value
             guard !Task.isCancelled, self.sessionCacheKey == key,
-                  let data, data.count < 2_000_000 else { return }
-            UserDefaults.standard.set(data, forKey: key)
+                  let data, data.count < 4_000_000 else { return }
+            // Write the SQLite snapshot atomically. Keep a fallback if storage is unavailable.
+            if LocalFirstCache.shared.write(data, key: key) {
+                UserDefaults.standard.removeObject(forKey: key)
+            } else {
+                UserDefaults.standard.set(data, forKey: key)
+            }
         }
     }
     private let connectionMonitor = NWPathMonitor()
