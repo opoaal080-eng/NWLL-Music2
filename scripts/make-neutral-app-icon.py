@@ -55,6 +55,7 @@ args=parser.parse_args()
 if args.platform in ("ios","all"):
     main = ROOT/"NightwellMusic/Assets.xcassets/AppIcon.appiconset/Icon.png"
     write(main,1024,test=args.variant == "test")
+    write(ROOT/"NightwellMusic/Assets.xcassets/CurrentMusicLogo.imageset/Icon.png",1024,test=False)
     mirror=ROOT/"source/NightwellMusic/Assets.xcassets/AppIcon.appiconset/Icon.png"
     mirror.parent.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(main,mirror)
