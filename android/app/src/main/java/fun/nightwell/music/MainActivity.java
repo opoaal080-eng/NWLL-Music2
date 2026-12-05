@@ -5567,11 +5567,11 @@ public final class MainActivity extends Activity {
         autoFavorites.setEnabled(!user.isEmpty());
         autoFavorites.setOnCheckedChangeListener((b,enabled)->setAutoFavoritesEnabled(enabled));
         panel.addView(autoFavorites);
-        TextView label=text("Переход между треками · 0.8 с",15);
+        TextView label=text("Переход между треками · "+getSharedPreferences("playback",MODE_PRIVATE).getFloat("nw-transition-seconds",0f)+" с",15);
         label.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
         panel.addView(label);
         SeekBar duration=new PreparingSeekBar(this);duration.setMax(50);
-        duration.setProgress((int)(getSharedPreferences("playback",MODE_PRIVATE).getFloat("nw-transition-seconds",.8f)*10));
+        duration.setProgress((int)(getSharedPreferences("playback",MODE_PRIVATE).getFloat("nw-transition-seconds",0f)*10));
         duration.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int p,boolean fromUser){
                 label.setText("Переход между треками · "+p/10.0+" с");
@@ -5603,7 +5603,7 @@ public final class MainActivity extends Activity {
         equalLabel.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
         panel.addView(equalLabel);
         SeekBar equalVolume=new PreparingSeekBar(this);equalVolume.setMax(10);
-        int equalPreset=Math.max(0,Math.min(100,getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-equal-volume",0)));
+        int equalPreset=Math.max(0,Math.min(100,getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-equal-volume",100)));
         equalVolume.setProgress(equalPreset/10);
         equalLabel.setText(equalPreset==0?"Одинаковая громкость · Выкл.":"Одинаковая громкость · "+equalPreset+"%");
         equalVolume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){

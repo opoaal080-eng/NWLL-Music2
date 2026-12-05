@@ -378,7 +378,7 @@ public final class PlaybackService extends MediaSessionService {
     private float trackVolume=1f;
     void refreshTrackSound(String id){if(player==null||!id.equals(activeMediaId()))return;TrackSoundProfile profile=TrackSoundProfile.load(this,origin,offlineAccount,id);trackVolume=profile.enabled?(float)profile.volume:1f;premiumEqualizer.setIndividual(profile.enabled?profile.bands:null);acoustic.set(origin+"|"+offlineAccount+"|"+id,profile.enabled?profile.acousticAmount():0);float speed=profile.enabled?(float)profile.speed:1f;float pitch=profile.enabled?(float)Math.pow(2,profile.pitch/12):1f;player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(speed,pitch));updateFade();}
     private boolean fadeInActive=false;
-    private double transitionSeconds=.8;
+    private double transitionSeconds=0;
     private int volumeLevelingStrength;
     private double loudnessAverage=0, loudnessGain=1;
     private volatile String cacheScope="guest";
@@ -464,8 +464,8 @@ public final class PlaybackService extends MediaSessionService {
     @Override public void onCreate() {
         super.onCreate();
         ArtistTaste.load(this);
-        transitionSeconds=getSharedPreferences("playback",MODE_PRIVATE).getFloat("nw-transition-seconds",.8f);
-        volumeLevelingStrength=Math.max(0,Math.min(100,getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-equal-volume",0)));
+        transitionSeconds=getSharedPreferences("playback",MODE_PRIVATE).getFloat("nw-transition-seconds",0f);
+        volumeLevelingStrength=Math.max(0,Math.min(100,getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-equal-volume",100)));
         shuffleMode=Math.max(0,Math.min(2,getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-shuffle-mode",0)));
         bufferChoiceSeconds=getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-stream-buffer-seconds",0);
         if(bufferChoiceSeconds!=0 && bufferChoiceSeconds!=4 && bufferChoiceSeconds!=8 && bufferChoiceSeconds!=12) bufferChoiceSeconds=0;
