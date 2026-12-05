@@ -96,15 +96,25 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
  string LibraryCachePath(string scope)=>Path.Combine(NativeAPI.Storage,"library-"+Convert.ToHexString(
    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(scope)))+".bin");
  LibrarySnapshot? ReadLibrarySnapshot(string scope){
+  LibrarySnapshot? Decode(byte[]? encrypted){
+   if(encrypted==null||encrypted.Length>16*1024*1024)return null;
+   try{
+    var bytes=System.Security.Cryptography.ProtectedData.Unprotect(encrypted,null,
+     System.Security.Cryptography.DataProtectionScope.CurrentUser);
+    var data=JsonSerializer.Deserialize<LibrarySnapshot>(bytes);
+    return data!=null&&data.Scope==scope&&data.SavedAt>DateTimeOffset.UtcNow.AddDays(-365)&&
+      data.SavedAt<DateTimeOffset.UtcNow.AddMinutes(5)?data:null;
+   }catch{return null;}
+  }
+  var current=Decode(LocalFirstCache.Read(scope));
   try{
    string file=LibraryCachePath(scope);
-   if(!File.Exists(file)||new FileInfo(file).Length>16*1024*1024)return null;
-   var bytes=System.Security.Cryptography.ProtectedData.Unprotect(File.ReadAllBytes(file),null,
-    System.Security.Cryptography.DataProtectionScope.CurrentUser);
-   var data=JsonSerializer.Deserialize<LibrarySnapshot>(bytes);
-   return data!=null&&data.Scope==scope&&data.SavedAt>DateTimeOffset.UtcNow.AddDays(-365)&&
-     data.SavedAt<DateTimeOffset.UtcNow.AddMinutes(5)?data:null;
-  }catch{return null;}
+   if(File.Exists(file)&&new FileInfo(file).Length<=16*1024*1024){
+    var legacy=Decode(File.ReadAllBytes(file));
+    if(legacy!=null&&(current==null||legacy.SavedAt>current.SavedAt))return legacy;
+   }
+  }catch{}
+  return current;
  }
  void WriteLibrarySnapshot(LibrarySnapshot data){
   string file=LibraryCachePath(data.Scope),temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
@@ -112,8 +122,13 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
    var bytes=JsonSerializer.SerializeToUtf8Bytes(data);
    if(bytes.Length>15*1024*1024)return;
    Directory.CreateDirectory(NativeAPI.Storage);
-   File.WriteAllBytes(temp,System.Security.Cryptography.ProtectedData.Protect(bytes,null,
-     System.Security.Cryptography.DataProtectionScope.CurrentUser));
+   var encrypted=System.Security.Cryptography.ProtectedData.Protect(bytes,null,
+     System.Security.Cryptography.DataProtectionScope.CurrentUser);
+   if(LocalFirstCache.Write(data.Scope,encrypted)){
+    try{if(File.Exists(file))File.Delete(file);}catch{}
+    return;
+   }
+   File.WriteAllBytes(temp,encrypted);
    File.Move(temp,file,true);
   }catch{}finally{try{if(File.Exists(temp))File.Delete(temp);}catch{}}
  }
