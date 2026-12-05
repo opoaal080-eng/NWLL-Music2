@@ -2873,6 +2873,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void clearLibrarySnapshot(){
+        lastCatalogRefreshScope="";lastCatalogRefreshAt=-1;
         getSharedPreferences("library-snapshot",MODE_PRIVATE).edit().remove("snapshot").apply();
     }
     void load(){
@@ -2930,7 +2931,7 @@ public final class MainActivity extends Activity {
                     if(!deviceLimitReached&&playback!=null&&pendingDeepLinkTrack.isEmpty())playback.restorePlayback(origin,user);
                     if(!full&&!screen.equals("Поиск"))showScreen();
                     if(!deviceLimitReached)openPendingTrack();
-                    if(!user.isEmpty()&&deviceRegistrationError.isEmpty()&&!deviceLimitReached)loadLibrary(user);
+                    if(!user.isEmpty()&&deviceRegistrationError.isEmpty()&&!deviceLimitReached)loadLibrary(user,false);
                     if(!deviceRegistrationError.isEmpty()&&status!=null)status.setText("Устройства: "+deviceRegistrationError);
                 });
             }catch(Exception ex){
@@ -2973,17 +2974,24 @@ public final class MainActivity extends Activity {
             }
         });
     }
-    void loadLibrary(String account){
+    private String lastCatalogRefreshScope="";
+    private long lastCatalogRefreshAt=-1;
+    void loadLibrary(String account){loadLibrary(account,true);}
+    void loadLibrary(String account,boolean forceCatalog){
         if(deviceLimitReached)return;
+        final String scope=origin+"|"+account;
+        final boolean fresh=catalog.length()>0&&scope.equals(lastCatalogRefreshScope)&&
+            lastCatalogRefreshAt>=0&&SystemClock.elapsedRealtime()-lastCatalogRefreshAt<300000L;
         final long revision=++libraryGeneration;
         final long favoritesAtStart=favoriteRevision;
         final NativeAPI client=api;
-        io.execute(()->{
+        if(forceCatalog||!fresh)io.execute(()->{
             try{
                 JSONObject value=client.request("api/tracks");
                 JSONArray tracks=value.optJSONArray("tracks");
                 ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)&&tracks!=null){
-                    catalog=tracks;favoriteTracks.rememberLiked(tracks,likes);saveFavoriteIndex();saveLibrarySnapshot();checkAutoFavoriteDownloads();if(!full&&!screen.equals("Поиск"))showScreen();
+                    catalog=tracks;lastCatalogRefreshScope=scope;lastCatalogRefreshAt=SystemClock.elapsedRealtime();
+                    favoriteTracks.rememberLiked(tracks,likes);saveFavoriteIndex();saveLibrarySnapshot();checkAutoFavoriteDownloads();if(!full&&!screen.equals("Поиск"))showScreen();
                 }});
             }catch(Exception ex){ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)){
                 if(deviceLimitError(ex))markDeviceLimit(friendly(ex));else status.setText(friendly(ex));
@@ -3052,7 +3060,7 @@ public final class MainActivity extends Activity {
             NativeAPI client=new NativeAPI(this,server);
             try{
                 for(int i=0;i<Math.min(24,list.length());i++){
-                    if(Thread.currentThread().isInterrupted()||isDestroyed()||
+                    if(Thread.currentThread().isInterrupted()||isDestroyed()||deviceLimitReached||
                        revision!=libraryGeneration||!owner.equals(user)||!server.equals(origin))return;
                     JSONObject p=list.optJSONObject(i);
                     if(p==null)continue;
@@ -3065,6 +3073,7 @@ public final class MainActivity extends Activity {
                         JSONObject payload=client.request("api/playlists/"+
                             java.net.URLEncoder.encode(id,"UTF-8")+"/tracks");
                         JSONArray songs=payload.optJSONArray("tracks");
+                        if(revision!=libraryGeneration||!owner.equals(user)||!server.equals(origin)||deviceLimitReached)return;
                         if(songs==null||songs.toString().length()>=750000)continue;
                         prefs.edit().putString(key,songs.toString()).apply();
                         ownedSearchIndex=null;
