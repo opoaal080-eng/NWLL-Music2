@@ -88,7 +88,84 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
 }catch(Exception ex){Status.Text="Не удалось запустить плеер: "+ex.Message;if(IsDesignPreview||Environment.GetCommandLineArgs().Contains("--native-smoke")){File.WriteAllText("ui-preview-error.txt",ex.ToString());Environment.ExitCode=1;Close();}}};Closed+=(_,_)=>{if(!IsDesignPreview){CaptureIdentity();QueueSavePlayback();}timer.Stop();searchCancellation?.Cancel();lyricsCancellation?.Cancel();lifetime.Cancel();_ = Task.Run(()=>{player?.Stop();player?.Dispose();vlc?.Dispose();proxy?.Dispose();api?.Dispose();});};}
  async Task Guard(Func<Task> action){try{await action();}catch(OperationCanceledException){}catch(Exception e){Status.Text=e.Message;}}
  List<Track> ParseTracks(JsonElement json)=>json.GetProperty("tracks").Deserialize<List<Track>>()??[];
- async Task LoadAccount(){await Guard(async()=>{var me=await api.Request("api/me");api.Csrf=me.GetProperty("csrf").GetString()??"";account=me.GetProperty("user").ValueKind==JsonValueKind.Object?me.GetProperty("user").GetProperty("id").GetString()??"":"";api.SetDeviceAccount(account);if(account.Length==0){Status.Text="Войди в аккаунт или открой офлайн-файлы";return;}await api.RegisterWindowsDevice();var tasks=await Task.WhenAll(api.Request("api/tracks"),api.Request("api/likes"),api.Request("api/playlists"));catalog=ParseTracks(tasks[0]);likeOrder=tasks[1].GetProperty("ids").Deserialize<List<string>>()??[];likes=likeOrder.ToHashSet();playlists=tasks[2].GetProperty("playlists").Deserialize<List<Playlist>>()??[];Status.Text="";if(screen!="Поиск")Show(screen);});}
+ // Only display a local snapshot after the server confirms the account and device.
+ sealed record LibrarySnapshot(string Scope,DateTimeOffset SavedAt,List<Track> Tracks,List<string> Likes,List<Playlist> Playlists);
+ long libraryLoadGeneration,lastCatalogRefreshAt=-1;
+ string lastCatalogRefreshScope="";
+ string LibraryScope(string owner)=>origin+"|"+owner;
+ string LibraryCachePath(string scope)=>Path.Combine(NativeAPI.Storage,"library-"+Convert.ToHexString(
+   System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(scope)))+".bin");
+ LibrarySnapshot? ReadLibrarySnapshot(string scope){
+  try{
+   string file=LibraryCachePath(scope);
+   if(!File.Exists(file)||new FileInfo(file).Length>16*1024*1024)return null;
+   var bytes=System.Security.Cryptography.ProtectedData.Unprotect(File.ReadAllBytes(file),null,
+    System.Security.Cryptography.DataProtectionScope.CurrentUser);
+   var data=JsonSerializer.Deserialize<LibrarySnapshot>(bytes);
+   return data!=null&&data.Scope==scope&&data.SavedAt>DateTimeOffset.UtcNow.AddDays(-365)&&
+     data.SavedAt<DateTimeOffset.UtcNow.AddMinutes(5)?data:null;
+  }catch{return null;}
+ }
+ void WriteLibrarySnapshot(LibrarySnapshot data){
+  string file=LibraryCachePath(data.Scope),temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+  try{
+   var bytes=JsonSerializer.SerializeToUtf8Bytes(data);
+   if(bytes.Length>15*1024*1024)return;
+   Directory.CreateDirectory(NativeAPI.Storage);
+   File.WriteAllBytes(temp,System.Security.Cryptography.ProtectedData.Protect(bytes,null,
+     System.Security.Cryptography.DataProtectionScope.CurrentUser));
+   File.Move(temp,file,true);
+  }catch{}finally{try{if(File.Exists(temp))File.Delete(temp);}catch{}}
+ }
+ void InvalidateLibraryLoad(){
+  libraryLoadGeneration++;
+  lastCatalogRefreshAt=-1;lastCatalogRefreshScope="";
+ }
+ void ClearLibraryData(){catalog=[];likeOrder=[];likes=[];playlists=[];shown=[];Tracks.ItemsSource=shown;}
+ async Task LoadAccount(){
+  long generation=++libraryLoadGeneration;
+  await Guard(async()=>{
+   var client=api;
+   bool CurrentLoad()=>generation==libraryLoadGeneration&&ReferenceEquals(client,api)&&!lifetime.IsCancellationRequested;
+   var me=await client.Request("api/me");
+   if(!CurrentLoad())return;
+   client.Csrf=me.GetProperty("csrf").GetString()??"";
+   string owner=me.GetProperty("user").ValueKind==JsonValueKind.Object?me.GetProperty("user").GetProperty("id").GetString()??"":"";
+   if(account!=owner){ClearLibraryData();lastCatalogRefreshAt=-1;lastCatalogRefreshScope="";}
+   account=owner;client.SetDeviceAccount(owner);
+   if(owner.Length==0){ClearLibraryData();Status.Text="Войди в аккаунт или открой офлайн-файлы";return;}
+   try{await client.RegisterWindowsDevice();}
+   catch{if(CurrentLoad()){ClearLibraryData();lastCatalogRefreshAt=-1;lastCatalogRefreshScope="";}throw;}
+   if(!CurrentLoad()||account!=owner)return;
+   string scope=LibraryScope(owner);
+   if(catalog.Count==0&&playlists.Count==0&&likes.Count==0){
+    var saved=await Task.Run(()=>ReadLibrarySnapshot(scope));
+    if(!CurrentLoad()||account!=owner)return;
+    if(saved!=null&&saved.Tracks!=null&&saved.Likes!=null&&saved.Playlists!=null){
+     catalog=saved.Tracks;likeOrder=saved.Likes;likes=likeOrder.ToHashSet();playlists=saved.Playlists;
+     if(screen!="Поиск")Show(screen);
+    }
+   }
+   bool fresh=catalog.Count>0&&lastCatalogRefreshScope==scope&&lastCatalogRefreshAt>=0&&
+     Environment.TickCount64-lastCatalogRefreshAt<300000;
+   var originalLikes=likeOrder;
+   var tracksTask=fresh?Task.FromResult(default(JsonElement)):client.Request("api/tracks");
+   var likesTask=client.Request("api/likes");
+   var playlistsTask=client.Request("api/playlists");
+   await Task.WhenAll(tracksTask,likesTask,playlistsTask);
+   if(!CurrentLoad()||account!=owner)return;
+   if(!fresh){
+    catalog=ParseTracks(await tracksTask);lastCatalogRefreshScope=scope;lastCatalogRefreshAt=Environment.TickCount64;
+   }
+   if(ReferenceEquals(originalLikes,likeOrder)){
+    likeOrder=(await likesTask).GetProperty("ids").Deserialize<List<string>>()??[];likes=likeOrder.ToHashSet();
+   }
+   playlists=(await playlistsTask).GetProperty("playlists").Deserialize<List<Playlist>>()??[];
+   Status.Text="";if(screen!="Поиск")Show(screen);
+   var snapshot=new LibrarySnapshot(scope,DateTimeOffset.UtcNow,catalog.ToList(),likeOrder.ToList(),playlists.ToList());
+   await Task.Run(()=>WriteLibrarySnapshot(snapshot));
+  });
+ }
  void Show(string next){searchCancellation?.Cancel();if(next!=screen)playlist="";screen=next;Dock.Visibility=Visibility.Visible;Home.Visibility=next=="Главная"?Visibility.Visible:Visibility.Collapsed;Library.Visibility=next=="Главная"?Visibility.Collapsed:Visibility.Visible;PlayerPage.Visibility=Visibility.Collapsed;Heading.Text=next;Ribbon.Visibility=Visibility.Visible;Ribbon.EdgeOnly=next!="Главная";Ribbon.Focused=false;LibraryEyebrow.Text=next=="Поиск"?"НАХОДИ НОВОЕ":"ТВОЯ МУЗЫКА";EmptyStateTitle.Text=next=="Поиск"?"Найди свою музыку":next=="Офлайн"?"Музыка всегда с тобой":"Твоя музыка будет здесь";EmptyStateBody.Text=next=="Поиск"?"Введи название трека или имя исполнителя":next=="Офлайн"?"Скачай треки или добавь файлы с компьютера":"Добавляй любимые треки и возвращайся к ним";SearchOptions.Visibility=SearchBox.Visibility=next=="Поиск"?Visibility.Visible:Visibility.Collapsed;CollectionActions.Visibility=next=="Поиск"?Visibility.Collapsed:Visibility.Visible;if(next=="Поиск"){SearchBox.Focus();shown=[];}else if(next=="Медиатека"){shown=[];}else if(next=="Избранное"){shown=catalog.Where(t=>likes.Contains(t.id)).ToList();if(premiumSortAllowed&&favoriteOrder=="title")shown=shown.OrderBy(t=>t.title,StringComparer.CurrentCultureIgnoreCase).ToList();else if(premiumSortAllowed&&favoriteOrder=="artist")shown=shown.OrderBy(t=>t.artist,StringComparer.CurrentCultureIgnoreCase).ToList();else{var rank=OrderedIds(likeOrder,"favorites",true).Select((id,i)=>(id,i)).ToDictionary(t=>t.id,t=>t.i);shown=shown.OrderBy(t=>rank.GetValueOrDefault(t.id,int.MaxValue)).ToList();}}else if(next=="Офлайн"){shown=[];_=LoadOfflineTracksAsync();}Tracks.ItemsSource=shown;AfterDesktopNavigation(next);}
  async Task LoadOfflineTracksAsync(){try{
   var local=await Task.Run(ReadOffline);
