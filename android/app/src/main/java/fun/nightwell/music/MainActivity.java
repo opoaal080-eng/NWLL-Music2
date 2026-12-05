@@ -2453,6 +2453,7 @@ public final class MainActivity extends Activity {
             }
         }
         list.setOnItemClickListener((p,v,pos,id)->{
+            if(trackCards()&&isCollectionScreen())return;
             JSONObject selected=shown.optJSONObject(pos-list.getHeaderViewsCount());
             if(selected==null)return;
             if(selected.optBoolean("_favoriteMissing")){
@@ -2462,6 +2463,7 @@ public final class MainActivity extends Activity {
             }
             play(selected,shown,false);
         });list.setOnItemLongClickListener((p,v,pos,id)->{
+            if(trackCards()&&isCollectionScreen())return false;
             JSONObject selected=shown.optJSONObject(pos-list.getHeaderViewsCount());
             if(selected==null)return false;
             trackMenu(selected);
@@ -3743,11 +3745,12 @@ public final class MainActivity extends Activity {
 
         Runnable render=()->{
             songs.removeAllViews();String needle=RecommendationOrder.key(searchField.getText().toString());
-            int shownCount=0;
+            int shownCount=0;LinearLayout pair=null;
             for(int i=0;i<current[0].length();i++){
                 JSONObject track=current[0].optJSONObject(i);if(track==null)continue;
                 if(!needle.isEmpty()&&!RecommendationOrder.key(track.optString("title")).contains(needle))continue;
                 shownCount++;
+                if(trackCards()){if(shownCount%2==1){pair=row();songs.addView(pair,new LinearLayout.LayoutParams(-1,-2));}pair.addView(trackCard(track,current[0],()->{dialog.dismiss();play(track,current[0],false);}),new LinearLayout.LayoutParams(0,-2,1));continue;}
                 LinearLayout line=row();line.setGravity(Gravity.CENTER_VERTICAL);line.setPadding(dp(9),dp(8),dp(6),dp(8));
                 GradientDrawable rowShape=new GradientDrawable();rowShape.setColor(track.optString("id").equals(currentID)?0x21ffffff:0x0cffffff);rowShape.setCornerRadius(dp(16));line.setBackground(rowShape);
                 ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -3762,6 +3765,7 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(6);
                 line.setOnClickListener(v->{dialog.dismiss();play(track,current[0],false);});songs.addView(line,params);
             }
+            if(trackCards()&&pair!=null&&shownCount%2==1)pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
             count.setText(String.valueOf(current[0].length()));
             if(!needle.isEmpty()){feedback.setText(shownCount==0?"Ничего не найдено":"");feedback.setVisibility(shownCount==0?View.VISIBLE:View.GONE);}
             else if(current[0].length()>0)feedback.setVisibility(View.GONE);
@@ -5490,6 +5494,7 @@ public final class MainActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(panel);
         if("Кастомизация".equals(page)){
+        android.widget.Switch cards=new android.widget.Switch(this);cards.setText("Карточки треков");styleSwitch(cards);cards.setChecked(trackCards());cards.setOnCheckedChangeListener((v,enabled)->{getSharedPreferences("appearance",MODE_PRIVATE).edit().putBoolean("nw-collection-track-cards",enabled).apply();if(adapter!=null)adapter.notifyDataSetChanged();});panel.addView(cards);
         final String currentCoverStyle=getSharedPreferences("appearance",MODE_PRIVATE)
             .getString("nw-cover-style","immersive");
         TextView coverStyleButton=sheetAction(
@@ -5969,16 +5974,27 @@ public final class MainActivity extends Activity {
     // All four library screens use the same recyclable cover-first row.
     // Bind cover requests to the track identity to avoid showing stale art
     // while ListView reuses views during fast scrolling.
+    private boolean trackCards(){return getSharedPreferences("appearance",MODE_PRIVATE).getBoolean("nw-collection-track-cards",false);}
+    private View trackCard(JSONObject track,JSONArray source,Runnable onPlay){
+        LinearLayout card=column();card.setPadding(dp(6),dp(6),dp(6),dp(10));
+        FrameLayout art=new FrameLayout(this){@Override protected void onMeasure(int w,int h){int size=View.MeasureSpec.getSize(w);super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(size,View.MeasureSpec.EXACTLY));}};
+        ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);GradientDrawable bg=new GradientDrawable();bg.setColor(0xff17191d);bg.setCornerRadius(dp(18));cover.setBackground(bg);cover.setClipToOutline(true);art.addView(cover,new FrameLayout.LayoutParams(-1,-1));if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));
+        final String id=track.optString("id");
+        View outline=new View(this){final android.graphics.Paint p=new android.graphics.Paint(3);final android.graphics.Path path=new android.graphics.Path();@Override protected void onDraw(android.graphics.Canvas c){if(!id.equals(currentID))return;float inset=dp(2);path.reset();path.addRoundRect(new android.graphics.RectF(inset,inset,getWidth()-inset,getHeight()-inset),dp(18),dp(18),android.graphics.Path.Direction.CW);p.setStyle(android.graphics.Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setColor(0x55ffffff);p.setPathEffect(null);c.drawPath(path,p);android.graphics.PathMeasure m=new android.graphics.PathMeasure(path,true);float len=m.getLength();if(len>0){p.setColor(Color.WHITE);p.setPathEffect(new android.graphics.DashPathEffect(new float[]{len*.22f,len*.78f},lastPlaying?-(SystemClock.uptimeMillis()%2200)/2200f*len:0));c.drawPath(path,p);}if(lastPlaying)postInvalidateOnAnimation();}};
+        art.addView(outline,new FrameLayout.LayoutParams(-1,-1));card.addView(art,new LinearLayout.LayoutParams(-1,-2));art.setOnClickListener(v->onPlay.run());art.setOnLongClickListener(v->{trackMenu(track);return true;});
+        LinearLayout labels=row();labels.setGravity(Gravity.CENTER_VERTICAL);LinearLayout copy=column();TextView title=text(track.optString("title"),15);title.setMaxLines(1);title.setEllipsize(android.text.TextUtils.TruncateAt.END);TextView artist=text(track.optString("artist"),12);artist.setTextColor(0x99ffffff);artist.setSingleLine(true);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(title);copy.addView(artist);labels.addView(copy,new LinearLayout.LayoutParams(0,-2,1));TextView more=action("⋯",()->trackMenu(track));more.setBackground(null);labels.addView(more,new LinearLayout.LayoutParams(dp(40),dp(44)));card.addView(labels);copy.setOnClickListener(v->onPlay.run());copy.setOnLongClickListener(v->{trackMenu(track);return true;});return card;
+    }
     final class TrackAdapter extends BaseAdapter {
         final class TrackRow {
             ImageView cover;
             TextView title, artist, more;
             PlayingIndicator indicator;
         }
-        public int getCount(){return shown==null?0:shown.length();}
+        public int getCount(){return shown==null?0:trackCards()&&isCollectionScreen()?(shown.length()+1)/2:shown.length();}
         public Object getItem(int p){return shown.optJSONObject(p);}
         public long getItemId(int p){return p;}
         public View getView(int position,View recycled,ViewGroup parent){
+            if(trackCards()&&isCollectionScreen()){LinearLayout pair=row();for(int k=0;k<2;k++){JSONObject t=shown.optJSONObject(position*2+k);View tile=t==null?new View(MainActivity.this):trackCard(t,shown,()->{if(t.optBoolean("_favoriteMissing"))recoverMissingFavoriteTracks();else play(t,shown,false);});pair.addView(tile,new LinearLayout.LayoutParams(0,-2,1));}return pair;}
             LinearLayout rowView;
             TrackRow holder;
             if(recycled instanceof LinearLayout &&
