@@ -156,12 +156,16 @@ private enum EnvelopeCache {
 // UI analysis closes this foreground session and never cancels the player's stream.
 final class EnvelopeDownload: NSObject, URLSessionDownloadDelegate {
     private let origin: URL
+    private let byteLimit: Int
+    private let priority: Float
     private let lock = NSLock()
     private var session: URLSession?
     private var task: URLSessionDownloadTask?
     private var complete: ((Result<URL, Error>) -> Void)?
     private var finished = false
-    init(origin: URL) { self.origin = origin }
+    init(origin: URL, byteLimit: Int = OfflineStore.limit, priority: Float = URLSessionTask.lowPriority) {
+        self.origin = origin; self.byteLimit = min(OfflineStore.limit, max(1024, byteLimit)); self.priority = priority
+    }
     func start(_ request: URLRequest, complete: @escaping (Result<URL, Error>) -> Void) {
         self.complete = complete
         let config = URLSessionConfiguration.ephemeral
@@ -172,7 +176,7 @@ final class EnvelopeDownload: NSObject, URLSessionDownloadDelegate {
         let session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
         self.session = session
         let task = session.downloadTask(with: request); self.task = task
-        task.priority = URLSessionTask.lowPriority; task.resume()
+        task.priority = priority; task.resume()
     }
     func cancel() { finish(.failure(URLError(.cancelled))) }
     private func finish(_ result: Result<URL, Error>) {
@@ -190,7 +194,7 @@ final class EnvelopeDownload: NSObject, URLSessionDownloadDelegate {
         do {
             guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200,
                   let size = try location.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  size > 256, size <= OfflineStore.limit else { throw URLError(.badServerResponse) }
+                  size > 256, size <= byteLimit else { throw URLError(.badServerResponse) }
             let input = try FileHandle(forReadingFrom: location); defer { try? input.close() }
             let header = try input.read(upToCount: 12) ?? Data()
             guard let fileExtension = AuraAudioContainer.fileExtension(header) else { throw URLError(.cannotDecodeContentData) }
@@ -203,7 +207,7 @@ final class EnvelopeDownload: NSObject, URLSessionDownloadDelegate {
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        if totalBytesWritten > OfflineStore.limit || totalBytesExpectedToWrite > OfflineStore.limit { finish(.failure(URLError(.dataLengthExceedsMaximum))) }
+        if totalBytesWritten > Int64(byteLimit) || totalBytesExpectedToWrite > Int64(byteLimit) { finish(.failure(URLError(.dataLengthExceedsMaximum))) }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {

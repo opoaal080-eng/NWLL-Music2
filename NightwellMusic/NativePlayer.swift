@@ -149,7 +149,7 @@ final class NativePlayer {
 
     private func prepareWhilePaused() {
         guard pausedBufferRequested, !wantsPlay, !transportPausePending,
-              appIsActive, connectionOnline, let current, let origin else { return }
+              compatibilityDownload == nil, appIsActive, connectionOnline, let current, let origin else { return }
         if let item = player.currentItem, let asset = item.asset as? AVURLAsset,
            !asset.url.isFileURL, !enginePlayback.ready {
             // The current AVPlayerItem remains attached at rate zero.
@@ -860,7 +860,7 @@ final class NativePlayer {
         let route = local ? "Локальный файл" : (current.map { routeLabel($0) } ?? "—")
         let observed = player.currentItem?.accessLog()?.events.last?.observedBitrate ?? 0
         let throughput = observed.isFinite && observed > 0 ? String(format: "%.2f Мбит/с", observed / 1_000_000) : "нет замера"
-        let state = audible ? "воспроизводится" : (wantsPlay ? "загрузка" : "пауза")
+        let state = compatibilityDownload != nil ? "резервная загрузка FILE" : (audible ? "воспроизводится" : (wantsPlay ? "загрузка" : "пауза"))
         let audio = "NAS · API: \(connectionOnline ? "доступен" : "нет связи") · Аудио: \(state) · \(route) · \(current?.source ?? "источник неизвестен")\nПодготовка: \(ready) · Звук: \(sound) · Остановки: \(streamStalls)\nСкорость аудио: \(throughput) · Буфер: \(String(format: "%.1f с", bufferedAudioSeconds()))" + (lastAudioFailure.isEmpty ? "" : "\nПоследний сбой: " + lastAudioFailure)
         #if canImport(NowPlaying)
         if #available(iOS 27.0, *) {
@@ -1097,6 +1097,7 @@ final class NativePlayer {
             (!seasonal || HolidayWave.matches(title: $0.title, artist: $0.artist))
         }
         guard let selectedIndex = queue.firstIndex(where: { $0.id == selected }) else { return }
+        cancelCompatibilityDownload(); compatibilityAttempted.removeAll()
         streamRouteOverrides.removeAll(); failedStreamRoutes.removeAll(); recentStreamFiles.removeAll(); diagnosticsTrack = ""; lastAudioFailure = ""
         cancelPendingNext()
         invalidateNextAudioWarmup()
@@ -1215,6 +1216,85 @@ final class NativePlayer {
     private var lastAudioFailure = ""
     private var diagnosticsTrack = ""
     private var recentStreamFiles: [WaveStartupAudio] = []
+    private var compatibilityDownload: EnvelopeDownload?
+    private var compatibilityTicket = UUID()
+    private var compatibilityTimeout: DispatchWorkItem?
+    private var compatibilityAttempted = Set<String>()
+
+    private func cancelCompatibilityDownload() {
+        compatibilityTicket = UUID()
+        compatibilityTimeout?.cancel(); compatibilityTimeout = nil
+        let download = compatibilityDownload
+        compatibilityDownload = nil
+        download?.cancel()
+    }
+
+    // Last-resort transport for an authenticated FILE response that AVPlayer
+    // cannot open remotely. It never uses the offline library or a third-party
+    // cookie jar. A verified temporary audio file feeds the same AVPlayer.
+    private func beginCompatibilityDownload(_ track: NativeTrack) -> Bool {
+        guard wantsPlay, connectionOnline, !track.offline, let origin,
+              compatibilityDownload == nil, !compatibilityAttempted.contains(track.id),
+              (track.duration <= 0 || track.duration <= 1200),
+              let url = URL(string: "api/stream/" + track.id + "?cache=1&format=file", relativeTo: origin)?.absoluteURL else { return false }
+        compatibilityAttempted.insert(track.id)
+        let ticket = UUID()
+        compatibilityTicket = ticket
+        let owner = offlineAccount
+        let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
+        let generation = itemGeneration
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
+        if let credential = try? AccountDeviceVault.read(origin: origin, account: owner) {
+            request.setValue(credential.device_token, forHTTPHeaderField: "X-NW-Device-Token")
+        }
+        let download = EnvelopeDownload(origin: origin, byteLimit: 24 * 1024 * 1024, priority: URLSessionTask.highPriority)
+        compatibilityDownload = download
+        nextAssetWarmup?.cancel(); nextAssetWarmup = nil; warmupGeneration = UUID()
+        cancelPausedWarmup()
+        stallCheck?.cancel(); stallCheck = nil
+        waitingForReady = true
+        error = ""
+        lastAudioFailure += " · пробуем загрузить FILE через URLSession"
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.compatibilityTicket == ticket else { return }
+            self.compatibilityDownload?.cancel()
+        }
+        compatibilityTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: timeout)
+        download.start(request) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, self.compatibilityTicket == ticket,
+                      self.itemGeneration == generation, self.current?.id == track.id,
+                      self.origin == origin, self.offlineAccount == owner else {
+                    if case let .success(file) = result { try? FileManager.default.removeItem(at: file) }
+                    return
+                }
+                self.compatibilityTimeout?.cancel(); self.compatibilityTimeout = nil
+                self.compatibilityDownload = nil
+                switch result {
+                case let .success(file):
+                    let asset = AVURLAsset(url: file)
+                    self.pendingWaveAudio = WaveStartupAudio(id: track.id, origin: origin, owner: owner,
+                        quality: quality, url: file, asset: asset)
+                    self.lastAudioFailure = "Резервный локальный FILE исходного качества"
+                    self.load(position: self.requestedPosition, recovering: true)
+                case let .failure(failure):
+                    let ns = failure as NSError
+                    self.lastAudioFailure += " · FILE: " + ns.domain + " " + String(ns.code)
+                    self.waitingForReady = false
+                    self.wantsPlay = false
+                    self.error = "Не удалось получить аудио даже через резервный FILE. Нажми воспроизведение для повторной попытки."
+                    self.endBackgroundHandoff()
+                    self.publish()
+                }
+            }
+        }
+        publish()
+        return true
+    }
 
     private func streamPath(for track: NativeTrack) -> String {
         streamRouteOverrides[track.id] ?? primaryStreamPath(for: track)
@@ -1227,7 +1307,8 @@ final class NativePlayer {
         failedStreamRoutes[track.id, default: []].insert(previous)
         let hls = "api/stream/" + track.id + "?cache=1&format=hls"
         let file = "api/stream/" + track.id + "?cache=1&format=file"
-        let candidates = [primaryStreamPath(for: track), hls, file]
+        let legacy = "api/stream/" + track.id + "?cache=1"
+        let candidates = [primaryStreamPath(for: track), file, hls, legacy]
         guard let next = candidates.first(where: { !(failedStreamRoutes[track.id] ?? []).contains($0) }) else { return false }
         streamRouteOverrides[track.id] = next
         // Previously verified bytes are specific to their original URL.
@@ -1238,11 +1319,12 @@ final class NativePlayer {
     private func routeLabel(_ track: NativeTrack) -> String {
         let path = streamPath(for: track)
         if path.contains("audio-quality/") { return "HLS (качество)" }
-        return path.hasSuffix("format=hls") ? "HLS" : "FILE"
+        if path.hasSuffix("format=hls") { return "HLS" }
+        return path.hasSuffix("format=file") ? "FILE" : "Авто сервера"
     }
 
     private func primaryStreamPath(for track: NativeTrack) -> String {
-        let format = (track.remote || track.source?.lowercased().contains("soundcloud") == true || track.sourceURL?.lowercased().contains("soundcloud.com/") == true) ? "hls" : "file"
+        // Progressive FILE avoids HLS manifest/segment negotiation when automatic quality is selected.
         let choice = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
         let quality = (choice == "low" || choice == "economy") ? "economy" :
             (choice == "medium" || choice == "high") ? "high" : "auto"
@@ -1254,7 +1336,7 @@ final class NativePlayer {
             return "api/audio-quality/stream/" + track.id +
                 "?quality=" + quality + "&format=hls"
         }
-        return "api/stream/" + track.id + "?cache=1&format=" + format
+        return "api/stream/" + track.id + "?cache=1&format=file"
     }
 
     // Use real AVPlayer bandwidth observations rather than assuming Wi-Fi
@@ -1279,6 +1361,7 @@ final class NativePlayer {
     }
 
     private func prewarmNextAsset() {
+        guard compatibilityDownload == nil, wantsPlay, audible else { return }
         // Respect the user's explicit "play next" queue; never guess a
         // shuffle destination or prefetch an unrelated stream.
         let destination = nextQueuedIndex ?? (!shuffle && index + 1 < tracks.count ? index + 1 : nil)
@@ -1365,6 +1448,7 @@ final class NativePlayer {
     }
 
     private func load(position: Double = 0, recovering: Bool = false) {
+        cancelCompatibilityDownload()
         cancelPausedWarmup()
         let resumeOnReady = wantsPlay && (awaitingTransportResume || transportRampTimer != nil)
         let previousGain = transportGain
@@ -1540,7 +1624,10 @@ final class NativePlayer {
                 self.stallCheck = check
                 DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: check)
             }
-        if wantsPlay { monitorStartup(generation: generation) }
+        if wantsPlay {
+            if requestedPosition <= 0 { player.play() }
+            monitorStartup(generation: generation)
+        }
         // Offline EQ can start immediately; remote EQ export is delayed
         // until the normal stream starts playing.
         prepareEqualizerPlayback(); fetchArtwork(current, generation: generation, preferOffline: saved != nil); publish()
@@ -1549,7 +1636,7 @@ final class NativePlayer {
     private func playbackFailed(_ failure: Error?, generation: UUID) {
         guard generation == itemGeneration, !enginePlayback.ready else { return }
         if transportPausePending { finishTransportPause() }
-        guard !recovery.pending else { return }
+        guard !recovery.pending, compatibilityDownload == nil else { return }
         let failedDuringStartup = waitingForReady || audibleAfterSeconds == nil
         let ns = failure as NSError?
         let http = player.currentItem?.errorLog()?.events.last?.errorStatusCode ?? 0
@@ -1579,6 +1666,8 @@ final class NativePlayer {
             publish()
             return
         }
+        if wantsPlay, let track = current, let asset = player.currentItem?.asset as? AVURLAsset,
+           !asset.url.isFileURL, beginCompatibilityDownload(track) { return }
         if wantsPlay, current?.offline != true, PlaybackRecovery.isTransient(failure),
            (!failedDuringStartup || attemptedTrackLoads < 2),
            recovery.schedule({ [weak self] in
@@ -1652,8 +1741,13 @@ final class NativePlayer {
             self.error = "Не удалось включить аудиосессию."
             publish(); return
         }
+        if compatibilityDownload != nil {
+            wantsPlay = true; ended = false; error = ""; publish(); return
+        }
         let rebuild = player.currentItem == nil || player.currentItem?.status == .failed || recovery.pending || !error.isEmpty
-        if rebuild && !recovery.pending { failedStreamRoutes[current.id] = nil }
+        if rebuild && !recovery.pending {
+            failedStreamRoutes[current.id] = nil; compatibilityAttempted.remove(current.id)
+        }
         recovery.cancel(resetBudget: true)
         resumeAfterInterruption = false
         wantsPlay = true; ended = false; error = ""
@@ -1667,7 +1761,7 @@ final class NativePlayer {
         // Queue AVPlayer playback before a zero-position stream is ready.
         // Waiting for status KVO can strand the app after a background transition.
         if !waitingForReady || requestedPosition <= 0 { player.play() }
-        if waitingForReady { monitorStartup(generation: itemGeneration) }
+        if !audible { monitorStartup(generation: itemGeneration) }
         beginTransportResumeIfReady()
         refreshIndependentMeter()
         refillWave(); publish()
@@ -1778,6 +1872,7 @@ final class NativePlayer {
         }
     }
     func stop() {
+        cancelCompatibilityDownload(); compatibilityAttempted.removeAll()
         cancelSleepTimer()
         offlineSwitchWork?.cancel(); offlineSwitchWork = nil
         onlineQueueBeforeOutage = nil
