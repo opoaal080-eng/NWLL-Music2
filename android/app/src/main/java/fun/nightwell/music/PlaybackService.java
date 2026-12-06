@@ -134,7 +134,7 @@ public final class PlaybackService extends MediaSessionService {
     private int pendingNextIndex = C.INDEX_UNSET;
     private String pendingNextId = "";
     private Runnable pendingNextTimeout;
-    private static final long NEXT_PREPARE_TIMEOUT=12000;
+    private static final long NEXT_PREPARE_TIMEOUT=60000;
     private final FailedNextSkipPolicy failedNext=new FailedNextSkipPolicy();
     private long waveNextDeadline;
     private final Runnable waveNextTimeout=()->{if(pendingWaveNext){cancelWaveRequest();error="Не удалось загрузить следующий трек. Повтори переход.";}};
@@ -347,9 +347,13 @@ public final class PlaybackService extends MediaSessionService {
         if(!previous.contains("/api/stream/")&&!previous.contains("/api/audio-quality/stream/"))return false;
         java.util.Set<String> failed=failedRoutes.computeIfAbsent(id,k->new java.util.HashSet<>());failed.add(previous);
         String file=origin+"api/stream/"+id+"?cache=1&format=file",hls=origin+"api/stream/"+id+"?cache=1&format=hls";
-        String next=!failed.contains(file)?file:!failed.contains(hls)?hls:null;
+        String chosen=getSharedPreferences("playback",MODE_PRIVATE).getString("nw-audio-quality","auto");
+        String q=("economy".equals(chosen)||"low".equals(chosen))?"economy":("high".equals(chosen)||"medium".equals(chosen))?"high":"";
+        String qualityHls=origin+"api/audio-quality/stream/"+id+"?quality="+q+"&format=hls";
+        boolean qualitySupported=!q.isEmpty()&&getSharedPreferences("playback",MODE_PRIVATE).getBoolean("nw-quality-ready",false)&&origin.equals(getSharedPreferences("playback",MODE_PRIVATE).getString("nw-quality-ready-origin",""));
+        String next=!failed.contains(file)?file:qualitySupported&&!failed.contains(qualityHls)?qualityHls:!failed.contains(hls)?hls:null;
         if(next==null)return false;
-        boolean useHls=next.equals(hls);
+        boolean useHls=next.endsWith("format=hls");
         MediaItem replacement=current.buildUpon().setUri(next).setMimeType(useHls?MimeTypes.APPLICATION_M3U8:null).setCustomCacheKey(null).build();
         int index=player.getCurrentMediaItemIndex();long position=Math.max(lastGoodPositionMs,player.getCurrentPosition());
         switchingRoute=true;
@@ -385,7 +389,7 @@ public final class PlaybackService extends MediaSessionService {
                player.getPlaybackState()!=Player.STATE_BUFFERING||
                !player.getPlayWhenReady())return;
             if(waitForNetwork())return;
-            if(player.getTotalBufferedDuration()>bufferedBefore+500&&bufferingRecoveries<2){bufferingRecoveries++;watchBuffering();return;}
+            if(player.getTotalBufferedDuration()>bufferedBefore+500&&bufferingRecoveries<1){bufferingRecoveries++;watchBuffering();return;}
             if(fallbackStream())return;
             if(bufferingRecoveries>=2){
                 player.pause();error="Соединение нестабильно. Нажми воспроизведение, чтобы повторить загрузку.";
@@ -399,7 +403,7 @@ public final class PlaybackService extends MediaSessionService {
             player.play();
             watchBuffering();
         };
-        waveHandler.postDelayed(bufferingWatchdog,12000);
+        waveHandler.postDelayed(bufferingWatchdog,30000);
     }
     private long startupAt = 0, readyAfterMs = -1, audibleAfterMs = -1;
     private int bufferingStalls = 0;
@@ -558,7 +562,7 @@ public final class PlaybackService extends MediaSessionService {
         shuffleMode=Math.max(0,Math.min(2,getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-shuffle-mode",0)));
         bufferChoiceSeconds=getSharedPreferences("playback",MODE_PRIVATE).getInt("nw-stream-buffer-seconds",0);
         if(bufferChoiceSeconds!=0 && bufferChoiceSeconds!=4 && bufferChoiceSeconds!=8 && bufferChoiceSeconds!=12) bufferChoiceSeconds=0;
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent("NightwellMusic/0.5").setConnectTimeoutMs(10000).setReadTimeoutMs(20000);
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent("NightwellMusic/0.5").setConnectTimeoutMs(30000).setReadTimeoutMs(30000);
         ResolvingDataSource.Factory source = new ResolvingDataSource.Factory(http, data -> {
             Uri current = data.uri;
             String hostname = current.getHost()==null?"":current.getHost().toLowerCase(java.util.Locale.ROOT);
@@ -1074,9 +1078,9 @@ public final class PlaybackService extends MediaSessionService {
         boolean soundcloud=track.optString("source").toLowerCase(java.util.Locale.ROOT).contains("soundcloud") ||
             track.optString("source_url").toLowerCase(java.util.Locale.ROOT).contains("soundcloud.com/");
         boolean explicitQuality=supported&&soundcloud&&("economy".equals(quality)||"high".equals(quality));
-        String stream=explicitQuality?base+"api/audio-quality/stream/"+id+"?quality="+quality+"&format=hls":base+"api/stream/"+id+"?cache=1&format=file";
+        String stream=base+"api/stream/"+id+"?cache=1&format=file";
         MediaItem.Builder item=new MediaItem.Builder().setMediaId(id).setUri(stream).setMediaMetadata(metadata.build());
-        if(explicitQuality)item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        // FILE remains primary even when a quality preference is set.
         return item.build();
     }
     private void cancelWaveRequest() {
