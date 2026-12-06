@@ -1294,7 +1294,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             UserDefaults.standard.set(origin.absoluteString, forKey: "nw-quality-ready-origin")
         } catch {
             UserDefaults.standard.set(false, forKey: "nw-quality-ready")
-            audioQualityNotice = "Сервер не поддерживает смену качества"
+            // Ordinary streams remain usable even when the optional endpoint is absent.
+            audioQualityNotice = ""
         }
     }
     private func updateAudioQualityNotice(_ trackID: String) {
@@ -1312,7 +1313,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             if !wasReady {
                 await checkAudioQualitySupport()
                 if !Task.isCancelled && clock.id == trackID {
-                    audioQualityNotice = "Выбранное качество применится со следующего трека"
+                    audioQualityNotice = UserDefaults.standard.bool(forKey: "nw-quality-ready")
+                        ? "Выбранное качество применится со следующего трека" : ""
                 }
                 return
             }
