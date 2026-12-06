@@ -221,7 +221,7 @@ private final class ProgressiveRangeTransfer: NSObject, URLSessionDataDelegate {
     func begin(on queue: OperationQueue) {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil; config.urlCache = nil; config.httpShouldSetCookies = false
-        config.timeoutIntervalForRequest = 8; config.timeoutIntervalForResource = 15
+        config.timeoutIntervalForRequest = 30; config.timeoutIntervalForResource = 60
         let session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
         self.session = session
         session.dataTask(with: request).resume()
@@ -359,7 +359,7 @@ final class ProgressiveHTTPSLoader: NSObject, AVAssetResourceLoaderDelegate {
     private func fetch(_ offset: Int64) {
         guard transfer == nil else { return }
         let end = offset + Int64(Self.blockSize) - 1
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.allHTTPHeaderFields = headers
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
