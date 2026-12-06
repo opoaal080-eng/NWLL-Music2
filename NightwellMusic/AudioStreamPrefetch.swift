@@ -64,7 +64,7 @@ enum AudioStreamPrefetch {
     private static func readSample(_ url: URL, headers: [String: String]) async -> Sample? {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 6
+        request.timeoutInterval = 30
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.allHTTPHeaderFields = headers
         request.setValue("bytes=0-8191", forHTTPHeaderField: "Range")
