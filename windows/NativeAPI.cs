@@ -12,6 +12,47 @@ public sealed class NativeAPI:IDisposable {
  public HttpClient HTTP {get;}
  readonly CookieContainer cookies=new();
  public string Csrf="";
+ public bool NasReady {get;private set;}
+ readonly SemaphoreSlim nasGate=new(1,1);
+ string nasOwner="",nasRevision="";
+ NasLibraryView? nasLibrary;
+ public sealed record NasArtist(string id,string name,long added_at);
+ public sealed record NasLibraryView(List<string> Favorites,List<Playlist> Playlists,List<NasArtist> Artists);
+ public async Task<NasLibraryView?> ReadLibraryDelta(string owner,CancellationToken cancel=default){
+  using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+  timeout.CancelAfter(TimeSpan.FromSeconds(8));
+  bool locked=false;
+  try{
+   await nasGate.WaitAsync(timeout.Token);locked=true;
+   if(nasOwner!=owner){nasOwner=owner;nasRevision="";nasLibrary=null;NasReady=false;}
+   var data=await Request("api/v2/library/delta?since="+Uri.EscapeDataString(nasRevision),cancellation:timeout.Token);
+   if(data.GetProperty("account_id").GetString()!=owner||activeAccount!=owner)return null;
+   string revision=data.GetProperty("revision").GetString()??"";
+   if(revision.Length!=64)return null;
+   var mode=data.GetProperty("mode").GetString();
+   NasLibraryView next;
+   if(mode=="snapshot"){
+    var state=data.GetProperty("state");
+    next=new(state.GetProperty("favorites").Deserialize<List<string>>()??[],state.GetProperty("playlists").Deserialize<List<Playlist>>()??[],state.GetProperty("favorite_artists").Deserialize<List<NasArtist>>()??[]);
+   }else if(mode=="delta"&&nasLibrary!=null&&data.GetProperty("base_revision").GetString()==nasRevision){
+    List<string> ids;
+    if(data.TryGetProperty("favorites_order",out var order))ids=order.Deserialize<List<string>>()??[];
+    else {
+     var removed=(data.GetProperty("favorites_removed").Deserialize<List<string>>()??[]).ToHashSet();
+     ids=(data.GetProperty("favorites_added").Deserialize<List<string>>()??[]).Concat(nasLibrary.Favorites).Distinct().Where(id=>!removed.Contains(id)).ToList();
+    }
+    var lists=nasLibrary.Playlists.ToDictionary(x=>x.id);
+    foreach(var id in data.GetProperty("playlists_removed").EnumerateArray())lists.Remove(id.GetString()??"");
+    foreach(var item in data.GetProperty("playlists_upserted").Deserialize<List<Playlist>>()??[])lists[item.id]=item;
+    var artists=nasLibrary.Artists.ToDictionary(x=>x.id);
+    foreach(var id in data.GetProperty("favorite_artists_removed").EnumerateArray())artists.Remove(id.GetString()??"");
+    foreach(var item in data.GetProperty("favorite_artists_upserted").Deserialize<List<NasArtist>>()??[])artists[item.id]=item;
+    next=new(ids,lists.Values.OrderBy(x=>x.id).ToList(),artists.Values.OrderByDescending(x=>x.added_at).ToList());
+   }else{nasRevision="";nasLibrary=null;return null;}
+   nasLibrary=next;nasRevision=revision;NasReady=true;return next;
+  }catch{NasReady=false;return null;}finally{if(locked)nasGate.Release();}
+ }
+ public string FileStream(string id)=>"api/stream/"+Uri.EscapeDataString(id)+(NasReady?"?cache=1&nas=2&format=file":"?cache=1&format=file");
  string activeAccount = "";
  SavedDevice? currentDevice;
  sealed record SavedDevice(string Origin, string Account, string Id, string Token);
@@ -20,6 +61,7 @@ public sealed class NativeAPI:IDisposable {
   return Path.Combine(Storage,"device-"+Convert.ToHexString(hash)+".bin");
  }
  public void SetDeviceAccount(string account){
+  if(activeAccount!=account)NasReady=false;
   activeAccount=account;
   currentDevice=null;
   HTTP.DefaultRequestHeaders.Remove("X-NW-Device-Token");

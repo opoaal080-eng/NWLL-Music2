@@ -137,7 +137,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   libraryLoadGeneration++;
   lastCatalogRefreshAt=-1;lastCatalogRefreshScope="";
  }
- void ClearLibraryData(){catalog=[];likeOrder=[];likes=[];playlists=[];shown=[];Tracks.ItemsSource=shown;}
+ void ClearLibraryData(){catalog=[];likeOrder=[];likes=[];playlists=[];shown=[];ClearSavedArtistView();Tracks.ItemsSource=shown;}
  async Task LoadAccount(){
   long generation=++libraryLoadGeneration;
   await Guard(async()=>{
@@ -166,17 +166,20 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
      Environment.TickCount64-lastCatalogRefreshAt<300000;
    var originalLikes=likeOrder;
    var tracksTask=fresh?Task.FromResult(default(JsonElement)):client.Request("api/tracks");
-   var likesTask=client.Request("api/likes");
-   var playlistsTask=client.Request("api/playlists");
-   await Task.WhenAll(tracksTask,likesTask,playlistsTask);
+   var artistTask=SyncDesktopArtists();
+   var nas=await client.ReadLibraryDelta(owner,lifetime.Token);
+   if(!CurrentLoad()||account!=owner)return;
+   var likesTask=nas==null?client.Request("api/likes"):Task.FromResult(default(JsonElement));
+   var playlistsTask=nas==null?client.Request("api/playlists"):Task.FromResult(default(JsonElement));
+   await Task.WhenAll(tracksTask,likesTask,playlistsTask,artistTask);
    if(!CurrentLoad()||account!=owner)return;
    if(!fresh){
     catalog=ParseTracks(await tracksTask);lastCatalogRefreshScope=scope;lastCatalogRefreshAt=Environment.TickCount64;
    }
    if(ReferenceEquals(originalLikes,likeOrder)){
-    likeOrder=(await likesTask).GetProperty("ids").Deserialize<List<string>>()??[];likes=likeOrder.ToHashSet();
+    likeOrder=nas!=null?nas.Favorites.ToList():(await likesTask).GetProperty("ids").Deserialize<List<string>>()??[];likes=likeOrder.ToHashSet();
    }
-   playlists=(await playlistsTask).GetProperty("playlists").Deserialize<List<Playlist>>()??[];
+   playlists=nas!=null?nas.Playlists.ToList():(await playlistsTask).GetProperty("playlists").Deserialize<List<Playlist>>()??[];
    Status.Text="";if(screen!="Поиск")Show(screen);
    var snapshot=new LibrarySnapshot(scope,DateTimeOffset.UtcNow,catalog.ToList(),likeOrder.ToList(),playlists.ToList());
    await Task.Run(()=>WriteLibrarySnapshot(snapshot));
