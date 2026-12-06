@@ -422,7 +422,7 @@ final class NativePlayer {
                 reason: "Следующий трек загружается слишком долго.")
         }
         pendingNextTimeout = deadline
-        DispatchQueue.main.asyncAfter(deadline: .now() + (manual ? 16 : 20), execute: deadline)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (manual ? 60 : 60), execute: deadline)
         publish()
     }
 
@@ -841,14 +841,14 @@ final class NativePlayer {
             let elapsed = ProcessInfo.processInfo.systemUptime - start
             // Extend only while real buffered media is increasing; absolute
             // cap prevents a slow manifest/decoder from waiting forever.
-            if elapsed < 24 && buffered > previousBuffer + 0.20 {
+            if elapsed < 60 && buffered > previousBuffer + 0.20 {
                 self.monitorStartup(generation: generation, began: start, previousBuffer: buffered)
             } else {
                 self.playbackFailed(URLError(.timedOut), generation: generation)
             }
         }
         startupTimeout = check
-        let delay: TimeInterval = began == nil ? 10 : min(5, max(0.5, 24 - (ProcessInfo.processInfo.systemUptime - start)))
+        let delay: TimeInterval = began == nil ? 30 : min(10, max(0.5, 60 - (ProcessInfo.processInfo.systemUptime - start)))
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: check)
     }
     private var backgroundHandoffTask: UIBackgroundTaskIdentifier = .invalid
@@ -1285,7 +1285,7 @@ final class NativePlayer {
         let owner = offlineAccount
         let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
         let generation = itemGeneration
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
         request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
         request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
@@ -1305,7 +1305,7 @@ final class NativePlayer {
             self.compatibilityDownload?.cancel()
         }
         compatibilityTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: timeout)
         download.start(request) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, self.compatibilityTicket == ticket,
@@ -1358,7 +1358,7 @@ final class NativePlayer {
         let hls = "api/stream/" + track.id + "?cache=1&format=hls"
         let file = "api/stream/" + track.id + "?cache=1&format=file"
         let legacy = "api/stream/" + track.id + "?cache=1"
-        let candidates = [primaryStreamPath(for: track), file, hls, legacy]
+        let candidates = [primaryStreamPath(for: track), file, qualityHLSPath(for: track) ?? hls, hls, legacy]
         guard let next = candidates.first(where: { !(failedStreamRoutes[track.id] ?? []).contains($0) }) else { return false }
         streamRouteOverrides[track.id] = next
         // Previously verified bytes are specific to their original URL.
@@ -1375,7 +1375,10 @@ final class NativePlayer {
     }
 
     private func primaryStreamPath(for track: NativeTrack) -> String {
-        // Progressive FILE avoids HLS manifest/segment negotiation when automatic quality is selected.
+        return "api/stream/" + track.id + "?cache=1&format=file"
+    }
+
+    private func qualityHLSPath(for track: NativeTrack) -> String? {
         let choice = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
         let quality = (choice == "low" || choice == "economy") ? "economy" :
             (choice == "medium" || choice == "high") ? "high" : "auto"
@@ -1387,7 +1390,7 @@ final class NativePlayer {
             return "api/audio-quality/stream/" + track.id +
                 "?quality=" + quality + "&format=hls"
         }
-        return "api/stream/" + track.id + "?cache=1&format=file"
+        return nil
     }
 
     // Use real AVPlayer bandwidth observations rather than assuming Wi-Fi
@@ -1675,7 +1678,7 @@ final class NativePlayer {
                     }
                 }
                 self.stallCheck = check
-                DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: check)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: check)
             }
         if wantsPlay {
             if requestedPosition <= 0 { player.play() }
@@ -1800,7 +1803,7 @@ final class NativePlayer {
         }
         let rebuild = player.currentItem == nil || player.currentItem?.status == .failed || recovery.pending || !error.isEmpty
         if rebuild && !recovery.pending {
-            failedStreamRoutes[current.id] = nil; compatibilityAttempted.remove(current.id); nativeFILEOnly.remove(current.id)
+            failedStreamRoutes[current.id] = nil; streamRouteOverrides[current.id] = nil; compatibilityAttempted.remove(current.id); nativeFILEOnly.remove(current.id)
         }
         recovery.cancel(resetBudget: true)
         resumeAfterInterruption = false
