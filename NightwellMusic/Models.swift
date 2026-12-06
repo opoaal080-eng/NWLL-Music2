@@ -153,7 +153,7 @@ struct ArtistDirectoryProfile: Codable {
     let total: Int?
 }
 struct NASArtist: Codable { let id: String; let name: String; let added_at: Int64 }
-struct NASArtistResult: Codable { let artists: [NASArtist] }
+struct NASArtistResult: Codable { let artists: [NASArtist]; let account_id: String }
 struct NASLibraryState: Codable {
     var favorites: [String]
     var favorite_artists: [NASArtist]
@@ -163,6 +163,7 @@ struct NASLibraryState: Codable {
 struct NASLibraryDelta: Codable {
     let mode: String
     let revision: String
+    let account_id: String
     var state: NASLibraryState?
     var base_revision: String?
     var favorites_added: [String]?

@@ -622,10 +622,10 @@ struct NightwellAccountDevicesResponse: Decodable {
                     result = try await client.request("/api/v2/artists/favorites", timeout: 8, retry: false)
                 } else {
                     result = try await client.request("/api/v2/artists/sync", method: "POST",
-                        body: ["changes": batch.map { ["name": $0.name, "favorite": $0.favorite] as [String: Any] }],
+                        body: ["account_id": owner, "changes": batch.map { ["name": $0.name, "favorite": $0.favorite] as [String: Any] }],
                         timeout: 12, retry: false)
                 }
-                guard current() else { return }
+                guard current(), result.account_id == owner else { return }
                 let sent = Set(batch.map(\.token))
                 let outstanding = artistMutations(scope).filter { !sent.contains($0.token) }
                 saveArtistMutations(outstanding, scope: scope)
@@ -649,7 +649,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         do {
             let result: NASLibraryDelta = try await client.request("/api/v2/library/delta?since=" + base, timeout: 8, retry: false)
             guard !Task.isCancelled, account?.id == owner, origin == server, sessionGeneration == generation,
-                  nasLibraryScope == scope, nasLibraryRevision == base,
+                  nasLibraryScope == scope, nasLibraryRevision == base, result.account_id == owner,
                   let state = result.applying(to: nasLibraryState, revision: base) else { return nil }
             nasLibraryRevision = result.revision; nasLibraryState = state
             UserDefaults.standard.set(server.absoluteString, forKey: "nw-nas2-ready-origin")
