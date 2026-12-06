@@ -580,14 +580,109 @@ struct NightwellAccountDevicesResponse: Decodable {
     var savedArtistNames: [String] {
         UserDefaults.standard.stringArray(forKey: savedArtistsKey) ?? []
     }
+    private var artistSyncBusy = Set<String>()
+    private var nasLibraryScope = ""
+    private var nasLibraryRevision = ""
+    private var nasLibraryState: NASLibraryState?
+    private struct ArtistMutation: Codable, Equatable {
+        let name: String
+        let favorite: Bool
+        let token: String
+    }
+    private func artistMutations(_ scope: String) -> [ArtistMutation] {
+        guard let data = UserDefaults.standard.data(forKey: scope + "|pending") else { return [] }
+        return (try? JSONDecoder().decode([ArtistMutation].self, from: data)) ?? []
+    }
+    private func saveArtistMutations(_ mutations: [ArtistMutation], scope: String) {
+        if let data = try? JSONEncoder().encode(mutations) {
+            UserDefaults.standard.set(data, forKey: scope + "|pending")
+        }
+    }
+    private func synchronizeSavedArtists() async {
+        guard let owner = account?.id, hasNetworkPath, !deviceLimitReached else { return }
+        let scope = savedArtistsKey, server = origin, generation = sessionGeneration, client = api
+        guard artistSyncBusy.insert(scope).inserted else { return }
+        defer { artistSyncBusy.remove(scope) }
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation && !Task.isCancelled }
+        for _ in 0..<4 {
+            guard current() else { return }
+            let pending = artistMutations(scope)
+            let migrated = UserDefaults.standard.bool(forKey: scope + "|nas2-migrated")
+            var changes: [String: ArtistMutation] = [:]
+            if !migrated {
+                for name in savedArtistNames where !ArtistNames.normalized(name).isEmpty {
+                    changes[ArtistNames.normalized(name)] = ArtistMutation(name: name, favorite: true, token: "")
+                }
+            }
+            for op in pending { changes[ArtistNames.normalized(op.name)] = op }
+            let batch = Array(changes.values.prefix(500))
+            do {
+                let result: NASArtistResult
+                if batch.isEmpty {
+                    result = try await client.request("/api/v2/artists/favorites", timeout: 8, retry: false)
+                } else {
+                    result = try await client.request("/api/v2/artists/sync", method: "POST",
+                        body: ["changes": batch.map { ["name": $0.name, "favorite": $0.favorite] as [String: Any] }],
+                        timeout: 12, retry: false)
+                }
+                guard current() else { return }
+                let sent = Set(batch.map(\.token))
+                let outstanding = artistMutations(scope).filter { !sent.contains($0.token) }
+                saveArtistMutations(outstanding, scope: scope)
+                if !migrated && changes.count <= 500 { UserDefaults.standard.set(true, forKey: scope + "|nas2-migrated") }
+                var names = result.artists.map(\.name)
+                for op in outstanding {
+                    names.removeAll { ArtistNames.normalized($0) == ArtistNames.normalized(op.name) }
+                    if op.favorite { names.insert(op.name, at: 0) }
+                }
+                UserDefaults.standard.set(Array(names.prefix(500)), forKey: scope)
+                objectWillChange.send()
+                if outstanding.isEmpty { return }
+            } catch { return } // preserve local choices and replay on the next refresh
+        }
+    }
+    private func refreshNASLibrary(client: MusicAPI, scope: String, owner: String, server: URL, generation: UUID) async -> NASLibraryState? {
+        if nasLibraryScope != scope {
+            nasLibraryScope = scope; nasLibraryRevision = ""; nasLibraryState = nil
+        }
+        let base = nasLibraryRevision
+        do {
+            let result: NASLibraryDelta = try await client.request("/api/v2/library/delta?since=" + base, timeout: 8, retry: false)
+            guard !Task.isCancelled, account?.id == owner, origin == server, sessionGeneration == generation,
+                  nasLibraryScope == scope, nasLibraryRevision == base,
+                  let state = result.applying(to: nasLibraryState, revision: base) else { return nil }
+            nasLibraryRevision = result.revision; nasLibraryState = state
+            UserDefaults.standard.set(server.absoluteString, forKey: "nw-nas2-ready-origin")
+            return state
+        } catch {
+            if let failure = error as? RequestRetry.HTTPFailure, failure.status == 404,
+               origin == server, sessionGeneration == generation {
+                if UserDefaults.standard.string(forKey: "nw-nas2-ready-origin") == server.absoluteString {
+                    UserDefaults.standard.removeObject(forKey: "nw-nas2-ready-origin")
+                }
+                nasLibraryRevision = ""; nasLibraryState = nil
+            }
+            return nil
+        }
+    }
     func toggleSavedArtist(_ name: String) {
         let key = ArtistNames.normalized(name)
         guard !key.isEmpty else { return }
         var values = savedArtistNames
-        if values.contains(where: { ArtistNames.normalized($0) == key }) {
-            values.removeAll { ArtistNames.normalized($0) == key }
-        } else { values.insert(name, at: 0) }
-        UserDefaults.standard.set(Array(values.prefix(300)), forKey: savedArtistsKey)
+        let desired = !values.contains(where: { ArtistNames.normalized($0) == key })
+        if desired {
+            guard values.count < 500 else { return }
+            values.insert(name, at: 0)
+        } else { values.removeAll { ArtistNames.normalized($0) == key } }
+        let scope = savedArtistsKey
+        UserDefaults.standard.set(Array(values.prefix(500)), forKey: scope)
+        if account != nil {
+            var pending = artistMutations(scope)
+            pending.removeAll { ArtistNames.normalized($0.name) == key }
+            pending.append(ArtistMutation(name: name, favorite: desired, token: UUID().uuidString))
+            saveArtistMutations(pending, scope: scope)
+            Task { [weak self] in await self?.synchronizeSavedArtists() }
+        }
         objectWillChange.send()
     }
     func isArtistHidden(name: String) -> Bool {
@@ -1446,6 +1541,11 @@ struct NightwellAccountDevicesResponse: Decodable {
                 ProcessInfo.processInfo.systemUptime - self.lastCatalogRefreshUptime < 300
             var successes = 0
             var failures: [String] = []
+            let likesAtStart = self.likeRevision
+            let playlistsAtStart = self.playlists.map { $0.id + "|" + $0.name }
+            let nasTask = Task { await self.refreshNASLibrary(client: client, scope: scope, owner: owner, server: server, generation: generation) }
+            let artistTask = Task { await self.synchronizeSavedArtists() }
+            defer { nasTask.cancel(); artistTask.cancel() }
             // Each response updates its own section immediately; a slow catalogue
             // must not hold back favourites or playlists.
             await LibraryRefreshCoordinator.load(tracks: {
@@ -1468,8 +1568,10 @@ struct NightwellAccountDevicesResponse: Decodable {
                 } catch { if current() { failures.append(error.localizedDescription); self.handleDeviceLimit(error) } }
             }, likes: {
                 do {
-                    let revision = self.likeRevision
-                    let value: LikeResult = try await client.request("/api/likes", timeout: 10)
+                    let revision = likesAtStart
+                    let value: LikeResult
+                    if let state = await nasTask.value { value = LikeResult(ids: state.favorites) }
+                    else { value = try await client.request("/api/likes", timeout: 10) }
                     guard current() else { return }
                     // A response started before a heart tap cannot restore a removed ID.
                     if revision == self.likeRevision {
@@ -1482,8 +1584,10 @@ struct NightwellAccountDevicesResponse: Decodable {
                 } catch { if current() { failures.append(error.localizedDescription); self.handleDeviceLimit(error) } }
             }, playlists: {
                 do {
-                    let value: PlaylistResult = try await client.request("/api/playlists", timeout: 10)
-                    guard current() else { return }
+                    let value: PlaylistResult
+                    if let state = await nasTask.value { value = PlaylistResult(playlists: state.playlists) }
+                    else { value = try await client.request("/api/playlists", timeout: 10) }
+                    guard current(), self.playlists.map({ $0.id + "|" + $0.name }) == playlistsAtStart else { return }
                     self.playlists = value.playlists
                     self.ensureLibrarySearchIndex()
                     successes += 1
@@ -1491,6 +1595,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     self.saveSessionSnapshot()
                 } catch { if current() { failures.append(error.localizedDescription); self.handleDeviceLimit(error) } }
             })
+            await artistTask.value
             guard current() else { return }
             // Persist known liked records before a future catalog refresh can
             // drop them. Resolve missing metadata through the existing shared

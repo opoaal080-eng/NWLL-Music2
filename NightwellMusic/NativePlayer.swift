@@ -1358,7 +1358,7 @@ final class NativePlayer {
         let hls = "api/stream/" + track.id + "?cache=1&format=hls"
         let file = "api/stream/" + track.id + "?cache=1&format=file"
         let legacy = "api/stream/" + track.id + "?cache=1"
-        let candidates = [primaryStreamPath(for: track), file, qualityHLSPath(for: track) ?? hls, hls, legacy]
+        let candidates = [primaryStreamPath(for: track), qualityHLSPath(for: track) ?? hls, hls, file, legacy]
         guard let next = candidates.first(where: { !(failedStreamRoutes[track.id] ?? []).contains($0) }) else { return false }
         streamRouteOverrides[track.id] = next
         // Previously verified bytes are specific to their original URL.
@@ -1375,7 +1375,8 @@ final class NativePlayer {
     }
 
     private func primaryStreamPath(for track: NativeTrack) -> String {
-        return "api/stream/" + track.id + "?cache=1&format=file"
+        let ready = UserDefaults.standard.string(forKey: "nw-nas2-ready-origin") == origin?.absoluteString
+        return "api/stream/" + track.id + (ready ? "?cache=1&nas=2&format=file" : "?cache=1&format=file")
     }
 
     private func qualityHLSPath(for track: NativeTrack) -> String? {

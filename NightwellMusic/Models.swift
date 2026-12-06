@@ -152,6 +152,51 @@ struct ArtistDirectoryProfile: Codable {
     let tracks: [Track]
     let total: Int?
 }
+struct NASArtist: Codable { let id: String; let name: String; let added_at: Int64 }
+struct NASArtistResult: Codable { let artists: [NASArtist] }
+struct NASLibraryState: Codable {
+    var favorites: [String]
+    var favorite_artists: [NASArtist]
+    var playlists: [Playlist]
+    var schema: Int
+}
+struct NASLibraryDelta: Codable {
+    let mode: String
+    let revision: String
+    var state: NASLibraryState?
+    var base_revision: String?
+    var favorites_added: [String]?
+    var favorites_removed: [String]?
+    var favorites_order: [String]?
+    var playlists_upserted: [Playlist]?
+    var playlists_removed: [String]?
+    var favorite_artists_upserted: [NASArtist]?
+    var favorite_artists_removed: [String]?
+    func applying(to old: NASLibraryState?, revision expected: String) -> NASLibraryState? {
+        if mode == "snapshot" { return state }
+        guard mode == "delta", base_revision == expected, var next = old else { return nil }
+        if let order = favorites_order { next.favorites = order }
+        else {
+            let removed = Set(favorites_removed ?? [])
+            var ids = next.favorites.filter { !removed.contains($0) }
+            for id in (favorites_added ?? []).reversed() where !ids.contains(id) { ids.insert(id, at: 0) }
+            next.favorites = ids
+        }
+        let removedPlaylists = Set(playlists_removed ?? [])
+        let updates = playlists_upserted ?? []
+        let updatedIDs = Set(updates.map(\.id))
+        next.playlists.removeAll { removedPlaylists.contains($0.id) || updatedIDs.contains($0.id) }
+        next.playlists.append(contentsOf: updates)
+        next.playlists.sort { $0.id < $1.id }
+        let removedArtists = Set(favorite_artists_removed ?? [])
+        let artists = favorite_artists_upserted ?? []
+        let updatedArtistIDs = Set(artists.map(\.id))
+        next.favorite_artists.removeAll { removedArtists.contains($0.id) || updatedArtistIDs.contains($0.id) }
+        next.favorite_artists.append(contentsOf: artists)
+        next.favorite_artists.sort { $0.added_at == $1.added_at ? $0.id < $1.id : $0.added_at > $1.added_at }
+        return next
+    }
+}
 struct LikeResult: Codable { let ids: [String] }
 struct PlaylistResult: Codable { let playlists: [Playlist] }
 struct Lyrics: Codable, Equatable {
