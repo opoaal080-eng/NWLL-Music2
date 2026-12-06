@@ -197,3 +197,235 @@ final class NWZResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
         return true
     }
 }
+
+
+// Progressive HTTPS with bounded, authenticated byte ranges. Unsupported
+// servers (200 instead of 206, HLS, redirects outside the origin) fall back
+// to the native HTTPS asset, never to an unbounded allocation.
+private final class ProgressiveRangeTransfer: NSObject, URLSessionDataDelegate {
+    private let origin: URL
+    private let start: Int64
+    private let end: Int64
+    private let request: URLRequest
+    private var completion: ((Result<(Data, Int64, String?), Error>) -> Void)?
+    private var session: URLSession?
+    private var body = Data()
+    private var total: Int64 = 0
+    private var expected: Int = 0
+    private var validator: String?
+    init(origin: URL, request: URLRequest, start: Int64, end: Int64,
+         completion: @escaping (Result<(Data, Int64, String?), Error>) -> Void) {
+        self.origin = origin; self.request = request; self.start = start; self.end = end
+        self.completion = completion
+    }
+    func begin(on queue: OperationQueue) {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil; config.urlCache = nil; config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 8; config.timeoutIntervalForResource = 15
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
+        self.session = session
+        session.dataTask(with: request).resume()
+    }
+    func cancel() { finish(.failure(URLError(.cancelled))) }
+    private func finish(_ result: Result<(Data, Int64, String?), Error>) {
+        guard let callback = completion else { return }
+        completion = nil
+        let old = session; session = nil
+        old?.invalidateAndCancel()
+        callback(result)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let url = request.url, AudioStreamPrefetch.sameOrigin(origin, url) else {
+            completionHandler(nil); return
+        }
+        var redirected = request
+        for (name, value) in self.request.allHTTPHeaderFields ?? [:] {
+            redirected.setValue(value, forHTTPHeaderField: name)
+        }
+        completionHandler(redirected)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 206,
+              let value = http.value(forHTTPHeaderField: "Content-Range"),
+              value.lowercased().hasPrefix("bytes ") else {
+            completionHandler(.cancel)
+            finish(.failure(NSError(domain: "NightwellRangeHTTP", code: (response as? HTTPURLResponse)?.statusCode ?? 0)))
+            return
+        }
+        let parts = value.dropFirst(6).split(separator: "/")
+        let bounds = parts.first?.split(separator: "-") ?? []
+        guard parts.count == 2, bounds.count == 2,
+              let first = Int64(bounds[0]), let last = Int64(bounds[1]), let length = Int64(parts[1]),
+              first == start, last >= first, last == min(end, length - 1),
+              length > last, length <= Int64(OfflineStore.limit),
+              last - first < Int64(ProgressiveHTTPSLoader.blockSize),
+              (http.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity" else {
+            completionHandler(.cancel); finish(.failure(URLError(.badServerResponse))); return
+        }
+        total = length; expected = Int(last - first + 1)
+        validator = http.value(forHTTPHeaderField: "ETag") ?? http.value(forHTTPHeaderField: "Last-Modified")
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard completion != nil, expected > 0, data.count <= expected - body.count else {
+            finish(.failure(URLError(.dataLengthExceedsMaximum))); return
+        }
+        body.append(data)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { finish(.failure(error)); return }
+        guard expected > 0, body.count == expected else {
+            finish(.failure(URLError(.badServerResponse))); return
+        }
+        finish(.success((body, total, validator)))
+    }
+}
+
+final class ProgressiveHTTPSLoader: NSObject, AVAssetResourceLoaderDelegate {
+    static let blockSize = 128 * 1024
+    private static let maximumBlocks = 32 // 4 MiB per asset, memory only
+    private static var association: UInt8 = 0
+    private let url: URL
+    private let origin: URL
+    private let headers: [String: String]
+    private let queue = DispatchQueue(label: "fun.nightwell.progressive", qos: .userInitiated)
+    private let callbacks = OperationQueue()
+    private var pending: [AVAssetResourceLoadingRequest] = []
+    private var blocks: [Int64: Data] = [:]
+    private var order: [Int64] = []
+    private var total: Int64?
+    private var contentType: String?
+    private var validator: String?
+    private var transfer: ProgressiveRangeTransfer?
+    private var failure: Error?
+    private var warmCursor: Int64?
+    private var warmEnd: Int64 = 0
+    private var lastRead: Int64 = 0
+
+    private init(url: URL, origin: URL, headers: [String: String]) {
+        self.url = url; self.origin = origin; self.headers = headers
+        super.init()
+        callbacks.maxConcurrentOperationCount = 1
+        callbacks.underlyingQueue = queue
+    }
+    static func assetURL(_ url: URL) -> URL {
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: true)
+        parts?.scheme = "nightwell-progressive"
+        return parts?.url ?? url
+    }
+    static func asset(_ url: URL, origin: URL, headers: [String: String]) -> AVURLAsset {
+        let asset = AVURLAsset(url: assetURL(url))
+        let loader = ProgressiveHTTPSLoader(url: url, origin: origin, headers: headers)
+        asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+        objc_setAssociatedObject(asset, &association, loader, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return asset
+    }
+    static func warm(_ asset: AVURLAsset, bytes: Int, fromPlayhead: Bool = false) {
+        guard let loader = objc_getAssociatedObject(asset, &association) as? ProgressiveHTTPSLoader else { return }
+        loader.queue.async { [weak loader] in
+            guard let loader, loader.failure == nil else { return }
+            let start = fromPlayhead ? loader.lastRead : 0
+            let aligned = (start / Int64(blockSize)) * Int64(blockSize)
+            loader.warmCursor = aligned
+            loader.warmEnd = aligned + Int64(min(max(bytes, blockSize), 2 * 1024 * 1024))
+            loader.pump()
+        }
+    }
+    static func stopWarm(_ asset: AVURLAsset?) {
+        guard let asset, let loader = objc_getAssociatedObject(asset, &association) as? ProgressiveHTTPSLoader else { return }
+        loader.queue.async { [weak loader] in loader?.warmCursor = nil }
+    }
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+                        shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
+        pending.append(request); pump(); return true
+    }
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+                        didCancel request: AVAssetResourceLoadingRequest) {
+        pending.removeAll { $0 === request }
+    }
+    private func cache(_ data: Data, at offset: Int64) {
+        blocks[offset] = data
+        order.removeAll { $0 == offset }; order.append(offset)
+        while order.count > Self.maximumBlocks { blocks.removeValue(forKey: order.removeFirst()) }
+    }
+    private func fail(_ error: Error) {
+        failure = error; warmCursor = nil
+        let waiting = pending; pending.removeAll()
+        for request in waiting where !request.isCancelled { request.finishLoading(with: error) }
+    }
+    private func fetch(_ offset: Int64) {
+        guard transfer == nil else { return }
+        let end = offset + Int64(Self.blockSize) - 1
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        request.allHTTPHeaderFields = headers
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+        if let validator { request.setValue(validator, forHTTPHeaderField: "If-Range") }
+        let work = ProgressiveRangeTransfer(origin: origin, request: request, start: offset, end: end) { [weak self] result in
+            guard let self else { return }
+            self.transfer = nil
+            switch result {
+            case let .success((data, length, validator)):
+                if let total = self.total, total != length { self.fail(URLError(.badServerResponse)); return }
+                if let old = self.validator, validator != old { self.fail(URLError(.badServerResponse)); return }
+                if offset == 0 && self.contentType == nil {
+                    guard let ext = AuraAudioContainer.fileExtension(Data(data.prefix(12))),
+                          let type = UTType(filenameExtension: ext) else {
+                        self.fail(URLError(.cannotDecodeContentData)); return
+                    }
+                    self.contentType = type.identifier
+                }
+                self.total = length; self.validator = validator
+                self.cache(data, at: offset); self.pump()
+            case let .failure(error): self.fail(error)
+            }
+        }
+        transfer = work; work.begin(on: callbacks)
+    }
+    private func pump() {
+        pending.removeAll { $0.isCancelled }
+        if let failure { fail(failure); return }
+        while let request = pending.first {
+            guard let total, let contentType else { fetch(0); return }
+            if let info = request.contentInformationRequest {
+                info.contentType = contentType; info.contentLength = total
+                info.isByteRangeAccessSupported = true
+            }
+            if let data = request.dataRequest {
+                let start = max(data.requestedOffset, data.currentOffset)
+                guard start >= 0, start <= total, data.requestedOffset >= 0,
+                      data.requestedOffset <= total, data.requestedLength >= 0 else {
+                    pending.removeFirst(); request.finishLoading(with: URLError(.badServerResponse)); continue
+                }
+                let end = data.requestsAllDataToEndOfResource ? total :
+                    data.requestedOffset + min(Int64(data.requestedLength), total - data.requestedOffset)
+                if start < end {
+                    let block = (start / Int64(Self.blockSize)) * Int64(Self.blockSize)
+                    guard let bytes = blocks[block] else { fetch(block); return }
+                    let from = Int(start - block), count = min(bytes.count - from, Int(end - start))
+                    guard count > 0 else { fail(URLError(.badServerResponse)); return }
+                    lastRead = start + Int64(count)
+                    order.removeAll { $0 == block }; order.append(block)
+                    data.respond(with: bytes.subdata(in: from..<(from + count)))
+                    // respond advances currentOffset; yield if the decoder
+                    // cancels while processing a large all-data request.
+                    if lastRead < end {
+                        queue.async { [weak self] in self?.pump() }
+                        return
+                    }
+                }
+            }
+            pending.removeFirst()
+            if !request.isCancelled { request.finishLoading() }
+        }
+        guard transfer == nil else { return }
+        while let cursor = warmCursor, cursor < warmEnd, cursor < (total ?? Int64.max) {
+            if blocks[cursor] != nil { warmCursor = cursor + Int64(Self.blockSize); continue }
+            fetch(cursor); return
+        }
+        warmCursor = nil
+    }
+}
