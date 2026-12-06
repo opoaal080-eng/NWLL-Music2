@@ -356,7 +356,7 @@ final class NativePlayer {
     }
 
     private func beginPreparedNext(at destination: Int, manual: Bool = false,
-                                   forwardButton: Bool = false) {
+                                   forwardButton: Bool = false, retryingRoute: Bool = false) {
         guard pendingNextIndex == nil, !waveWaiting,
               tracks.indices.contains(destination), let origin else { return }
         failedForwardTrackID = nil
@@ -364,6 +364,7 @@ final class NativePlayer {
         pendingManualSelection = manual
         pendingForwardButton = forwardButton
         let track = tracks[destination]
+        if !retryingRoute && current?.id != track.id { resetStreamRoute(for: track) }
         let saved = OfflineStore.audio(origin: origin,
             account: track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount,
             id: track.id)
@@ -444,7 +445,7 @@ final class NativePlayer {
         cancelPendingNext()
         if let destination, tracks.indices.contains(destination),
            wantsPlay, advanceStreamRoute(for: tracks[destination]) {
-            beginPreparedNext(at: destination, manual: manuallySelected, forwardButton: wasForwardButton)
+            beginPreparedNext(at: destination, manual: manuallySelected, forwardButton: wasForwardButton, retryingRoute: true)
             return
         }
         // A manual Next request must show a failure before a further press
@@ -480,7 +481,7 @@ final class NativePlayer {
         cancelPendingNext()
         nextAsset = asset
         nextAssetID = tracks[destination].id
-        switchDirectly(to: destination)
+        switchDirectly(to: destination, preparedRoute: true)
     }
 
     private func switchForward(to destination: Int) {
@@ -489,7 +490,7 @@ final class NativePlayer {
         switchDirectly(to: destination)
     }
 
-    private func switchDirectly(to destination: Int) {
+    private func switchDirectly(to destination: Int, preparedRoute: Bool = false) {
         guard tracks.indices.contains(destination) else { return }
         index = destination
         let remaining = queuedIDs.intersection(tracks.dropFirst(index + 1).map { $0.id })
@@ -509,7 +510,7 @@ final class NativePlayer {
             return
         }
         fadeNextAutomatically = true
-        load()
+        load(preparedRoute: preparedRoute)
         play()
     }
 
@@ -1338,11 +1339,13 @@ final class NativePlayer {
         return true
     }
 
-    private func resetStreamRoute(for track: NativeTrack) {
-        failedStreamRoutes[track.id] = nil
-        streamRouteOverrides[track.id] = nil
-        compatibilityAttempted.remove(track.id)
-        nativeFILEOnly.remove(track.id)
+    private func resetStreamRoute(for track: NativeTrack) { resetStreamRoute(id: track.id) }
+
+    private func resetStreamRoute(id: String) {
+        failedStreamRoutes[id] = nil
+        streamRouteOverrides[id] = nil
+        compatibilityAttempted.remove(id)
+        nativeFILEOnly.remove(id)
     }
 
     private func streamPath(for track: NativeTrack) -> String {
@@ -1510,7 +1513,7 @@ final class NativePlayer {
         UIApplication.shared.endBackgroundTask(task)
     }
 
-    private func load(position: Double = 0, recovering: Bool = false) {
+    private func load(position: Double = 0, recovering: Bool = false, preparedRoute: Bool = false) {
         cancelCompatibilityDownload()
         cancelPausedWarmup()
         let resumeOnReady = wantsPlay && (awaitingTransportResume || transportRampTimer != nil)
@@ -1536,8 +1539,10 @@ final class NativePlayer {
         itemGeneration = UUID(); let generation = itemGeneration
         guard let current, let origin else { return }
         if !recovering && diagnosticsTrack != current.id {
-            // A previous playback's fallback must not become the next session's primary route.
-            resetStreamRoute(for: current)
+            // Retire fallback state when leaving a track; a later selection starts with HTTPS.
+            // Preserve a fallback already verified by the current prepared handoff.
+            if !diagnosticsTrack.isEmpty { resetStreamRoute(id: diagnosticsTrack) }
+            if !preparedRoute { resetStreamRoute(for: current) }
         }
         if diagnosticsTrack != current.id { diagnosticsTrack = current.id; lastAudioFailure = "" }
         let personalScope = origin.absoluteString + "|" + offlineAccount
