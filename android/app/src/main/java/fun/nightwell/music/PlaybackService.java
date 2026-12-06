@@ -116,7 +116,7 @@ public final class PlaybackService extends MediaSessionService {
                 if(offset>0&&(player.getShuffleModeEnabled()||first+offset>=player.getMediaItemCount()))break;
                 MediaItem item=player.getMediaItemAt(first+offset);
                 if(item.localConfiguration==null||"file".equals(item.localConfiguration.uri.getScheme())
-                        ||item.mediaId.equals(current))continue;
+                        ||item.mediaId.equals(current)||!MimeTypes.APPLICATION_M3U8.equals(item.localConfiguration.mimeType))continue;
                 try{
                     MediaSource source=mediaSource(item);
                     nextPreloader.add(source,offset+1);pausedPreloads.add(source.getMediaItem());
@@ -125,6 +125,7 @@ public final class PlaybackService extends MediaSessionService {
             if(!pausedPreloads.isEmpty()){
                 nextPreloader.setCurrentPlayingIndex(0);nextPreloader.invalidate();
             }
+            scheduleNextFilePrefetch();
         };
         waveHandler.postDelayed(pausedPreloadWork,2000);
     }
@@ -329,6 +330,39 @@ public final class PlaybackService extends MediaSessionService {
     private Runnable bufferingWatchdog;
     private int bufferingRecoveries;
     private String bufferingTrack="";
+    private final java.util.Map<String,java.util.Set<String>> failedRoutes=new java.util.HashMap<>();
+    private String lastAudioFailure="";
+    private boolean switchingRoute;
+    private String audioRoute(MediaItem item){
+        if(item==null||item.localConfiguration==null)return "—";
+        if("file".equals(item.localConfiguration.uri.getScheme()))return "Локальный файл";
+        return MimeTypes.APPLICATION_M3U8.equals(item.localConfiguration.mimeType)?"HLS":"Progressive HTTPS";
+    }
+    private boolean fallbackStream(){
+        if(switchingRoute||player==null||!player.getPlayWhenReady()||!networkValidated())return false;
+        MediaItem current=player.getCurrentMediaItem();
+        if(current==null||current.localConfiguration==null||!"https".equals(current.localConfiguration.uri.getScheme())||!ServerAddress.sameOrigin(origin,current.localConfiguration.uri.toString()))return false;
+        String id=current.mediaId;if(!id.matches("[A-Za-z0-9_-]{1,80}"))return false;
+        String previous=current.localConfiguration.uri.toString();
+        if(!previous.contains("/api/stream/")&&!previous.contains("/api/audio-quality/stream/"))return false;
+        java.util.Set<String> failed=failedRoutes.computeIfAbsent(id,k->new java.util.HashSet<>());failed.add(previous);
+        String file=origin+"api/stream/"+id+"?cache=1&format=file",hls=origin+"api/stream/"+id+"?cache=1&format=hls";
+        String next=!failed.contains(file)?file:!failed.contains(hls)?hls:null;
+        if(next==null)return false;
+        boolean useHls=next.equals(hls);
+        MediaItem replacement=current.buildUpon().setUri(next).setMimeType(useHls?MimeTypes.APPLICATION_M3U8:null).setCustomCacheKey(null).build();
+        int index=player.getCurrentMediaItemIndex();long position=Math.max(lastGoodPositionMs,player.getCurrentPosition());
+        switchingRoute=true;
+        try{
+            cancelPreparedNext();cancelStreamRetry();cancelBufferingWatchdog();audioPrefetchGeneration++;
+            MediaSource source=mediaSource(replacement);
+            player.addMediaSource(index+1,source);player.seekTo(index+1,Math.max(0,position));player.removeMediaItem(index);
+            player.prepare();player.play();
+            error="";lastAudioFailure="Переход "+audioRoute(current)+" → "+audioRoute(replacement);
+            return true;
+        }catch(RuntimeException failure){android.util.Log.w("NightwellMusic","Audio fallback failed",failure);return false;}
+        finally{switchingRoute=false;}
+    }
     private void cancelBufferingWatchdog(){
         if(bufferingWatchdog!=null){
             waveHandler.removeCallbacks(bufferingWatchdog);
@@ -340,6 +374,7 @@ public final class PlaybackService extends MediaSessionService {
         if(player==null||player.getPlaybackState()!=Player.STATE_BUFFERING||
            !player.getPlayWhenReady())return;
         final String id=activeMediaId();
+        final long bufferedBefore=player.getTotalBufferedDuration();
         if(!id.equals(bufferingTrack)){
             bufferingTrack=id;
             bufferingRecoveries=0;
@@ -350,6 +385,8 @@ public final class PlaybackService extends MediaSessionService {
                player.getPlaybackState()!=Player.STATE_BUFFERING||
                !player.getPlayWhenReady())return;
             if(waitForNetwork())return;
+            if(player.getTotalBufferedDuration()>bufferedBefore+500&&bufferingRecoveries<2){bufferingRecoveries++;watchBuffering();return;}
+            if(fallbackStream())return;
             if(bufferingRecoveries>=2){
                 player.pause();error="Соединение нестабильно. Нажми воспроизведение, чтобы повторить загрузку.";
                 return;
@@ -372,7 +409,7 @@ public final class PlaybackService extends MediaSessionService {
     String playbackDiagnostics() {
         String prepared = readyAfterMs < 0 ? "…" : String.format(java.util.Locale.ROOT, "%.2f с", readyAfterMs / 1000.0);
         String sounded = audibleAfterMs < 0 ? "…" : String.format(java.util.Locale.ROOT, "%.2f с", audibleAfterMs / 1000.0);
-        return "Подготовка: " + prepared + " · Звук: " + sounded + " · Остановки: " + bufferingStalls;
+        return "NAS · "+audioRoute(player==null?null:player.getCurrentMediaItem())+" · Буфер: "+(player==null?0:player.getTotalBufferedDuration()/1000)+" с\nПодготовка: " + prepared + " · Звук: " + sounded + " · Остановки: " + bufferingStalls+(lastAudioFailure.isEmpty()?"":"\n"+lastAudioFailure);
     }
     private void beginTrackTiming(MediaItem track) {
         String id = track == null ? "" : track.mediaId;
@@ -398,33 +435,33 @@ public final class PlaybackService extends MediaSessionService {
     // Never compete with the current track until it has an adequate buffer.
     private void scheduleNextFilePrefetch() {
         final int generation = ++audioPrefetchGeneration;
+        final String scope=cacheScope;
         waveHandler.postDelayed(() -> {
-            if (generation != audioPrefetchGeneration || !player.isPlaying()
-                    || player.getTotalBufferedDuration() < 8000 || cachedSources == null) return;
-            int next = player.getNextMediaItemIndex();
-            if (next == C.INDEX_UNSET) return;
-            MediaItem item = player.getMediaItemAt(next);
-            if (item.localConfiguration == null || MimeTypes.APPLICATION_M3U8.equals(item.localConfiguration.mimeType)) return;
-            Uri uri = item.localConfiguration.uri;
-            if (!"https".equals(uri.getScheme()) || !ServerAddress.sameOrigin(origin, uri.toString())
-                    || uri.getPath() == null || !uri.getPath().startsWith("/api/stream/")) return;
-            audioPrefetchIO.execute(() -> {
-                if (generation != audioPrefetchGeneration) return;
-                DataSource reader = cachedSources.createDataSource();
-                try {
-                    reader.open(new DataSpec.Builder().setUri(uri).setLength(65536).build());
-                    byte[] bytes = new byte[8192];
-                    int remaining = 65536, n;
-                    while (remaining > 0 && generation == audioPrefetchGeneration
-                            && (n = reader.read(bytes, 0, Math.min(bytes.length, remaining))) != C.RESULT_END_OF_INPUT) {
-                        if (n <= 0) break;
-                        remaining -= n;
-                    }
-                } catch (Exception ignored) {
-                    // Prefetch must never prevent normal playback.
-                } finally { try { reader.close(); } catch (Exception ignored) {} }
+            if(generation!=audioPrefetchGeneration||!scope.equals(cacheScope)||(!player.isPlaying()&&!pauseBufferRequested)||cachedSources==null)return;
+            long duration=player.getDuration(),remaining=duration==C.TIME_UNSET?Long.MAX_VALUE:Math.max(0,duration-player.getCurrentPosition());
+            if(player.getTotalBufferedDuration()<Math.min(8000L,remaining))return;
+            int first=player.getNextMediaItemIndex();if(first==C.INDEX_UNSET||first==player.getCurrentMediaItemIndex())return;
+            int limit=pauseBufferRequested&&unmeteredConnection()&&!player.getShuffleModeEnabled()?3:1;
+            java.util.ArrayList<Uri> urls=new java.util.ArrayList<>();
+            for(int offset=0;offset<limit&&first+offset<player.getMediaItemCount();offset++){
+                MediaItem item=player.getMediaItemAt(first+offset);
+                if(item.localConfiguration==null||MimeTypes.APPLICATION_M3U8.equals(item.localConfiguration.mimeType))continue;
+                Uri uri=item.localConfiguration.uri;
+                if("https".equals(uri.getScheme())&&ServerAddress.sameOrigin(origin,uri.toString())&&uri.getPath()!=null&&uri.getPath().startsWith("/api/stream/")&&"file".equals(uri.getQueryParameter("format")))urls.add(uri);
+            }
+            if(urls.isEmpty())return;
+            audioPrefetchIO.execute(()->{
+                for(Uri uri:urls){
+                    if(generation!=audioPrefetchGeneration||!scope.equals(cacheScope))return;
+                    DataSource reader=cachedSources.createDataSource();
+                    try{
+                        int remainingBytes=512*1024;reader.open(new DataSpec.Builder().setUri(uri).setLength(remainingBytes).build());
+                        byte[] bytes=new byte[16384];int n;
+                        while(remainingBytes>0&&generation==audioPrefetchGeneration&&scope.equals(cacheScope)&&(n=reader.read(bytes,0,Math.min(bytes.length,remainingBytes)))!=C.RESULT_END_OF_INPUT){if(n<=0)break;remainingBytes-=n;}
+                    }catch(Exception ignored){}finally{try{reader.close();}catch(Exception ignored){}}
+                }
             });
-        }, 850);
+        },850);
     }
     private float baseVolume=1f;
     private float trackVolume=1f;
@@ -624,6 +661,7 @@ public final class PlaybackService extends MediaSessionService {
                     // Do not interfere with an explicit prepared-source handoff.
                     if(pendingNextItem==null&&handedOffItem==null)
                         player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
+                    scheduleNextFilePrefetch();
                 }
                 waveHandler.removeCallbacks(fadeTick);if(playing)waveHandler.post(fadeTick);
             }
@@ -669,6 +707,9 @@ public final class PlaybackService extends MediaSessionService {
             @Override public void onPlayerError(androidx.media3.common.PlaybackException ex) {
                 android.util.Log.e("NightwellMusic","Playback failed: "+ex.getErrorCodeName(),ex);
                 cancelBufferingWatchdog();releaseHandedOff();
+                lastAudioFailure=ex.getErrorCodeName();
+                if(waitForNetwork())return;
+                if(fallbackStream())return;
                 if (scheduleStreamRetry(ex)) return;
                 player.pause();
                 String detail=ex.getErrorCodeName();
@@ -878,6 +919,7 @@ public final class PlaybackService extends MediaSessionService {
         for(MediaItem item:prepared.items){
             items.add(mediaSource(item));
         }
+        audioPrefetchGeneration++;failedRoutes.clear();lastAudioFailure="";
         clearMoment(momentID);clearSmartRepeat();cancelPreparedNext();failedNext.clear();cancelStreamRetry();retriedTrackId="";streamRetryCount=0;
             waveActive=false;cancelWaveRequest();
             player.stop();player.setPlayWhenReady(false);
@@ -905,7 +947,8 @@ public final class PlaybackService extends MediaSessionService {
             player.prepare();
     }
     void play() {
-        queuePlayRequested=true;pauseBufferRequested=false;clearPausedPreloads();
+        queuePlayRequested=true;pauseBufferRequested=false;clearPausedPreloads();audioPrefetchGeneration++;
+        if(!error.isEmpty()&&player.getCurrentMediaItem()!=null)failedRoutes.remove(activeMediaId());
         cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; error="";
         if(player.getCurrentMediaItem()!=null && !player.getPlayWhenReady()) {
             startupAt=android.os.SystemClock.elapsedRealtime();
@@ -917,7 +960,7 @@ public final class PlaybackService extends MediaSessionService {
         player.play();refillWave();
     }
     void pause() { queuePlayRequested=false;pauseBufferRequested=true;networkResume.cancel();cancelPreparedNext();cancelStreamRetry();capturePausePosition();player.pause();schedulePausedPreloads();refillWave(); }
-    void stop() { pauseBufferRequested=false;queuePlayRequested=false;clearPausedPreloads();networkResume.cancel();cancelQueueBuild();clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
+    void stop() { pauseBufferRequested=false;queuePlayRequested=false;clearPausedPreloads();failedRoutes.clear();lastAudioFailure="";networkResume.cancel();cancelQueueBuild();clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
         // The account-scoped LRU cache remains available for fast replay.
     }
     void seek(double seconds) {
@@ -1020,7 +1063,6 @@ public final class PlaybackService extends MediaSessionService {
         java.io.File saved=OfflineStore.audioForOwner(this,base,account,track.optString("_offline_account",account),id);
         if(saved!=null)return new MediaItem.Builder().setMediaId(id).setUri(Uri.fromFile(saved)).setMimeType(track.optString("_mime","audio/mp4")).setMediaMetadata(metadata.build()).build();
         if(track.optBoolean("_offline",false))throw new java.io.IOException("Offline file missing");
-        boolean remote=StreamPolicy.usesHls(track.optBoolean("is_remote",false),track.optString("source"),track.optString("source_url"));
         String chosenQuality=getSharedPreferences("playback",MODE_PRIVATE)
             .getString("nw-audio-quality","auto");
         String quality=("low".equals(chosenQuality)||"economy".equals(chosenQuality))?
@@ -1031,11 +1073,10 @@ public final class PlaybackService extends MediaSessionService {
                 .getString("nw-quality-ready-origin",""));
         boolean soundcloud=track.optString("source").toLowerCase(java.util.Locale.ROOT).contains("soundcloud") ||
             track.optString("source_url").toLowerCase(java.util.Locale.ROOT).contains("soundcloud.com/");
-        String stream=(supported&&soundcloud&&("economy".equals(quality)||"high".equals(quality)))?
-            base+"api/audio-quality/stream/"+id+"?quality="+quality+"&format=hls":
-            base+"api/stream/"+id+"?cache=1&format="+(remote?"hls":"file");
+        boolean explicitQuality=supported&&soundcloud&&("economy".equals(quality)||"high".equals(quality));
+        String stream=explicitQuality?base+"api/audio-quality/stream/"+id+"?quality="+quality+"&format=hls":base+"api/stream/"+id+"?cache=1&format=file";
         MediaItem.Builder item=new MediaItem.Builder().setMediaId(id).setUri(stream).setMediaMetadata(metadata.build());
-        if(remote||(supported&&soundcloud&&("economy".equals(quality)||"high".equals(quality))))item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        if(explicitQuality)item.setMimeType(MimeTypes.APPLICATION_M3U8);
         return item.build();
     }
     private void cancelWaveRequest() {
