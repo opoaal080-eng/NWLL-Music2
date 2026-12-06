@@ -83,7 +83,8 @@ final class NativeAPI {
         if(updates!=null)for(int i=0;i<updates.length();i++){JSONObject x=updates.getJSONObject(i);byId.put(x.getString("id"),x);}
         return new JSONArray(byId.values());
     }
-    synchronized JSONObject libraryDelta(String owner){
+    private final Object nasLock=new Object();
+    JSONObject libraryDelta(String owner){synchronized(nasLock){
         if(!owner.equals(nasOwner)){nasOwner=owner;nasRevision="";nasState=null;}
         try{
             HttpURLConnection c=connection("api/v2/library/delta?since="+nasRevision);
@@ -117,7 +118,7 @@ final class NativeAPI {
             if(ex.status==404){nasRevision="";nasState=null;context.getSharedPreferences("nas-capabilities",Context.MODE_PRIVATE).edit().remove(origin).apply();}
             return null;
         }catch(Exception ex){return null;}
-    }
+    }}
     JSONObject request(String path) throws Exception{return request(path,"GET",null);}
     void close(){
         HttpURLConnection[] pending;
