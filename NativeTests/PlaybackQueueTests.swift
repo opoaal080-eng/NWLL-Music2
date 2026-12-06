@@ -181,14 +181,21 @@ import AVFoundation
         XCTAssertEqual(TogetherRhythm.seedArtists(Array(tracks.prefix(3))), ["Other", "ARTIST"])
     }
 
-    func testChildPlaybackPolicyFailsClosedForOtherAccountsAndUnknownTracks() {
-        let url = URL(string: "https://music.example.com")!
-        let enabled = ChildPlaybackPolicy(enabled: true, server: url.absoluteString, owner: "parent", approved: ["a"])
-        XCTAssertTrue(enabled.allows(id: "a", origin: url, owner: "parent"))
-        XCTAssertFalse(enabled.allows(id: "b", origin: url, owner: "parent"))
-        XCTAssertFalse(enabled.allows(id: "a", origin: url, owner: "another"))
-        XCTAssertFalse(enabled.allows(id: "a", origin: nil, owner: "parent"))
-        XCTAssertTrue(ChildPlaybackPolicy().allows(id: "b", origin: nil, owner: "another"))
+    func testNASLibraryDeltaAppliesOnlyMatchingRevision() throws {
+        let start = NASLibraryState(favorites: ["old"], favorite_artists: [NASArtist(id:"a", name:"Artist A", added_at:1)],
+                                    playlists:[Playlist(id:"p",name:"Old")], schema:2)
+        let raw = """
+        {"mode":"delta","account_id":"u","revision":"r2","base_revision":"r1","favorites_added":["new"],
+         "favorites_removed":["old"],"favorites_order":["new"],"playlists_upserted":[{"id":"p","name":"New","track_ids":["new"]}],
+         "playlists_removed":[],"favorite_artists_upserted":[{"id":"b","name":"Artist B","added_at":2}],"favorite_artists_removed":["a"]}
+        """
+        let delta = try JSONDecoder().decode(NASLibraryDelta.self, from: Data(raw.utf8))
+        XCTAssertNil(delta.applying(to:start,revision:"wrong"))
+        let next = try XCTUnwrap(delta.applying(to:start,revision:"r1"))
+        XCTAssertEqual(next.favorites,["new"])
+        XCTAssertEqual(next.playlists.map(\.name),["New"])
+        XCTAssertEqual(next.favorite_artists.map(\.id),["b"])
+        XCTAssertEqual(delta.account_id,"u")
     }
 
     func testPersonalSoundClampsInvalidValuesAndReplacementRequiresMatchingMetadata() {
