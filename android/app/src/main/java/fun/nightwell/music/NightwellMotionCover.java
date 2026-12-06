@@ -23,11 +23,13 @@ import android.widget.ImageView;
 public final class NightwellMotionCover extends ImageView {
     private final Paint fadeMask=new Paint(Paint.ANTI_ALIAS_FLAG);
     private AnimatorSet motion;
+    private final boolean feathered;
 
-    public NightwellMotionCover(Context context){super(context);setLayerType(View.LAYER_TYPE_HARDWARE,null);}
+    public NightwellMotionCover(Context context){this(context,true);}
+    NightwellMotionCover(Context context,boolean feathered){super(context);this.feathered=feathered;setLayerType(View.LAYER_TYPE_HARDWARE,null);}
 
     @Override protected void onDraw(Canvas canvas){
-        if(getWidth()<=0||getHeight()<=0){super.onDraw(canvas);return;}
+        if(!feathered||getWidth()<=0||getHeight()<=0){super.onDraw(canvas);return;}
         int layer=canvas.saveLayer(0,0,getWidth(),getHeight(),null);
         super.onDraw(canvas);
         float height=getHeight();

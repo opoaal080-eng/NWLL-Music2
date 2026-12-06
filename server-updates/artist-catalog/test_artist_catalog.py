@@ -84,6 +84,35 @@ class ArtistDirectoryTests(unittest.TestCase):
         self.assertIsNone(self.directory.profile(self.owner, "Второй")["artist"]["image_url"])
         self.assertNotIn("artist_image_url", profile["tracks"][0])
 
+    def test_explicit_photo_survives_restart_and_host_changes_are_respected(self):
+        self.directory.record(self.owner, [{
+            "id": "persistent-photo", "title": "Сон", "artist": "Первый",
+            "artist_image_url": "https://cdn.nightwell.test/portrait.webp",
+            "artist_image_artist": "Первый"
+        }])
+        reopened = catalog.ArtistDirectory(self.db, self.images, {"cdn.nightwell.test"})
+        self.assertEqual(reopened.profile(self.owner, "Первый")["artist"]["image_url"],
+                         "https://cdn.nightwell.test/portrait.webp")
+        restricted = catalog.ArtistDirectory(self.db, self.images, {"other.example"})
+        self.assertIsNone(restricted.profile(self.owner, "Первый")["artist"]["image_url"])
+
+    def test_local_portrait_and_banner_and_explicit_followers(self):
+        photos = Path(self.temp.name) / "portraits"
+        photos.mkdir()
+        directory = catalog.ArtistDirectory(self.db, self.images, {"cdn.nightwell.test"}, photos)
+        directory.record(self.owner, self.tracks)
+        aid = catalog.artist_id("Первый")
+        (photos / (aid + ".jpg")).write_bytes(b"fixture")
+        (photos / (aid + "-banner.png")).write_bytes(b"fixture")
+        self.images.write_text(json.dumps({"Первый": {"followers_count": 123}}), encoding="utf-8")
+        profile = directory.profile(self.owner, "Первый")["artist"]
+        self.assertTrue(profile["image_url"].startswith("/api/artists/image/" + aid + "/portrait?v="))
+        self.assertTrue(profile["banner_url"].startswith("/api/artists/image/" + aid + "/banner?v="))
+        self.assertEqual(profile["followers_count"], 123)
+        self.assertIsNone(directory.portrait_file("../private", "portrait"))
+        self.assertIsNone(directory.portrait_file(aid, "../private"))
+        self.assertIsNone(directory.profile(self.owner, "Второй")["artist"]["followers_count"])
+
     def test_insecure_metadata_not_reindexed(self):
         self.directory.record(self.owner, [dict(
             self.tracks[0], email="private@example.com", api_key="super-secret")])

@@ -10,8 +10,40 @@ actor CoverImagePipeline {
 
     private let decoded = NSCache<NSString, UIImage>()
     private let compressed = NSCache<NSString, NSData>()
-    private var pendingData: [String: Task<Data?, Never>] = [:]
-    private var pendingImages: [String: Task<UIImage?, Never>] = [:]
+    private struct Pending<Value: Sendable>: Sendable {
+        let id: UUID
+        let task: Task<Value?, Never>
+        var users: Set<UUID>
+    }
+    private var pendingData: [String: Pending<Data>] = [:]
+    private var pendingImages: [String: Pending<UIImage>] = [:]
+
+    private func releaseImage(_ key: String, id: UUID, user: UUID) {
+        guard var entry = pendingImages[key], entry.id == id else { return }
+        entry.users.remove(user)
+        if entry.users.isEmpty {
+            entry.task.cancel()
+            pendingImages[key] = nil
+        } else { pendingImages[key] = entry }
+    }
+
+    private func releaseData(_ key: String, id: UUID, user: UUID) {
+        guard var entry = pendingData[key], entry.id == id else { return }
+        entry.users.remove(user)
+        if entry.users.isEmpty {
+            entry.task.cancel()
+            pendingData[key] = nil
+        } else { pendingData[key] = entry }
+    }
+    private var variants: [String: Set<Int>] = [:]
+
+    func cachedArtwork(for url: URL) -> UIImage? {
+        let key = url.absoluteString
+        for size in (variants[key] ?? []).sorted(by: >) {
+            if let image = decoded.object(forKey: "\(key)#\(size)" as NSString) { return image }
+        }
+        return nil
+    }
     // Bad/unavailable provider artwork can otherwise be re-requested by
     // every row in a recycled list, even while the network is struggling.
     private var retryAfter: [String: Date] = [:]
@@ -44,10 +76,12 @@ actor CoverImagePipeline {
         compressed.countLimit = 100
 
         let configuration = URLSessionConfiguration.default
+        // Versioned cache is intentionally separate from pre-v2 artwork.
+        // The previous builds could retain modified cover thumbnails.
         configuration.urlCache = URLCache(
             memoryCapacity: 28 * 1024 * 1024,
             diskCapacity: 160 * 1024 * 1024,
-            diskPath: "nightwell-cover-thumbnails"
+            diskPath: "nightwell-cover-thumbnails-raw-v2"
         )
         configuration.httpCookieStorage = .shared
         configuration.httpShouldSetCookies = true
@@ -74,14 +108,23 @@ actor CoverImagePipeline {
     }
 
     func image(for url: URL, maxPixel: Int = 160, retryFailure: Bool = false) async -> UIImage? {
+        guard !Task.isCancelled else { return nil }
         let dimension = min(1200, max(96, maxPixel))
         let key = "\(url.absoluteString)#\(dimension)"
         if let hit = decoded.object(forKey: key as NSString) { return hit }
-        if !retryFailure && skipTemporarily(url.absoluteString) { return nil }
-        if let inFlight = pendingImages[key] { return await inFlight.value }
-
-        let task = Task<UIImage?, Never>(priority: .userInitiated) {
-            guard let bytes = await self.data(for: url, retryFailure: retryFailure), !bytes.isEmpty else { return nil }
+        if !retryFailure && skipTemporarily(url.absoluteString) {
+            return cachedArtwork(for: url)
+        }
+        let user = UUID()
+        let entry: Pending<UIImage>
+        if var inFlight = pendingImages[key] {
+            inFlight.users.insert(user)
+            pendingImages[key] = inFlight
+            entry = inFlight
+        } else {
+        let task = Task<UIImage?, Never>(priority: .utility) {
+            guard let bytes = await self.data(for: url, retryFailure: retryFailure), !bytes.isEmpty,
+                  !Task.isCancelled else { return nil }
             // ImageIO's thumbnail creation handles orientation without decoding
             // the original multi-megapixel cover into a main-thread UIImage.
             return await Task.detached(priority: .utility) {
@@ -97,30 +140,52 @@ actor CoverImagePipeline {
                 return UIImage(cgImage: thumbnail)
             }.value
         }
-        pendingImages[key] = task
-        let result = await task.value
+            entry = Pending(id: UUID(), task: task, users: [user])
+            pendingImages[key] = entry
+        }
+        let result = await withTaskCancellationHandler(operation: {
+            await entry.task.value
+        }, onCancel: {
+            Task { await self.releaseImage(key, id: entry.id, user: user) }
+        })
+        guard pendingImages[key]?.id == entry.id else { return Task.isCancelled ? nil : result }
         pendingImages[key] = nil
         if let result, let cgImage = result.cgImage {
             decoded.setObject(result, forKey: key as NSString,
                               cost: cgImage.bytesPerRow * cgImage.height)
+            if variants.count >= 256 && variants[url.absoluteString] == nil {
+                for old in Array(variants.keys.prefix(64)) { variants.removeValue(forKey: old) }
+            }
+            variants[url.absoluteString, default: []].insert(dimension)
             retryAfter.removeValue(forKey: url.absoluteString)
         } else if result == nil && !Task.isCancelled {
+            // A server may return HTML or a temporary placeholder with HTTP
+            // 200. Do not cache undecodable bytes forever.
+            compressed.removeObject(forKey: url.absoluteString as NSString)
+            session.configuration.urlCache?.removeCachedResponse(for: URLRequest(url: url))
             markUnavailable(url.absoluteString)
         }
-        return result
+        return Task.isCancelled ? nil : result
     }
 
     private func data(for url: URL, retryFailure: Bool = false) async -> Data? {
+        guard !Task.isCancelled else { return nil }
         let key = url.absoluteString
         if let hit = compressed.object(forKey: key as NSString) { return hit as Data }
         if !retryFailure && skipTemporarily(key) { return nil }
-        if let inFlight = pendingData[key] { return await inFlight.value }
-        let task = Task<Data?, Never>(priority: .userInitiated) {
+        let user = UUID()
+        let entry: Pending<Data>
+        if var inFlight = pendingData[key] {
+            inFlight.users.insert(user)
+            pendingData[key] = inFlight
+            entry = inFlight
+        } else {
+        let task = Task<Data?, Never>(priority: .utility) {
             do {
                 var request = URLRequest(url: url)
                 // Cover URLs are content-addressed; reuse downloaded images even
                 // when the API serves conservative cache headers.
-                request.cachePolicy = .returnCacheDataElseLoad
+                request.cachePolicy = retryFailure ? .reloadIgnoringLocalCacheData : .returnCacheDataElseLoad
                 // Authenticate Nightwell covers only, never an external image CDN.
                 let configured = UserDefaults.standard.string(forKey: "nightwell.server") ?? "https://music.nightwell.fun/"
                 if let origin = ServerAddress.validated(configured),
@@ -133,14 +198,22 @@ actor CoverImagePipeline {
                 let (bytes, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse,
                       (200..<300).contains(http.statusCode),
-                      bytes.count > 0, bytes.count <= 8 * 1024 * 1024 else { return nil }
+                      bytes.count > 0, bytes.count <= 8 * 1024 * 1024,
+                      CGImageSourceCreateWithData(bytes as CFData, nil) != nil else { return nil }
                 return bytes
             } catch {
                 return nil
             }
         }
-        pendingData[key] = task
-        let result = await task.value
+            entry = Pending(id: UUID(), task: task, users: [user])
+            pendingData[key] = entry
+        }
+        let result = await withTaskCancellationHandler(operation: {
+            await entry.task.value
+        }, onCancel: {
+            Task { await self.releaseData(key, id: entry.id, user: user) }
+        })
+        guard pendingData[key]?.id == entry.id else { return Task.isCancelled ? nil : result }
         pendingData[key] = nil
         if let result {
             compressed.setObject(result as NSData, forKey: key as NSString, cost: result.count)
@@ -148,7 +221,7 @@ actor CoverImagePipeline {
         } else if !Task.isCancelled {
             markUnavailable(key)
         }
-        return result
+        return Task.isCancelled ? nil : result
     }
 
     /// Warm small groups without serially waiting for each remote cover.

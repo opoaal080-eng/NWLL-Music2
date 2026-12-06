@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import Security
 import UIKit
 
@@ -133,6 +134,8 @@ struct TrackResult: Codable {
     var search_pending: Bool?
     var search_retry_after: Double?
     var search_message: String?
+    var fast_index_ready: Bool? = nil
+    var fast_index_sufficient: Bool? = nil
 }
 struct ArtistDirectoryItem: Identifiable, Codable, Equatable {
     let id: String
@@ -140,6 +143,8 @@ struct ArtistDirectoryItem: Identifiable, Codable, Equatable {
     var image_url: String?
     var track_count: Int?
     var source: String?
+    var banner_url: String? = nil
+    var followers_count: Int? = nil
 }
 struct ArtistDirectoryResults: Codable { let artists: [ArtistDirectoryItem] }
 struct ArtistDirectoryProfile: Codable {
@@ -209,8 +214,7 @@ actor MusicAPI: LyricsService {
             "name": NightwellClientDevice.label,
             "device_id": NightwellClientDevice.id
         ]
-        if let saved {
-            parameters["device_id"] = saved.device_id
+        if let saved, saved.device_id == NightwellClientDevice.id {
             parameters["device_token"] = saved.device_token
             deviceToken = saved.device_token
         }
@@ -231,16 +235,17 @@ actor MusicAPI: LyricsService {
             deviceToken = ""
         }
     }
-    func request<T: Decodable>(_ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil) async throws -> T {
+    func request<T: Decodable>(_ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil, retry: Bool = true) async throws -> T {
         guard let url = URL(string: path, relativeTo: origin), url.host == origin.host, url.scheme == "https" else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
         request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         if !deviceToken.isEmpty { request.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
-        if method == "GET", url.path == "/api/tracks", url.query != nil {
+        if method == "GET", (url.path == "/api/likes" || (url.path == "/api/tracks" && url.query != nil)) {
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
+            request.setValue("no-cache", forHTTPHeaderField: "Pragma")
         }
         if let timeout { request.timeoutInterval = timeout }
         if method != "GET" {
@@ -248,7 +253,7 @@ actor MusicAPI: LyricsService {
             request.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token")
             request.httpBody = try JSONSerialization.data(withJSONObject: body ?? [:])
         }
-        return try await RequestRetry.run(readOnly: method == "GET") {
+        return try await RequestRetry.run(readOnly: method == "GET" && retry) {
             let (data, response) = try await self.session.data(for: request)
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
@@ -256,14 +261,18 @@ actor MusicAPI: LyricsService {
                 let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                 let message = payload?["error"] as? String ?? payload?["detail"] as? String
                 throw RequestRetry.HTTPFailure(status: http.statusCode,
-                    message: message ?? "Сервер недоступен. Повтори попытку.")
+                    message: message ?? "Сервер недоступен. Повтори попытку.",
+                    code: payload?["code"] as? String)
             }
+            if data.isEmpty, method != "GET", let empty = OK(ok: true) as? T { return empty }
             return try JSONDecoder().decode(T.self, from: data)
         }
     }
     func downloadSupportAttachment(ticketID: String, attachmentID: String) async throws -> URL {
         guard let url = URL(string: "api/support/tickets/" + ticketID + "/attachments/" + attachmentID, relativeTo: origin) else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         if !deviceToken.isEmpty { request.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
@@ -297,6 +306,51 @@ actor MusicAPI: LyricsService {
         }
     }
     func fetchLyrics(_ id: String) async throws -> Lyrics { try await request("/api/lyrics/" + id) }
+    // The same complete M4A endpoint used by offline playback, but held
+    // only in a temporary file. Never copy the track into memory.
+    func prepareWaveAudio(_ id: String, owner: String, quality: String) async -> WaveStartupAudio? {
+        guard WaveStartupAudio.permitsExport(quality: quality),
+              !id.isEmpty, id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
+              let url = URL(string: "api/offline-export/" + id + "?download=true&wait=true", relativeTo: origin)?.absoluteURL
+        else { return nil }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = .shared
+        config.httpShouldSetCookies = true
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 25
+        let transfer = URLSession(configuration: config)
+        defer { transfer.finishTasksAndInvalidate() }
+        var request = URLRequest(url: url)
+        if !deviceToken.isEmpty { request.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+        request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
+        var destination: URL?
+        do {
+            let (file, response) = try await transfer.download(for: request)
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  WaveStartupAudio.validSize(bytes) else { return nil }
+            let target = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nw-wave-" + UUID().uuidString + ".m4a")
+            try FileManager.default.moveItem(at: file, to: target)
+            destination = target
+            defer { if let destination { try? FileManager.default.removeItem(at: destination) } }
+            let asset = AVURLAsset(url: target)
+            let playable = try await asset.load(.isPlayable)
+            let duration = try await asset.load(.duration)
+            try Task.checkCancellation()
+            guard playable, duration.seconds.isFinite, duration.seconds > 0 else { return nil }
+            let result = WaveStartupAudio(id: id, origin: origin, owner: owner,
+                                          quality: quality, url: target, asset: asset)
+            destination = nil
+            return result
+        } catch {
+            if let destination { try? FileManager.default.removeItem(at: destination) }
+            return nil
+        }
+    }
+
     func export(_ id: String) async throws -> Data {
         let url = URL(string: "api/offline-export/" + id + "?download=true&wait=true", relativeTo: origin)!
         var request = URLRequest(url: url); request.timeoutInterval = 300

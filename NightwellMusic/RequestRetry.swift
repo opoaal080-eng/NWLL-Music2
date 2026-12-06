@@ -4,6 +4,11 @@ enum RequestRetry {
     struct HTTPFailure: LocalizedError {
         let status: Int
         let message: String
+        let code: String?
+        init(status: Int, message: String, code: String? = nil) {
+            self.status = status; self.message = message; self.code = code
+        }
+        var deviceLimit: Bool { status == 409 && code == "device_limit" }
         var errorDescription: String? { message }
     }
 

@@ -7,6 +7,23 @@ final class NativeEQPlayback {
     let engine = AVAudioEngine()
     let node = AVAudioPlayerNode()
     let equalizer = AVAudioUnitEQ(numberOfBands: 5)
+    // A bypassed time-pitch unit can still introduce latency and retain
+    // audio across seeks. Keep the original EQ graph when no effect is used.
+    private lazy var timePitch = AVAudioUnitTimePitch()
+    private var pitchAttached = false
+    private var pitchConnected = false
+    private lazy var roomReverb: AVAudioUnitReverb = {
+        let unit = AVAudioUnitReverb()
+        unit.loadFactoryPreset(.cathedral)
+        unit.wetDryMix = 0
+        return unit
+    }()
+    private var roomAttached = false
+    private var acousticMix: Float = 0
+    var acousticActive: Bool { acousticMix > 0 }
+    var acousticWetDryMix: Float { acousticMix }
+    private var speed: Float = 1
+    private var pitch: Float = 0
     let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect,
         componentSubType: kAudioUnitSubType_PeakLimiter,
@@ -50,6 +67,27 @@ final class NativeEQPlayback {
         expiry = until
         apply()
     }
+    private var needsTimePitch: Bool { abs(speed - 1) >= 0.001 || abs(pitch) >= 0.001 }
+    func setSpeed(_ speed: Double, pitch: Double, acoustic: Double? = nil) throws {
+        let nextSpeed = Float(speed.isFinite ? min(2, max(0.5, speed)) : 1)
+        let nextPitch = Float(pitch.isFinite ? min(1200, max(-1200, pitch * 100)) : 0)
+        let nextRoom = acoustic.map { Float($0.isFinite ? min(70, max(0, $0)) : 0) } ?? acousticMix
+        guard nextSpeed != self.speed || nextPitch != self.pitch || nextRoom != acousticMix else { return }
+        let wasPlaying = playing
+        let savedPosition = position
+        self.speed = nextSpeed; self.pitch = nextPitch; acousticMix = nextRoom
+        if roomAttached { roomReverb.wetDryMix = nextRoom }
+        guard let file else { return }
+        if needsTimePitch != pitchConnected || acousticActive != roomAttached {
+            engine.stop()
+            node.stop()
+            connect(format: file.processingFormat)
+            try seek(savedPosition, playing: wasPlaying)
+        } else if pitchConnected {
+            timePitch.rate = nextSpeed
+            timePitch.pitch = nextPitch
+        }
+    }
     func apply() {
         let bands = Date().timeIntervalSince1970 < expiry ? values : [0,0,0,0,0]
         let rate = file?.processingFormat.sampleRate ?? 44100
@@ -80,7 +118,31 @@ final class NativeEQPlayback {
     }
     func connect(format: AVAudioFormat) {
         engine.connect(node, to: equalizer, format: format)
-        engine.connect(equalizer, to: limiter, format: format)
+        engine.disconnectNodeOutput(equalizer)
+        if pitchConnected { engine.disconnectNodeOutput(timePitch) }
+        if roomAttached { engine.disconnectNodeOutput(roomReverb) }
+        let finalSource: AVAudioNode
+        if needsTimePitch {
+            if !pitchAttached { engine.attach(timePitch); pitchAttached = true }
+            timePitch.rate = speed
+            timePitch.pitch = pitch
+            timePitch.bypass = false
+            engine.connect(equalizer, to: timePitch, format: format)
+            finalSource = timePitch
+        } else {
+            if pitchAttached { engine.detach(timePitch); pitchAttached = false }
+            finalSource = equalizer
+        }
+        pitchConnected = needsTimePitch
+        if acousticActive {
+            if !roomAttached { engine.attach(roomReverb); roomAttached = true }
+            roomReverb.wetDryMix = acousticMix
+            engine.connect(finalSource, to: roomReverb, format: format)
+            engine.connect(roomReverb, to: limiter, format: format)
+        } else {
+            if roomAttached { engine.detach(roomReverb); roomAttached = false }
+            engine.connect(finalSource, to: limiter, format: format)
+        }
         engine.connect(limiter, to: engine.mainMixerNode, format: format)
     }
     func seek(_ seconds: Double, playing: Bool) throws {
@@ -107,6 +169,8 @@ final class NativeEQPlayback {
         scheduled = UUID()
         let expected = scheduled
         node.stop()
+        if pitchConnected { timePitch.reset() }
+        if roomAttached { roomReverb.reset() }
         offset = Double(frame) / rate
         pausedPosition = playing ? nil : offset
         node.scheduleSegment(file, startingFrame: frame, frameCount: AVAudioFrameCount(remainingFrames), at: nil,
@@ -142,6 +206,7 @@ final class NativeEQPlayback {
     func stop() {
         scheduled = UUID()
         node.stop(); engine.stop(); file = nil; offset = 0; pausedPosition = nil
+        if roomAttached { roomReverb.reset() }
         if let temporary { try? FileManager.default.removeItem(at: temporary) }
         temporary = nil
     }

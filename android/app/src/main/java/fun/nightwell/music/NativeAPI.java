@@ -70,6 +70,55 @@ final class NativeAPI {
             return read(c.getInputStream(),10*1024*1024+1);
         } finally { c.disconnect(); }
     }
+    private String nasOwner="",nasRevision="";
+    private JSONObject nasState;
+    static String nasFilePath(Context context,String origin,String id){
+        boolean ready=context.getSharedPreferences("nas-capabilities",Context.MODE_PRIVATE).getBoolean(origin,false);
+        return "api/stream/"+id+(ready?"?cache=1&nas=2&format=file":"?cache=1&format=file");
+    }
+    private static JSONArray mergeObjects(JSONArray before,JSONArray updates,JSONArray removed)throws JSONException{
+        java.util.LinkedHashMap<String,JSONObject> byId=new java.util.LinkedHashMap<>();
+        if(before!=null)for(int i=0;i<before.length();i++){JSONObject x=before.getJSONObject(i);byId.put(x.getString("id"),x);}
+        if(removed!=null)for(int i=0;i<removed.length();i++)byId.remove(removed.getString(i));
+        if(updates!=null)for(int i=0;i<updates.length();i++){JSONObject x=updates.getJSONObject(i);byId.put(x.getString("id"),x);}
+        return new JSONArray(byId.values());
+    }
+    private final Object nasLock=new Object();
+    JSONObject libraryDelta(String owner){synchronized(nasLock){
+        if(!owner.equals(nasOwner)){nasOwner=owner;nasRevision="";nasState=null;}
+        try{
+            HttpURLConnection c=connection("api/v2/library/delta?since="+nasRevision);
+            c.setConnectTimeout(5000);c.setReadTimeout(8000);
+            JSONObject value;
+            try{value=response(c);}finally{c.disconnect();}
+            if(!owner.equals(value.optString("account_id")))return null;
+            String revision=value.optString("revision");
+            if(!revision.matches("[0-9a-f]{64}"))return null;
+            JSONObject next;
+            if("snapshot".equals(value.optString("mode")))next=value.getJSONObject("state");
+            else if("delta".equals(value.optString("mode"))&&nasState!=null&&nasRevision.equals(value.optString("base_revision"))){
+                JSONArray order=value.optJSONArray("favorites_order");
+                if(order==null){
+                    java.util.LinkedHashSet<String> ids=new java.util.LinkedHashSet<>();
+                    JSONArray added=value.optJSONArray("favorites_added"),removed=value.optJSONArray("favorites_removed"),before=nasState.getJSONArray("favorites");
+                    if(added!=null)for(int i=0;i<added.length();i++)ids.add(added.getString(i));
+                    for(int i=0;i<before.length();i++)ids.add(before.getString(i));
+                    if(removed!=null)for(int i=0;i<removed.length();i++)ids.remove(removed.getString(i));
+                    order=new JSONArray(ids);
+                }
+                next=new JSONObject().put("favorites",order)
+                    .put("playlists",mergeObjects(nasState.getJSONArray("playlists"),value.optJSONArray("playlists_upserted"),value.optJSONArray("playlists_removed")))
+                    .put("favorite_artists",mergeObjects(nasState.getJSONArray("favorite_artists"),value.optJSONArray("favorite_artists_upserted"),value.optJSONArray("favorite_artists_removed")));
+            }else{nasRevision="";nasState=null;return null;}
+            if(!next.has("favorites")||!next.has("playlists")||!next.has("favorite_artists"))return null;
+            nasState=next;nasRevision=revision;
+            context.getSharedPreferences("nas-capabilities",Context.MODE_PRIVATE).edit().putBoolean(origin,true).apply();
+            return new JSONObject(next.toString());
+        }catch(NetworkRetry.HttpFailure ex){
+            if(ex.status==404){nasRevision="";nasState=null;context.getSharedPreferences("nas-capabilities",Context.MODE_PRIVATE).edit().remove(origin).apply();}
+            return null;
+        }catch(Exception ex){return null;}
+    }}
     JSONObject request(String path) throws Exception{return request(path,"GET",null);}
     void close(){
         HttpURLConnection[] pending;
@@ -100,6 +149,20 @@ final class NativeAPI {
             finally{synchronized(this){if(activeSearch==c)activeSearch=null;}c.disconnect();}
         });
     }
+    JSONObject fastSearch(String path)throws Exception {
+        final long generation;
+        synchronized(this){generation=searchGeneration;}
+        HttpURLConnection c=connection(path);
+        c.setConnectTimeout(1800);c.setReadTimeout(1800);
+        synchronized(this){if(closed||searchGeneration!=generation){c.disconnect();throw new InterruptedIOException("Поиск отменён");}activeSearch=c;}
+        try{return response(c);}
+        finally{synchronized(this){if(activeSearch==c)activeSearch=null;}c.disconnect();}
+    }
+    JSONObject seasonalSearch(String path,int timeout)throws Exception {
+        HttpURLConnection c=connection(path);
+        c.setConnectTimeout(timeout);c.setReadTimeout(timeout);
+        try{return response(c);}finally{c.disconnect();}
+    }
     JSONObject request(String path,String method,JSONObject body) throws Exception {
         return NetworkRetry.run(method.equals("GET"),()->closed,()->requestOnce(path,method,body));
     }
@@ -128,11 +191,15 @@ final class NativeAPI {
     }
     private JSONObject response(HttpURLConnection c)throws Exception {
         int code=c.getResponseCode();
-        if(code>=400){
-            String message="Ошибка сервера: "+code;
-            try{message=new JSONObject(new String(read(c.getErrorStream(),4*1024*1024),StandardCharsets.UTF_8)).optString("error",message);}
+        if(code>=300){
+            String message="Ошибка сервера: "+code, errorCode="";
+            try{
+                JSONObject error=new JSONObject(new String(read(c.getErrorStream(),64*1024),StandardCharsets.UTF_8));
+                message=error.optString("error",error.optString("detail",message));
+                errorCode=error.optString("code","");
+            }
             catch(Exception ignored){} // HTML/empty error bodies must retain the HTTP status.
-            throw new NetworkRetry.HttpFailure(code,message);
+            throw new NetworkRetry.HttpFailure(code,message,errorCode);
         }
         if(code==204||code==205||c.getContentLengthLong()==0)return new JSONObject();
         int limit=c.getURL().getPath().equals("/api/tracks")?32*1024*1024:4*1024*1024;

@@ -8,7 +8,7 @@ on:
       - 'scripts/validate-app-sources.py'
       - '.github/workflows/build-android.yml'
   push:
-    branches: [main, feature/windows-mobile-parity-20261106, feature/android-ios-scroll-parity-20261111, fix/clip-unlimited-device-cache-20261111, feature/android-ios-interface-parity-20261111, fix/android-ios-visual-parity-player-20261111, fix/android-covers-all-libraries-20261112, feature/android-responsive-player-cover-theme-20261112, feature/search-glow-android-suggestions-ios-20261112, fix/ios-search-transfer-regressions-20261112, feature/account-devices-2-free-5-premium-20261114]
+    branches: [fix/ios-swipe-reversal-20261122, main, feature/windows-mobile-parity-20261106, feature/android-ios-scroll-parity-20261111, fix/clip-unlimited-device-cache-20261111, feature/android-ios-interface-parity-20261111, fix/android-ios-visual-parity-player-20261111, fix/android-covers-all-libraries-20261112, feature/android-responsive-player-cover-theme-20261112, feature/search-glow-android-suggestions-ios-20261112, fix/ios-search-transfer-regressions-20261112, feature/account-devices-2-free-5-premium-20261114]
     paths:
       - 'android/**'
       - 'scripts/validate-app-sources.py'
@@ -46,8 +46,43 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
+      - name: Build debug APK and run native unit tests
+        run: bash ci-gradle.sh :app:assembleDebug :app:testDebugUnitTest
+      - name: Sign distributable APK with Nightwell upload certificate
+        if: github.event_name != 'pull_request'
+        env:
+          NIGHTWELL_KEYSTORE_BASE64: ${{ secrets.NIGHTWELL_KEYSTORE_BASE64 }}
+          NIGHTWELL_KEYSTORE_PASSWORD: ${{ secrets.NIGHTWELL_KEYSTORE_PASSWORD }}
+          NIGHTWELL_KEY_PASSWORD: ${{ secrets.NIGHTWELL_KEY_PASSWORD }}
+          NIGHTWELL_KEY_ALIAS: ${{ secrets.NIGHTWELL_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$NIGHTWELL_KEYSTORE_BASE64" ] || [ -z "$NIGHTWELL_KEYSTORE_PASSWORD" ] || [ -z "$NIGHTWELL_KEY_PASSWORD" ]; then
+            echo '::warning::Signing secrets are missing. Debug APK is for testing only; sign the distributable APK with the original Nightwell upload key before delivery.'
+            exit 0
+          fi
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/nightwell-upload.XXXXXX.jks")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$NIGHTWELL_KEYSTORE_BASE64" | base64 -d > "$keyfile"
+          mkdir -p app/build/outputs/apk/signed
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          input=app/build/outputs/apk/debug/app-debug.apk
+          output=app/build/outputs/apk/signed/Nightwell-Music-SIGNED.apk
+          "$tools/apksigner" sign --ks "$keyfile" --ks-key-alias "${NIGHTWELL_KEY_ALIAS:-nightwell-upload}" --ks-pass env:NIGHTWELL_KEYSTORE_PASSWORD --key-pass env:NIGHTWELL_KEY_PASSWORD --min-sdk-version 26 --out "$output" "$input"
+          "$tools/zipalign" -c -v 4 "$output"
+          "$tools/apksigner" verify --verbose --print-certs "$output" > "$RUNNER_TEMP/nightwell-apk-verification.txt"
+          cat "$RUNNER_TEMP/nightwell-apk-verification.txt"
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/nightwell-apk-verification.txt" | tr '[:lower:]' '[:upper:]')
+          test "$actual" = '2CAD4A5C19548F5CD595ED7940A146FF698F2BE22E42C4E4EAD6735658095D69' || { rm -f "$output"; echo '::error::Unexpected signing certificate'; exit 1; }
+          echo 'NIGHTWELL_APK_SIGNED=true' >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: env.NIGHTWELL_APK_SIGNED == 'true'
+        with:
+          name: Nightwell-Music-Android-SIGNED
+          path: android/app/build/outputs/apk/signed/Nightwell-Music-SIGNED.apk
+          if-no-files-found: error
+          retention-days: 90
       - name: Record APK checksum and commit
         run: python3 ../scripts/build-provenance.py --platform android --directory app/build/outputs/apk/debug --output ../android-build-provenance.json
       - uses: actions/upload-artifact@v4
@@ -87,7 +122,7 @@ jobs:
           NIGHTWELL_KEYSTORE_PASSWORD: ${{ secrets.NIGHTWELL_KEYSTORE_PASSWORD }}
           NIGHTWELL_KEY_PASSWORD: ${{ secrets.NIGHTWELL_KEY_PASSWORD }}
           NIGHTWELL_KEY_ALIAS: ${{ secrets.NIGHTWELL_KEY_ALIAS }}
-        run: gradle --no-daemon :app:bundleRelease -PnightwellExternalPayments=false
+        run: bash ci-gradle.sh :app:bundleRelease -PnightwellExternalPayments=false
       - name: Verify bundle signature
         if: env.RELEASE_SIGNING_ENABLED == 'true'
         run: jarsigner -verify -verbose -certs app/build/outputs/bundle/release/app-release.aab
@@ -96,4 +131,57 @@ jobs:
           name: Nightwell-Music-GooglePlay-AAB
           path: android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
+          retention-days: 7
+
+  android-screenshots:
+    name: Actual Android emulator screenshots (${{ matrix.profile }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: '1080'
+            artifact: Nightwell-Music-Android-actual-screenshots
+          - profile: '720'
+            artifact: Nightwell-Music-Android-actual-screenshots-720
+          - profile: 'landscape'
+            artifact: Nightwell-Music-Android-actual-screenshots-landscape
+          - profile: 'soak'
+            artifact: Nightwell-Music-Android-playback-soak
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM for Android emulator
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build APK and capture actual native screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            bash android/ci-gradle.sh -p android :app:assembleDebug
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            mkdir -p android/screenshots
+            # Keep each shell compound statement on one line: the runner
+            # executes individual script lines in separate /usr/bin/sh calls.
+            if [ '${{ matrix.profile }}' = 'soak' ]; then python3 android/check-playback-soak.py; else NW_SCREEN_PROFILE=${{ matrix.profile }} python3 android/check-parity-screens.py; fi
+      - name: Upload original Android screen captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: android/screenshots/
+          if-no-files-found: warn
           retention-days: 7

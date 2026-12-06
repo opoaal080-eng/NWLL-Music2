@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import QuartzCore
 import UniformTypeIdentifiers
 
 @main struct NightwellMusicApp: App {
@@ -15,6 +17,7 @@ import UniformTypeIdentifiers
             .environmentObject(store)
             .environment(\.nightwellAppearance, NightwellAppearance(rawValue: themeID) ?? .standard)
             .preferredColorScheme(.dark)
+            .modifier(NightwellStudioIntro())
         }
     }
 }
@@ -197,6 +200,7 @@ struct NightwellPopup<Content: View>: View {
                     ))
                     .background {
                         if appearance == .vice { NightwellViceBackdrop() }
+                        else if appearance == .winter { NightwellWinterBackdrop() }
                     }
                     .frostedGlass(32, bordered: !transparentSettings, intensity: transparentSettings ? 0.28 : 1)
                     .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
@@ -375,6 +379,7 @@ private struct NightwellLibraryScrollTracker: ViewModifier {
     }
 }
 
+// Anchors are supplied by NativeHome itself; no fixed screen coordinates.
 struct NativeRoot: View {
     @Environment(\.nightwellAppearance) private var appearance
     @EnvironmentObject var store: MusicStore
@@ -390,6 +395,10 @@ struct NativeRoot: View {
     @State private var profileSigningOut = false
     @State private var pendingNavigation: StableNavigationAction?
     @State private var waveSettingsPresented = false
+    @Environment(\.scenePhase) private var homeCoachScenePhase
+    @AppStorage("nw-home-gesture-coach-disabled-v1") private var homeCoachDisabled = false
+    @State private var homeCoachPending = true
+    @State private var homeCoachStep: Int?
     @State private var supportPresented = false
     @State private var premiumPresented = false
     @State private var accountAccessPresented = false
@@ -401,6 +410,9 @@ struct NativeRoot: View {
     @State private var togetherPresented = false
     @StateObject private var togetherSession = NightwellTogetherSession()
     @State private var favoriteSort = "recent"
+    @State private var playlistOrganization = PlaylistOrganization()
+    @State private var playlistOrganizationScope = ""
+    @State private var playlistCopyInProgress: String?
     @StateObject private var librarySession = LibraryNavigationSession<MusicStore.Screen>(overview: .library)
     @AppStorage(NavigationLayout.storageKey) private var navigationLayout = NavigationLayout.belowPlayer
     @AppStorage("nw-ambient-lyrics") private var showHomeLyrics = true
@@ -418,11 +430,11 @@ struct NativeRoot: View {
     @State private var backgroundOnly = false
     @State private var importFiles = false
     @State private var selectedPlaylist: Playlist?
+    @State private var playlistDetailScrolled = false
     @State private var playlistName = ""
     @State private var createPlaylist = false
     @State private var shareText: String?
     @State private var showShare = false
-    @State private var launching = true
     @State private var searchScrollCollapsed = false
     @State private var searchRevealRequest = 0
     // Direction only belongs to user-initiated screen navigation. Playback,
@@ -447,6 +459,8 @@ struct NativeRoot: View {
                 } else {
                     NightwellViceBackdrop().ignoresSafeArea()
                 }
+            } else if appearance == .winter {
+                NightwellWinterBackdrop().ignoresSafeArea()
             } else {
                 LinearGradient(
                     colors: [Color(red: 0.055, green: 0.062, blue: 0.074), Color(white: 0.025), .black],
@@ -455,14 +469,11 @@ struct NativeRoot: View {
                 )
                 .ignoresSafeArea()
             }
-            if !backgroundOnly && appearance == .standard {
-                // Keep one backdrop alive while the app changes tabs, pauses,
-                // buffers audio, and restores a session after launch.
-                RibbonScene(playing: store.clock.playing, flash: store.likeFlash,
-                            active: store.screen == .home)
-                    .ignoresSafeArea()
-                    .opacity(store.screen == .home ? 1.0 : 0.18)
-                    .allowsHitTesting(false)
+            if !backgroundOnly && store.clock.current != nil {
+                artworkEdgeGlow
+            }
+            if appearance == .winter && !backgroundOnly {
+                NightwellWinterSnow(animated: !fullPlayer && !settings).ignoresSafeArea()
             }
             if backgroundOnly { BackgroundOnlyScene(clock: store.clock, lyrics: store.lyrics, flash: store.likeFlash) }
             if backgroundOnly {
@@ -513,6 +524,21 @@ struct NativeRoot: View {
             }
         }
         }
+    }
+
+    private var glowPlacement: NightwellGlowPlacement {
+        if fullPlayer { return .bottom }
+        return store.screen == .home ? .perimeter : .top
+    }
+
+    private var artworkEdgeGlow: some View {
+        NightwellArtworkEdgeGlow(
+            clock: store.clock,
+            active: !settings && !fullPlayer &&
+                !navigationMenuPresented && !profilePresented && !store.authPresented
+        )
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 
     private var viceIntroBanner: some View {
@@ -577,11 +603,11 @@ struct NativeRoot: View {
     private func playerDock(landscape: Bool) -> some View {
         VStack(spacing: navigationLayout.showsTabs ? (landscape ? 2 : 4) : 0) {
             MiniPlayer(clock: store.clock, open: { fullPlayer = true },
-                       compactHeight: landscape)
+                       compactHeight: landscape, active: !fullPlayer && !settings && !profilePresented)
                 .padding(.horizontal, landscape ? 18 : 16)
                 .overlay(alignment: .bottom) {
                     if store.screen == .home && !landscape && showHomeLyrics {
-                        HomeLyricLine(model: store.lyrics, clock: store.clock)
+                        HomeLyricLine(model: store.lyrics, clock: store.clock, active: !fullPlayer && !settings && !profilePresented)
                             .saturation(0)
                             .frame(height: 60)
                             .padding(.horizontal, 24)
@@ -628,22 +654,12 @@ struct NativeRoot: View {
                     NativeSupportView(close: { supportPresented = false })
                         .environmentObject(store)
                 }
-            } else if waveSettingsPresented {
-                NightwellPopup(title: "", maxHeight: 554, dimsBackground: false, centered: true, close: { waveSettingsPresented = false }) {
-                    NativeWaveSettingsView(close: { waveSettingsPresented = false })
-                        .environmentObject(store)
-                }
             } else if settings {
                 NightwellPopup(title: "", maxHeight: 554, dimsBackground: false, centered: true, transparentSettings: true, handlesBackGesture: false, close: { settings = false }) {
                     NativeSettings(close: {
                         settings = false
                         openThemesDirectly = false
                     }, startOnThemes: openThemesDirectly)
-                }
-            } else if let playlist = selectedPlaylist {
-                NightwellPopup(title: "", maxHeight: 900, dimsBackground: false, centered: true, transparentSettings: true, close: { selectedPlaylist = nil }) {
-                    PlaylistScreen(close: { selectedPlaylist = nil }, playlist: playlist)
-                        .id(playlist.id)
                 }
             }
     }
@@ -655,6 +671,21 @@ struct NativeRoot: View {
     // Keep the large root view-builder simple for the Swift type checker.
     private var artworkScene: some View {
         mainScene
+            .overlayPreferenceValue(HomeCoachAnchors.self) { anchors in
+                if let step = homeCoachStep, homeCoachCanPresent,
+                   let play = anchors.play, let home = anchors.home {
+                    GeometryReader { proxy in
+                        HomeGestureCoach(step: step, play: proxy[play], home: proxy[home],
+                                         next: { advanceHomeCoach() },
+                                         dismiss: { finishHomeCoach(disable: false) },
+                                         disable: { finishHomeCoach(disable: true) })
+                    }
+                    // Expand the coordinate space itself, so the anchors and
+                    // the dimming cutout share the full-screen origin.
+                    .ignoresSafeArea(.container, edges: .all)
+                    .transition(.opacity)
+                }
+            }
             .overlay { modalScene }
             // Apply these to the entire composite, including the playlist
             // overlay. NativeTrackRow inside PlaylistScreen requires the
@@ -664,10 +695,27 @@ struct NativeRoot: View {
             .task(id: artworkRefreshKey) {
                 await artworkPalette.refresh(track: store.clock.current, origin: store.origin)
             }
+            .onAppear {
+                artworkPalette.setGlowPlacement(glowPlacement, animated: false)
+            }
+            .onChange(of: glowPlacement) { _, target in
+                artworkPalette.setGlowPlacement(target, animated: !reducedMotion)
+            }
+    }
+
+    private var waveSettingsScene: some View {
+        artworkScene
+            .sheet(isPresented: $waveSettingsPresented) {
+                NativeWaveSettingsView(close: { waveSettingsPresented = false })
+                    .environmentObject(store)
+                    .nightwellFeatureSheet()
+                    .presentationDetents([.large])
+                    .nightwellEdgeBack { waveSettingsPresented = false }
+            }
     }
 
     private var navigationSheetsScene: some View {
-        artworkScene
+        waveSettingsScene
         .task(id: store.account?.id) {
             await favoritePremium.refresh(store)
         }
@@ -690,9 +738,12 @@ struct NativeRoot: View {
             .environmentObject(store)
         }
         .sheet(item: $feature) { kind in
-            PremiumFeatureView(kind: kind)
-                .environmentObject(store)
-                .nightwellEdgeBack { feature = nil }
+            Group {
+                if kind == .statistics { MusicIdentityView().nightwellFeatureSheet() }
+                else { PremiumFeatureView(kind: kind) }
+            }
+            .environmentObject(store)
+            .nightwellEdgeBack { feature = nil }
         }
         .sheet(isPresented: $dailyPlaylistsPresented) {
             DailyPublicPlaylistsScreen(store: store, togetherSession: togetherSession)
@@ -742,16 +793,13 @@ struct NativeRoot: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        if favoritePremium.hasVerifiedPremium(for: store.account?.id) {
+                        Group {
                             Button {
-                                // Validate again at tap time in case Premium has expired
-                                // while the profile remained on screen.
-                                guard favoritePremium.hasVerifiedPremium(for: store.account?.id) else { return }
                                 profileStatisticsPresented = true
                             } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "chart.bar")
-                                    Text("Статистика")
+                                    Text("Music Identity")
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                 }
@@ -858,11 +906,13 @@ struct NativeRoot: View {
                     .nightwellEdgeBack { profilePremiumPresented = false }
             }
             .sheet(isPresented: $profileStatisticsPresented) {
-                PremiumFeatureView(kind: .statistics).environmentObject(store)
+                MusicIdentityView().environmentObject(store)
+                    .nightwellFeatureSheet()
                     .nightwellEdgeBack { profileStatisticsPresented = false }
             }
             .fullScreenCover(isPresented: $profileAccessPresented) {
-                AccountAccessView(api: store.api, accountID: store.account?.id)
+                AccountAccessView(api: store.api, accountID: store.account?.id,
+                                      onDevicesChanged: { await store.recheckDeviceAccess() })
                     .nightwellEdgeBack { profileAccessPresented = false }
             }
             .sheet(isPresented: $widgetSetupPresented) {
@@ -872,7 +922,8 @@ struct NativeRoot: View {
             }
         }
         .fullScreenCover(isPresented: $accountAccessPresented) {
-            AccountAccessView(api: store.api, accountID: store.account?.id)
+            AccountAccessView(api: store.api, accountID: store.account?.id,
+                                      onDevicesChanged: { await store.recheckDeviceAccess() })
                 .nightwellEdgeBack { accountAccessPresented = false }
         }
         .sheet(isPresented: $widgetLinkSetupPresented) {
@@ -888,14 +939,57 @@ struct NativeRoot: View {
         }
         .sheet(isPresented: $togetherPresented) {
             NightwellTogetherSheet(session: togetherSession, store: store)
+                .nightwellFeatureSheet()
                 .nightwellEdgeBack { togetherPresented = false }
+        }
+    }
+
+    private var homeCoachCanPresent: Bool {
+        homeCoachScenePhase == .active && !homeCoachDisabled &&
+        store.screen == .home && !backgroundOnly && !fullPlayer &&
+        !settings && !waveSettingsPresented && !store.authPresented &&
+        !supportPresented && !navigationMenuPresented && !profilePresented &&
+        !widgetSetupPresented && !widgetLinkSetupPresented && !dailyPlaylistsPresented &&
+        !accountAccessPresented && !profileAccessPresented && !profilePremiumPresented &&
+        !profileStatisticsPresented && !premiumPresented && !togetherPresented &&
+        !transferPresented && !importFiles && !showShare &&
+        selectedArtist == nil && sharedLinkID == nil && feature == nil
+    }
+
+    private func advanceHomeCoach() {
+        guard let step = homeCoachStep, step < 3 else { return }
+        withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.28)) {
+            homeCoachStep = step + 1
+        }
+    }
+
+    private func finishHomeCoach(disable: Bool) {
+        withAnimation(reducedMotion ? nil : .easeOut(duration: 0.22)) {
+            homeCoachStep = nil
+            homeCoachPending = false
+            if disable { homeCoachDisabled = true }
         }
     }
 
     var body: some View {
         navigationSheetsScene
-        .overlay { if launching { MonochromeNightwellLaunch().transition(.opacity) } }
-        .task { try? await Task.sleep(nanoseconds: reducedMotion ? 150_000_000 : 1_200_000_000); withAnimation(.easeOut(duration: 0.3)) { launching = false } }
+        .task(id: homeCoachCanPresent && homeCoachPending) {
+            guard homeCoachCanPresent, homeCoachPending else { return }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains(where: {
+                $0.hasPrefix("--native-smoke-") && $0 != "--native-smoke-home-coach"
+            }) { return }
+            #endif
+            do { try await Task.sleep(nanoseconds: 350_000_000) }
+            catch { return }
+            guard !Task.isCancelled, homeCoachCanPresent, homeCoachPending else { return }
+            withAnimation(reducedMotion ? nil : .easeOut(duration: 0.25)) {
+                homeCoachStep = 1
+                homeCoachPending = false
+            }
+        }
+        // The pending flag belongs to this launch. Backgrounding only hides
+        // the overlay temporarily; it must never arm a new walkthrough.
         // Show the new theme only once in expanded form per installation.
         // The compact paintpalette remains until the user visits Themes.
         .task {
@@ -926,7 +1020,9 @@ struct NativeRoot: View {
         }
         .animation(reducedMotion ? nil : .spring(response: 0.48, dampingFraction: 0.82),
                    value: remoteHomeCollapsed)
-        .onChange(of: store.account?.id) { _ in
+        .onChange(of: store.account?.id) { _, _ in
+            selectedPlaylist = nil
+            playlistDetailScrolled = false
             togetherSession.clearLocalRoom()
             Task { await store.refreshProfile() }
         }
@@ -940,7 +1036,10 @@ struct NativeRoot: View {
             if ProcessInfo.processInfo.arguments.contains("--native-smoke-premium") { premiumPresented = true }
             if ProcessInfo.processInfo.arguments.contains("--native-smoke-statistics") { feature = .statistics }
             if ProcessInfo.processInfo.arguments.contains("--native-smoke-auth") { store.authPresented = true }
-            if ProcessInfo.processInfo.arguments.contains("--native-smoke-playlist") { selectedPlaylist = Playlist(id: "native-preview", name: "Твоя ночная подборка") }
+            if ProcessInfo.processInfo.arguments.contains("--native-smoke-playlist") {
+                store.screen = .playlists
+                openPlaylist(Playlist(id: "native-preview", name: "Твоя ночная подборка"))
+            }
             #endif
         }
         // Native-style leading-edge Back: interactive, reversible, and only
@@ -962,6 +1061,10 @@ struct NativeRoot: View {
             // WidgetKit to coalesce the subsequent correct refresh.
         }
         .onChange(of: store.screen) { oldScreen, newScreen in
+            if newScreen != .playlists {
+                selectedPlaylist = nil
+                playlistDetailScrolled = false
+            }
             if isLibraryScreen && librarySession.lastVisited != newScreen { librarySession.remember(newScreen) }
             if oldScreen == .search { store.leaveSearch(); searchScrollCollapsed = false }
             if newScreen == .search { store.scheduleSearch() }
@@ -979,7 +1082,7 @@ struct NativeRoot: View {
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             if let url = activity.webpageURL { openSharedURL(url) }
         }
-        .onChange(of: store.clock.id) { id in
+        .onChange(of: store.clock.id) { _, id in
             // Fire immediately when the player changes tracks, rather than
             // relying on the next periodic playback tick. If the app is still
             // executing in the background, WidgetKit can receive a reload
@@ -1003,8 +1106,12 @@ struct NativeRoot: View {
                 api: store.api,
                 origin: store.origin)
         }
-        .fullScreenCover(isPresented: $fullPlayer) { FullPlayer(clock: store.clock).environmentObject(togetherSession) }
-        .sheet(item: $selectedArtist) { artist in
+        .fullScreenCover(isPresented: $fullPlayer) {
+            FullPlayer(clock: store.clock)
+                .environmentObject(togetherSession)
+                .environmentObject(artworkPalette)
+        }
+        .fullScreenCover(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession)
                 .environmentObject(store)
                 .nightwellEdgeBack { selectedArtist = nil }
@@ -1106,7 +1213,8 @@ struct NativeRoot: View {
     private func libraryScrollBinding(for screen: MusicStore.Screen) -> Binding<Bool> {
         let revision = librarySession.revision(for: screen)
         return Binding(get: { libraryScrollCollapsed[screen.rawValue] ?? false }, set: { collapsed in
-            guard store.screen == screen, revision == librarySession.revision(for: screen) else { return }
+            guard store.screen == screen, selectedPlaylist == nil,
+                  revision == librarySession.revision(for: screen) else { return }
             if libraryScrollCollapsed[screen.rawValue] != collapsed {
                 libraryScrollCollapsed[screen.rawValue] = collapsed
             }
@@ -1117,7 +1225,8 @@ struct NativeRoot: View {
         let revision = librarySession.revision(for: screen)
         return Binding(get: { librarySession.scrollPosition(for: screen) }, set: { position in
             // Ignore removal callbacks and stale views from before a sort.
-            guard store.screen == screen, revision == librarySession.revision(for: screen) else { return }
+            guard store.screen == screen, selectedPlaylist == nil,
+                  revision == librarySession.revision(for: screen) else { return }
             if librarySession.scrollPosition(for: screen) != position {
                 librarySession.saveScrollPosition(position, for: screen, revision: revision)
             }
@@ -1156,7 +1265,7 @@ struct NativeRoot: View {
         // gestures. Never steal a horizontal swipe from either music player.
         guard !fullPlayer && !settings && !waveSettingsPresented &&
               !supportPresented && !store.authPresented &&
-              selectedPlaylist == nil && !navigationMenuPresented &&
+              !navigationMenuPresented &&
               !profilePresented && !accountAccessPresented &&
               !premiumPresented && !togetherPresented else { return false }
         return backgroundOnly || store.screen != .home
@@ -1165,6 +1274,10 @@ struct NativeRoot: View {
     private func returnFromEdge() {
         if backgroundOnly {
             backgroundOnly = false
+            return
+        }
+        if selectedPlaylist != nil {
+            closePlaylist()
             return
         }
         if store.screen == .likes || store.screen == .playlists || store.screen == .offline {
@@ -1180,6 +1293,22 @@ struct NativeRoot: View {
             }
         }
         if store.screen != .home { navigate(to: .home, recordHistory: false) }
+    }
+
+    private func openPlaylist(_ playlist: Playlist) {
+        screenTransitionDirection = 1
+        withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.23)) {
+            playlistDetailScrolled = false
+            selectedPlaylist = playlist
+        }
+    }
+
+    private func closePlaylist() {
+        screenTransitionDirection = -1
+        withAnimation(reducedMotion ? nil : .easeInOut(duration: 0.23)) {
+            selectedPlaylist = nil
+            playlistDetailScrolled = false
+        }
     }
 
     private func navigate(to screen: MusicStore.Screen, recordHistory: Bool = true) {
@@ -1199,6 +1328,8 @@ struct NativeRoot: View {
         screenTransitionDirection = newDepth < oldDepth ? -1 : 1
         let animation: Animation? = reducedMotion ? nil : .easeInOut(duration: 0.23)
         withTransaction(Transaction(animation: animation)) {
+            selectedPlaylist = nil
+            playlistDetailScrolled = false
             if libraryScreens.contains(screen) { librarySession.remember(screen) }
             store.screen = screen
         }
@@ -1207,13 +1338,16 @@ struct NativeRoot: View {
     private func libraryHeader(landscape: Bool) -> some View {
         HStack(spacing: 2) {
             if store.screen != .library {
-                Button { navigate(to: .library) } label: {
+                Button {
+                    if selectedPlaylist != nil { closePlaylist() }
+                    else { navigate(to: .library) }
+                } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 20, weight: .medium))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Назад в медиатеку")
+                .accessibilityLabel(selectedPlaylist == nil ? "Назад в медиатеку" : "Назад к плейлистам")
             }
             Button { settings = true } label: {
                 Image(systemName: "gearshape")
@@ -1241,7 +1375,7 @@ struct NativeRoot: View {
         .foregroundStyle(.white)
         .overlay {
             if store.screen == .library || compactCollectionTitle != nil {
-                Text(store.screen == .library ? "Медиатека" : store.screen.rawValue)
+                Text(store.screen == .library ? "Медиатека" : (compactCollectionTitle ?? store.screen.rawValue))
                     .font(.system(size: 20, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .padding(.horizontal, 100)
@@ -1259,7 +1393,7 @@ struct NativeRoot: View {
                           landscape: landscape) { navigate(to: .home) }
             navigationTab("Поиск", icon: "magnifyingglass", selected: store.screen == .search,
                           landscape: landscape) { navigate(to: .search) }
-            navigationTab("Медиатека", icon: "square.stack", selected: isLibraryScreen,
+            navigationTab("Медиатека", icon: "nightwell.library", selected: isLibraryScreen,
                           landscape: landscape) { navigate(to: libraryDestination) }
             if initialSessionLoaded && favoritePremium.shouldOfferPremium(for: store.account?.id) {
                 navigationTab("Premium", icon: "star", selected: false,
@@ -1274,32 +1408,46 @@ struct NativeRoot: View {
                                landscape: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Group {
-                if landscape {
-                    HStack(spacing: 7) {
-                        Image(systemName: selected && icon != "magnifyingglass" ? icon + ".fill" : icon)
-                            .font(.system(size: 16, weight: selected ? .semibold : .regular))
-                        Text(title).font(.system(size: 12, weight: .medium))
+                if icon == "nightwell.library" {
+                    Path { path in
+                        // Two upright volumes and a third leaning to the right.
+                        path.addRoundedRect(in: CGRect(x: 2.0, y: 2.4, width: 3.8, height: 19.2),
+                                            cornerSize: CGSize(width: 0.6, height: 0.6))
+                        path.addRoundedRect(in: CGRect(x: 9.0, y: 2.4, width: 3.8, height: 19.2),
+                                            cornerSize: CGSize(width: 0.6, height: 0.6))
+                        let leaningVolume = Path(roundedRect: CGRect(x: 0, y: 0, width: 3.8, height: 16.3),
+                                                 cornerRadius: 0.6)
+                        let angle = -CGFloat.pi / 12
+                        let transform = CGAffineTransform(a: cos(angle), b: sin(angle),
+                                                          c: -sin(angle), d: cos(angle),
+                                                          tx: 15.0, ty: 5.85)
+                        path.addPath(leaningVolume, transform: transform)
                     }
+                    .stroke(style: StrokeStyle(lineWidth: selected ? 1.8 : 1.55,
+                                               lineCap: .round, lineJoin: .round))
+                    .frame(width: 24, height: 24)
+                    .scaleEffect(landscape ? 0.84 : 1)
                 } else {
-                    VStack(spacing: 2) {
-                        Image(systemName: selected && icon != "magnifyingglass" ? icon + ".fill" : icon)
-                            .font(.system(size: 18, weight: selected ? .semibold : .regular))
-                        Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
-                    }
+                    Image(systemName: selected && icon == "house" ? "house.fill" : icon)
                 }
             }
-            .foregroundStyle(.white.opacity(selected ? 1 : 0.46))
-            .scaleEffect(selected && !reducedMotion ? 1.055 : 1)
-            .animation(reducedMotion ? nil : .easeOut(duration: 0.2), value: selected)
-            .frame(maxWidth: .infinity, minHeight: 44,
-                   alignment: landscape ? .center : .bottom)
-            .contentShape(Rectangle())
+                .font(.system(size: landscape ? 20 : 23, weight: selected ? .semibold : .regular))
+                .foregroundStyle(.white.opacity(selected ? 1 : 0.46))
+                .scaleEffect(selected && !reducedMotion ? 1.055 : 1)
+                .animation(reducedMotion ? nil : .easeOut(duration: 0.2), value: selected)
+                .offset(y: landscape ? 2 : 4)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     private var compactCollectionTitle: String? {
+        if let playlist = selectedPlaylist {
+            return playlistDetailScrolled ? playlist.name : nil
+        }
         guard collectionScrolled else { return nil }
         switch store.screen {
         case .likes: return "Избранное"
@@ -1531,6 +1679,19 @@ struct NativeRoot: View {
             $0.title.localizedStandardCompare($1.title) == .orderedAscending
         }
     }
+    private var playlistScope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") }
+    private var activePlaylistOrganization: PlaylistOrganization {
+        playlistOrganizationScope == playlistScope ? playlistOrganization : PlaylistOrganization()
+    }
+    private func reloadPlaylistOrganization() {
+        playlistOrganization = PlaylistOrganization.read(scope: playlistScope)
+        playlistOrganizationScope = playlistScope
+    }
+    private func changePlaylistOrganization(_ change: (inout PlaylistOrganization) -> Void) {
+        if playlistOrganizationScope != playlistScope { reloadPlaylistOrganization() }
+        change(&playlistOrganization)
+        playlistOrganization.save(scope: playlistScope)
+    }
     // Use monochrome SF Symbols until the playlist model exposes real artwork.
     private func playlistIcon(for name: String) -> String {
         let lowercased = name.lowercased()
@@ -1553,19 +1714,80 @@ struct NativeRoot: View {
         // in place, so audio and artwork updates never jolt the whole layout.
         // Views from the outgoing screen are released after the brief fade.
         ZStack(alignment: .top) {
-            screenContent(for: store.screen, bottomContentInset: bottomContentInset)
-                .id(store.screen)
-                .transition(screenChangeTransition)
+            if store.deviceLimitReached && store.screen != .offline {
+                deviceLimitContent(bottomContentInset: bottomContentInset)
+                    .transition(screenChangeTransition)
+            } else if store.screen == .playlists, let playlist = selectedPlaylist {
+                PlaylistScreen(close: { closePlaylist() }, playlist: playlist,
+                               embedded: true, bottomInset: bottomContentInset,
+                               collapsed: $playlistDetailScrolled)
+                    .id("playlist-detail-" + playlist.id)
+                    .transition(screenChangeTransition)
+            } else {
+                screenContent(for: store.screen, bottomContentInset: bottomContentInset)
+                    .id(store.screen)
+                    .transition(screenChangeTransition)
+            }
         }
         .clipped()
         .ignoresSafeArea(.container, edges: .bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
+    private func deviceLimitContent(bottomContentInset: CGFloat) -> some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Image(systemName: "iphone.and.arrow.forward")
+                    .font(.system(size: 45, weight: .light))
+                    .foregroundStyle(appearance.accent)
+                    .padding(.bottom, 4)
+                Text("Лимит устройств достигнут")
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                Text(store.deviceLimitMessage.isEmpty
+                     ? "Удали неиспользуемое устройство, чтобы подключить этот iPhone."
+                     : store.deviceLimitMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button { accountAccessPresented = true } label: {
+                    Text("Мои устройства")
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .buttonStyle(NightwellFeatureButtonStyle(primary: true))
+                Button {
+                    Task { await store.recheckDeviceAccess() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if store.deviceAccessChecking { ProgressView().tint(appearance.accent) }
+                        Text(store.deviceAccessChecking ? "Проверяем доступ…" : "Проверить доступ")
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                }
+                .buttonStyle(NightwellFeatureButtonStyle())
+                .disabled(store.deviceAccessChecking)
+                Button("Офлайн-треки") { navigate(to: .offline) }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 38)
+            .padding(.bottom, max(24, bottomContentInset))
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+    }
+
     @ViewBuilder private func screenContent(for screen: MusicStore.Screen, bottomContentInset: CGFloat) -> some View {
         switch screen {
         case .home:
-            NativeHome(configureWave: { waveSettingsPresented = true }, clock: store.clock)
+            NativeHome(configureWave: {
+                guard !fullPlayer && !settings && !store.authPresented &&
+                    !supportPresented && selectedPlaylist == nil && !navigationMenuPresented else { return }
+                waveSettingsPresented = true
+            }, clock: store.clock)
         case .library:
             LibraryOverview(favorites: favoriteTracks, scrollPosition: libraryScrollPosition(for: .library),
                             openFavorites: { navigate(to: .likes) },
@@ -1580,24 +1802,24 @@ struct NativeRoot: View {
         case .likes:
             let tracks = favoriteTracks
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
                     collectionScrollMarker
 
                     // Match the opened-playlist layout, but display the actual
                     // gradient heart from the library instead of a cover mosaic.
                     HStack(alignment: .center, spacing: 16) {
-                        NightwellFavoriteHeartArtwork(width: 104, height: 108)
-                            .frame(width: 126, height: 130)
+                        NightwellFavoriteHeartArtwork(width: 78, height: 81)
+                            .frame(width: 94, height: 96)
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Text("Избранное")
-                                .font(.system(size: 28, weight: .bold, design: .rounded))
+                                .font(.system(size: 25, weight: .bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityAddTraits(.isHeader)
-                            Text(favoritesCountLabel(store.likes.count))
-                                .font(.system(size: 17, weight: .medium))
+                            Text(favoritesCountLabel(tracks.count))
+                                .font(.system(size: 14, weight: .regular))
                                 .foregroundStyle(.white.opacity(0.60))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1606,50 +1828,20 @@ struct NativeRoot: View {
 
                     HStack(spacing: 10) {
                         Button {
-                            guard let first = tracks.first else { return }
-                            store.play(first, in: tracks)
-                        } label: {
-                            Label("Слушать", systemImage: "play.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: 52)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.black)
-                        .background(
-                            appearance == .vice ? NightwellAppearance.gold : Color.white,
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .disabled(tracks.isEmpty)
-                        .opacity(tracks.isEmpty ? 0.55 : 1)
-
+                            if let first = tracks.first { store.play(first, in: tracks) }
+                        } label: { CollectionPlayIcon(fill: appearance.primaryFill) }
+                            .disabled(tracks.isEmpty)
+                            .accessibilityLabel("Слушать")
+                        Button {
+                            let queue = tracks.shuffled()
+                            if let first = queue.first { store.play(first, in: queue) }
+                        } label: { CollectionActionIcon(symbol: "shuffle") }
+                            .disabled(tracks.isEmpty).accessibilityLabel("Перемешать")
                         Button {
                             Task { await store.rhythm(around: tracks) }
-                        } label: {
-                            Label("Твой ритм", systemImage: "waveform.path")
-                                .font(.system(size: 14, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: 52)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .background(
-                            appearance == .vice ? NightwellAppearance.pink.opacity(0.28) : Color.white.opacity(0.10),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .disabled(tracks.isEmpty || store.loading)
-                        .opacity(tracks.isEmpty ? 0.55 : 1)
-                    }
-
-                    HStack(spacing: 6) {
-                        Text("ТРЕКИ")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .tracking(1.5)
-                            .foregroundStyle(.white.opacity(0.74))
-                        Text("\(tracks.count)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.46))
-                            .monospacedDigit()
-                            .padding(.leading, 4)
-                        Spacer()
+                        } label: { CollectionActionIcon(symbol: "waveform.path") }
+                            .disabled(tracks.isEmpty || store.loading).accessibilityLabel("Твой ритм")
+                        Spacer(minLength: 0)
                         Menu {
                             Button("Недавно добавленные", systemImage: favoriteSort == "recent" ? "checkmark" : "clock") {
                                 changeFavoriteSort("recent")
@@ -1692,10 +1884,10 @@ struct NativeRoot: View {
                         }
                         .accessibilityLabel("Действия с избранным")
                     }
+                    .buttonStyle(.plain)
                     .foregroundStyle(.white.opacity(0.9))
-                    .padding(.top, 4)
 
-                    TrackList(tracks: tracks, embedded: true)
+                    CollectionTrackSearch(tracks: tracks, quiet: true, heading: "Треки")
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
@@ -1709,12 +1901,12 @@ struct NativeRoot: View {
             .id(librarySession.revision(for: .likes))
         case .playlists:
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     collectionScrollMarker
 
                     HStack(spacing: 12) {
                         Text("Плейлисты")
-                            .font(.system(size: 34, weight: .bold))
+                            .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(.white)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 0)
@@ -1723,12 +1915,6 @@ struct NativeRoot: View {
                                 .font(.system(size: 19, weight: .medium))
                                 .foregroundStyle(.white)
                                 .frame(width: 44, height: 44)
-                                .background(Color.white.opacity(0.075),
-                                            in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                        .strokeBorder(.white.opacity(0.11), lineWidth: 0.8)
-                                }
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Новый плейлист")
@@ -1736,49 +1922,53 @@ struct NativeRoot: View {
                     .padding(.top, 6)
 
                     HStack(spacing: 10) {
-                        Text("Мои плейлисты")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.86))
-                            .accessibilityAddTraits(.isHeader)
+                        Text("\(store.playlists.count) плейлистов")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                         Spacer()
-                        Text("\(store.playlists.count)")
-                            .font(.system(size: 12, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.47))
+                        Menu {
+                            Button("Исходный порядок", systemImage: activePlaylistOrganization.sort == .original ? "checkmark" : "list.bullet") {
+                                changePlaylistOrganization { $0.sort = .original }
+                            }
+                            Button("По названию", systemImage: activePlaylistOrganization.sort == .name ? "checkmark" : "textformat.abc") {
+                                changePlaylistOrganization { $0.sort = .name }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down").frame(width: 40, height: 40)
+                        }.accessibilityLabel("Сортировка плейлистов")
                     }
                     .padding(.top, 7)
 
                     LazyVStack(spacing: 8) {
-                        ForEach(store.playlists) { playlist in
+                        ForEach(activePlaylistOrganization.ordered(store.playlists)) { playlist in
                             HStack(spacing: 0) {
-                                Button { selectedPlaylist = playlist } label: {
+                                Button { openPlaylist(playlist) } label: {
                                     HStack(spacing: 11) {
                                         Image(systemName: playlistIcon(for: playlist.name))
                                             .font(.system(size: 19, weight: .regular))
                                             .foregroundStyle(.white.opacity(0.9))
                                             .frame(width: 44, height: 44)
-                                            .background {
-                                                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                                    .fill(LinearGradient(
-                                                        colors: [.white.opacity(0.14), .white.opacity(0.045)],
-                                                        startPoint: .topLeading, endPoint: .bottomTrailing))
-                                            }
-                                            .overlay {
-                                                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                                    .strokeBorder(.white.opacity(0.12), lineWidth: 0.75)
-                                            }
+                                            .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
                                             .overlay {
                                                 PlaylistDownloadRing(playlistID: playlist.id)
                                             }
                                             .accessibilityHidden(true)
-                                        Text(playlist.name)
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(.white)
-                                            .lineLimit(2)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(playlist.name)
+                                                .font(.system(size: 15, weight: .semibold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(2)
+                                            if playlistCopyInProgress == playlist.id {
+                                                Text("Копирование…").font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }.frame(maxWidth: .infinity, alignment: .leading)
+                                        if activePlaylistOrganization.pinned.contains(playlist.id) {
+                                            Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
+                                                .accessibilityLabel("Закреплён")
+                                        }
                                         Spacer(minLength: 0)
                                     }
-                                    .padding(.leading, 10)
+                                    .padding(.leading, 0)
                                     .padding(.vertical, 7)
                                     .contentShape(Rectangle())
                                 }
@@ -1786,6 +1976,18 @@ struct NativeRoot: View {
                                 .accessibilityLabel("Открыть плейлист \(playlist.name)")
 
                                 Menu {
+                                    Button(activePlaylistOrganization.pinned.contains(playlist.id) ? "Открепить" : "Закрепить",
+                                           systemImage: activePlaylistOrganization.pinned.contains(playlist.id) ? "pin.slash" : "pin") {
+                                        changePlaylistOrganization { $0.togglePin(playlist.id) }
+                                    }
+                                    Button("Создать копию", systemImage: "plus.square.on.square") {
+                                        guard playlistCopyInProgress == nil else { return }
+                                        playlistCopyInProgress = playlist.id
+                                        Task {
+                                            defer { playlistCopyInProgress = nil }
+                                            await store.duplicatePlaylist(playlist)
+                                        }
+                                    }.disabled(playlistCopyInProgress != nil || store.account == nil)
                                     Button("Твой ритм по плейлисту", systemImage: "waveform.path") {
                                         selectedPlaylist = nil
                                         Task { await store.rhythm(around: playlist) }
@@ -1816,17 +2018,6 @@ struct NativeRoot: View {
                                 .accessibilityLabel("Действия с плейлистом \(playlist.name)")
                             }
                             .frame(maxWidth: .infinity, minHeight: 62)
-                            .background {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(LinearGradient(
-                                        colors: [.white.opacity(0.075), .white.opacity(0.032)],
-                                        startPoint: .topLeading, endPoint: .bottomTrailing))
-                            }
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(.white.opacity(0.10), lineWidth: 0.8)
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .id(playlist.id)
                         }
                     }
@@ -1836,6 +2027,7 @@ struct NativeRoot: View {
             }
             .coordinateSpace(name: "nightwell-library-scroll")
             .modifier(NightwellLibraryScrollTracker(collapsed: libraryScrollBinding(for: .playlists)))
+            .task(id: playlistScope) { reloadPlaylistOrganization() }
             .scrollPosition(id: libraryScrollPosition(for: .playlists), anchor: .top)
             .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
             .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
@@ -1873,7 +2065,7 @@ struct NativeRoot: View {
                         .padding(14)
                         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
                     }
-                    TrackList(tracks: store.offline, embedded: true)
+                    CollectionTrackSearch(tracks: store.offline)
                 }
                 .padding(.horizontal, 20)
             }
@@ -1908,15 +2100,376 @@ struct NativeRoot: View {
     }
 }
 
+struct PlaylistOrganization: Codable, Equatable {
+    enum Sort: String, Codable { case original, name }
+    var pinned: [String] = []
+    var sort: Sort = .original
+
+    mutating func togglePin(_ id: String) {
+        if pinned.contains(id) { pinned.removeAll { $0 == id } }
+        else { pinned.insert(id, at: 0) }
+    }
+    func ordered(_ playlists: [Playlist]) -> [Playlist] {
+        let rank = Dictionary(pinned.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        return playlists.enumerated().sorted { a, b in
+            let x = rank[a.element.id] ?? Int.max
+            let y = rank[b.element.id] ?? Int.max
+            if x != y { return x < y }
+            if sort == .name {
+                let order = a.element.name.localizedStandardCompare(b.element.name)
+                if order != .orderedSame { return order == .orderedAscending }
+            }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+    static func read(scope: String, defaults: UserDefaults = .standard) -> Self {
+        guard let data = defaults.data(forKey: "nw-playlist-organization-v1|" + scope),
+              let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return value
+    }
+    func save(scope: String, defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: "nw-playlist-organization-v1|" + scope)
+        }
+    }
+    static func copyName(_ name: String, existing: [String]) -> String {
+        let used = Set(existing.map { $0.lowercased() })
+        let base = String(name.prefix(70)) + " (копия"
+        var candidate = base + ")"
+        var index = 2
+        while used.contains(candidate.lowercased()) {
+            candidate = base + " " + String(index) + ")"
+            index += 1
+        }
+        return candidate
+    }
+}
+
+// Collection search is purely local: no catalogue requests or changes to saved order.
+enum CollectionTrackFilter {
+    static func matches(_ track: Track, query: String) -> Bool {
+        let terms = query.split(whereSeparator: { $0.isWhitespace })
+        let text = [track.title, track.artist, track.album ?? ""].joined(separator: " ")
+        return terms.allSatisfy {
+            text.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+    static func matching(_ tracks: [Track], query: String) -> [Track] {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return tracks }
+        return tracks.filter { matches($0, query: query) }
+    }
+}
+
+enum CollectionSelection {
+    static func tracks(_ collection: [Track], ids: Set<String>) -> [Track] {
+        var seen = Set<String>()
+        return collection.filter { ids.contains($0.id) && seen.insert($0.id).inserted }
+    }
+    static func toggleVisible(_ ids: Set<String>, visible: [Track]) -> Set<String> {
+        let visibleIDs = Set(visible.map(\.id))
+        return visibleIDs.isSubset(of: ids) ? ids.subtracting(visibleIDs) : ids.union(visibleIDs)
+    }
+}
+
+private struct CollectionActionIcon: View {
+    let symbol: String
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 21, weight: .medium))
+            .frame(width: 44, height: 48)
+            .contentShape(Rectangle())
+    }
+}
+
+private struct CollectionPlayIcon: View {
+    let fill: Color
+    var body: some View {
+        Image(systemName: "play.fill")
+            .font(.system(size: 22, weight: .semibold))
+            .frame(width: 54, height: 54)
+            .background(fill, in: Circle())
+            .foregroundStyle(.black)
+    }
+}
+
+private struct CollectionTrackSearch: View {
+    @EnvironmentObject private var store: MusicStore
+    @Environment(\.nightwellAppearance) private var appearance
+    let tracks: [Track]
+    var playlist: Playlist? = nil
+    var quiet = false
+    var heading = "Треки"
+    @AppStorage("nw-collection-track-cards") private var trackCards = false
+    @State private var query = ""
+    @State private var expanded = false
+    @State private var selecting = false
+    @State private var selected = Set<String>()
+    @State private var copying = false
+    @State private var operation = UUID()
+    @State private var selectionMessage = ""
+    @FocusState private var focused: Bool
+    private var scope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") + "|" + (playlist?.id ?? "") }
+
+    var body: some View {
+        let results = CollectionTrackFilter.matching(tracks, query: query)
+        VStack(alignment: .leading, spacing: 10) {
+            if quiet {
+                quietSearchHeader(results: results)
+                if expanded { quietSearchField }
+            } else if !tracks.isEmpty {
+                HStack(spacing: 8) {
+                    if expanded {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Трек, исполнитель или альбом", text: $query)
+                            .focused($focused)
+                            .submitLabel(.search)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("Поиск по трекам")
+                        Button(action: closeSearch) {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(width: 32, height: 36)
+                        }.buttonStyle(.plain).accessibilityLabel("Закрыть поиск")
+                    } else {
+                        Button(action: openSearch) {
+                            Label("Найти трек", systemImage: "magnifyingglass")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(minHeight: 40)
+                        }.buttonStyle(.plain)
+                    }
+                    collectionMenu(results: results)
+                }
+                .padding(.horizontal, 10)
+                .nightwellFeatureCard(18, selected: expanded)
+            }
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Найдено: " + String(results.count))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if selecting {
+                selectionControls(visible: results)
+                if !selectionMessage.isEmpty {
+                    Text(selectionMessage).font(.caption).foregroundStyle(.secondary)
+                }
+                LazyVStack(spacing: 5) {
+                    ForEach(results) { track in
+                        Button {
+                            if selected.contains(track.id) { selected.remove(track.id) }
+                            else { selected.insert(track.id) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: selected.contains(track.id) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(selected.contains(track.id) ? appearance.accent : Color.white.opacity(0.45))
+                                Cover(track: track, origin: store.origin, pixelWidth: 112)
+                                    .frame(width: 44, height: 44)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(track.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                    Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                            }.frame(minHeight: 52).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                         .accessibilityAddTraits(selected.contains(track.id) ? .isSelected : [])
+                         .disabled(copying)
+                    }
+                }
+            } else if results.isEmpty && !tracks.isEmpty {
+                Text("Ничего не найдено").font(.subheadline).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 90)
+            } else {
+                TrackList(tracks: results, playlist: playlist, embedded: true, playbackQueue: tracks, quiet: quiet, cards: trackCards)
+            }
+        }
+        .onChange(of: scope) { _, _ in
+            query = ""; expanded = false; focused = false
+            selecting = false; selected = []; copying = false
+            operation = UUID(); selectionMessage = ""
+        }
+    }
+
+    private func openSearch() {
+        expanded = true
+        focused = true
+    }
+
+    private func closeSearch() {
+        query = ""
+        focused = false
+        expanded = false
+    }
+
+    private func quietSearchHeader(results: [Track]) -> some View {
+        HStack(spacing: 2) {
+            Text(heading)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if !expanded {
+                Button(action: openSearch) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Найти трек")
+            }
+            collectionMenu(results: results)
+        }
+        .foregroundStyle(.white.opacity(0.9))
+    }
+
+    private var quietSearchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("Найти трек", text: $query)
+                .font(.subheadline)
+                .focused($focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .accessibilityLabel("Поиск по трекам")
+                .frame(maxWidth: .infinity)
+                .onSubmit { focused = false }
+            Button(action: closeSearch) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Закрыть поиск")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .frame(minHeight: 44)
+        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onAppear { focused = true }
+    }
+
+    private func collectionMenu(results: [Track]) -> some View {
+                    Menu {
+                        Button("Выбрать треки", systemImage: "checkmark.circle") {
+                            selecting = true; selected = []; selectionMessage = ""
+                        }
+                        Button("Перемешать все", systemImage: "shuffle") {
+                            let queue = tracks.shuffled()
+                            if let first = queue.first { store.play(first, in: queue) }
+                        }
+                        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !results.isEmpty {
+                            Button("Слушать найденное", systemImage: "play.fill") {
+                                if let first = results.first { store.play(first, in: results) }
+                            }
+                            Button("Перемешать найденное", systemImage: "shuffle") {
+                                let queue = results.shuffled()
+                                if let first = queue.first { store.play(first, in: queue) }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: quiet ? "ellipsis" : "shuffle")
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }.accessibilityLabel("Варианты воспроизведения")
+    }
+
+    private func selectionControls(visible: [Track]) -> some View {
+        let chosen = CollectionSelection.tracks(tracks, ids: selected)
+        let allVisible = !visible.isEmpty && Set(visible.map(\.id)).isSubset(of: selected)
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("Выбрано: " + String(chosen.count)).font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("Готово") { selecting = false; selected = []; selectionMessage = "" }
+                    .disabled(copying)
+            }
+            HStack {
+                Button(allVisible ? "Снять выбор" : "Выбрать видимые") {
+                    selected = CollectionSelection.toggleVisible(selected, visible: visible)
+                }.disabled(visible.isEmpty || copying)
+                Spacer()
+                Menu {
+                    Button("Слушать выбранное", systemImage: "play.fill") {
+                        if let first = chosen.first { store.play(first, in: chosen) }
+                    }
+                    Button("Перемешать", systemImage: "shuffle") {
+                        let queue = chosen.shuffled()
+                        if let first = queue.first { store.play(first, in: queue) }
+                    }
+                    Button("Скачать выбранное", systemImage: "arrow.down.to.line") {
+                        Task { await store.download(chosen) }
+                    }.disabled(chosen.allSatisfy { store.isDownloaded($0) })
+                    Menu("Добавить в плейлист") {
+                        ForEach(store.playlists.filter { $0.id != playlist?.id }) { target in
+                            Button(target.name) { copy(chosen, to: target) }
+                        }
+                    }.disabled(store.account == nil || !store.playlists.contains(where: { $0.id != playlist?.id }))
+                } label: {
+                    if copying { ProgressView() }
+                    else { Label("Действия", systemImage: "ellipsis.circle") }
+                }.disabled(chosen.isEmpty || copying)
+            }.font(.subheadline)
+        }.padding(12)
+         .nightwellFeatureCard(18)
+    }
+
+    private func copy(_ tracks: [Track], to target: Playlist) {
+        guard !copying else { return }
+        let token = UUID()
+        operation = token; copying = true; selectionMessage = ""
+        Task {
+            let result = await store.addCollectionTracks(tracks, to: target)
+            guard operation == token else { return }
+            copying = false
+            if let result {
+                selectionMessage = "Подтверждено в плейлисте: " + String(result) + " из " + String(tracks.count)
+            }
+        }
+    }
+}
+
 struct TrackList: View {
     @EnvironmentObject var store: MusicStore
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     let tracks: [Track]
     var playlist: Playlist? = nil
     var embedded = false
+    var playbackQueue: [Track]? = nil
+    var quiet = false
+    var cards = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var cardColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 0), spacing: 16, alignment: .top),
+              count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
+    }
+
+    private var cardGrid: some View {
+        LazyVGrid(columns: cardColumns, alignment: .leading, spacing: 20) {
+            ForEach(tracks) { track in
+                NativeTrackRow(track: track, queue: playbackQueue ?? tracks,
+                               status: store.clock.status, playlist: playlist,
+                               quiet: quiet, card: true)
+                    .id(track.id)
+            }
+        }
+        .scrollTargetLayout()
+    }
+
+    @ViewBuilder private var collectionContent: some View {
+        if cards && !tracks.isEmpty {
+            cardGrid
+        } else {
+            rows
+        }
+    }
 
     private var rows: some View {
-        LazyVStack(spacing: 6) {
+        LazyVStack(spacing: quiet ? 2 : 6) {
             if tracks.isEmpty {
                 Text(store.account == nil && store.screen != .offline
                      ? "Войди в аккаунт или открой офлайн-файлы"
@@ -1925,7 +2478,7 @@ struct TrackList: View {
                     .padding(.top, 30)
             }
             ForEach(tracks) { track in
-                NativeTrackRow(track: track, queue: tracks, status: store.clock.status, playlist: playlist)
+                NativeTrackRow(track: track, queue: playbackQueue ?? tracks, status: store.clock.status, playlist: playlist, quiet: quiet)
                     .id(track.id)
             }
         }
@@ -1935,9 +2488,9 @@ struct TrackList: View {
     @ViewBuilder var body: some View {
         Group {
             if embedded {
-                rows
+                collectionContent
             } else {
-                ScrollView { rows }
+                ScrollView { collectionContent }
                     .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
                     .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
                     .scrollDismissesKeyboard(.interactively)
@@ -1961,52 +2514,102 @@ struct NativeTrackRow: View {
     var playlist: Playlist?
     var onPlay: (() -> Void)? = nil
     var libraryPreview = false
+    var quiet = false
+    var card = false
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var showPlaylistTrackActions = false
-    var body: some View {
-        HStack(spacing: 0) {
-            // One large hit target so tapping the thumbnail, title, artist,
-            // playback indicator, or empty area starts the song.
+    @State private var trackTool: TrackTool?
+    private var titleFont: Font {
+        if libraryPreview { return .body.weight(.medium) }
+        return .subheadline.weight(quiet ? .medium : .semibold)
+    }
+    private var coverSize: CGFloat { libraryPreview ? 56 : 46 }
+    private var coverRadius: CGFloat { libraryPreview || quiet ? 8 : 12 }
+    private var titleLines: Int { libraryPreview || quiet ? 1 : 2 }
+    private var verticalInset: CGFloat { quiet ? 5 : (libraryPreview ? 8 : 9) }
+    private var leadingInset: CGFloat { quiet ? 8 : (libraryPreview ? 0 : 12) }
+    private var rowMinimumHeight: CGFloat { quiet ? 50 : (libraryPreview ? 56 : 54) }
+    private var menuHeight: CGFloat { quiet ? 60 : (libraryPreview ? 72 : 70) }
+    private var rowFill: Color {
+        let active = status.id == track.id
+        if quiet { return active ? appearance.accent.opacity(0.075) : .clear }
+        if appearance == .vice {
+            if active { return NightwellAppearance.pink.opacity(0.13) }
+            return libraryPreview ? .clear : Color(red: 0.18, green: 0.075, blue: 0.28).opacity(0.78)
+        }
+        if active { return .white.opacity(0.065) }
+        return libraryPreview ? .clear : .white.opacity(0.035)
+    }
+
+    private var playControl: some View {
             Button {
                 if let onPlay { onPlay() }
                 else { store.play(track, in: queue) }
             } label: {
                 HStack(spacing: 12) {
-                    Cover(track: track, origin: store.origin, pixelWidth: libraryPreview ? 224 : 160)
-                        .frame(width: libraryPreview ? 56 : 46, height: libraryPreview ? 56 : 46)
-                        .clipShape(RoundedRectangle(cornerRadius: libraryPreview ? 8 : 12))
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(track.title).font(libraryPreview ? .body.weight(.medium) : .subheadline.weight(.semibold))
-                            .lineLimit(libraryPreview ? 1 : 2)
+                    Cover(track: track, origin: store.origin, pixelWidth: libraryPreview ? 224 : 160,
+                          cornerRadius: coverRadius)
+                        .frame(width: coverSize, height: coverSize)
+                        .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
+                    VStack(alignment: .leading, spacing: quiet ? 3 : 5) {
+                        Text(track.title).font(titleFont)
+                            .lineLimit(titleLines)
                         Text(track.artist).font(libraryPreview ? .subheadline : .caption).foregroundStyle(.secondary)
                             .lineLimit(libraryPreview ? 1 : 2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if status.id == track.id {
-                        PlayingIndicator(playing: status.playing)
-                            .foregroundStyle(appearance.progressTint)
+                    if store.isDownloaded(track) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: quiet ? 14 : 18, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.72))
                             .frame(width: 20, height: 20)
+                            .accessibilityLabel("Скачан, доступен офлайн")
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: libraryPreview ? 56 : 54, alignment: .leading)
-                .padding(.leading, libraryPreview ? 0 : 12)
-                .padding(.vertical, libraryPreview ? 8 : 9)
+                .frame(maxWidth: .infinity, minHeight: rowMinimumHeight, alignment: .leading)
+                .padding(.leading, leadingInset)
+                .padding(.vertical, verticalInset)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Воспроизвести " + track.title)
+            .contextMenu {
+                trackMenuContent
+            }
+    }
+
+    private var actionControl: some View {
             Group {
                 if playlist != nil {
                     Button { showPlaylistTrackActions = true } label: {
                         Image(systemName: "ellipsis")
-                            .frame(width: 44, height: libraryPreview ? 72 : 70)
+                            .frame(width: 44, height: menuHeight)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 } else {
             Menu {
+                trackMenuContent
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 44, height: menuHeight)
+                    .contentShape(Rectangle())
+            }
+
+                }
+            }
+            .padding(.trailing, 5)
+            .accessibilityLabel("Действия с треком " + track.title)
+    }
+
+    @ViewBuilder private var trackMenuContent: some View {
                 QueueTrackActions(track: track)
+                Menu("Этот трек", systemImage: "music.note") {
+                    Button(TrackTool.sound.title, systemImage: TrackTool.sound.symbol) { trackTool = .sound }
+                    Button(TrackTool.moments.title, systemImage: TrackTool.moments.symbol) { trackTool = .moments }
+                    Button(TrackTool.replacement.title, systemImage: TrackTool.replacement.symbol) { trackTool = .replacement }
+                }
                 if togetherSession.joined {
                     Button("Добавить в совместное прослушивание", systemImage: "person.2.wave.2") {
                         Task { await togetherSession.add(trackID: track.id, store: store) }
@@ -2029,8 +2632,8 @@ struct NativeTrackRow: View {
                 Button(store.likes.contains(track.id) ? "Убрать из избранного" : "В избранное", systemImage: store.likes.contains(track.id) ? "heart.fill" : "heart") { Task { await store.like(track) } }
                 if store.isDownloaded(track) {
                     Button("Удалить загрузку", systemImage: "trash", role: .destructive) { Task { await store.removeDownload(track) } }
-                } else if let fraction = store.downloadProgress(track.id) {
-                    Text("Скачивание \(Int(fraction * 100))%")
+                } else if store.downloadProgress(track.id) != nil {
+                    TrackDownloadMenuProgress(progress: store.downloadProgressPresentation, trackID: track.id)
                 } else {
                     Button("Скачать", systemImage: "arrow.down.to.line") { Task { await store.download([track]) } }
                 }
@@ -2045,36 +2648,132 @@ struct NativeTrackRow: View {
                 }
                 Menu("Добавить в плейлист") { ForEach(store.playlists) { p in Button(p.name) { Task { await store.add(track, playlist: p) } } } }
                 if let playlist { Button("Убрать из плейлиста", role: .destructive) { Task { await store.add(track, playlist: playlist, remove: true) } } }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 44, height: libraryPreview ? 72 : 70)
-                    .contentShape(Rectangle())
-            }
+    }
 
+    private var cardArtwork: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                Cover(track: track, origin: store.origin, pixelWidth: 480,
+                      cornerRadius: 18)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                if status.id == track.id {
+                    PlayingTrackOutline(playing: status.playing,
+                                        tint: appearance.progressTint,
+                                        secondaryTint: appearance == .vice ? appearance.accent : appearance.progressTint)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
-            .padding(.trailing, 5)
-            .accessibilityLabel("Действия с треком " + track.title)
+    }
+
+    private var cardTitle: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(track.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            HStack(spacing: 5) {
+                Text(track.artist)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if store.isDownloaded(track) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Скачан, доступен офлайн")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func startTrack() {
+        if let onPlay { onPlay() }
+        else { store.play(track, in: queue) }
+    }
+
+    private var cardActionControl: some View {
+        Group {
+            if playlist != nil {
+                Button { showPlaylistTrackActions = true } label: { cardActionLabel }
+                    .buttonStyle(.plain)
+            } else {
+                Menu { trackMenuContent } label: { cardActionLabel }
+            }
+        }
+        .accessibilityLabel("Действия с треком " + track.title)
+    }
+
+    private var cardActionLabel: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private var cardContent: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button(action: startTrack) {
+                cardArtwork
+                    .contentShape(RoundedRectangle(cornerRadius: 18))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Воспроизвести " + track.title)
+            .contextMenu { trackMenuContent }
+
+            HStack(spacing: 0) {
+                Button(action: startTrack) { cardTitle }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Воспроизвести " + track.title)
+                    .contextMenu { trackMenuContent }
+                cardActionControl
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .accessibilityValue(status.id == track.id ? (status.playing ? "Сейчас играет" : "На паузе") : "")
+    }
+
+    @ViewBuilder private var presentedContent: some View {
+        if card { cardContent } else { rowContent }
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 0) {
+            playControl
+            actionControl
         }
         .padding(.horizontal, libraryPreview ? 8 : 0)
-        .background(
-            appearance == .vice
-                ? (status.id == track.id
-                    ? NightwellAppearance.pink.opacity(0.24)
-                    : (libraryPreview ? Color.clear
-                        : Color(red: 0.18, green: 0.075, blue: 0.28).opacity(0.78)))
-                : (status.id == track.id
-                    ? pumpkin.opacity(0.12)
-                    : (libraryPreview ? Color.clear : Color.white.opacity(0.035))),
-            in: RoundedRectangle(cornerRadius: 18)
-        )
-        .nightwellThemeChrome(18)
+        .background(rowFill, in: RoundedRectangle(cornerRadius: 18))
+        .background {
+            if !quiet { Color.clear.nightwellThemeChrome(18) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            if status.id == track.id {
+                PlayingTrackOutline(playing: status.playing, tint: appearance.progressTint,
+                                    secondaryTint: appearance == .vice ? appearance.accent : appearance.progressTint)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityValue(status.id == track.id ? (status.playing ? "Сейчас играет" : "На паузе") : "")
+    }
+
+    var body: some View {
+        presentedContent
         .confirmationDialog("Выбери исполнителя", isPresented: $showArtistChoices, titleVisibility: .visible) {
             ForEach(ArtistNames.split(track.artist), id: \.self) { name in
                 Button(name) { selectedArtist = ArtistSelection(name: name) }
             }
         }
-        .sheet(item: $selectedArtist) { artist in
+        .sheet(item: $trackTool) { tool in
+            TrackPersonalizationView(track: track, playlist: playlist, tool: tool).environmentObject(store).nightwellFeatureSheet()
+        }
+        .fullScreenCover(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession)
                 .environmentObject(store)
                 .nightwellEdgeBack { selectedArtist = nil }
@@ -2137,36 +2836,216 @@ enum ArtistNames {
     }
 }
 
+enum ArtistImageURL {
+    static func resolve(_ raw: String?, origin: URL) -> URL? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
+              url.scheme?.lowercased() == "https", url.host != nil,
+              url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+}
+
+/// Independent, on-device artist lookup. No Nightwell API or credentials are required.
+actor DeviceArtistPhotoDirectory {
+    static let shared = DeviceArtistPhotoDirectory()
+    private let session: URLSession
+    private let storageKey = "nw-device-artist-photos-v2"
+    private var pending: [String: Task<URL?, Never>] = [:]
+    private var retryAfter: [String: Date] = [:]
+
+    private init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 6
+        config.timeoutIntervalForResource = 10
+        config.httpMaximumConnectionsPerHost = 3
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        session = URLSession(configuration: config)
+    }
+
+    private struct ResultPage: Decodable {
+        let data: [Artist]
+    }
+
+    private struct Artist: Decodable {
+        let id: Int?
+        let name: String
+        let picture_big: String?
+        let picture_xl: String?
+        let picture_medium: String?
+        let nb_fan: Int?
+    }
+
+    private struct TrackPage: Decodable {
+        struct Item: Decodable {
+            let artist: Artist?
+        }
+        let data: [Item]
+    }
+
+    private nonisolated static func selectArtist(_ artists: [Artist], name: String) -> Artist? {
+        let matches = artists.filter { ArtistNames.normalized($0.name) == ArtistNames.normalized(name) }
+        var unique: [Artist] = []
+        var ids = Set<Int>()
+        for candidate in matches {
+            if let id = candidate.id, !ids.insert(id).inserted { continue }
+            unique.append(candidate)
+        }
+        if unique.count == 1 { return unique.first }
+        let ranked = unique.sorted { ($0.nb_fan ?? 0) > ($1.nb_fan ?? 0) }
+        guard let best = ranked.first, ranked.count > 1, let fans = best.nb_fan,
+              fans >= 1000, Double(fans) >= 5 * Double(max(1, ranked[1].nb_fan ?? 0)),
+              ranked[1].nb_fan != nil else { return nil }
+        return best
+    }
+
+    private nonisolated static func photo(_ artist: Artist) -> URL? {
+        for raw in [artist.picture_xl, artist.picture_big, artist.picture_medium].compactMap({ $0 }) {
+            guard let url = URL(string: raw), url.scheme == "https",
+                  let host = url.host?.lowercased(),
+                  (host == "dzcdn.net" || host.hasSuffix(".dzcdn.net")),
+                  url.user == nil, url.password == nil else { continue }
+            let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
+            guard let index = parts.firstIndex(of: "artist"), parts.count > index + 1,
+                  parts[index + 1].count == 32, parts[index + 1].allSatisfy({ $0.isHexDigit }),
+                  parts[index + 1].contains(where: { $0 != "0" }) else { continue }
+            return url
+        }
+        return nil
+    }
+
+    nonisolated static func matchingPhoto(in data: Data, name: String) -> URL? {
+        guard let page = try? JSONDecoder().decode(ResultPage.self, from: data),
+              let artist = selectArtist(page.data, name: name) else { return nil }
+        return photo(artist)
+    }
+
+    private func request(_ path: String, query: [URLQueryItem] = []) async -> Data? {
+        guard !Task.isCancelled,
+              var components = URLComponents(string: "https://api.deezer.com" + path) else { return nil }
+        if !query.isEmpty { components.queryItems = query }
+        guard let url = components.url else { return nil }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return data
+        } catch { return nil }
+    }
+
+    private func lookup(_ name: String) async -> URL? {
+        let query = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "40")]
+        if let data = await request("/search/artist", query: query),
+           let page = try? JSONDecoder().decode(ResultPage.self, from: data),
+           let artist = Self.selectArtist(page.data, name: name) {
+            if let picture = Self.photo(artist) { return picture }
+            if let id = artist.id, let detail = await request("/artist/" + String(id)),
+               let full = try? JSONDecoder().decode(Artist.self, from: detail),
+               ArtistNames.normalized(full.name) == ArtistNames.normalized(name),
+               let picture = Self.photo(full) { return picture }
+        }
+        // Some artist searches omit a performer that is present in track results.
+        // Match artist metadata only; never use the track's album artwork.
+        if let data = await request("/search", query: query),
+           let page = try? JSONDecoder().decode(TrackPage.self, from: data) {
+            let matching = page.data.compactMap(\.artist).filter {
+                ArtistNames.normalized($0.name) == ArtistNames.normalized(name)
+            }
+            let ids = Set(matching.compactMap(\.id))
+            if ids.count == 1, let id = ids.first,
+               let detail = await request("/artist/" + String(id)),
+               let artist = try? JSONDecoder().decode(Artist.self, from: detail),
+               ArtistNames.normalized(artist.name) == ArtistNames.normalized(name) {
+                return Self.photo(artist)
+            }
+        }
+        return nil
+    }
+
+    func photoURL(for name: String) async -> URL? {
+        let key = ArtistNames.normalized(name)
+        guard !key.isEmpty, !Task.isCancelled else { return nil }
+        let saved = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        if let raw = saved[key], let url = URL(string: raw) { return url }
+        if let deadline = retryAfter[key], deadline > Date() { return nil }
+        if let task = pending[key] { return await task.value }
+        let task = Task<URL?, Never> {
+            await self.lookup(name)
+        }
+        pending[key] = task
+        let result = await task.value
+        pending[key] = nil
+        if let result {
+            var cache = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+            if cache.count >= 512, let first = cache.keys.first { cache.removeValue(forKey: first) }
+            cache[key] = result.absoluteString
+            UserDefaults.standard.set(cache, forKey: storageKey)
+        } else {
+            if retryAfter.count >= 512 { retryAfter.removeAll() }
+            retryAfter[key] = Date().addingTimeInterval(25)
+        }
+        return result
+    }
+
+    func forgetPhoto(for name: String, url: URL) {
+        let key = ArtistNames.normalized(name)
+        var cache = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        if cache[key] == url.absoluteString {
+            cache.removeValue(forKey: key)
+            UserDefaults.standard.set(cache, forKey: storageKey)
+            retryAfter[key] = Date().addingTimeInterval(15)
+        }
+    }
+}
+
+enum ArtistPhotoLoader {
+    static func image(name: String, raw: String?, origin: URL, maxPixel: Int) async -> UIImage? {
+        let known = ArtistImageURL.resolve(raw, origin: origin)
+        // Direct provider metadata, when available, does not need our server either.
+        if let known, known.host?.lowercased() != origin.host?.lowercased(),
+           let image = await CoverImagePipeline.shared.image(for: known, maxPixel: maxPixel) {
+            return image
+        }
+        guard !Task.isCancelled else { return nil }
+        if let direct = await DeviceArtistPhotoDirectory.shared.photoURL(for: name) {
+            if let image = await CoverImagePipeline.shared.image(for: direct, maxPixel: maxPixel) { return image }
+            if !Task.isCancelled { await DeviceArtistPhotoDirectory.shared.forgetPhoto(for: name, url: direct) }
+        }
+        guard !Task.isCancelled else { return nil }
+        // Compatibility with old server metadata, never required for independent search.
+        if let known, known.host?.lowercased() == origin.host?.lowercased() {
+            return await CoverImagePipeline.shared.image(for: known, maxPixel: maxPixel)
+        }
+        return nil
+    }
+}
+
 struct ArtistPortrait: View {
+    @EnvironmentObject private var store: MusicStore
     let name: String
     let imageURL: String?
     var size: CGFloat = 94
+    var square: Bool = false
     @State private var portrait: UIImage?
-
-    private var validURL: URL? {
-        guard let imageURL, let url = URL(string: imageURL),
-              url.scheme?.lowercased() == "https" else { return nil }
-        return url
-    }
 
     var body: some View {
         ZStack {
-            Circle().fill(.white.opacity(0.12))
+            Color.white.opacity(0.08)
             if let portrait {
                 Image(uiImage: portrait).resizable().scaledToFill()
-                    .frame(width: size, height: size).clipShape(Circle())
+                    .frame(width: size, height: size)
             } else {
                 Text(String(name.prefix(1)).uppercased())
-                    .font(.system(size: size * 0.46, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: size * 0.38, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.65))
             }
         }
         .frame(width: size, height: size)
-        .clipShape(Circle())
-        .task(id: validURL?.absoluteString ?? "") {
+        .clipShape(RoundedRectangle(cornerRadius: square ? 18 : size / 2))
+        .task(id: name + "|" + (imageURL ?? "") + "|" + String(Int(size))) {
             portrait = nil
-            guard let validURL else { return }
-            let picture = await CoverImagePipeline.shared.image(for: validURL, maxPixel: Int(size * 3))
+            let picture = await ArtistPhotoLoader.image(name: name, raw: imageURL,
+                                                        origin: store.origin, maxPixel: Int(size * 3))
             if !Task.isCancelled { portrait = picture }
         }
     }
@@ -2183,7 +3062,16 @@ struct ArtistProfileView: View {
     @State private var loading = true
     @State private var message = ""
     @State private var profileImageURL: String?
+    @State private var bannerURL: String?
+    @State private var portrait: UIImage?
+    @State private var banner: UIImage?
     @State private var totalTracks: Int?
+    @State private var followers: Int?
+    @State private var menuPresented = false
+    @State private var playerPresented = false
+    @State private var reportPresented = false
+    @State private var reportReason = ""
+    @StateObject private var artworkPalette = NightwellArtworkPalette()
     @State private var reloadRevision = 0
 
     init(name: String, togetherSession: NightwellTogetherSession) {
@@ -2205,138 +3093,249 @@ struct ArtistProfileView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    VStack(spacing: 14) {
-                        ArtistPortrait(name: name, imageURL: profileImageURL, size: 108)
-                            .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
-                            .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
-                            .accessibilityLabel("Исполнитель " + name)
-                        VStack(spacing: 6) {
-                            Text(name)
-                                .font(.title.bold())
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityAddTraits(.isHeader)
-                            if !tracks.isEmpty || totalTracks != nil {
-                                Text(trackCountText)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.white.opacity(0.58))
+            GeometryReader { geometry in
+                let topExtent = geometry.safeAreaInsets.top + 44
+                ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    hero(topExtent: topExtent)
+                    VStack(alignment: .leading, spacing: 12) {
+                        if loading {
+                            HStack(spacing: 10) {
+                                ProgressView().tint(.white)
+                                Text(tracks.isEmpty ? "Ищем треки…" : "Обновляем каталог…")
+                                    .font(.footnote).foregroundStyle(.secondary)
                             }
                         }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 8)
-
-                    if !tracks.isEmpty {
-                        playbackActions
-                    }
-
-                    if loading {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(.white)
-                            Text(tracks.isEmpty ? "Ищем треки…" : "Обновляем каталог…")
-                                .font(.footnote)
-                                .foregroundStyle(.white.opacity(0.65))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
-                    }
-
-                    if !message.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label(message, systemImage: "wifi.exclamationmark")
-                                .font(.footnote)
-                                .foregroundStyle(.white.opacity(0.7))
-                                .fixedSize(horizontal: false, vertical: true)
+                        if !message.isEmpty {
+                            Text(message).font(.footnote).foregroundStyle(.secondary)
                             Button("Повторить загрузку") { reloadRevision += 1 }
-                                .font(.subheadline.weight(.semibold))
-                                .frame(minHeight: 44)
-                                .disabled(loading)
+                                .disabled(loading).font(.subheadline.weight(.semibold))
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
-                    }
-
-                    if !tracks.isEmpty {
-                        HStack {
-                            Text("Треки").font(.title3.bold())
-                                .accessibilityAddTraits(.isHeader)
-                            Spacer()
-                            Text("\(tracks.count)")
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.45))
+                        if !tracks.isEmpty {
+                            CollectionTrackSearch(tracks: tracks, quiet: true, heading: "Все треки")
+                        } else if !loading && message.isEmpty {
+                            ContentUnavailableView("Треки не найдены", systemImage: "music.note",
+                                description: Text("Попробуй открыть исполнителя позже."))
+                                .padding(.vertical, 24)
                         }
-                        TrackList(tracks: tracks, embedded: true)
-                    } else if !loading && message.isEmpty {
-                        ContentUnavailableView("Треки не найдены", systemImage: "music.note",
-                                               description: Text("Попробуй открыть исполнителя позже."))
-                            .padding(.vertical, 24)
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                MiniPlayer(clock: store.clock, open: { playerPresented = true })
+                    .frame(height: 64)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.65))
             }
             .background {
                 NightwellThemedBackground {
-                    LinearGradient(colors: [Color(red: 0.075, green: 0.065, blue: 0.105),
-                                            Color(white: 0.025), .black],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: [Color(white: 0.045), .black],
+                                   startPoint: .top, endPoint: .bottom)
                 }.ignoresSafeArea()
             }
-            .navigationTitle("Исполнитель")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(appearance == .vice ? Color(red: 0.12, green: 0.055, blue: 0.19) : Color(white: 0.035), for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                .ignoresSafeArea(edges: .top)
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            // The navigation controls float over one continuous sharp photograph.
+            .overlay(alignment: .top) {
+                HStack {
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                            .background(.white.opacity(0.065), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Закрыть исполнителя")
+                        Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Назад")
+                    Spacer()
+                    Button { menuPresented = true } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 22, weight: .semibold))
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Действия с исполнителем")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.55), radius: 3, x: 0, y: 1)
+                .padding(.horizontal, 12)
+                .background {
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(0.42), location: 0),
+                        .init(color: .black.opacity(0.22), location: 0.40),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
                 }
             }
         }
-        // Presentation modifiers outside NativeRoot's artworkScene do not
-        // inherit its session. Every track row needs the same active instance.
         .environmentObject(togetherSession)
         .environment(\.nightwellBottomContentInset, 0)
         .preferredColorScheme(.dark)
         .tint(appearance.accent)
+        .sheet(isPresented: $menuPresented) {
+            artistMenu
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .nightwellFeatureSheet()
+        }
+        .sheet(isPresented: $reportPresented) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Пожаловаться").font(.title2.bold())
+                Text("Исполнитель: " + name).font(.subheadline).foregroundStyle(.secondary)
+                TextField("Что нужно исправить?", text: $reportReason, axis: .vertical)
+                    .lineLimit(3...6).padding(12).nightwellFeatureCard(18)
+                Text("Подготовь сообщение и отправь его в поддержку через доступный канал.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                ShareLink(item: "Nightwell Music\nИсполнитель: " + name + "\n" + reportReason) {
+                    Label("Поделиться сообщением", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }.disabled(reportReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Закрыть") { reportPresented = false }.frame(minHeight: 44)
+                Spacer(minLength: 0)
+            }.padding(20).nightwellFeatureSheet()
+        }
+        .fullScreenCover(isPresented: $playerPresented) {
+            FullPlayer(clock: store.clock)
+                .environmentObject(store)
+                .environmentObject(togetherSession)
+                .environmentObject(artworkPalette)
+        }
         .task(id: "\(name)|\(reloadRevision)") {
             #if DEBUG
             if usesPreviewTracks { return }
             #endif
             await load()
         }
+        .task(id: name + "|" + (profileImageURL ?? "")) {
+            #if DEBUG
+            if usesPreviewTracks { return }
+            #endif
+            let image = await ArtistPhotoLoader.image(name: name, raw: profileImageURL,
+                                                      origin: store.origin, maxPixel: 1200)
+            if !Task.isCancelled, let image { portrait = image }
+        }
+        .task(id: bannerURL ?? "") {
+            banner = nil
+            guard let url = ArtistImageURL.resolve(bannerURL, origin: store.origin) else { return }
+            let image = await CoverImagePipeline.shared.image(for: url, maxPixel: 1400, retryFailure: true)
+            if !Task.isCancelled { banner = image }
+        }
     }
 
-    private var playbackActions: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
-            Button { playAll(shuffled: false) } label: {
-                Label("Слушать всё", systemImage: "play.fill")
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 16))
-                    .foregroundStyle(.black)
+    private var artistPhotoHeight: CGFloat { dynamicTypeSize.isAccessibilitySize ? 440 : 365 }
+
+    @ViewBuilder private func hero(topExtent: CGFloat) -> some View {
+        if let image = banner ?? portrait {
+            ZStack(alignment: .bottomLeading) {
+                GeometryReader { proxy in
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height).clipped()
+                        .overlay {
+                            LinearGradient(stops: [.init(color: .black.opacity(0.03), location: 0),
+                                                   .init(color: .black.opacity(0.12), location: 0.32),
+                                                   .init(color: .black.opacity(0.80), location: 0.76),
+                                                   .init(color: .black, location: 1)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                }
+                artistHeaderContent
             }
-            Button { playAll(shuffled: true) } label: {
-                Label("Перемешать", systemImage: "shuffle")
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-                    .foregroundStyle(.white)
-            }
+            .frame(minHeight: artistPhotoHeight + topExtent)
+            .clipped()
+        } else {
+            // Missing or failed artwork is not a portrait. Use the existing
+            // screen background and reserve no space for an unloaded image.
+            artistHeaderContent
+                .padding(.top, topExtent + 16)
         }
-        .font(.subheadline.weight(.semibold))
-        .buttonStyle(.plain)
+    }
+
+    private var artistHeaderContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(name).font(.system(.largeTitle, design: .default).weight(.bold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityLabel("Исполнитель " + name)
+            if let followers {
+                Text(followers.formatted() + " подписчиков")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.7))
+            } else if totalTracks != nil || !tracks.isEmpty {
+                Text(trackCountText)
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.7))
+            }
+            playbackActions
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 16)
+    }
+
+    private var isSaved: Bool { store.savedArtistNames.contains { ArtistNames.normalized($0) == ArtistNames.normalized(name) } }
+    private var playbackActions: some View {
+        HStack(spacing: 12) {
+            Button { store.toggleSavedArtist(name) } label: {
+                CollectionActionIcon(symbol: isSaved ? "heart.fill" : "heart")
+            }.accessibilityLabel(isSaved ? "Убрать из коллекции" : "Добавить в коллекцию")
+            Button { playAll(shuffled: true) } label: {
+                CollectionActionIcon(symbol: "shuffle")
+            }.disabled(tracks.isEmpty).accessibilityLabel("Перемешать")
+            Spacer(minLength: 0)
+            Button { playAll(shuffled: false) } label: {
+                CollectionPlayIcon(fill: appearance.primaryFill)
+            }.disabled(tracks.isEmpty).accessibilityLabel("Слушать всё")
+        }.buttonStyle(.plain)
+    }
+
+    private var artistMenu: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ArtistPortrait(name: name, imageURL: profileImageURL, size: 60)
+                    Text(name).font(.title3.bold()).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }.padding(.bottom, 4)
+                Button {
+                    menuPresented = false
+                    Task { await store.rhythm(around: tracks) }
+                } label: {
+                    VStack(spacing: 5) {
+                        Text("Подборка по исполнителю").font(.caption).foregroundStyle(.secondary)
+                        Label(name, systemImage: "waveform").font(.headline)
+                    }.frame(maxWidth: .infinity, minHeight: 62)
+                        .nightwellFeatureCard(20, selected: true)
+                }.disabled(tracks.isEmpty)
+                VStack(spacing: 0) {
+                    Button { store.toggleSavedArtist(name); menuPresented = false } label: {
+                        actionRow(isSaved ? "Убрать из коллекции" : "Добавить в коллекцию",
+                                  isSaved ? "heart.fill" : "heart")
+                    }
+                    ShareLink(item: name + " · Nightwell Music\n" + store.origin.absoluteString) {
+                        actionRow("Поделиться", "square.and.arrow.up")
+                    }
+                    Button { store.toggleArtistHidden(name: name); menuPresented = false } label: {
+                        actionRow(store.isArtistHidden(name: name) ? "Вернуть в рекомендации" : "Не нравится",
+                                  "hand.thumbsdown")
+                    }
+                    Button {
+                        menuPresented = false
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            reportReason = ""; reportPresented = true
+                        }
+                    } label: {
+                        actionRow("Пожаловаться", "flag")
+                    }
+                }.nightwellFeatureCard(20)
+            }.buttonStyle(.plain).padding(20)
+        }
+    }
+
+    private func actionRow(_ title: String, _ symbol: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).font(.system(size: 22)).frame(width: 30)
+            Text(title).font(.body)
+            Spacer()
+        }.padding(.horizontal, 16).frame(minHeight: 54).contentShape(Rectangle())
     }
 
     private var trackCountText: String {
@@ -2356,11 +3355,13 @@ struct ArtistProfileView: View {
     @MainActor private func load() async {
         loading = true
         message = ""
-        profileImageURL = store.artistResults.first {
-            ArtistNames.normalized($0.name) == ArtistNames.normalized(name)
-        }?.image_url
-        totalTracks = nil
-        var combined = (tracks + store.catalog + store.results).filter { ArtistNames.track($0, includes: name) }
+        let known = (store.artistResults + store.searchArtistSuggestions).first {
+            ArtistNames.normalized($0.name) == ArtistNames.normalized(name) && $0.image_url != nil
+        }
+        profileImageURL = known?.image_url ?? profileImageURL
+        bannerURL = known?.banner_url ?? bannerURL
+        followers = known?.followers_count ?? followers
+        var combined = (tracks + store.catalog + store.results + store.favoriteTrackDetails + store.offline).filter { ArtistNames.track($0, includes: name) }
         tracks = unique(combined)
         let encoded = name.addingPercentEncoding(
             withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? ""
@@ -2371,9 +3372,13 @@ struct ArtistProfileView: View {
                     "/api/artists/profile?name=" + encoded, timeout: 12)
                 guard !Task.isCancelled else { return }
                 let confirmed = profile.tracks.filter { ArtistNames.track($0, includes: name) }
-                if !confirmed.isEmpty {
+                if ArtistNames.normalized(profile.artist.name) == ArtistNames.normalized(name) {
                     profileImageURL = profile.artist.image_url ?? profileImageURL
+                    bannerURL = profile.artist.banner_url ?? bannerURL
+                    followers = profile.artist.followers_count ?? followers
                     totalTracks = profile.total
+                }
+                if !confirmed.isEmpty {
                     combined += confirmed
                     tracks = unique(combined)
                     loading = false
@@ -2412,53 +3417,309 @@ struct ArtistProfileView: View {
     }
 }
 
+/// A single, unmodified artwork layer with one rounded mask.
+/// The former blurred second layer was visible outside the radius and
+/// produced coloured triangular corner wedges on top of the player backdrop.
+struct CoverArtworkSurface: View {
+    let image: UIImage
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        GeometryReader { geometry in
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: max(0, cornerRadius),
+                                            style: .continuous))
+        }
+    }
+}
+
 struct Cover: View {
     let track: Track?
     let origin: URL
     var pixelWidth = 160
+    var cornerRadius: CGFloat = 0
     @State private var artwork: UIImage?
-    @State private var loadedArtworkURL: URL?
+    @State private var loadedArtworkKey = ""
 
     private var coverURL: URL? {
         track.flatMap { CoverImagePipeline.coverURL(for: $0, origin: origin) }
     }
+    private var artworkKey: String {
+        [track?.id ?? "", track?._offline_account ?? "",
+         track?._offline == true ? "offline" : "online",
+         coverURL?.absoluteString ?? String(track?.cover_url?.hashValue ?? 0), String(pixelWidth)].joined(separator: "|")
+    }
+
     var body: some View {
         GeometryReader { box in
             ZStack {
-                Color.white.opacity(0.08)
-                if let artwork, loadedArtworkURL == coverURL {
-                    Image(uiImage: artwork).resizable().scaledToFill()
+                if let artwork, loadedArtworkKey == artworkKey {
+                    CoverArtworkSurface(image: artwork, cornerRadius: cornerRadius)
                         .frame(width: box.size.width, height: box.size.height)
-                        .clipped()
                 } else {
-                    Image(systemName: "music.note")
-                        .font(.title)
-                        .foregroundStyle(.white.opacity(0.7))
+                    ZStack {
+                        Color.white.opacity(0.08)
+                        Image(systemName: "music.note")
+                            .font(.title)
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius,
+                                                style: .continuous))
                 }
             }
             .frame(width: box.size.width, height: box.size.height)
             .clipped()
         }
-        .task(id: "\(coverURL?.absoluteString ?? "")#\(pixelWidth)") {
-            guard let coverURL else { artwork = nil; loadedArtworkURL = nil; return }
-            if loadedArtworkURL != coverURL { artwork = nil; loadedArtworkURL = nil }
-            let image = await CoverImagePipeline.shared.image(for: coverURL, maxPixel: pixelWidth)
+        .task(id: artworkKey) {
+            let requested = artworkKey
+            if loadedArtworkKey != requested { artwork = nil; loadedArtworkKey = "" }
+            var image: UIImage?
+            if let track, track._offline == true {
+                let owner = track._offline_account ?? "device"
+                image = await Task.detached(priority: .utility) {
+                    OfflineStore.cover(origin: origin, account: owner, id: track.id)
+                }.value
+            }
+            if image == nil, let coverURL {
+                image = await CoverImagePipeline.shared.image(for: coverURL,
+                                                              maxPixel: pixelWidth)
+            }
+            if image == nil, let track, let raw = track.cover_url,
+               raw.hasPrefix("data:image/"), let comma = raw.firstIndex(of: ","),
+               raw.utf8.count <= 3 * 1024 * 1024 {
+                image = await Task.detached(priority: .utility) {
+                    Data(base64Encoded: String(raw[raw.index(after: comma)...])).flatMap { UIImage(data: $0) }
+                }.value
+            }
+            if image == nil, let track, !track.id.hasPrefix("local_"),
+               let fallback = URL(string: "/api/covers/" + track.id, relativeTo: origin)?.absoluteURL,
+               fallback != coverURL {
+                image = await CoverImagePipeline.shared.image(for: fallback, maxPixel: pixelWidth)
+            }
+            // A transient failure must not leave a visible row permanently blank.
+            if image == nil, let track, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { return }
+                if let coverURL {
+                    image = await CoverImagePipeline.shared.image(for: coverURL, maxPixel: pixelWidth, retryFailure: true)
+                }
+                if image == nil, !track.id.hasPrefix("local_"),
+                   let fallback = URL(string: "/api/covers/" + track.id, relativeTo: origin)?.absoluteURL,
+                   fallback != coverURL {
+                    image = await CoverImagePipeline.shared.image(for: fallback, maxPixel: pixelWidth, retryFailure: true)
+                }
+            }
             guard !Task.isCancelled else { return }
+            // Display the original decoded artwork. The previous corner-repair
+            // algorithm modified faces and other deliberately dark regions.
+            // Rounded geometry is handled only by CoverArtworkSurface.
             artwork = image
-            loadedArtworkURL = image == nil ? nil : coverURL
+            loadedArtworkKey = image == nil ? "" : requested
+            if let image, let track {
+                NativePlayer.shared.acceptDisplayedArtwork(image, trackID: track.id, origin: origin,
+                                                          cover: track.cover_url)
+            }
         }
     }
 }
-struct PlayingIndicator: View {
+// Animate on Core Animation's render server, not on the SwiftUI row.
+// The light moves a fixed distance along the perimeter (including corners).
+private struct PlayingTrackOutline: UIViewRepresentable {
     let playing: Bool
+    let tint: Color
+    let secondaryTint: Color
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduced
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 0.1, paused: !playing || reduced || scene != .active)) { context in
-            HStack(alignment: .center, spacing: 2) { ForEach(0..<4) { i in Capsule().fill(pumpkin).frame(width: 3, height: playing ? CGFloat(5 + 13 * abs(sin(context.date.timeIntervalSinceReferenceDate * 5 + Double(i)))) : 5) } }
-        }.accessibilityLabel(playing ? "Сейчас играет" : "На паузе")
+
+    func makeUIView(context: Context) -> TrackLightView {
+        let view = TrackLightView()
+        view.configure(playing: playing, animate: playing && !reduced && scene == .active,
+                       primary: UIColor(tint), secondary: UIColor(secondaryTint))
+        return view
+    }
+
+    func updateUIView(_ view: TrackLightView, context: Context) {
+        view.configure(playing: playing, animate: playing && !reduced && scene == .active,
+                       primary: UIColor(tint), secondary: UIColor(secondaryTint))
+    }
+
+    static func dismantleUIView(_ view: TrackLightView, coordinator: ()) {
+        view.stopMotion()
+    }
+
+    final class TrackLightView: UIView {
+        private let base = CAShapeLayer()
+        private let lightSurface = CALayer()
+        private let outlineMask = CALayer()
+        private let maskStrokes = (0..<3).map { _ in CAShapeLayer() }
+        private let lights = (0..<2).map { _ in CALayer() }
+        private let motionKey = "nightwell.track.perimeter"
+        private var playing = false
+        private var animate = false
+        private var primary = UIColor.white
+        private var secondary = UIColor.white
+        private var laidOutSize = CGSize.zero
+        private var dirty = true
+        private var textureColors: [UIColor] = []
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isOpaque = false
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+            base.fillColor = nil
+            layer.addSublayer(base)
+            // The moving lights have continuous alpha. A fixed rounded
+            // outline mask clips them to the row, including its corners.
+            layer.addSublayer(lightSurface)
+            lightSurface.mask = outlineMask
+            for stroke in maskStrokes {
+                stroke.fillColor = nil
+                outlineMask.addSublayer(stroke)
+            }
+            for light in lights {
+                light.contentsGravity = .resize
+                light.contentsScale = 2
+                lightSurface.addSublayer(light)
+            }
+        }
+        required init?(coder: NSCoder) { nil }
+
+        func configure(playing: Bool, animate: Bool, primary: UIColor, secondary: UIColor) {
+            guard self.playing != playing || self.animate != animate ||
+                    !self.primary.isEqual(primary) || !self.secondary.isEqual(secondary) else { return }
+            self.playing = playing
+            self.animate = animate
+            self.primary = primary
+            self.secondary = secondary
+            dirty = true
+            setNeedsLayout()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { stopMotion() }
+            else { dirty = true; setNeedsLayout() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard dirty || laidOutSize != bounds.size else { return }
+            dirty = false
+            laidOutSize = bounds.size
+            rebuild()
+        }
+
+        func stopMotion() {
+            for light in lights { light.removeAnimation(forKey: motionKey) }
+            dirty = true
+        }
+
+        // Render a smoothly fading elliptical texture only when the theme
+        // changes. No stack of abruptly ending colored dash segments and
+        // no per-frame bitmap generation, blur or SwiftUI state updates.
+        private func texture(_ tint: UIColor) -> CGImage? {
+            let size = CGSize(width: 160, height: 80)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            format.opaque = false
+            return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+                let context = renderer.cgContext
+                let color = tint.resolvedColor(with: traitCollection)
+                let stops: [CGFloat] = [0, 0.14, 0.28, 0.43, 0.58, 0.73, 0.88, 1]
+                let alpha: [CGFloat] = [1, 0.97, 0.87, 0.65, 0.39, 0.16, 0.035, 0]
+                let colors = alpha.map { color.withAlphaComponent($0).cgColor } as CFArray
+                guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                                colors: colors, locations: stops) else { return }
+                context.translateBy(x: size.width / 2, y: size.height / 2)
+                context.scaleBy(x: size.width / 2, y: size.height / 2)
+                context.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0,
+                                           endCenter: .zero, endRadius: 1, options: [])
+            }.cgImage
+        }
+
+        private func rebuild() {
+            stopMotion()
+            dirty = false
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+
+            let frame = CGRect(origin: .zero, size: bounds.size)
+            let rect = frame.insetBy(dx: 3, dy: 3)
+            guard rect.width > 2, rect.height > 2 else {
+                base.path = nil
+                lightSurface.isHidden = true
+                return
+            }
+            let radius = min(15, min(rect.width, rect.height) / 2)
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: radius).cgPath
+            let perimeter = 2 * (rect.width + rect.height - 4 * radius) + 2 * CGFloat.pi * radius
+            base.frame = frame
+            base.path = path
+            base.strokeColor = primary.withAlphaComponent(playing ? 0.07 : 0.19).cgColor
+            base.lineWidth = 0.75
+            lightSurface.frame = frame
+            outlineMask.frame = frame
+            lightSurface.isHidden = !playing
+
+            // Soft transverse halo, with a constant fine outline. Longitudinal
+            // color/brightness is entirely the continuous moving texture.
+            let widths: [CGFloat] = [5, 3, 1.45]
+            let alpha: [CGFloat] = [0.10, 0.24, 1]
+            for (index, stroke) in maskStrokes.enumerated() {
+                stroke.frame = frame
+                stroke.path = path
+                stroke.strokeColor = UIColor.white.withAlphaComponent(alpha[index]).cgColor
+                stroke.lineWidth = widths[index]
+            }
+
+            let colors = [primary, secondary]
+            if textureColors != colors {
+                for (index, light) in lights.enumerated() {
+                    light.contents = texture(colors[index])
+                }
+                textureColors = colors
+            }
+            guard playing else { return }
+            let length = min(220, max(90, perimeter * 0.26))
+            let duration: CFTimeInterval = 4.2
+            let now = CACurrentMediaTime()
+            for (index, light) in lights.enumerated() {
+                light.bounds = CGRect(x: 0, y: 0, width: length, height: 72)
+                light.position = CGPoint(x: rect.midX, y: index == 0 ? rect.minY : rect.maxY)
+                guard animate, window != nil else { continue }
+                // Follow the exact rounded perimeter at constant speed,
+                // with two lights half a revolution apart. Core Animation
+                // interpolates motion without visible steps or hard cuts.
+                let motion = CAKeyframeAnimation(keyPath: "position")
+                motion.path = path
+                motion.calculationMode = .paced
+                motion.rotationMode = .rotateAuto
+                motion.duration = duration
+                motion.repeatCount = .infinity
+                motion.beginTime = light.convertTime(now, from: nil) - Double(index) * duration / 2
+                light.add(motion, forKey: motionKey)
+            }
+        }
     }
 }
+
+private struct TrackDownloadMenuProgress: View {
+    @EnvironmentObject private var store: MusicStore
+    @ObservedObject var progress: DownloadProgressPresentation
+    let trackID: String
+    var body: some View {
+        Text("Скачивание \(Int((store.downloadProgress(trackID) ?? 0) * 100))%")
+    }
+}
+
 // A thin, determinate download ring around the playlist artwork. Keep
 // the symbol visible and avoid decoding cached playlists on each byte update.
 private struct PlaylistDownloadRing: View {
@@ -2467,24 +3728,48 @@ private struct PlaylistDownloadRing: View {
     @State private var trackIDs: [String] = []
 
     var body: some View {
-        Group {
-            if let fraction = store.playlistDownloadProgress(trackIDs: trackIDs) {
-                ZStack {
-                    Circle()
-                        .stroke(.white.opacity(0.20), lineWidth: 2)
-                    Circle()
-                        .trim(from: 0, to: fraction)
-                        .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-                .padding(3)
-                .animation(.easeOut(duration: 0.2), value: fraction)
-            }
-        }
+        PlaylistDownloadRingContent(progress: store.downloadProgressPresentation, trackIDs: trackIDs)
         .allowsHitTesting(false)
         // Refresh cache only when jobs start or finish, not on every progress tick.
         .task(id: store.pendingDownloadKeys) {
             trackIDs = (store.cachedPlaylistTracks(playlistID) ?? []).map(\.id)
+        }
+    }
+}
+
+private struct PlaylistDownloadRingContent: View {
+    @EnvironmentObject private var store: MusicStore
+    @ObservedObject var progress: DownloadProgressPresentation
+    let trackIDs: [String]
+    var body: some View {
+        if let fraction = store.playlistDownloadProgress(trackIDs: trackIDs) {
+            ZStack {
+                Circle().stroke(.white.opacity(0.20), lineWidth: 2)
+                Circle().trim(from: 0, to: fraction)
+                    .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .padding(3)
+            .animation(.easeOut(duration: 0.2), value: fraction)
+        }
+    }
+}
+
+private struct PlaylistDownloadProgressView: View {
+    @Environment(\.nightwellAppearance) private var appearance
+    @EnvironmentObject private var store: MusicStore
+    @ObservedObject var progress: DownloadProgressPresentation
+    let tracks: [Track]
+    var body: some View {
+        if let fraction = store.playlistDownloadProgress(tracks) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("Скачивание плейлиста").font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Text("\(Int(fraction * 100))%").monospacedDigit()
+                }.foregroundStyle(.white.opacity(0.65))
+                ProgressView(value: fraction).tint(appearance.progressTint)
+            }.padding(.horizontal, 4)
         }
     }
 }
@@ -2498,14 +3783,23 @@ struct PlaylistScreen: View {
     // Opening them should use that snapshot instead of requesting a regular
     // playlist URL, which does not exist until the collection is saved.
     let previewTracks: [Track]?
+    let embedded: Bool
+    let bottomInset: CGFloat
+    @Binding var collapsed: Bool
+    @State private var shareURL: String?
+    @State private var sharing = false
     @State private var tracks: [Track] = []
     @State private var isLoading = false
     @State private var loadFailed = false
 
-    init(close: @escaping () -> Void, playlist: Playlist, previewTracks: [Track]? = nil) {
+    init(close: @escaping () -> Void, playlist: Playlist, previewTracks: [Track]? = nil,
+         embedded: Bool = false, bottomInset: CGFloat = 0, collapsed: Binding<Bool> = .constant(false)) {
         self.close = close
         self.playlist = playlist
         self.previewTracks = previewTracks
+        self.embedded = embedded
+        self.bottomInset = bottomInset
+        self._collapsed = collapsed
         self._tracks = State(initialValue: previewTracks ?? [])
     }
 
@@ -2525,6 +3819,7 @@ struct PlaylistScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !embedded {
             HStack(spacing: 10) {
                 Text("ПЛЕЙЛИСТ")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -2562,96 +3857,74 @@ struct PlaylistScreen: View {
             Rectangle()
                 .fill(.white.opacity(0.08))
                 .frame(height: 1)
+            }
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .center, spacing: 17) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if embedded {
+                        GeometryReader { geometry in
+                            Color.clear.preference(key: CollectionScrollOffsetKey.self,
+                                value: geometry.frame(in: .named("nightwell-library-scroll")).minY)
+                        }.frame(height: 0).accessibilityHidden(true)
+                    }
+                    HStack(alignment: .center, spacing: 16) {
                         playlistArtwork
-                        VStack(alignment: .leading, spacing: 8) {
+                            .scaleEffect(96.0 / 116.0)
+                            .frame(width: 96, height: 96)
+                        VStack(alignment: .leading, spacing: 5) {
                             Text(playlist.name)
-                                .font(.system(size: 24, weight: .bold, design: .rounded))
+                                .font(.system(size: 25, weight: .bold))
+                                .accessibilityAddTraits(.isHeader)
                                 .lineLimit(3)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(trackCountLabel)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.58))
+                                .font(.system(size: 14, weight: .regular))
+                                .foregroundStyle(.white.opacity(0.60))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.top, 8)
+                    .padding(.top, embedded ? 14 : 8)
 
                     HStack(spacing: 10) {
                         Button {
-                            guard let first = tracks.first else { return }
-                            store.play(first, in: tracks)
-                        } label: {
-                            Label("Слушать", systemImage: "play.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Color.black)
-                        .background(
-                            appearance == .vice ? NightwellAppearance.gold : Color.white,
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .disabled(tracks.isEmpty)
-                        .opacity(tracks.isEmpty ? 0.55 : 1)
-
+                            if let first = tracks.first { store.play(first, in: tracks) }
+                        } label: { CollectionPlayIcon(fill: appearance.primaryFill) }
+                            .disabled(tracks.isEmpty).accessibilityLabel("Слушать")
+                        Button {
+                            let queue = tracks.shuffled()
+                            if let first = queue.first { store.play(first, in: queue) }
+                        } label: { CollectionActionIcon(symbol: "shuffle") }
+                            .disabled(tracks.isEmpty).accessibilityLabel("Перемешать")
                         Button {
                             let selected = playlist
                             let dailyTracks = previewTracks
-                            close()
-                            if let dailyTracks {
-                                Task { await store.rhythm(around: dailyTracks) }
-                            } else {
-                                Task { await store.rhythm(around: selected) }
-                            }
-                        } label: {
-                            Label("Твой ритм", systemImage: "waveform.path")
-                                .font(.system(size: 14, weight: .semibold))
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .background(
-                            appearance == .vice
-                                ? NightwellAppearance.pink.opacity(0.28)
-                                : Color.white.opacity(0.10),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .nightwellThemeChrome(18)
+                            if !embedded { close() }
+                            if let dailyTracks { Task { await store.rhythm(around: dailyTracks) } }
+                            else { Task { await store.rhythm(around: selected) } }
+                        } label: { CollectionActionIcon(symbol: "waveform.path") }
+                            .disabled(tracks.isEmpty || store.loading).accessibilityLabel("Твой ритм")
+                        Spacer(minLength: 0)
+                            Menu {
+                                Button(allDownloaded ? "Удалить загрузки" : "Скачать всё",
+                                       systemImage: allDownloaded ? "trash" : "arrow.down.to.line") {
+                                    Task { await toggleDownloads() }
+                                }.disabled(tracks.isEmpty)
+                                Button("Поделиться", systemImage: "square.and.arrow.up") {
+                                    Task {
+                                        shareURL = await store.share(kind: "playlist", playlist: playlist.id, title: playlist.name)
+                                        sharing = shareURL != nil
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 18))
+                                    .frame(width: 42, height: 42)
+                                    .contentShape(Rectangle())
+                            }.accessibilityLabel("Действия с плейлистом")
                     }
-
-                    if let fraction = store.playlistDownloadProgress(tracks) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack {
-                                Text("Скачивание плейлиста")
-                                    .font(.system(size: 12, weight: .medium))
-                                Spacer()
-                                Text("\(Int(fraction * 100))%")
-                                    .monospacedDigit()
-                            }
-                            .foregroundStyle(.white.opacity(0.65))
-                            ProgressView(value: fraction)
-                                .tint(appearance.progressTint)
-                        }
-                        .padding(.horizontal, 4)
-                    }
-
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("ТРЕКИ")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .tracking(1.5)
-                            .foregroundStyle(.white.opacity(0.74))
-                        Spacer()
-                        Text("\(tracks.count)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.46))
-                            .monospacedDigit()
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.top, 3)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white.opacity(0.9))
+                    PlaylistDownloadProgressView(progress: store.downloadProgressPresentation, tracks: tracks)
 
                     if tracks.isEmpty {
                         VStack(spacing: 12) {
@@ -2676,26 +3949,31 @@ struct PlaylistScreen: View {
                         .foregroundStyle(.white.opacity(0.60))
                         .frame(maxWidth: .infinity, minHeight: 130)
                     } else {
-                        TrackList(tracks: tracks, playlist: previewTracks == nil ? playlist : nil, embedded: true)
+                        CollectionTrackSearch(tracks: tracks, playlist: previewTracks == nil ? playlist : nil, quiet: true, heading: "Треки")
                             .frame(maxWidth: .infinity)
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 30)
+                .padding(.horizontal, embedded ? 20 : 18)
+                .padding(.bottom, embedded ? 12 : 30)
             }
+            .coordinateSpace(name: "nightwell-library-scroll")
+            .modifier(NightwellLibraryScrollTracker(collapsed: $collapsed))
+            .contentMargins(.bottom, embedded ? bottomInset : 0, for: .scrollContent)
+            .contentMargins(.bottom, embedded ? bottomInset : 0, for: .scrollIndicators)
             .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(.white)
         .tint(appearance.progressTint)
         .background {
-            // The theme must be drawn inside the playlist, above the popup's
-            // dark glass layer, rather than behind it.
-            NightwellThemedBackground {
-                Color(white: 0.065)
+            if !embedded {
+                NightwellThemedBackground { Color(white: 0.065) }
+                    .ignoresSafeArea()
             }
-            .ignoresSafeArea()
         }
-        .task(id: playlist.id) { await refreshPlaylist() }
+        .sheet(isPresented: $sharing) {
+            if let shareURL { ShareSheet(items: [shareURL]) }
+        }
+        .task(id: playlist.id + "|" + String(store.playlistReplacementRevision)) { await refreshPlaylist() }
     }
 
     private var playlistArtwork: some View {
@@ -2732,7 +4010,9 @@ struct PlaylistScreen: View {
             }
         }
         .frame(width: 116, height: 116)
-        .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+        .compositingGroup()
+        .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous),
+                   style: FillStyle(antialiased: true))
         .overlay {
             RoundedRectangle(cornerRadius: 23, style: .continuous)
                 .strokeBorder(.white.opacity(0.18), lineWidth: 0.7)
@@ -3261,57 +4541,5 @@ private struct NightwellImportFilePicker: UIViewControllerRepresentable {
             }
             completion(.success(url))
         }
-    }
-}
-
-
-
-
-private struct MonochromeNightwellLaunch: View {
-    @Environment(\.nightwellAppearance) private var appearance
-    var body: some View {
-        ZStack {
-            NightwellThemedBackground {
-                LinearGradient(colors: [Color(white: 0.085), .black], startPoint: .top, endPoint: .bottom)
-            }.ignoresSafeArea()
-            GeometryReader { geometry in
-                Canvas { context, size in
-                    let w = size.width, h = size.height
-                    for index in 0..<6 {
-                        let left = index.isMultiple(of: 2)
-                        let origin = CGPoint(x: left ? 0 : w, y: h * (0.16 + CGFloat(index / 2) * 0.22))
-                        let target = CGPoint(x: w * (left ? 0.69 : 0.31), y: h * 0.53)
-                        let spread: CGFloat = 60
-                        var beam = Path()
-                        beam.move(to: origin)
-                        beam.addLine(to: CGPoint(x: target.x - spread, y: target.y + 160))
-                        beam.addLine(to: CGPoint(x: target.x + spread, y: target.y + 160))
-                        beam.closeSubpath()
-                        context.fill(beam, with: .linearGradient(
-                            Gradient(colors: [.white.opacity(0.19), .white.opacity(0.06), .clear]),
-                            startPoint: origin, endPoint: CGPoint(x: w / 2, y: h * 0.82)
-                        ))
-                    }
-                }
-                .blur(radius: 20)
-                .allowsHitTesting(false)
-            }
-            .opacity(appearance == .vice ? 0 : 1)
-            VStack(spacing: 14) {
-                Text("N")
-                    .font(.system(size: 92, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .shadow(color: .white.opacity(0.22), radius: 24)
-                Text("NIGHTWELL")
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
-                    .tracking(5)
-                Text("M U S I C")
-                    .font(.system(size: 10, weight: .medium))
-                    .tracking(5)
-                    .foregroundStyle(.white.opacity(0.58))
-            }
-            .foregroundStyle(.white)
-        }
-        .accessibilityLabel("Nightwell Music")
     }
 }

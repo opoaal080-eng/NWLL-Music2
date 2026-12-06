@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Combine
 import AVKit
 import AVFoundation
@@ -31,7 +32,7 @@ struct RibbonScene: View {
     @State private var phaseSpeed = 1.0
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: playing ? 1.0 / 30.0 : 1.0 / 15.0,
+        TimelineView(.animation(minimumInterval: playing ? 1.0 / 20.0 : 1.0 / 12.0,
                                 paused: scene != .active || reduceMotion || !active || (!playing && !animatePaused))) { tick in
             Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                 guard size.width > 1, size.height > 1 else { return }
@@ -58,13 +59,13 @@ struct RibbonScene: View {
                 draw(context: context, size: size, colors: colors, time: smoothTime, energy: energy)
             }
         }
-        .onChange(of: playing) { value in
+        .onChange(of: playing) { _, value in
             if !value { frozenTime = Date().timeIntervalSinceReferenceDate }
         }
-        .onChange(of: animatePaused) { value in
+        .onChange(of: animatePaused) { _, value in
             if !value { frozenTime = Date().timeIntervalSinceReferenceDate }
         }
-        .onChange(of: active) { value in
+        .onChange(of: active) { _, value in
             if !value { frozenTime = Date().timeIntervalSinceReferenceDate }
         }
         .onAppear { updatePhaseSpeed() }
@@ -120,9 +121,10 @@ struct RibbonScene: View {
 // Quiet decorative stars are independent of the audio engine and playback state.
 private struct HomeSparkles: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scene
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: reduceMotion || scene != .active)) { timeline in
             Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                 guard size.width > 1, size.height > 1 else { return }
                 let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
@@ -157,7 +159,8 @@ private struct HomeSparkles: View {
 struct NativeHome: View {
     @Environment(\.nightwellAppearance) private var appearance
     let configureWave: () -> Void
-    @State private var suppressMixTapUntil = Date.distantPast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var holdingPlay = false
     @EnvironmentObject var store: MusicStore
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     @AppStorage("nw-ambient-lyrics") private var showHomeLyrics = true
@@ -176,7 +179,7 @@ struct NativeHome: View {
             .tracking(-1.2)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
-            .foregroundStyle(appearance == .vice ? NightwellAppearance.gold : .white)
+            .foregroundStyle(appearance.primaryFill)
             .shadow(color: appearance == .vice ? NightwellAppearance.pink.opacity(0.35) : .clear,
                     radius: appearance == .vice ? 17 : 0)
             .multilineTextAlignment(.center)
@@ -184,53 +187,72 @@ struct NativeHome: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func playButton(_ compact: Bool) -> some View {
-        Button {
-            if clock.current == nil { Task { await store.wave() } }
-            else { clock.toggle() }
-        } label: {
-            Image(systemName: status.playing ? "pause.fill" : "play.fill")
-                .font(.system(size: compact ? 25 : 31, weight: .light))
-                .foregroundStyle(.white)
-                .frame(width: compact ? 68 : 88, height: compact ? 68 : 88)
-                .frostedGlass(compact ? 34 : 44, bordered: false, intensity: 0.20)
-                .overlay {
-                    if appearance == .vice {
-                        Circle().strokeBorder(
-                            LinearGradient(colors: [NightwellAppearance.pink, NightwellAppearance.cyan],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            lineWidth: 1.6)
-                    }
-                }
-                .contentShape(Circle())
+    private func togglePlayback() {
+        if clock.current == nil {
+            if !store.loading { Task { await store.wave() } }
+        } else {
+            clock.toggle()
         }
-        .accessibilityLabel(status.playing ? "Пауза" : "Воспроизвести")
-        .buttonStyle(.plain)
     }
 
-    private func waveButton(_ compact: Bool) -> some View {
-        Button {
-            if Date() >= suppressMixTapUntil { Task { await store.wave() } }
-        } label: {
-            HStack(spacing: 7) {
-                if store.loading { ProgressView().tint(.white) }
-                Text(store.loading ? "Подбираем…" : "Новая подборка")
-                    .lineLimit(1).minimumScaleFactor(0.8)
+    private func requestNewWave() {
+        guard !store.loading else { return }
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        Task { await store.wave() }
+    }
+
+    private func playButton(_ compact: Bool) -> some View {
+        let hold = LongPressGesture(minimumDuration: 0.55, maximumDistance: 14)
+            .updating($holdingPlay) { value, state, _ in state = value }
+        let tap = TapGesture()
+        return ZStack {
+            if store.loading {
+                ProgressView().tint(.white).controlSize(.regular)
+            } else {
+                Image(systemName: status.playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: compact ? 25 : 31, weight: .light))
+                    .foregroundStyle(.white)
             }
-            .font(.system(size: compact ? 11 : 13, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, compact ? 12 : 18)
-            .frame(height: compact ? 34 : 40)
-            .frostedGlass(22, bordered: false, intensity: 0.20)
         }
-        .disabled(store.loading)
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-            suppressMixTapUntil = Date().addingTimeInterval(1)
-            configureWave()
+        .frame(width: compact ? 68 : 88, height: compact ? 68 : 88)
+        .frostedGlass(compact ? 34 : 44, bordered: false, intensity: 0.20)
+        .overlay {
+            if appearance == .vice {
+                Circle().strokeBorder(
+                    LinearGradient(colors: [NightwellAppearance.pink, NightwellAppearance.cyan],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1.6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .scaleEffect(holdingPlay && !reduceMotion ? 0.94 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: holdingPlay)
+        .contentShape(Circle())
+        .gesture(hold.exclusively(before: tap).onEnded { result in
+            switch result {
+            case .first(true): requestNewWave()
+            case .second: togglePlayback()
+            default: break
+            }
         })
-        .buttonStyle(.plain)
-        .accessibilityHint("Удерживай, чтобы настроить подборку")
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(store.loading ? "Подбираем" : status.playing ? "Пауза" : "Воспроизвести")
+        .accessibilityHint("Удерживай для новой подборки")
+        .accessibilityAction { togglePlayback() }
+        .accessibilityAction(named: "Новая подборка") { requestNewWave() }
         .accessibilityAction(named: "Настроить подборку") { configureWave() }
+        .anchorPreference(key: HomeCoachAnchors.self, value: .bounds) {
+            HomeCoachAnchors.Value(play: $0)
+        }
+    }
+
+    private var loadingCaption: some View {
+        Text(store.loading ? "Подбираем…" : " ")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white.opacity(0.65))
+            .opacity(store.loading ? 1 : 0)
+            .accessibilityHidden(!store.loading)
     }
 
     var body: some View {
@@ -243,12 +265,12 @@ struct NativeHome: View {
                     // iPhone landscape: controls on the left, karaoke on the
                     // right. Nothing is layered over the playback button.
                     HStack(alignment: .center, spacing: 18) {
-                        VStack(spacing: 13) {
-                            homeTitle(true)
-                            waveButton(true)
+                        homeTitle(true)
+                            .frame(maxWidth: .infinity)
+                        VStack(spacing: 8) {
+                            playButton(true)
+                            loadingCaption
                         }
-                        .frame(maxWidth: .infinity)
-                        playButton(true)
                         if showHomeLyrics {
                             HomeLyricLine(model: store.lyrics, clock: clock, fontSize: 20)
                                 .frame(maxWidth: .infinity, minHeight: 70)
@@ -259,15 +281,36 @@ struct NativeHome: View {
                     VStack(spacing: 22) {
                         homeTitle(false)
                         playButton(false)
-                        waveButton(false)
+                            .overlay(alignment: .bottom) {
+                                loadingCaption
+                                    .fixedSize()
+                                    .offset(y: 27)
+                                    .allowsHitTesting(false)
+                            }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, max(24, controlsHeight * 0.07))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transformAnchorPreference(key: HomeCoachAnchors.self, value: .bounds) {
+                $0.home = $1
+            }
             .padding(.bottom, bottomContentInset)
-            .background { if appearance == .standard { HomeSparkles() } }
+            .background { if appearance == .standard { HomeSparkles().allowsHitTesting(false) } }
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                    .onEnded { value in
+                        // Only the home content receives this swipe; the
+                        // dock, horizontal track gestures and tabs are untouched.
+                        guard value.startLocation.y < controlsHeight else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard dy < -65, -dy > abs(dx) * 1.5 else { return }
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                        configureWave()
+                    }
+            )
         }
     }
 }
@@ -282,10 +325,13 @@ struct MiniPlayer: View {
     @State private var glow = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    init(clock: PlaybackClock, open: @escaping () -> Void, compactHeight: Bool = false) {
+    var active = true
+
+    init(clock: PlaybackClock, open: @escaping () -> Void, compactHeight: Bool = false, active: Bool = true) {
         self.clock = clock
         self.open = open
         self.compactHeight = compactHeight
+        self.active = active
         _presentation = ObservedObject(wrappedValue: clock.presentation)
     }
 
@@ -298,10 +344,9 @@ struct MiniPlayer: View {
                         NightwellSwipePlayback.playAdjacent(step, clock: clock)
                     }) { candidate in
                         HStack(spacing: 7) {
-                            Cover(track: candidate, origin: store.origin)
+                            Cover(track: candidate, origin: store.origin, cornerRadius: 14)
                                 .frame(width: compactHeight ? 34 : 42,
                                        height: compactHeight ? 34 : 42)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(candidate?.title ?? "Выбери трек")
                                     .font(.system(size: compact ? 12 : 14, weight: .semibold))
@@ -324,7 +369,7 @@ struct MiniPlayer: View {
                     if let track = clock.displayCurrent {
                         Button { Task { await store.like(track) } } label: { Image(systemName: store.likes.contains(track.id) ? "heart.fill" : "heart").font(.system(size: 19)).foregroundStyle(Color.white).frame(width: compact ? 26 : 29, height: 44) }.accessibilityLabel("Избранное")
                     }
-                    MiniPlayerProgressButton(clock: clock, compactHeight: compactHeight)
+                    MiniPlayerProgressButton(clock: clock, compactHeight: compactHeight, active: active)
                 }.buttonStyle(.plain)
             }.foregroundStyle(.white) .padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
@@ -342,7 +387,7 @@ struct MiniPlayer: View {
             .shadow(color: Color.white.opacity(glow ? 0.4 : 0), radius: 18)
         }.frame(height: compactHeight ? 54 : 68)
         .animation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: clock.id)
-        .task(id: clock.id) { guard !reduced else { return }; glow = true; try? await Task.sleep(nanoseconds: 80_000_000); guard !Task.isCancelled else { return }; withAnimation(.easeOut(duration: 0.9)) { glow = false } }
+        .task(id: clock.id) { guard !reduced, active else { return }; glow = true; try? await Task.sleep(nanoseconds: 80_000_000); guard !Task.isCancelled else { return }; withAnimation(.easeOut(duration: 0.9)) { glow = false } }
         // Swipe wins over the artwork/title tap, so it never opens the full player.
     }
 }
@@ -350,13 +395,14 @@ struct MiniPlayer: View {
 private struct MiniPlayerProgressButton: View {
     @ObservedObject var clock: PlaybackClock
     let compactHeight: Bool
+    var active = true
     @Environment(\.nightwellAppearance) private var appearance
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 15.0,
-                                paused: scene != .active || reduced || (!clock.playing && !clock.preparing))) { time in
+                                paused: !active || scene != .active || reduced || (!clock.playing && !clock.preparing))) { time in
             let position = PlaybackProgressPresentation.position(
                 displayPosition: clock.displayPosition, duration: clock.displayDuration,
                 playing: clock.playing && scene == .active,
@@ -469,7 +515,7 @@ struct GlassSlider: View {
                 }
                 Capsule()
                     .fill(LinearGradient(
-                        colors: appearance == .vice
+                        colors: appearance != .standard
                             ? [appearance.progressTint.opacity(0.83), appearance.progressTint]
                             : [Color.white.opacity(0.65), Color.white],
                         startPoint: .leading, endPoint: .trailing))
@@ -479,7 +525,7 @@ struct GlassSlider: View {
                             radius: appearance == .vice ? 4 : 0)
                 Circle()
                     .fill(LinearGradient(
-                        colors: appearance == .vice
+                        colors: appearance != .standard
                             ? [appearance.progressTint.opacity(0.84), appearance.progressTint]
                             : [.white.opacity(0.95), Color.white],
                         startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -556,7 +602,8 @@ private struct NightwellAudioRoutePicker: UIViewRepresentable {
 private struct NightwellAudioOutputControl: View {
     @State private var output = Self.currentOutput()
     private static func currentOutput() -> String {
-        AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName ?? "iPhone"
+        let names = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName)
+        return names.isEmpty ? "iPhone" : names.joined(separator: " + ")
     }
     var body: some View {
         HStack(spacing: 5) {
@@ -603,12 +650,13 @@ private extension EnvironmentValues {
 private struct ArtworkColorBackground: View {
     @Environment(\.nightwellAppearance) private var appearance
     let url: URL?
+    var showsArtwork = true
     @State private var palette: UIImage?
     @State private var textColors: [Color] = []
 
     var body: some View {
         GeometryReader { geometry in
-            if let palette {
+            if showsArtwork, let palette {
                 Image(uiImage: palette)
                     .resizable()
                     .interpolation(.high)
@@ -656,7 +704,7 @@ private struct ArtworkColorBackground: View {
                                      blue: 0.55 + Double(pixels[offset + 2]) / 255 * 0.45)
                     }
                 }
-            } catch { }
+            }
         }
     }
 }
@@ -671,13 +719,14 @@ private struct FullPlayerProgress: View {
     @ObservedObject var clock: PlaybackClock
     @Binding var seeking: Bool
     let compact: Bool
+    var active = true
     @State private var scrub = 0.0
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 15.0,
-                                paused: scene != .active || reduced || !clock.playing || seeking)) { _ in
+                                paused: !active || scene != .active || reduced || !clock.playing || seeking)) { _ in
             let duration = clock.displayDuration.isFinite && clock.displayDuration > 0 ? clock.displayDuration : 1
             let position = PlaybackProgressPresentation.position(
                 displayPosition: clock.displayPosition, duration: duration,
@@ -703,16 +752,37 @@ private struct FullPlayerProgress: View {
                 // During a handoff the visible metadata belongs to the next
                 // item while the former stream still owns the actual playhead.
                 .allowsHitTesting(clock.displayID == clock.id)
-                HStack {
-                    Text(formatTime(shownPosition))
-                    Spacer()
-                    Text("−" + formatTime(max(0, duration - shownPosition)))
-                }
-                .font(compact ? .caption2 : .caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+                timeLabels(position: shownPosition, duration: duration)
+                    // Reset the digit transition on track changes instead of
+                    // rolling the previous track's time into the new one.
+                    .id(clock.displayID)
             }
         }
+    }
+
+    private func timeLabels(position: Double, duration: Double) -> some View {
+        let elapsed = position.isFinite ? max(0, Int(position)) : 0
+        let remaining = duration.isFinite && position.isFinite
+            ? max(0, Int(duration - position)) : 0
+        let animate = active && scene == .active && !reduced && !seeking &&
+            clock.displayID == clock.id
+        return HStack {
+            rollingTime(seconds: elapsed, remaining: false, animated: animate)
+            Spacer()
+            rollingTime(seconds: remaining, remaining: true, animated: animate)
+        }
+        .font(compact ? .caption2 : .caption)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+    }
+
+    private func rollingTime(seconds: Int, remaining: Bool, animated: Bool) -> some View {
+        // numericText preserves unchanged digits and automatically reverses
+        // the rolling direction when the countdown decreases.
+        Text((remaining ? "−" : "") + formatTime(Double(seconds)))
+            .contentTransition(animated ? .numericText(value: Double(seconds)) : .identity)
+            .animation(animated ? .easeInOut(duration: 0.24) : nil, value: seconds)
+            .lineLimit(1)
     }
 }
 
@@ -731,8 +801,12 @@ struct FullPlayer: View {
     @State private var availableClipTrackID = ""
     @State private var presentedClip: NightwellPresentedClip?
     @State private var clipSearchNotice = false
-    @State private var feature: PremiumFeatureView.Kind?
     @State private var showQueue = false
+    @State private var personalTool: TrackToolSelection?
+    @State private var smartRepeatTrack: String?
+    @State private var showSmartRepeat = false
+    @State private var showSleepTimer = false
+    @State private var showLyricSearch = false
     @State private var selectedArtist: ArtistSelection?
     @State private var showArtistChoices = false
     @State private var seeking = false
@@ -775,11 +849,12 @@ struct FullPlayer: View {
                 Button(name) { selectedArtist = ArtistSelection(name: name) }
             }
         }
-        .sheet(item: $selectedArtist) { artist in
+        .fullScreenCover(item: $selectedArtist) { artist in
             ArtistProfileView(name: artist.name, togetherSession: togetherSession).environmentObject(store)
         }
         .sheet(isPresented: $showQueue) {
             PlaybackQueue(clock: clock)
+                .nightwellFeatureSheet()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(.clear)
@@ -796,8 +871,8 @@ struct FullPlayer: View {
 
     private var playerSearchAndUpdates: some View {
         playerClipUpdates
-            .onChange(of: coverStyle) { _ in refreshNativeMenu() }
-            .onChange(of: togetherSession.joined) { _ in refreshNativeMenu() }
+            .onChange(of: coverStyle) { _, _ in refreshNativeMenu() }
+            .onChange(of: togetherSession.joined) { _, _ in refreshNativeMenu() }
     }
 
     private var playerClipUpdates: some View {
@@ -813,7 +888,7 @@ struct FullPlayer: View {
                 availableClipURL = result
                 refreshNativeMenu()
             }
-            .onChange(of: availableClipURL) { _ in refreshNativeMenu() }
+            .onChange(of: availableClipURL) { _, _ in refreshNativeMenu() }
     }
 
     private var playerClipAlerts: some View {
@@ -839,13 +914,32 @@ struct FullPlayer: View {
 
     private var playerPlaybackUpdates: some View {
         playerWithSheets
-            .onChange(of: clock.displayCurrent?.id) { _ in refreshNativeMenu() }
-            .onChange(of: store.likes) { _ in refreshNativeMenu() }
+            .onChange(of: clock.displayCurrent?.id) { _, _ in refreshNativeMenu() }
+            .onChange(of: clock.id) { _, _ in
+                showSmartRepeat = false; smartRepeatTrack = nil; showLyricSearch = false
+            }
+            .onChange(of: store.likes) { _, _ in refreshNativeMenu() }
     }
 
     private var playerWithSheets: some View {
         playerLifecycle
-        .sheet(item: $feature) { PremiumFeatureView(kind: $0).environmentObject(store) }
+        .sheet(isPresented: $showLyricSearch) {
+            LyricSearchSheet(track: clock.current, lyrics: store.lyrics.value) { trackID, position in
+                guard clock.id == trackID else { return }
+                NativePlayer.shared.seek(position)
+            }
+            .nightwellFeatureSheet()
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showSleepTimer) {
+            PlaybackSleepTimerView()
+                .nightwellFeatureSheet()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $personalTool) { selection in
+            TrackPersonalizationView(track: selection.track, tool: selection.tool).environmentObject(store).nightwellFeatureSheet()
+        }
         .sheet(item: $presentedClip) { clip in
             NightwellClipScreen(clipURL: clip.url, title: clip.trackTitle, origin: store.origin)
         }
@@ -854,10 +948,13 @@ struct FullPlayer: View {
     private var playerLifecycle: some View {
         playerGesture
         .onReceive(clock.$displayPosition) { position in
-            updateInlineLyricVisibility(lyrics: store.lyrics.value, position: position)
+            if !showQueue { updateInlineLyricVisibility(lyrics: store.lyrics.value, position: position) }
         }
         .onReceive(store.lyrics.$value) { lyrics in
-            updateInlineLyricVisibility(lyrics: lyrics, position: clock.displayPosition)
+            if !showQueue { updateInlineLyricVisibility(lyrics: lyrics, position: clock.displayPosition) }
+        }
+        .onChange(of: showQueue) { _, open in
+            if !open { updateInlineLyricVisibility(lyrics: store.lyrics.value, position: clock.displayPosition) }
         }
         .onAppear {
             refreshNativeMenu()
@@ -902,6 +999,8 @@ struct FullPlayer: View {
             // Keep cover-based ambience, with a dusk layer in Vice Nights.
             if appearance == .vice {
                 NightwellViceBackdrop().ignoresSafeArea()
+            } else if appearance == .winter {
+                NightwellWinterBackdrop().ignoresSafeArea()
             } else {
                 Color.black.ignoresSafeArea()
             }
@@ -909,11 +1008,12 @@ struct FullPlayer: View {
                 ArtworkColorBackground(
                     url: clock.displayCurrent?.cover_url.flatMap {
                         URL(string: $0, relativeTo: store.origin)
-                    }
+                    },
+                    showsArtwork: coverStyle != "classic"
                 )
+                .opacity(appearance == .vice ? 0.91 : 1)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
-                .opacity(appearance == .vice ? 0.91 : 1)
 
                 // Immersive style keeps the full-height artwork behind the
                 // controls. Classic style draws a rounded square in its slot.
@@ -950,7 +1050,15 @@ struct FullPlayer: View {
                         .allowsHitTesting(false)
                 }
             }
-            if showLyrics && appearance == .standard { HomeSparkles().ignoresSafeArea() }
+            if clock.displayCurrent != nil || clock.current != nil {
+                NightwellArtworkEdgeGlow(clock: clock, active: !showQueue)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+            if appearance == .winter && !showQueue {
+                NightwellWinterSnow().ignoresSafeArea()
+            }
+            if showLyrics && appearance == .standard && !showQueue { HomeSparkles().ignoresSafeArea() }
     }
 
     private var playerControls: some View {
@@ -1018,7 +1126,7 @@ struct FullPlayer: View {
                     if showLyrics {
                         SharedLyricsPanel(model: store.lyrics, clock: clock)
                             .id(clock.id)
-                            .background { GeometryReader { proxy in Color.clear.preference(key: PlayerLyricsFramePreference.self, value: proxy.frame(in: .global)) } }
+                        .background { GeometryReader { proxy in Color.clear.preference(key: PlayerLyricsFramePreference.self, value: proxy.frame(in: .global)) } }
 
                     } else {
                         let inlineVisible = inlineLyricVisible
@@ -1032,10 +1140,17 @@ struct FullPlayer: View {
                                     NightwellTrackSwipeCarousel(clock: clock, gap: 16, onStep: { step in
                                         NightwellSwipePlayback.playAdjacent(step, clock: clock)
                                     }) { candidate in
-                                        Cover(track: candidate, origin: store.origin, pixelWidth: 1024)
+                                        Cover(track: candidate, origin: store.origin, pixelWidth: 1024,
+                                              cornerRadius: 24)
                                             .frame(width: side, height: side)
-                                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                                            .shadow(color: .black.opacity(0.38), radius: 22, y: 12)
+                                            // The GeometryReader is rectangular. Applying a
+                                            // shadow to it produced dark square corner patches
+                                            // outside the already rounded artwork on iPhone.
+                                            // Clip the complete card instead of shadowing its
+                                            // container. The ambient player backdrop supplies
+                                            // depth without extra opaque corner pixels.
+                                            .clipShape(RoundedRectangle(
+                                                cornerRadius: 24, style: .continuous))
                                     }
                                     .frame(width: side, height: side)
                                 } else {
@@ -1046,16 +1161,18 @@ struct FullPlayer: View {
                                     NightwellTrackSwipeCarousel(clock: clock, gap: 16, onStep: { step in
                                         NightwellSwipePlayback.playAdjacent(step, clock: clock)
                                     }) { candidate in
-                                        Cover(track: candidate, origin: store.origin, pixelWidth: 1024)
+                                        Cover(track: candidate, origin: store.origin, pixelWidth: 1024,
+                                              cornerRadius: 24)
                                             .frame(width: side, height: side)
-                                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                            .clipShape(RoundedRectangle(
+                                                cornerRadius: 24, style: .continuous))
                                     }
                                     .frame(width: side, height: side)
                                 }
                             }
                             if inlineVisible {
                                 HomeLyricLine(model: store.lyrics, clock: clock,
-                                              fontSize: 19, respectsAmbientSetting: false)
+                                              fontSize: 19, respectsAmbientSetting: false, active: !showQueue)
                                     .frame(height: 54)
                                     .padding(.horizontal, 8)
                                     .transition(.opacity.combined(with: .offset(y: 6)))
@@ -1070,6 +1187,13 @@ struct FullPlayer: View {
     @ViewBuilder private func playerTrackDetails(compact: Bool) -> some View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: compact ? 5 : 8) {
+                        if clock.offlineQueueActive {
+                            Label("Оффлайн подборка", systemImage: "arrow.down.circle.fill")
+                                .font(.system(size: compact ? 10 : 12, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.83))
+                                .transition(.opacity)
+                                .accessibilityLabel("Оффлайн подборка")
+                        }
                         Text(clock.displayCurrent?.title ?? "Выбери трек")
                             .font(.system(size: compact ? 17 : 20, weight: .bold))
                             .foregroundStyle(appearance == .vice
@@ -1126,65 +1250,157 @@ struct FullPlayer: View {
     }
 
     @ViewBuilder private func playerTransport(compact: Bool) -> some View {
-                VStack(spacing: compact ? 10 : 16) {
-                    FullPlayerProgress(clock: clock, seeking: $seeking, compact: compact)
-                    HStack {
-                        Button {
-                            shuffleMode = (shuffleMode + 1) % 3
-                            NativePlayer.shared.setShuffleMode(shuffleMode)
-                        } label: {
-                            Image(systemName: shuffleMode == 2 ? "shuffle.circle.fill" : "shuffle")
-                                .foregroundStyle(shuffleMode == 0 ? Color.secondary
-                                    : (appearance == .vice ? NightwellAppearance.cyan : .white))
-                        }
-                        .accessibilityLabel(["Перемешивание выключено", "Обычное перемешивание", "Умное перемешивание"][shuffleMode]); Spacer()
-                        Button { NativePlayer.shared.step(-1) } label: {
-                            Image(systemName: "backward.end")
-                                .foregroundStyle(appearance == .vice
-                                                 ? NightwellAppearance.cyan.opacity(0.92) : .white)
-                        }; Spacer()
-                        Button { clock.toggle() } label: {
-                            Image(systemName: clock.playing ? "pause" : "play.fill")
-                                .font(.system(size: compact ? 21 : 25))
-                                .foregroundStyle(appearance == .vice
-                                                 ? NightwellAppearance.cyan : .white)
-                                .frame(width: compact ? 54 : 68, height: compact ? 54 : 68)
-                                .frostedGlass(compact ? 27 : 34, bordered: false, intensity: 0.20)
-                                .overlay {
-                                    if appearance == .vice {
-                                        Circle()
-                                            .strokeBorder(
-                                                LinearGradient(
-                                                    colors: [NightwellAppearance.pink.opacity(0.85),
-                                                             NightwellAppearance.cyan.opacity(0.60)],
-                                                    startPoint: .topLeading, endPoint: .bottomTrailing),
-                                                lineWidth: 1.2)
-                                    }
-                                }
-                        }; Spacer()
-                        Button { NativePlayer.shared.step(1) } label: {
-                            Image(systemName: "forward.end")
-                                .foregroundStyle(appearance == .vice
-                                                 ? NightwellAppearance.cyan.opacity(0.92) : .white)
-                        }; Spacer()
-                        Button {
-                            repeatMode = (repeatMode + 1) % 3
-                            NativePlayer.shared.modes(repeatMode: repeatMode, shuffle: shuffleMode != 0)
-                        } label: {
-                            Image(systemName: repeatMode == 2 ? "repeat.1" : "repeat")
-                                .foregroundStyle(repeatMode > 0
-                                    ? (appearance == .vice ? NightwellAppearance.cyan : .white)
-                                    : .secondary)
-                        }
-                    }.font(.system(size: compact ? 17 : 20))
+        VStack(spacing: compact ? 10 : 16) {
+            FullPlayerProgress(clock: clock, seeking: $seeking, compact: compact, active: !showQueue)
+            HStack(spacing: 0) {
+                // Both side groups receive exactly the same flexible width.
+                // The center button never shifts when the repeat badge or
+                // shuffle symbol changes size.
+                HStack(spacing: 0) {
+                    shuffleTransportButton
+                        .frame(maxWidth: .infinity)
+                    stepTransportButton(-1)
+                        .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: .infinity)
+
+                centralTransportButton(compact: compact)
+
+                HStack(spacing: 0) {
+                    stepTransportButton(1)
+                        .frame(maxWidth: .infinity)
+                    repeatControl
+                        .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .font(.system(size: compact ? 17 : 20))
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
+
+    private var shuffleTransportButton: some View {
+        Button {
+            shuffleMode = (shuffleMode + 1) % 3
+            NativePlayer.shared.setShuffleMode(shuffleMode)
+        } label: {
+            Image(systemName: shuffleMode == 2 ? "shuffle.circle.fill" : "shuffle")
+                .foregroundStyle(shuffleMode == 0 ? Color.secondary : appearance.progressTint)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(["Перемешивание выключено", "Обычное перемешивание", "Умное перемешивание"][shuffleMode])
+    }
+
+    private func stepTransportButton(_ direction: Int) -> some View {
+        Button { NativePlayer.shared.step(direction) } label: {
+            Image(systemName: direction < 0 ? "backward.end" : "forward.end")
+                .foregroundStyle(appearance.progressTint.opacity(appearance == .vice ? 0.92 : 1))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(direction < 0 ? "Предыдущий трек" : "Следующий трек")
+    }
+
+    private func centralTransportButton(compact: Bool) -> some View {
+        Button { clock.toggle() } label: {
+            Image(systemName: clock.playing ? "pause" : "play.fill")
+                .font(.system(size: compact ? 21 : 25))
+                .foregroundStyle(appearance.progressTint)
+                .frame(width: compact ? 54 : 68, height: compact ? 54 : 68)
+                .frostedGlass(compact ? 27 : 34, bordered: false, intensity: 0.20)
+                .overlay {
+                    if appearance == .vice {
+                        Circle().strokeBorder(
+                            LinearGradient(colors: [NightwellAppearance.pink.opacity(0.85),
+                                                    NightwellAppearance.cyan.opacity(0.60)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: 1.2)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(clock.playing ? "Пауза" : "Воспроизвести")
+    }
+
+    private func cycleRepeat() {
+        let next = clock.smartRepeatCount > 0 ? 0 : (clock.repeatMode + 1) % 3
+        repeatMode = next
+        NativePlayer.shared.modes(repeatMode: next, shuffle: shuffleMode != 0)
+    }
+    private func openSmartRepeat() {
+        guard !clock.id.isEmpty else { return }
+        smartRepeatTrack = clock.id
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        showSmartRepeat = true
+    }
+    private var repeatControl: some View {
+        ZStack(alignment: .topTrailing) {
+            Image(systemName: clock.repeatMode == 2 ? "repeat.1" : "repeat")
+                .foregroundStyle(clock.repeatMode > 0 || clock.smartRepeatCount > 0
+                    ? (appearance == .vice ? NightwellAppearance.cyan : .white) : .secondary)
+                .frame(width: 44, height: 44)
+            if clock.smartRepeatCount > 0 {
+                Text(String(clock.smartRepeatCount)).font(.system(size: 9, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 3).padding(.vertical, 1)
+                    .background(appearance.progressTint, in: Capsule()).foregroundStyle(.black)
+                    .offset(x: -1, y: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(LongPressGesture(minimumDuration: 0.38, maximumDistance: 12)
+            .exclusively(before: TapGesture()).onEnded { value in
+                switch value {
+                case .first(true): openSmartRepeat()
+                case .second: cycleRepeat()
+                default: break
+                }
+            })
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Повтор")
+        .accessibilityValue(clock.smartRepeatCount > 0 ? "Осталось " + String(clock.smartRepeatCount) : (clock.repeatMode == 0 ? "Выключен" : clock.repeatMode == 2 ? "Один трек" : "Очередь"))
+        .accessibilityHint("Удерживайте для умного повтора")
+        .accessibilityAction { cycleRepeat() }
+        .accessibilityAction(named: Text("Умный повтор")) { openSmartRepeat() }
+        .popover(isPresented: $showSmartRepeat, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            SmartRepeatPopover(initial: clock.smartRepeatCount > 0 ? clock.smartRepeatCount : 3) { count in
+                if let id = smartRepeatTrack, id == clock.id {
+                    NativePlayer.shared.setSmartRepeat(trackID: id, total: count)
+                    repeatMode = 0
+                }
+                showSmartRepeat = false
+            } cancel: { showSmartRepeat = false }
+            .nightwellLiveFeatureTheme()
+        }
     }
 
     @ViewBuilder private func playerQuickActions(compact: Bool) -> some View {
-                HStack {
+                HStack(spacing: 0) {
                     Button { withAnimation { showLyrics.toggle() } } label: { Image(systemName: "text.bubble").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Текст песни")
+                    if showLyrics {
+                        Button { showLyricSearch = true } label: {
+                            Image(systemName: "magnifyingglass")
+                                .frame(maxWidth: .infinity, minHeight: compact ? 38 : 50)
+                        }
+                        .accessibilityLabel("Найти строку")
+                        .disabled(LyricSearch.entries(store.lyrics.value).isEmpty)
+                    }
                     Button { showQueue = true } label: { Image(systemName: "list.bullet").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Очередь")
-                    Button { feature = .sound } label: { Image(systemName: "slider.vertical.3").frame(maxWidth: .infinity, minHeight: compact ? 38 : 50) }.accessibilityLabel("Эквалайзер")
+                    Button {
+                        guard let track = clock.displayCurrent ?? clock.current else { return }
+                        personalTool = TrackToolSelection(track: track, tool: .sound)
+                    } label: {
+                        Image(systemName: "slider.vertical.3")
+                            .frame(maxWidth: .infinity, minHeight: compact ? 38 : 50)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Звук трека")
+                    .disabled(clock.displayCurrent == nil && clock.current == nil)
                 }
                 .font(.system(size: compact ? 17 : 20))
                 .foregroundStyle(appearance == .vice
@@ -1213,7 +1429,8 @@ struct FullPlayer: View {
     private var tools: some View {
         NightwellPlayerNativeMenu(
             snapshot: nativeMenuSnapshot,
-            onEqualizer: { feature = .sound },
+            onSleepTimer: { showSleepTimer = true },
+            onTrackTools: { track, tool in personalTool = TrackToolSelection(track: track, tool: tool) },
             onSeededRhythm: { track in
                 Task { await store.rhythm(around: track) }
             },
@@ -1282,6 +1499,152 @@ struct FullPlayer: View {
         .accessibilityLabel("Действия с треком")
     }
 }
+// Preserve repeated lyric occurrences and their original timestamps.
+enum LyricSearch {
+    struct Entry: Identifiable, Equatable {
+        let id: Int
+        let text: String
+        let time: Double?
+    }
+    static func entries(_ lyrics: Lyrics?) -> [Entry] {
+        guard let lyrics else { return [] }
+        if lyrics.synced == true, let lines = lyrics.lines, !lines.isEmpty {
+            return lines.enumerated().compactMap { index, line in
+                let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { return nil }
+                let time = line.time.isFinite && line.time >= 0 ? line.time : nil
+                return Entry(id: index, text: text, time: time)
+            }
+        }
+        return (lyrics.plain ?? "").components(separatedBy: .newlines).enumerated().compactMap { index, value in
+            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : Entry(id: index, text: text, time: nil)
+        }
+    }
+    static func matching(_ entries: [Entry], query: String) -> [Entry] {
+        let words = query.split(whereSeparator: { $0.isWhitespace })
+        return entries.filter { entry in
+            words.allSatisfy { word in
+                entry.text.range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+        }
+    }
+}
+
+private struct LyricSearchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.nightwellAppearance) private var appearance
+    let track: Track?
+    let lyrics: Lyrics?
+    let seek: (String, Double) -> Void
+    @State private var query = ""
+    var body: some View {
+        let entries = LyricSearch.entries(lyrics)
+        let matches = LyricSearch.matching(entries, query: query)
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                NightwellFeatureSearchField(text: $query, placeholder: "Слово или фраза")
+                if let track {
+                    NightwellFeatureSection {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(track.title).font(.headline)
+                            Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                NightwellFeatureSection("Строки: " + String(matches.count)) {
+                    if matches.isEmpty {
+                        Text("Ничего не найдено").foregroundStyle(.secondary)
+                    }
+                    ForEach(matches) { line in
+                        if let time = line.time, let track {
+                            Button {
+                                seek(track.id, time)
+                                dismiss()
+                            } label: {
+                                HStack(alignment: .top, spacing: 12) {
+                                    Text(line.text).frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(formatTime(time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    Image(systemName: "play.fill").font(.caption).foregroundStyle(appearance.progressTint)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        } else {
+                            Text(line.text).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                Text("Нажми на строку с таймкодом, чтобы перейти к этому моменту. В обычных текстах перемотка недоступна.")
+                    .font(.caption).foregroundStyle(.secondary)
+                }.padding(.horizontal, 20).padding(.vertical, 16)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .nightwellFeatureBackdrop()
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Поиск по тексту")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+            .preferredColorScheme(.dark)
+        }
+    }
+}
+
+private struct PlaybackSleepTimerView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.nightwellAppearance) private var appearance
+    @State private var minutes = 30
+    @State private var revision = 0
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+        VStack(spacing: 14) {
+            HStack {
+                Label("Таймер сна", systemImage: "moon.zzz").font(.title3.weight(.semibold))
+                Spacer()
+                Button("Готово") { dismiss() }
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = PlaybackSleepTimer.remaining(NativePlayer.shared.sleepDeadline, now: context.date)
+                VStack(spacing: 6) {
+                    Text(remaining > 0 ? formatTime(Double(remaining)) : "Выключен")
+                        .font(.system(size: 36, weight: .semibold, design: .rounded))
+                        .monospacedDigit().foregroundStyle(appearance.progressTint)
+                    Text(remaining > 0 ? "До автоматической паузы" : "Музыка остановится через выбранное время")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }.id(revision)
+            .frame(maxWidth: .infinity).padding(14).nightwellFeatureCard(20)
+            HStack(spacing: 8) {
+                ForEach([15, 30, 45, 60], id: \.self) { value in
+                    Button { minutes = value } label: {
+                        Text(String(value) + " мин")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .foregroundStyle(minutes == value ? appearance.accent : Color.white)
+                            .nightwellFeatureCard(20, selected: minutes == value)
+                    }.buttonStyle(.plain)
+                }
+            }
+            Stepper("Время: " + String(minutes) + " мин", value: $minutes, in: 1...180)
+            Button {
+                NativePlayer.shared.setSleepTimer(minutes: minutes)
+                revision += 1
+            } label: {
+                Text("Запустить таймер").font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(NightwellFeatureButtonStyle(primary: true))
+            Button("Выключить таймер", role: .destructive) {
+                NativePlayer.shared.cancelSleepTimer()
+                revision += 1
+            }
+        }
+        .padding(22)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .nightwellFeatureBackdrop()
+        .preferredColorScheme(.dark)
+    }
+}
+
 func formatTime(_ seconds: Double) -> String { let value = seconds.isFinite ? max(0, Int(seconds)) : 0; return String(format: "%d:%02d", value / 60, value % 60) }
 
 struct PlaybackQueue: View {
@@ -1291,10 +1654,20 @@ struct PlaybackQueue: View {
     let clock: PlaybackClock
     @ObservedObject private var presentation: PlaybackPresentation
     @AppStorage("nw-depth-queue") private var depthQueue = true
+    @State private var editingQueue = false
+    @State private var saveQueuePrompt = false
+    @State private var queuePlaylistName = ""
+    @State private var queueSaving = false
+    @State private var queueMessage = ""
+    @State private var clearQueuePrompt = false
+    private var upcoming: [Track] {
+        guard currentIndex >= 0 else { return [] }
+        return Array(clock.queue.dropFirst(currentIndex + 1))
+    }
 
     init(clock: PlaybackClock) {
         self.clock = clock
-        _presentation = ObservedObject(wrappedValue: clock.presentation)
+        _presentation = ObservedObject(wrappedValue: clock.queuePresentation)
     }
 
     private var currentIndex: Int { clock.currentIndex ?? -1 }
@@ -1305,6 +1678,8 @@ struct PlaybackQueue: View {
             ZStack {
             if appearance == .vice {
                 NightwellViceBackdrop().ignoresSafeArea()
+            } else if appearance == .winter {
+                NightwellWinterBackdrop().ignoresSafeArea()
             } else {
                 LinearGradient(
                     stops: [
@@ -1321,12 +1696,12 @@ struct PlaybackQueue: View {
             VStack(spacing: compact ? 10 : 22) {
                 HStack(alignment: .center, spacing: compact ? 8 : 12) {
                     VStack(alignment: .leading, spacing: compact ? 4 : 8) {
-                        Text("ТВОЯ МУЗЫКА")
+                        Text(clock.offlineQueueActive ? "БЕЗ ИНТЕРНЕТА" : "ТВОЯ МУЗЫКА")
                             .font(.system(size: compact ? 9 : 10, weight: .semibold))
                             .tracking(compact ? 1.6 : 3.2)
                             .foregroundStyle(Color.white.opacity(0.78))
-                        Text("Очередь")
-                            .font(.system(size: compact ? 28 : 32, weight: .bold))
+                        Text(clock.offlineQueueActive ? "Оффлайн подборка" : "Очередь")
+                            .font(.system(size: compact ? 24 : 32, weight: .bold))
                             .tracking(-0.7)
                             .foregroundStyle(.white)
                     }
@@ -1338,6 +1713,21 @@ struct PlaybackQueue: View {
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().strokeBorder(.white.opacity(0.16)))
                         .accessibilityLabel("В очереди \(clock.queue.count) треков")
+                    Menu {
+                        Button(editingQueue ? "Готово" : "Редактировать очередь",
+                               systemImage: editingQueue ? "checkmark" : "list.bullet") {
+                            editingQueue.toggle()
+                        }
+                        Button("Сохранить в плейлист", systemImage: "plus.square.on.square") {
+                            queuePlaylistName = ""; saveQueuePrompt = true
+                        }.disabled(currentIndex < 0 || queueSaving || store.account == nil)
+                        Button("Удалить все следующие треки", systemImage: "trash", role: .destructive) {
+                            clearQueuePrompt = true
+                        }.disabled(upcoming.isEmpty || clock.offlineQueueActive)
+                    } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium))
+                            .frame(width: 38, height: 44)
+                    }.accessibilityLabel("Действия с очередью")
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 18, weight: .medium))
@@ -1351,7 +1741,7 @@ struct PlaybackQueue: View {
                 ScrollViewReader { reader in
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: compact ? 4 : 10) {
-                            if depthQueue {
+                            if depthQueue && !editingQueue {
                                 if !clock.queue.isEmpty {
                                     NightwellQueueDeck(
                                         queue: clock.queue,
@@ -1376,7 +1766,8 @@ struct PlaybackQueue: View {
                                             .foregroundStyle(.secondary)
                                             .padding(.vertical, 40)
                                     }
-                                    ForEach(Array(clock.queue.enumerated()), id: \.offset) { index, track in
+                                    ForEach(clock.queue.indices, id: \.self) { index in
+                                        let track = clock.queue[index]
                                         VStack(alignment: .leading, spacing: 8) {
                                             if index == currentIndex {
                                                 Text("СЕЙЧАС ИГРАЕТ")
@@ -1398,7 +1789,16 @@ struct PlaybackQueue: View {
                                                     status: clock.status, playlist: nil,
                                                     onPlay: { NativePlayer.shared.playQueueTrackNow(trackID: track.id) }
                                                 )
-                                                if index > currentIndex + 1 && currentIndex >= 0 {
+                                                if editingQueue && index > currentIndex && currentIndex >= 0 {
+                                                    Button {
+                                                        queueMessage = store.removeUpcomingTracks([track.id]) ? "" : "Дождись переключения трека."
+                                                    } label: {
+                                                        Image(systemName: "minus.circle.fill")
+                                                            .foregroundStyle(.red)
+                                                            .frame(width: 42, height: 42)
+                                                    }.buttonStyle(.plain)
+                                                     .accessibilityLabel("Убрать из очереди " + track.title)
+                                                } else if index > currentIndex + 1 && currentIndex >= 0 {
                                                     Button {
                                                         NativePlayer.shared.playNextFromQueue(at: index)
                                                     } label: {
@@ -1426,7 +1826,7 @@ struct PlaybackQueue: View {
                         .padding(.bottom, compact ? 4 : 18)
                     }
                     .onAppear {
-                        if !depthQueue && currentIndex >= 0 {
+                        if (!depthQueue || editingQueue) && currentIndex >= 0 {
                             reader.scrollTo(currentIndex, anchor: .top)
                         }
                     }
@@ -1435,7 +1835,11 @@ struct PlaybackQueue: View {
                 // Keep the compact instructions below the scrolling queue,
                 // within the sheet's safe area. They must not be clipped
                 // by the scroll viewport on the medium detent.
-                if compact && depthQueue && !clock.queue.isEmpty {
+                if !queueMessage.isEmpty {
+                    Text(queueMessage).font(.caption).foregroundStyle(.secondary)
+                }
+                if queueSaving { ProgressView("Сохраняем очередь…").font(.caption) }
+                if compact && depthQueue && !editingQueue && !clock.queue.isEmpty {
                     Text("Тап: играть · удержание: следующим\nСвайп: листать очередь")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.62))
@@ -1452,9 +1856,31 @@ struct PlaybackQueue: View {
             .padding(.top, compact ? 18 : 30)
             .padding(.bottom, compact ? 12 : 18)
         }
-        .tint(.white)
+        .tint(appearance.accent)
         .foregroundStyle(nightwellText)
         }
+        .alert("Сохранить очередь", isPresented: $saveQueuePrompt) {
+            TextField("Название плейлиста", text: $queuePlaylistName)
+            Button("Отмена", role: .cancel) {}
+            Button("Сохранить") {
+                let name = queuePlaylistName
+                guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      currentIndex >= 0 else { return }
+                let tracks = Array(clock.queue.dropFirst(currentIndex))
+                queueSaving = true; queueMessage = ""
+                Task {
+                    let success = await store.saveQueueAsPlaylist(tracks, name: name)
+                    queueSaving = false
+                    queueMessage = success ? "Очередь сохранена" : "Не удалось полностью подтвердить сохранение"
+                }
+            }
+        } message: { Text("Сохраняются текущий и следующие треки. История не включается.") }
+        .confirmationDialog("Удалить следующие треки?", isPresented: $clearQueuePrompt, titleVisibility: .visible) {
+            Button("Удалить", role: .destructive) {
+                if !store.removeUpcomingTracks(Set(upcoming.map(\.id))) { queueMessage = "Дождись переключения трека." }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Текущий трек продолжит играть. В режиме «Твой ритм» рекомендации могут снова пополнить очередь.") }
     }
 }
 
@@ -1551,15 +1977,17 @@ struct LyricsView: View {
             }
             .simultaneousGesture(DragGesture(minimumDistance: 4)
                 .onChanged { _ in
-                    followingPlayback = false
-                    resumeFollowingAt = Date().addingTimeInterval(8)
+                    if followingPlayback {
+                        followingPlayback = false
+                        resumeFollowingAt = .distantFuture
+                    }
                 }
                 .onEnded { _ in
                     followingPlayback = false
                     resumeFollowingAt = Date().addingTimeInterval(8)
                 })
             .task(id: resumeFollowingAt) {
-                guard resumeFollowingAt > Date() else { return }
+                guard resumeFollowingAt != .distantFuture, resumeFollowingAt > Date() else { return }
                 let delay = max(0, resumeFollowingAt.timeIntervalSinceNow)
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard !Task.isCancelled else { return }
@@ -1578,11 +2006,11 @@ struct LyricsView: View {
                 }
             }
             .onAppear { if active >= 0 { DispatchQueue.main.async { reader.scrollTo(active, anchor: .center) } } }
-            .onChange(of: followingPlayback) { following in
+            .onChange(of: followingPlayback) { _, following in
                 guard following, active >= 0 else { return }
                 withAnimation(.easeInOut(duration: 0.4)) { reader.scrollTo(active, anchor: .center) }
             }
-            .onChange(of: active) { next in
+            .onChange(of: active) { _, next in
                 guard next >= 0, followingPlayback else { return }
                 withAnimation(.easeInOut(duration: 0.3)) { reader.scrollTo(next, anchor: .center) }
             }
@@ -1731,12 +2159,16 @@ struct NativeSettings: View {
     @AppStorage("nw-kinetic-lyrics") private var kineticLyrics = true
     @AppStorage(NightwellAppearance.storageKey) private var themeID = NightwellAppearance.standard.rawValue
     @AppStorage(NavigationLayout.storageKey) private var navigationLayout = NavigationLayout.belowPlayer
+    @AppStorage("nw-collection-track-cards") private var trackCards = false
     @State private var playbackDiagnostics = "Нет данных о запуске"
+    @State private var childModePresented = false
+    @State private var generalEqualizerPresented = false
 
     private enum SettingsPage: String, CaseIterable {
         case themes = "Темы"
         case customization = "Кастомизация"
         case playback = "Воспроизведение"
+        case child = "Детский режим"
         case about = "О приложении"
 
         var icon: String {
@@ -1744,14 +2176,16 @@ struct NativeSettings: View {
             case .themes: return "paintpalette"
             case .customization: return "slider.horizontal.3"
             case .playback: return "waveform"
+            case .child: return "lock.shield"
             case .about: return "info.circle"
             }
         }
         var subtitle: String {
             switch self {
-            case .themes: return "Стандартная и Vice Nights"
+            case .themes: return "Стандартная, Vice Nights и Winter Edition"
             case .customization: return "Вкладки, обложки, очередь, текст и фон"
             case .playback: return "Звук, буфер, громкость и офлайн"
+            case .child: return "Только одобренные песни на этом iPhone"
             case .about: return "Версия и сведения о сборке"
             }
         }
@@ -1831,7 +2265,7 @@ struct NativeSettings: View {
                         .accessibilityLabel("Тема " + option.title)
                     }
                 }
-                Text("Vice Nights вдохновлена цветовой палитрой официальных материалов GTA VI.")
+                Text("Winter Edition — фирменное сезонное оформление Nightwell Music.")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.55))
             }
@@ -1871,6 +2305,9 @@ struct NativeSettings: View {
                         : "Обложка занимает всю высоту экрана, верх и низ плавно переходят в фон.")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.5))
+                    Toggle("Карточки треков", isOn: $trackCards)
+                    Text("Квадратные обложки в два столбца в избранном, плейлистах, у исполнителей и в офлайне.")
+                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                     Toggle("Объёмная очередь", isOn: $depthQueue)
                     Text("Стопка обложек следующих песен. Свайпом меняй их порядок, удержанием ставь песню следующей.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
@@ -1878,7 +2315,7 @@ struct NativeSettings: View {
                     Text("Плавная подсветка слов и строк. Если точных таймкодов слов нет, движение рассчитывается по времени строки.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                     Toggle("Текст на главном экране", isOn: $ambientLyrics)
-                        .onChange(of: ambientLyrics) { enabled in
+                        .onChange(of: ambientLyrics) { _, enabled in
                             if enabled {
                                 store.lyrics.select(store.clock.current, api: store.api,
                                                     origin: store.origin, online: store.account != nil)
@@ -1887,7 +2324,7 @@ struct NativeSettings: View {
                     Text("Показывать строки песни на главной. По умолчанию включено.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                     Toggle("Текст под обложкой в плеере", isOn: $playerInlineLyrics)
-                        .onChange(of: playerInlineLyrics) { enabled in
+                        .onChange(of: playerInlineLyrics) { _, enabled in
                             if enabled {
                                 store.lyrics.select(store.clock.current, api: store.api,
                                                     origin: store.origin, online: store.account != nil)
@@ -1912,44 +2349,6 @@ struct NativeSettings: View {
                                 valueText: String(format: "%.2fx", ambientSensitivity))
                     Text("Усиливает реакцию на тихие звуки. На паузе работает только плавный градиент.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
-
-                    Divider().overlay(.white.opacity(0.10))
-                    Label("Реакция фона на музыку", systemImage: "waveform.path")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text("Настройки звуковой реакции. Варианты тем пока разрабатываются и не отображаются.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
-                    VStack(alignment: .leading, spacing: 12) {
-                        Picker("Скорость анимации", selection: $premium.preferences.ribbon_speed) {
-                            Text("Медленно").tag(0.5)
-                            Text("Обычно").tag(1.0)
-                            Text("Быстро").tag(1.5)
-                        }
-                        .pickerStyle(.menu)
-                        Picker("Выразительность", selection: $premium.preferences.ribbon_intensity) {
-                            Text("Мягко").tag(0.5)
-                            Text("Обычно").tag(1.0)
-                            Text("Ярко").tag(1.5)
-                        }
-                        .pickerStyle(.menu)
-                        Toggle("Голос", isOn: $premium.preferences.aura_voice)
-                        Toggle("Низкие частоты", isOn: $premium.preferences.aura_low)
-                        Toggle("Средние частоты", isOn: $premium.preferences.aura_mid)
-                        Toggle("Высокие частоты", isOn: $premium.preferences.aura_high)
-                        Button("Сохранить настройки фона") {
-                            Task { await premium.saveAppearance(store) }
-                        }
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    .disabled(!premium.allowed)
-                    if !premium.allowed {
-                        Text(premium.entitlementVerified
-                             ? "Изменение реакции фона доступно с Premium."
-                             : "Проверяем статус Premium…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.5))
-                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1957,8 +2356,41 @@ struct NativeSettings: View {
         case .playback:
                 VStack(alignment: .leading, spacing: 12) {
                     Label("Воспроизведение", systemImage: "waveform").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.white)
+                    Button {
+                        generalEqualizerPresented = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "slider.vertical.3")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(appearance.accent)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Общий эквалайзер").font(.subheadline.weight(.semibold))
+                                Text("Настройки звука для всех треков")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                        .nightwellFeatureCard(16)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Колонки и устройства", systemImage: "hifispeaker.2")
+                            .font(.subheadline.weight(.semibold))
+                        NightwellAudioOutputControl()
+                        Text("Выбери AirPlay-колонку в меню вывода. Bluetooth-колонки сначала подключаются в настройках iPhone.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        } label: { Label("Настройки приложения", systemImage: "gearshape").font(.caption) }
+                        Text("Поддерживаются системные аудиомаршруты. Голосовые команды Яндекс Станции и прямое управление Chromecast не реализованы.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.padding(12).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16))
                     Toggle("Играть текущий трек до готовности следующего", isOn: $keepCurrentUntilNextReady)
-                        .onChange(of: keepCurrentUntilNextReady) { enabled in
+                        .onChange(of: keepCurrentUntilNextReady) { _, enabled in
                             NativePlayer.shared.setKeepCurrentUntilNextReady(enabled)
                         }
                     Text("При переключении название, исполнитель и обложка меняются сразу. Пока новый трек готовится, предыдущий продолжает звучать. Если выключить, переключение прервёт его сразу.")
@@ -1976,7 +2408,7 @@ struct NativeSettings: View {
                     HStack { Text("Переход между треками"); Spacer(minLength: 4); Text(transition == 0 ? "Выкл." : String(format: "%.1f с", transition)).foregroundStyle(Color.white) }
                     GlassSlider(value: $transition, range: 0...5, step: 0.1, accessibilityStep: 0.1, label: "Переход между треками", valueText: String(format: "%.1f с", transition))
                         .padding(.vertical, 2)
-                        .onChange(of: transition) { NativePlayer.shared.transitionDuration($0) }
+                        .onChange(of: transition) { _, value in NativePlayer.shared.transitionDuration(value) }
                     Text("Плавное затухание и нарастание громкости.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.43))
                     HStack {
                         Text("Буфер потока")
@@ -1987,7 +2419,7 @@ struct NativeSettings: View {
                     GlassSlider(value: $streamBufferSeconds, range: 0...12, step: 4,
                                 accessibilityStep: 4, label: "Буфер потока",
                                 valueText: String(format: "%.0f с", streamBufferSeconds))
-                        .onChange(of: streamBufferSeconds) { NativePlayer.shared.setStreamBufferDuration($0) }
+                        .onChange(of: streamBufferSeconds) { _, value in NativePlayer.shared.setStreamBufferDuration(value) }
                     Text("Меньше буфер: быстрее старт, но выше риск пауз на слабой сети. При обрывах выбери 8 или 12 секунд.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.43))
                     HStack {
@@ -1999,7 +2431,7 @@ struct NativeSettings: View {
                     GlassSlider(value: $equalVolume, range: 0...100, step: 10,
                                 accessibilityStep: 10, label: "Одинаковая громкость",
                                 valueText: String(format: "%.0f%%", equalVolume))
-                        .onChange(of: equalVolume) { NativePlayer.shared.setEqualVolume($0) }
+                        .onChange(of: equalVolume) { _, value in NativePlayer.shared.setEqualVolume(value) }
                     Text("Мягко уменьшает громкость более громких треков. На Bluetooth выравнивание становится доступно после анализа записи.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.43))
                     Text("Диагностика: " + playbackDiagnostics)
@@ -2012,6 +2444,8 @@ struct NativeSettings: View {
                             }
                         }
                 }.padding(16).frame(maxWidth: .infinity, minHeight: 166, alignment: .leading).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        case .child:
+            ChildPlaybackSettings().environmentObject(store)
         case .about:
             VStack(alignment: .leading, spacing: 12) {
                 Label("О приложении", systemImage: "info.circle")
@@ -2103,6 +2537,11 @@ struct NativeSettings: View {
         .font(.system(size: 17))
         .padding(20)
         .tint(appearance.accent)
+        .sheet(isPresented: $generalEqualizerPresented) {
+            PremiumFeatureView(kind: .sound)
+                .environmentObject(store)
+                .nightwellLiveFeatureTheme()
+        }
         .nightwellEdgeBack {
             if activePage != nil {
                 withAnimation(.easeInOut(duration: 0.22)) { activePage = nil }

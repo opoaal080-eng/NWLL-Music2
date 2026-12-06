@@ -16,7 +16,7 @@ def segment_distance(x, y, ax, ay, bx, by):
     t = max(0.0, min(1.0, ((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy)))
     return math.hypot(x-ax-t*dx, y-ay-t*dy)
 
-def render(size):
+def render(size, test=False):
     raw = bytearray()
     for j in range(size):
         raw.append(0)
@@ -33,23 +33,28 @@ def render(size):
                     segment_distance(x,y,.685,.70,.685,.30))
             coverage = max(0., min(1., (.052-d)*size/2.5))
             v = int(max(0,min(255,base+(230-base)*coverage + border*170)))
-            raw.extend((v,v,v))
+            if test and math.hypot(x-.79, y-.21) < .125:
+                letter = (.730 < x < .850 and .155 < y < .180) or (.778 < x < .802 and .170 < y < .265)
+                raw.extend((18, 18, 18) if letter else (250, 183, 65))
+            else:
+                raw.extend((v, v, v))
     def chunk(tag,payload):
         return struct.pack(">I",len(payload))+tag+payload+struct.pack(">I",zlib.crc32(tag+payload)&0xffffffff)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR",struct.pack(">2I5B",size,size,8,2,0,0,0)) + chunk(b"IDAT",zlib.compress(raw,6)) + chunk(b"IEND",b"")
 
-def write(path,size):
+def write(path,size,test=False):
     path.parent.mkdir(parents=True,exist_ok=True)
-    data=render(size)
+    data=render(size,test)
     path.write_bytes(data)
     print(f"Neutral Nightwell icon: {path.relative_to(ROOT)} ({len(data)} bytes)")
 
 parser=argparse.ArgumentParser()
 parser.add_argument("--platform",choices=["ios","android","all"],default="all")
+parser.add_argument("--variant",choices=["stable","test"],default="stable")
 args=parser.parse_args()
 if args.platform in ("ios","all"):
     main = ROOT/"NightwellMusic/Assets.xcassets/AppIcon.appiconset/Icon.png"
-    write(main,1024)
+    write(main,1024,test=args.variant == "test")
     mirror=ROOT/"source/NightwellMusic/Assets.xcassets/AppIcon.appiconset/Icon.png"
     mirror.parent.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(main,mirror)

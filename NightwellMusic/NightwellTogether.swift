@@ -23,11 +23,38 @@ private struct TogetherRoomResponse: Decodable {
     let room: TogetherRoomState
 }
 
+enum TogetherRhythm {
+    static func diverse(_ tracks: [Track], excluding: Set<String> = [], limit: Int = 5) -> [Track] {
+        var seen = excluding
+        let available = tracks.filter {
+            !$0.id.isEmpty && !$0.id.hasPrefix("local_") && seen.insert($0.id).inserted
+        }
+        var artists = Set<String>()
+        var first: [Track] = [], rest: [Track] = []
+        for track in available {
+            let artist = RecommendationOrder.key(track.artist)
+            if !artist.isEmpty && artists.insert(artist).inserted { first.append(track) }
+            else { rest.append(track) }
+        }
+        return Array((first + rest).prefix(max(0, limit)))
+    }
+
+    static func seedArtists(_ tracks: [Track]) -> [String] {
+        var seen = Set<String>()
+        return Array(tracks.reversed().map(\.artist)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert(RecommendationOrder.key($0)).inserted }.prefix(5))
+    }
+}
+
 @MainActor final class NightwellTogetherSession: ObservableObject {
     @Published private(set) var room: TogetherRoomState?
     @Published private(set) var busy = false
     @Published private(set) var status = "Нет активной комнаты"
     @Published var error: String?
+    @Published private(set) var rhythmBusy = false
+    @Published private(set) var rhythmNotice = ""
+    private var rhythmGeneration = UUID()
 
     private var pollTask: Task<Void, Never>?
     private var roomOwnerID: String?
@@ -100,6 +127,7 @@ private struct TogetherRoomResponse: Decodable {
 
     private func activate(_ newRoom: TogetherRoomState, accountID: String, store: MusicStore) {
         pollTask?.cancel()
+        rhythmGeneration = UUID(); rhythmBusy = false; rhythmNotice = ""
         roomOwnerID = accountID
         apply(newRoom, store: store)
         let expectedCode = newRoom.code
@@ -199,6 +227,86 @@ private struct TogetherRoomResponse: Decodable {
         }
     }
 
+    func tastePreview(store: MusicStore) -> [Track] {
+        guard let owner = store.account?.id, let room else { return [] }
+        let history = MusicIdentityHistory.shared.snapshot(origin: store.origin, owner: owner)
+        let favorites = store.favoriteDisplayTracks
+        let known = Dictionary((favorites + store.catalog + store.clock.queue).map { ($0.id, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        let ranked = ListeningLibrary.ranked(history, days: 30).compactMap {
+            ListeningLibrary.track($0, known: known, downloaded: [:], online: true)
+        }
+        let existing = Set(room.queue.map(\.id) + [room.track?.id ?? ""])
+        return TogetherRhythm.diverse((ranked + favorites).filter {
+            !store.isRecommendationHidden($0) && !store.isArtistHidden($0)
+        }, excluding: existing, limit: 3)
+    }
+
+    func contributeTaste(_ selected: [Track], store: MusicStore) async {
+        guard joined, !rhythmBusy, let owner = store.account?.id else { return }
+        let token = UUID(), expectedCode = code, origin = store.origin
+        rhythmGeneration = token; rhythmBusy = true; rhythmNotice = ""
+        defer { if rhythmGeneration == token { rhythmBusy = false } }
+        let tracks = TogetherRhythm.diverse(selected, limit: 3)
+        await appendRhythm(tracks, code: expectedCode, owner: owner, origin: origin, token: token, store: store)
+    }
+
+    func generateTogetherRhythm(store: MusicStore) async {
+        guard let room, room.members.count >= 2, !rhythmBusy, let owner = store.account?.id else { return }
+        let token = UUID(), expectedCode = code, origin = store.origin
+        let seeds = room.queue + (room.track.map { [$0] } ?? [])
+        let artists = TogetherRhythm.seedArtists(seeds)
+        guard !artists.isEmpty else { rhythmNotice = "Сначала добавьте любимые треки в комнату."; return }
+        rhythmGeneration = token; rhythmBusy = true; rhythmNotice = ""
+        defer { if rhythmGeneration == token { rhythmBusy = false } }
+        let excluded = Set(seeds.map(\.id))
+        var query = URLComponents()
+        query.path = "/api/wave"
+        query.queryItems = [URLQueryItem(name: "artists", value: artists.joined(separator: ",")),
+                            URLQueryItem(name: "exclude", value: seeds.suffix(100).map(\.id).joined(separator: ","))]
+        guard let path = query.string else { return }
+        do {
+            let response: TrackResult = try await store.api.request(path, timeout: 15)
+            guard rhythmGeneration == token, code == expectedCode, store.account?.id == owner, store.origin == origin else { return }
+            let candidates = TogetherRhythm.diverse(response.tracks.filter {
+                !store.isRecommendationHidden($0) && !store.isArtistHidden($0)
+            }, excluding: excluded, limit: 10)
+            guard !candidates.isEmpty else { rhythmNotice = "Новых треков пока не найдено."; return }
+            await appendRhythm(candidates, code: expectedCode, owner: owner, origin: origin, token: token, store: store)
+        } catch {
+            if rhythmGeneration == token { rhythmNotice = "Не удалось получить общую подборку: " + error.localizedDescription }
+        }
+    }
+
+    private func appendRhythm(_ tracks: [Track], code expectedCode: String, owner: String, origin: URL,
+                              token: UUID, store: MusicStore) async {
+        func current() -> Bool {
+            rhythmGeneration == token && code == expectedCode && store.account?.id == owner && store.origin == origin
+        }
+        let client = store.api
+        let path = "/api/together/rooms/" + expectedCode + "/queue"
+        let existing = Set((room?.queue ?? []).map(\.id) + [room?.track?.id ?? ""])
+        let wanted = tracks.filter { !existing.contains($0.id) }
+        guard !wanted.isEmpty else { rhythmNotice = "Эти треки уже в комнате."; return }
+        for track in wanted {
+            guard current(), !Task.isCancelled else { return }
+            do {
+                let _: OK = try await client.request(path, method: "POST", body: ["track_id": track.id], timeout: 10)
+            } catch { break }
+        }
+        guard current() else { return }
+        do {
+            let verified: TogetherRoomResponse = try await client.request("/api/together/rooms/" + expectedCode, timeout: 8)
+            guard current(), verified.room.code == expectedCode else { return }
+            apply(verified.room, store: store)
+            let confirmed = Set(verified.room.queue.map(\.id) + [verified.room.track?.id ?? ""])
+            let count = wanted.filter { confirmed.contains($0.id) }.count
+            rhythmNotice = "В общей очереди: " + String(count) + " из " + String(wanted.count)
+        } catch {
+            if current() { rhythmNotice = "Не удалось подтвердить добавление. Проверь общую очередь." }
+        }
+    }
+
     func allowGuestControl(_ enabled: Bool, store: MusicStore) async {
         guard !code.isEmpty else { return }
         do {
@@ -228,6 +336,7 @@ private struct TogetherRoomResponse: Decodable {
     func clearLocalRoom() {
         pollTask?.cancel()
         pollTask = nil
+        rhythmGeneration = UUID(); rhythmBusy = false; rhythmNotice = ""
         room = nil
         roomOwnerID = nil
         status = "Нет активной комнаты"
@@ -240,6 +349,9 @@ struct NightwellTogetherSheet: View {
     @ObservedObject var store: MusicStore
     @Environment(\.dismiss) private var dismiss
     @State private var inviteInput = ""
+    @State private var tasteExpanded = false
+    @State private var tasteCandidates: [Track] = []
+    @State private var tasteSelected = Set<String>()
 
     private func action(_ title: String, icon: String, busy: Bool = false,
                         run: @escaping () async -> Void) -> some View {
@@ -250,12 +362,12 @@ struct NightwellTogetherSheet: View {
                 Image(systemName: icon).frame(width: 24)
                 Text(title)
                 Spacer(minLength: 4)
-                if busy { ProgressView().tint(.white) }
+                if busy { ProgressView().tint(appearance.accent) }
             }
             .font(.system(size: 15, weight: .semibold))
             .padding(16)
             .foregroundStyle(.white)
-            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+            .nightwellFeatureCard(16)
         }
         .buttonStyle(.plain)
         .disabled(busy)
@@ -284,7 +396,7 @@ struct NightwellTogetherSheet: View {
                             .textFieldStyle(.plain)
                             .font(.system(size: 15))
                             .padding(16)
-                            .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+                            .nightwellFeatureCard(16)
                         action("Присоединиться", icon: "person.2.fill", busy: session.busy) {
                             await session.join(inviteInput, store: store)
                         }
@@ -307,9 +419,9 @@ struct NightwellTogetherSheet: View {
                                 Label("Пригласить по ссылке", systemImage: "square.and.arrow.up")
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(16)
-                                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                                    .nightwellFeatureCard(16)
                             }
-                            .tint(.white)
+                            .tint(appearance.accent)
                             action("Скопировать приглашение", icon: "doc.on.doc") {
                                 UIPasteboard.general.url = url
                             }
@@ -323,7 +435,7 @@ struct NightwellTogetherSheet: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(16)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                            .nightwellFeatureCard(16)
                         }
                         HStack(spacing: 12) {
                             Button {
@@ -347,8 +459,50 @@ struct NightwellTogetherSheet: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 19))
-                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                        .nightwellFeatureCard(16)
 
+                        DisclosureGroup(isExpanded: $tasteExpanded) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Каждый участник может поделиться тремя любимыми треками. Общая подборка строится по музыке в комнате, а не по чужой личной истории.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Button {
+                                    tasteCandidates = session.tastePreview(store: store)
+                                    tasteSelected = Set(tasteCandidates.map(\.id))
+                                } label: { Label("Подобрать мои треки", systemImage: "heart") }
+                                    .disabled(session.rhythmBusy)
+                                ForEach(tasteCandidates) { track in
+                                    Button {
+                                        if tasteSelected.contains(track.id) { tasteSelected.remove(track.id) }
+                                        else { tasteSelected.insert(track.id) }
+                                    } label: {
+                                        HStack {
+                                            Image(systemName: tasteSelected.contains(track.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(tasteSelected.contains(track.id) ? appearance.accent : Color.white.opacity(0.45))
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(track.title).lineLimit(1)
+                                                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            }
+                                            Spacer()
+                                        }.padding(.vertical, 4)
+                                    }.buttonStyle(.plain).disabled(session.rhythmBusy)
+                                }
+                                Button("Добавить выбранные в комнату") {
+                                    let selected = tasteCandidates.filter { tasteSelected.contains($0.id) }
+                                    Task { await session.contributeTaste(selected, store: store) }
+                                }.disabled(tasteSelected.isEmpty || session.rhythmBusy)
+                                action("Создать совместный ритм", icon: "waveform.path", busy: session.rhythmBusy) {
+                                    await session.generateTogetherRhythm(store: store)
+                                }.disabled((session.room?.members.count ?? 0) < 2)
+                                if !session.rhythmNotice.isEmpty {
+                                    Text(session.rhythmNotice).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.padding(.top, 12)
+                        } label: {
+                            Label("Совместный ритм", systemImage: "waveform.path")
+                                .font(.headline).foregroundStyle(appearance.accent)
+                        }.padding(16).nightwellFeatureCard(16)
+                        .onChange(of: session.code) { _, _ in
+                            tasteCandidates = []; tasteSelected = []; tasteExpanded = false
+                        }
                         action("Добавить текущий трек в общую очередь", icon: "text.badge.plus") {
                             await session.addCurrent(store: store)
                         }
@@ -367,7 +521,7 @@ struct NightwellTogetherSheet: View {
                                         Spacer(minLength: 0)
                                     }
                                     .padding(12)
-                                    .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 12))
+                                    .nightwellFeatureCard(12)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -385,12 +539,8 @@ struct NightwellTogetherSheet: View {
                 }
                 .padding(20)
             }
-            .background {
-                NightwellThemedBackground {
-                    LinearGradient(colors: [Color(white: 0.13), Color(white: 0.03), .black],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                }.ignoresSafeArea()
-            }
+            .nightwellFeatureBackdrop()
+            .toolbarBackground(.hidden, for: .navigationBar)
             .navigationTitle("Слушать вместе")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -4,18 +4,25 @@ import AVFoundation
 import Combine
 import Network
 
+// Download byte progress is separate from the app-wide MusicStore.
+@MainActor final class DownloadProgressPresentation: ObservableObject {
+    @Published var fractions: [String: Double] = [:]
+}
+
 @MainActor final class TrackStatus: ObservableObject {
     @Published var id = ""
     @Published var playing = false
 }
 // Metadata-only observers do not need to rebuild when the playhead advances.
 @MainActor final class PlaybackPresentation: ObservableObject {
-    let objectWillChange = ObservableObjectPublisher()
-    func invalidate() { objectWillChange.send() }
+    @Published private var revision = 0
+    func invalidate() { revision &+= 1 }
 }
 @MainActor final class PlaybackClock: ObservableObject {
     let status = TrackStatus()
     let presentation = PlaybackPresentation()
+    // Queue/deck doesn't depend on duration, playhead, buffering or preview.
+    let queuePresentation = PlaybackPresentation()
     private var queueRevision = -1
     private var queueIndexByID: [String: Int] = [:]
     private var presentationUpdateDepth = 0
@@ -39,6 +46,12 @@ import Network
     @Published var preparing = false {
         didSet { if preparing != oldValue { invalidatePresentation() } }
     }
+    private(set) var repeatMode = 0 {
+        didSet { if repeatMode != oldValue { invalidatePresentation() } }
+    }
+    private(set) var smartRepeatCount = 0 {
+        didSet { if smartRepeatCount != oldValue { invalidatePresentation() } }
+    }
     @Published var bufferFraction = 0.0
     @Published var id = "" {
         didSet { if id != oldValue { invalidatePresentation() } }
@@ -52,6 +65,9 @@ import Network
             }
             if queue != oldValue { invalidatePresentation() }
         }
+    }
+    @Published var offlineQueueActive = false {
+        didSet { if offlineQueueActive != oldValue { invalidatePresentation() } }
     }
     @Published var failure = "" {
         didSet { if failure != oldValue { invalidatePresentation() } }
@@ -76,14 +92,13 @@ import Network
             includeDiagnostics: false, includeQueuedIDs: false)
         let revision = value["queueRevision"] as? Int ?? 0
         var nextQueue: [Track]?
-        if revision != queueRevision,
-           let raw = NativePlayer.shared.snapshot()["queueTracks"],
-           let data = try? JSONSerialization.data(withJSONObject: raw) {
-            nextQueue = try? JSONDecoder().decode([Track].self, from: data)
+        if revision != queueRevision {
+            nextQueue = NativePlayer.shared.presentationQueue()
         }
         applySnapshot(value, queueTracks: nextQueue)
     }
     func applySnapshot(_ value: [String: Any], queueTracks: [Track]? = nil) {
+        let oldID = id, oldRevision = queueRevision, oldOffline = offlineQueueActive
         presentationUpdateDepth += 1
         // Streaming manifests occasionally expose NaN or infinite lengths.
         // Never pass those into a SwiftUI ClosedRange or an audio frame seek.
@@ -105,20 +120,27 @@ import Network
         if playing != next { playing = next; status.playing = next }
         if id != nextID { id = nextID; status.id = nextID }
         let nextDisplayID = value["displayID"] as? String ?? nextID
-        if displayID != nextDisplayID { displayID = nextDisplayID }
+        let displayChanged = displayID != nextDisplayID
+        if displayChanged { displayID = nextDisplayID }
         let rawDisplayDuration = value["displayDuration"] as? Double ?? duration
         let nextDisplayDuration = rawDisplayDuration.isFinite && rawDisplayDuration > 0.5
             ? max(1, min(rawDisplayDuration, 604800)) : duration
-        if displayDuration != nextDisplayDuration { displayDuration = nextDisplayDuration }
+        if displayChanged || abs(displayDuration - nextDisplayDuration) > 0.15 { displayDuration = nextDisplayDuration }
         let rawDisplayPosition = value["displayPosition"] as? Double ?? position
         let nextDisplayPosition = rawDisplayPosition.isFinite
             ? min(displayDuration, max(0, rawDisplayPosition)) : 0
-        if displayPosition != nextDisplayPosition { displayPosition = nextDisplayPosition }
+        if abs(displayPosition - nextDisplayPosition) > 0.04 || displayChanged { displayPosition = nextDisplayPosition }
+        let nextRepeat = value["repeat"] as? Int ?? 0
+        let nextSmartRepeat = value["smartRepeatCount"] as? Int ?? 0
+        if repeatMode != nextRepeat { repeatMode = nextRepeat }
+        if smartRepeatCount != nextSmartRepeat { smartRepeatCount = nextSmartRepeat }
         let nextPreparing = value["preparing"] as? Bool ?? false
         let rawBuffered = value["bufferFraction"] as? Double ?? 0
         let nextBuffered = rawBuffered.isFinite ? min(1, max(0, rawBuffered)) : 0
         if preparing != nextPreparing { preparing = nextPreparing }
         if abs(bufferFraction - nextBuffered) > 0.002 { bufferFraction = nextBuffered }
+        let offlineSelection = value["offlineQueueActive"] as? Bool ?? false
+        if offlineQueueActive != offlineSelection { offlineQueueActive = offlineSelection }
         let nextFailure = value["error"] as? String ?? ""
         if failure != nextFailure { failure = nextFailure }
         let revision = value["queueRevision"] as? Int ?? 0
@@ -131,6 +153,9 @@ import Network
         if presentationUpdateDepth == 0 && presentationChanged {
             presentationChanged = false
             presentation.invalidate()
+        }
+        if id != oldID || queueRevision != oldRevision || offlineQueueActive != oldOffline {
+            queuePresentation.invalidate()
         }
         onTick?(value)
     }
@@ -153,8 +178,9 @@ private struct LivePlaybackState: Decodable {
     let repeatMode: Int
     let shuffle: Bool
     let wave: Bool
+    let holiday_wave: Bool?
     enum CodingKeys: String, CodingKey {
-        case revision, device_id, track_id, queue, position, playing, shuffle, wave
+        case revision, device_id, track_id, queue, position, playing, shuffle, wave, holiday_wave
         case repeatMode = "repeat"
     }
 }
@@ -196,11 +222,18 @@ struct NightwellAccountDevicesResponse: Decodable {
     @Published var artistResults: [ArtistDirectoryItem] = []
     @Published var searchArtistSuggestions: [ArtistDirectoryItem] = []
     @Published var offline: [Track] = [] {
-        didSet { downloadedTrackIDs = Set(offline.map(\.id)) }
+        didSet { downloadedTrackIDs = Set(offline.map(\.id)); offlineRevision &+= 1 }
     }
     private var downloadedTrackIDs = Set<String>()
+    private var offlineRevision = 0
+    private var lastConnectivityRevision = -1
+    private var lastConnectivityOnline: Bool?
+    private var offlineRefreshTask: Task<Void, Never>?
+    private var offlineRefreshPending = false
+    private var downloadRefreshTask: Task<Void, Never>?
     @Published private(set) var damagedOffline: [Track] = []
     @Published var playlists: [Playlist] = []
+    @Published private(set) var playlistReplacementRevision = 0
     @Published var likes: Set<String> = []
     @Published private(set) var favoriteOrder: [String] = []
     @Published private(set) var favoriteTrackDetails: [Track] = []
@@ -210,47 +243,106 @@ struct NightwellAccountDevicesResponse: Decodable {
     @Published var accountDeviceNotice = ""
     @Published private(set) var accountDeviceSupported = false
 
+    @Published private(set) var deviceLimitReached = false
+    @Published private(set) var deviceAccessChecking = false
+    @Published private(set) var deviceLimitMessage = ""
+    private var deviceRegistrationRevision = UUID()
+
+    private func clearDeviceLimit() {
+        deviceLimitReached = false
+        deviceLimitMessage = ""
+    }
+
+    private func markDeviceLimit(_ failure: Error) {
+        let changed = !deviceLimitReached
+        deviceLimitReached = true
+        deviceLimitMessage = failure.localizedDescription
+        if changed {
+            libraryRefresh.cancel()
+            cancelWavePreparation()
+            searchTask?.cancel()
+            artistSearchTask?.cancel()
+            searchGeneration = UUID()
+            preloadTask?.cancel()
+            preloadTask = nil
+            stopLiveSync()
+            // Keep downloaded music available, but don't continue an online queue.
+            if clock.current?._offline != true {
+                NativePlayer.shared.stop()
+            }
+            lastConnectivityOnline = nil
+            syncPlaybackConnectivity()
+        }
+    }
+
+    private func handleDeviceLimit(_ failure: Error) {
+        if let response = failure as? RequestRetry.HTTPFailure, response.deviceLimit {
+            markDeviceLimit(response)
+        }
+    }
+
     func registerAccountDevice() async {
-        guard let user = account else { return }
+        guard let user = account else { clearDeviceLimit(); return }
+        let generation = sessionGeneration, server = origin, client = api
+        let revision = UUID()
+        deviceRegistrationRevision = revision
+        deviceAccessChecking = true
+        defer { if deviceRegistrationRevision == revision { deviceAccessChecking = false } }
         do {
-            try await api.bindDevice(account: user.id)
+            try await client.bindDevice(account: user.id)
+            guard sessionGeneration == generation, account?.id == user.id,
+                  origin == server, deviceRegistrationRevision == revision, !Task.isCancelled else { return }
+            clearDeviceLimit()
             accountDeviceSupported = true
             accountDeviceNotice = ""
             await refreshAccountDevices()
         } catch {
-            if let server = error as? RequestRetry.HTTPFailure, server.status == 404 {
-                accountDeviceSupported = false
-                accountDeviceNotice = "Обнови сервер Nightwell, чтобы управлять устройствами."
-            } else {
-                accountDeviceNotice = error.localizedDescription
-                if let server = error as? RequestRetry.HTTPFailure, server.status == 409 {
-                    self.error = "Достигнут лимит устройств. Открой профиль и отключи старое устройство."
-                }
+            guard sessionGeneration == generation, account?.id == user.id,
+                  origin == server, deviceRegistrationRevision == revision, !Task.isCancelled else { return }
+            accountDeviceNotice = error.localizedDescription
+            if let response = error as? RequestRetry.HTTPFailure,
+               response.deviceLimit || response.status == 409 {
+                markDeviceLimit(response)
+                await refreshAccountDevices()
             }
         }
     }
 
+    func recheckDeviceAccess() async {
+        guard !deviceAccessChecking, account != nil else { return }
+        await registerAccountDevice()
+        guard !deviceLimitReached else { return }
+        markServerReachable()
+        startLiveSync()
+        prepareNextWaveIfNeeded()
+        await refresh()
+    }
+
     func refreshAccountDevices() async {
-        guard account != nil else { accountDevices = []; accountDeviceSupported = false; return }
+        guard let owner = account?.id else { accountDevices = []; accountDeviceSupported = false; return }
+        let client = api, generation = sessionGeneration
         do {
-            let result: NightwellAccountDevicesResponse = try await api.request("/api/devices", timeout: 10)
+            let result: NightwellAccountDevicesResponse = try await client.request("/api/devices", timeout: 10)
+            guard generation == sessionGeneration, account?.id == owner else { return }
             accountDevices = result.devices
             accountDeviceLimit = result.limit
             accountDeviceSupported = true
-            accountDeviceNotice = ""
+            if !deviceLimitReached { accountDeviceNotice = "" }
         } catch {
+            guard generation == sessionGeneration, account?.id == owner else { return }
             accountDeviceSupported = false
             accountDeviceNotice = error.localizedDescription
         }
     }
 
     func removeAccountDevice(_ id: String) async {
-        guard account != nil, !id.isEmpty else { return }
+        guard let owner = account?.id, !id.isEmpty else { return }
+        let generation = sessionGeneration
         do {
             let _: OK = try await api.request("/api/devices/" + id, method: "DELETE", timeout: 10)
+            guard generation == sessionGeneration, account?.id == owner else { return }
             if id != NightwellClientDevice.id {
-                // A newly signed-in device can claim the freed slot immediately.
-                await registerAccountDevice()
+                await recheckDeviceAccess()
             } else {
                 await refreshAccountDevices()
             }
@@ -277,7 +369,11 @@ struct NightwellAccountDevicesResponse: Decodable {
     @Published private(set) var connectionStatus = "Загрузка…"
     @Published var downloadMessage = ""
     @Published var downloading = false
-    @Published var downloadFractions: [String: Double] = [:]
+    let downloadProgressPresentation = DownloadProgressPresentation()
+    var downloadFractions: [String: Double] {
+        get { downloadProgressPresentation.fractions }
+        set { if downloadProgressPresentation.fractions != newValue { downloadProgressPresentation.fractions = newValue } }
+    }
     @Published private(set) var pendingDownloadKeys = Set<String>()
     @Published private(set) var completedDownloadKeys = Set<String>()
     @Published var authPresented = false
@@ -320,6 +416,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         remotePlaybackState = nil; hasRemotePlayback = false
     }
     private func startLiveSync() {
+        guard !deviceLimitReached else { return }
         stopLiveSync()
         guard account != nil else { return }
         let expected = account?.id
@@ -383,7 +480,8 @@ struct NightwellAccountDevicesResponse: Decodable {
                 "playing": state["playing"] as? Bool ?? false,
                 "repeat": state["repeat"] as? Int ?? 0,
                 "shuffle": state["shuffle"] as? Bool ?? false,
-                "wave": state["wave"] as? Bool ?? false
+                "wave": state["wave"] as? Bool ?? false,
+                "holiday_wave": state["holidayWave"] as? Bool ?? false
             ]
             struct Result: Decodable { let revision: Int }
             let answer: Result = try await api.request("/api/playback/state", method: "PUT", body: body, timeout: 9)
@@ -406,11 +504,12 @@ struct NightwellAccountDevicesResponse: Decodable {
                   list.tracks.contains(where: { $0.id == remote.track_id }) else {
                 liveBusy = false; error = "Трек больше недоступен на сервере."; return
             }
+            let seasonal = remote.holiday_wave ?? (remote.wave && !list.tracks.isEmpty && list.tracks.allSatisfy(HolidayWave.matches))
             let body: [String: Any] = [
                 "device_id": liveDeviceID, "revision": remote.revision, "takeover": true,
                 "track_id": remote.track_id, "queue": remote.queue,
                 "position": remote.position, "playing": remote.playing,
-                "repeat": remote.repeatMode, "shuffle": remote.shuffle, "wave": remote.wave
+                "repeat": remote.repeatMode, "shuffle": remote.shuffle, "wave": remote.wave, "holiday_wave": seasonal
             ]
             struct Result: Decodable { let revision: Int }
             let accepted: Result = try await api.request("/api/playback/state", method: "PUT", body: body, timeout: 9)
@@ -420,7 +519,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             NativePlayer.shared.prepare([
                 "id": remote.track_id, "queue": list.tracks.map(\.dictionary),
                 "account": owner, "position": remote.position * 1000,
-                "wave": remote.wave, "wave_preferences": WaveSettings.read(origin, owner).dictionary
+                "wave": remote.wave, "holiday_wave": seasonal, "wave_preferences": WaveSettings.read(origin, owner).dictionary
             ], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [])
             NativePlayer.shared.modes(repeatMode: remote.repeatMode, shuffle: remote.shuffle)
             if remote.playing { NativePlayer.shared.play() }
@@ -468,16 +567,39 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var blockedArtists: Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: blockedArtistKey) ?? [])
     }
-    func isArtistHidden(_ track: Track) -> Bool {
-        blockedArtists.contains(RecommendationOrder.key(track.artist))
+    private var savedArtistsKey: String {
+        "nw-saved-artists|" + origin.absoluteString + "|" + (account?.id ?? "device")
     }
-    func toggleArtistHidden(_ track: Track) {
-        let normalized = RecommendationOrder.key(track.artist)
+    var savedArtistNames: [String] {
+        UserDefaults.standard.stringArray(forKey: savedArtistsKey) ?? []
+    }
+    func toggleSavedArtist(_ name: String) {
+        let key = ArtistNames.normalized(name)
+        guard !key.isEmpty else { return }
+        var values = savedArtistNames
+        if values.contains(where: { ArtistNames.normalized($0) == key }) {
+            values.removeAll { ArtistNames.normalized($0) == key }
+        } else { values.insert(name, at: 0) }
+        UserDefaults.standard.set(Array(values.prefix(300)), forKey: savedArtistsKey)
+        objectWillChange.send()
+    }
+    func isArtistHidden(name: String) -> Bool {
+        blockedArtists.contains(RecommendationOrder.key(name))
+    }
+    func isArtistHidden(_ track: Track) -> Bool {
+        ArtistNames.split(track.artist).contains(where: { isArtistHidden(name: $0) }) ||
+            isArtistHidden(name: track.artist)
+    }
+    func toggleArtistHidden(_ track: Track) { toggleArtistHidden(name: track.artist) }
+    func toggleArtistHidden(name: String) {
+        let normalized = RecommendationOrder.key(name)
         guard !normalized.isEmpty else { return }
         var artists = UserDefaults.standard.stringArray(forKey: blockedArtistKey) ?? []
         if artists.contains(normalized) { artists.removeAll { $0 == normalized } }
         else { artists.append(normalized) }
         UserDefaults.standard.set(Array(artists.suffix(150)), forKey: blockedArtistKey)
+        cancelWavePreparation()
+        prepareNextWaveIfNeeded()
         objectWillChange.send()
     }
     func isRecommendationHidden(_ track: Track) -> Bool { hiddenRecommendationIDs.contains(track.id) }
@@ -488,6 +610,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         else { ids.append(track.id) }
         objectWillChange.send()
         UserDefaults.standard.set(Array(ids.suffix(300)), forKey: key)
+        cancelWavePreparation()
+        prepareNextWaveIfNeeded()
     }
     // A liked track may originate in search, recommendations or a shared link,
     // and therefore not yet exist in the main catalogue.
@@ -497,11 +621,17 @@ struct NightwellAccountDevicesResponse: Decodable {
         byID.reserveCapacity(likes.count)
         // Arrays share storage here; avoid copying the full catalogue into one
         // temporary array or indexing metadata that the favorites cannot use.
-        for source in [favoriteTrackDetails, catalog, results, clock.queue, offline] {
-            for item in source where likes.contains(item.id) && byID[item.id] == nil {
-                byID[item.id] = item
+        // Prefer current metadata over old favorite snapshots. Fill any
+        // missing cover from other records without replacing the track.
+        for source in [catalog, results, clock.queue, offline, favoriteTrackDetails] {
+            for item in source where likes.contains(item.id) {
+                if var old = byID[item.id] {
+                    if (old.cover_url ?? "").isEmpty, let cover = item.cover_url, !cover.isEmpty {
+                        old.cover_url = cover
+                        byID[item.id] = old
+                    }
+                } else { byID[item.id] = item }
             }
-            if byID.count == likes.count { break }
         }
         var seen = Set<String>()
         var presented: [Track] = []
@@ -550,6 +680,36 @@ struct NightwellAccountDevicesResponse: Decodable {
         return "nw-favorites-order-v3|" + origin.absoluteString + "|" + id
     }
 
+    private func replacementOrderKey(_ collection: String) -> String? {
+        guard let owner = account?.id else { return nil }
+        return "nw-replacement-order-v1|" + origin.absoluteString + "|" + owner + "|" + collection
+    }
+
+    private func replacementOrder(_ collection: String) -> [String] {
+        guard let key = replacementOrderKey(collection) else { return [] }
+        return UserDefaults.standard.stringArray(forKey: key) ?? []
+    }
+
+    private func saveReplacementOrder(_ ids: [String], collection: String) {
+        guard let key = replacementOrderKey(collection) else { return }
+        if ids.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
+        else { UserDefaults.standard.set(ids, forKey: key) }
+    }
+
+    private func forgetReplacementPosition(_ id: String, collection: String) {
+        let saved = replacementOrder(collection)
+        guard saved.contains(id) else { return }
+        saveReplacementOrder(saved.filter { $0 != id }, collection: collection)
+    }
+
+    private func orderedPlaylistTracks(_ tracks: [Track], playlist id: String) -> [Track] {
+        let preferred = replacementOrder("playlist|" + id)
+        guard !preferred.isEmpty else { return tracks }
+        let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ids = ReplacementCollectionOrder.merge(canonical: tracks.map(\.id), preferred: preferred, newAtFront: false)
+        return ids.compactMap { byID[$0] }
+    }
+
     private func saveFavoriteOrder() {
         guard let key = favoriteOrderKey else { return }
         UserDefaults.standard.set(favoriteOrder, forKey: key)
@@ -573,7 +733,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             result.removeAll { $0 == newestID }
             result.insert(newestID, at: 0)
         }
-        favoriteOrder = result
+        favoriteOrder = ReplacementCollectionOrder.merge(canonical: result,
+            preferred: replacementOrder("favorites"), newAtFront: true)
         saveFavoriteOrder()
         favoriteTrackDetails.removeAll { !valid.contains($0.id) }
         persistFavoriteTrackDetails()
@@ -631,7 +792,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
             guard let self, let key = self.sessionCacheKey else { return }
             let snapshot = SessionSnapshot(savedAt: Date(), tracks: Array(self.catalog.prefix(1500)),
-                                           likes: self.favoriteOrder.isEmpty ? Array(self.likes) : self.favoriteOrder,
+                                           likes: FavoriteMutationPolicy.order(server: self.favoriteOrder, membership: self.likes, local: []),
                                            playlists: self.playlists,
                                            wave: Array(self.lastWave.prefix(90)))
             let data = await Task.detached(priority: .utility) { try? JSONEncoder().encode(snapshot) }.value
@@ -652,10 +813,36 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var lastConfirmedServerResponse = Date.distantPast
     private var consecutiveConnectionFailures = 0
 
+    // Only a verified server response can turn the offline selection back
+    // into its original online queue. An NWPath alone is not sufficient.
+    private func syncPlaybackConnectivity() {
+        let online: Bool
+        if deviceLimitReached || !hasNetworkPath || connectionStatus == "Оффлайн" || connectionStatus == "Ограничен" { online = false }
+        else if connectionStatus == "Онлайн" { online = true }
+        else { return }
+        guard lastConnectivityOnline != online || lastConnectivityRevision != offlineRevision else { return }
+        lastConnectivityOnline = online; lastConnectivityRevision = offlineRevision
+        NativePlayer.shared.updateConnectivity(online: online, downloaded: offline.map(\.dictionary), favoriteIDs: likes)
+    }
+
     private func markServerReachable() {
+        let wasUnavailable = connectionStatus != "Онлайн"
         consecutiveConnectionFailures = 0
         lastConfirmedServerResponse = Date()
         if connectionStatus != "Онлайн" { connectionStatus = "Онлайн" }
+        syncPlaybackConnectivity()
+        if wasUnavailable, !offline.isEmpty {
+            let savedTracks = offline, server = origin
+            Task.detached(priority: .utility) {
+                await OfflineArtworkArchive.shared.backfill(savedTracks, origin: server)
+            }
+        }
+        // An offline track can have no cached lyrics at selection time.
+        // Retry that same track after recovery, retaining any saved text.
+        if wasUnavailable, let current = clock.current,
+           lyrics.trackID == current.id {
+            lyrics.select(current, api: api, origin: origin, online: account != nil)
+        }
     }
 
     // HTTP 4xx or a JSON decoding error means the API responded: it is not
@@ -683,8 +870,15 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     private func checkConnection() {
-        guard applicationIsActive, sessionReady, !starting, connectionCheck == nil else { return }
-        guard hasNetworkPath else { connectionStatus = "Оффлайн"; return }
+        // Music continues in the background: recover the original queue there,
+        // too, without requiring the app to return to the foreground.
+        guard (applicationIsActive || NativePlayer.shared.isOfflineQueueActive),
+              sessionReady, !starting, connectionCheck == nil else { return }
+        guard hasNetworkPath else {
+            connectionStatus = "Оффлайн"
+            syncPlaybackConnectivity()
+            return
+        }
         let server = origin
         let client = api
         let session = sessionGeneration
@@ -703,6 +897,9 @@ struct NightwellAccountDevicesResponse: Decodable {
                 let wasOffline = self.connectionStatus == "Оффлайн" || self.connectionStatus == "Ограничен"
                 let changedAccount = self.account?.id != identity.user?.id
                 if changedAccount {
+                    self.clearDeviceLimit()
+                    self.cancelWavePreparation()
+                    self.waveStarterHistory.removeAll()
                     self.libraryRefresh.cancel()
                     self.catalog = []; self.likes = []; self.playlists = []; self.lastWave = []; self.results = []
                     self.searchTask?.cancel(); self.artistSearchTask?.cancel(); self.searchGeneration = UUID(); self.searchCache.removeAll(); self.artistResults = []; self.artistSearchCache.removeAll()
@@ -717,8 +914,8 @@ struct NightwellAccountDevicesResponse: Decodable {
                 if changedAccount { self.restoreAutoFavoritesSetting(); self.startLiveSync() }
                 await client.setCSRF(identity.csrf)
                 if changedAccount || wasOffline {
-                    if let user = identity.user {
-                        try await client.bindDevice(account: user.id)
+                    if identity.user != nil {
+                        await self.registerAccountDevice()
                     } else {
                         await client.clearDeviceSession()
                     }
@@ -734,6 +931,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     }
                 }
                 self.markServerReachable()
+                self.prepareNextWaveIfNeeded()
                 if (wasOffline || changedAccount) && self.account != nil &&
                     Date().timeIntervalSince(self.lastConnectionRefresh) > 30 {
                     self.lastConnectionRefresh = Date()
@@ -753,6 +951,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                       self.connectionCheckGeneration == checkID,
                       self.hasNetworkPath else { return }
                 if responded {
+                    self.handleDeviceLimit(error)
                     self.markServerReachable()
                 } else {
                     self.consecutiveConnectionFailures += 1
@@ -760,6 +959,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     if self.consecutiveConnectionFailures >= 3 &&
                        Date().timeIntervalSince(self.lastConfirmedServerResponse) > 30 {
                         self.connectionStatus = "Ограничен"
+                        self.syncPlaybackConnectivity()
                     } else if self.connectionStatus != "Онлайн" {
                         self.connectionStatus = "Загрузка…"
                     }
@@ -786,6 +986,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     self.connectionCheckGeneration = UUID()
                     self.connectionStatus = "Оффлайн"
                 }
+                self.syncPlaybackConnectivity()
             }
         }
         connectionMonitor.start(queue: connectionQueue)
@@ -812,52 +1013,77 @@ struct NightwellAccountDevicesResponse: Decodable {
         NightwellWidgetBridge.shared.update(track: clock.current, playing: clock.playing,
                                             origin: origin, force: true)
         observers.append(NotificationCenter.default.addObserver(forName: BackgroundDownloads.changed, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            let progress = BackgroundDownloads.shared.progress
-            let statusChanged = self.downloadMessage != progress.message
-            if self.downloading != progress.active { self.downloading = progress.active }
-            if statusChanged { self.downloadMessage = progress.message }
-            if self.downloadFractions != progress.fractions { self.downloadFractions = progress.fractions }
-            if self.pendingDownloadKeys != progress.pendingKeys { self.pendingDownloadKeys = progress.pendingKeys }
-            if self.completedDownloadKeys != progress.completedKeys { self.completedDownloadKeys = progress.completedKeys }
-            // Updating a progress bar must not rescan offline storage each percent.
-            if statusChanged || !progress.active { Task { await self.refreshOffline() } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let progress = BackgroundDownloads.shared.progress
+                let statusChanged = self.downloadMessage != progress.message
+                let completedChanged = self.completedDownloadKeys != progress.completedKeys
+                let finished = self.downloading && !progress.active
+                if self.downloading != progress.active { self.downloading = progress.active }
+                if statusChanged { self.downloadMessage = progress.message }
+                if self.downloadFractions != progress.fractions { self.downloadFractions = progress.fractions }
+                if self.pendingDownloadKeys != progress.pendingKeys { self.pendingDownloadKeys = progress.pendingKeys }
+                if self.completedDownloadKeys != progress.completedKeys { self.completedDownloadKeys = progress.completedKeys }
+                // Updating a progress bar must not rescan offline storage each percent.
+                if completedChanged || finished {
+                    self.downloadRefreshTask?.cancel()
+                    self.downloadRefreshTask = Task {
+                        if !finished {
+                            do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
+                        }
+                        guard !Task.isCancelled else { return }
+                        await self.refreshOffline()
+                    }
+                }
+            }
         })
+        BackgroundDownloads.shared.setForeground(applicationIsActive)
         BackgroundDownloads.shared.reconnect()
         let progress = BackgroundDownloads.shared.progress
         downloading = progress.active; downloadMessage = progress.message; downloadFractions = progress.fractions
         pendingDownloadKeys = progress.pendingKeys; completedDownloadKeys = progress.completedKeys
 
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.applicationIsActive = false
-            self.connectionCheck?.cancel(); self.connectionCheck = nil
-            self.connectionCheckGeneration = UUID()
-            self.savePlayback(force: true)
-            // Final sync before the home screen becomes visible. The
-            // publisher will reload the WidgetKit timeline after POST succeeds.
-            NWWidgetServerPublisher.shared.update(
-                track: self.clock.current, playing: self.clock.playing,
-                account: self.account?.id, api: self.api, origin: self.origin)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.applicationIsActive = false
+                BackgroundDownloads.shared.setForeground(false)
+                self.cancelWavePreparation(keepPrepared: true)
+                self.connectionCheck?.cancel(); self.connectionCheck = nil
+                self.connectionCheckGeneration = UUID()
+                self.savePlayback(force: true)
+                MusicIdentityHistory.shared.flush()
+                // Final sync before the home screen becomes visible. The
+                // publisher will reload the WidgetKit timeline after POST succeeds.
+                NWWidgetServerPublisher.shared.update(
+                    track: self.clock.current, playing: self.clock.playing,
+                    account: self.account?.id, api: self.api, origin: self.origin)
+            }
         })
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.applicationIsActive = true
-            self.checkConnection()
-            self.clock.sync()
-            // WidgetKit may have discarded a reload while the app was asleep.
-            NightwellWidgetBridge.shared.update(track: self.clock.current,
-                                                playing: self.clock.playing,
-                                                origin: self.origin, force: true)
-            NWWidgetServerPublisher.shared.update(track: self.clock.current,
-                playing: self.clock.playing, account: self.account?.id,
-                api: self.api, origin: self.origin, force: true)
-            // Restore orphaned background transfers when returning to the app.
-            BackgroundDownloads.shared.reconnect()
-            // A transfer may have finished while the UI was suspended.
-            Task { await self.refreshOffline() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.applicationIsActive = true
+                BackgroundDownloads.shared.setForeground(true)
+                self.prepareNextWaveIfNeeded()
+                self.checkConnection()
+                self.clock.sync()
+                // WidgetKit may have discarded a reload while the app was asleep.
+                NightwellWidgetBridge.shared.update(track: self.clock.current,
+                                                    playing: self.clock.playing,
+                                                    origin: self.origin, force: true)
+                NWWidgetServerPublisher.shared.update(track: self.clock.current,
+                    playing: self.clock.playing, account: self.account?.id,
+                    api: self.api, origin: self.origin, force: true)
+                // Restore orphaned background transfers when returning to the app.
+                BackgroundDownloads.shared.reconnect()
+                // A transfer may have finished while the UI was suspended.
+                Task { await self.refreshOffline() }
+            }
         })
-        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.savePlayback(force: true) })
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.savePlayback(force: true) }
+        })
     }
     private var sessionReady = false
     func start() async {
@@ -901,6 +1127,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             let identity: Identity = try await client.request("/api/me", timeout: 10)
             guard generation == sessionGeneration, !Task.isCancelled else { return }
             if account?.id != identity.user?.id || (identity.user == nil && savedAccount != nil) {
+                clearDeviceLimit()
                 libraryRefresh.cancel()
                 catalog = []; likes = []; favoriteOrder = []; favoriteTrackDetails = []; playlists = []; lastWave = []; results = []
                 searchTask?.cancel(); artistSearchTask?.cancel(); searchGeneration = UUID(); searchCache.removeAll(); artistResults = []; artistSearchCache.removeAll()
@@ -928,6 +1155,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             if let id = pendingSharedTrackID { pendingSharedTrackID = nil; await openSharedTrack(id) }
             restorePlayback()
             startLiveSync()
+            prepareNextWaveIfNeeded()
             // Cached library is already visible. Refresh from the server without holding up startup.
             if account != nil {
                 Task { [weak self] in
@@ -945,7 +1173,10 @@ struct NightwellAccountDevicesResponse: Decodable {
         await localFiles
         guard generation == sessionGeneration else { return }
         if connectionStatus != "Онлайн", catalog.isEmpty {
-            restorePlayback(offlineOnly: true)
+            // Keep the full saved queue to restore the original upcoming
+            // tracks after an offline selection finishes.
+            restorePlayback()
+            syncPlaybackConnectivity()
             if !offline.isEmpty, screen == .home { screen = .library }
         }
     }
@@ -955,6 +1186,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         else { UserDefaults.standard.removeObject(forKey: "native.account") }
     }
     func savePlayback(force: Bool = false) {
+        // A temporary offline mix must not replace the persisted online queue.
+        if NativePlayer.shared.isOfflineQueueActive { return }
         let now = Date()
         guard force || now.timeIntervalSince(lastSaved) >= 5,
               let current = clock.current else { return }
@@ -971,7 +1204,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             let id = current.id, position = clock.position
             Task.detached(priority: .utility) {
                 PlaybackMemory.savePosition(id: id, position: position,
-                                            origin: origin, account: owner)
+                                            origin: origin, account: owner, capturedAt: now)
             }
             return
         }
@@ -984,18 +1217,21 @@ struct NightwellAccountDevicesResponse: Decodable {
             tracks: Array(clock.queue.prefix(1000)),
             position: clock.position, repeatMode: state["repeat"] as? Int ?? 0,
             shuffle: state["shuffle"] as? Bool ?? false, wave: state["wave"] as? Bool ?? false,
-            queuedIDs: state["queuedIds"] as? [String])
+            queuedIDs: state["queuedIds"] as? [String],
+            holidayWave: state["holidayWave"] as? Bool, savedAt: now)
         if force { memory.save(origin, owner) }
         else { Task.detached(priority: .utility) { memory.save(origin, owner) } }
     }
     private func restorePlayback(offlineOnly: Bool = false) {
         guard clock.current == nil, let memory = PlaybackMemory.read(origin, account?.id ?? "device") else { return }
+        let localOnly = offlineOnly || deviceLimitReached
         let local = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let items = memory.tracks.compactMap { track -> Track? in
-            if offlineOnly { return local[track.id] }; return track
+            if localOnly { return local[track.id] }; return track
         }
-        guard items.contains(where: { $0.id == memory.id }) else { return }
-        NativePlayer.shared.prepare(["id": memory.id, "queue": items.map(\.dictionary), "account": account?.id ?? "device", "position": memory.position * 1000, "wave": memory.wave, "queued_ids": memory.queuedIDs ?? [], "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [])
+        let eligible = memory.holidayWave == true ? items.filter(HolidayWave.matches) : items
+        guard let selected = eligible.first(where: { $0.id == memory.id }) ?? (localOnly ? eligible.first : nil) else { return }
+        NativePlayer.shared.prepare(["id": selected.id, "queue": eligible.map(\.dictionary), "account": account?.id ?? "device", "position": selected.id == memory.id ? memory.position * 1000 : 0, "wave": memory.wave, "holiday_wave": memory.holidayWave == true, "queued_ids": memory.queuedIDs ?? [], "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [])
         NativePlayer.shared.modes(repeatMode: memory.repeatMode, shuffle: memory.shuffle)
     }
     private func reportListening(skipped: Bool = false) {
@@ -1079,8 +1315,9 @@ struct NightwellAccountDevicesResponse: Decodable {
             preloadTask?.cancel()
             preloadTask = nil
             if let at = clock.queue.firstIndex(where: { $0.id == clock.id }), account != nil, hasNetworkPath {
-                // Send the next 12 tracks; the server gives only the nearest two full audio prefetch.
-                let upcoming = Array(clock.queue.dropFirst(at + 1).prefix(12))
+                // The stream engine warms the nearest track's segments and
+                // two following manifests; avoid a long speculative queue.
+                let upcoming = Array(clock.queue.dropFirst(at + 1).prefix(3))
                 let api = api, origin = origin, playingID = clock.id
                 let ids = upcoming.map(\.id)
                 let shouldPreload = ids != lastPreloadIDs || Date().timeIntervalSince(lastPreloadAt) > 45
@@ -1088,7 +1325,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     preloadTask = Task(priority: .utility) {
                         // Don't start server-side preloads alongside the first stream request.
                         // Speculative downloads previously competed with audio for bandwidth.
-                        do { try await Task.sleep(nanoseconds: 650_000_000) } catch { return }
+                        do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
                         guard !Task.isCancelled, clock.id == playingID else { return }
                         lastPreloadIDs = ids
                         lastPreloadAt = Date()
@@ -1126,7 +1363,13 @@ struct NightwellAccountDevicesResponse: Decodable {
                 }
             }
         }
-        if state["audible"] as? Bool == true, clock.current?._offline != true { listeningSeconds += elapsed }
+        if state["audible"] as? Bool == true {
+            if clock.current?._offline != true { listeningSeconds += elapsed }
+            if let track = clock.current {
+                MusicIdentityHistory.shared.record(track: track, seconds: elapsed, session: listeningSession,
+                    origin: origin, owner: account?.id ?? "device")
+            }
+        }
         if Date().timeIntervalSince(lastReport) >= 15 || previousPlaying && !clock.playing { reportListening() }
         if previousPlaying && !clock.playing { savePlayback(force: true) } else { savePlayback() }
         if liveIsOwner && !liveBusy && hasNetworkPath &&
@@ -1137,13 +1380,13 @@ struct NightwellAccountDevicesResponse: Decodable {
         previousPlaying = clock.playing; listeningDuration = clock.duration; listeningPosition = clock.position
     }
     func refresh() async {
-        guard let owner = account?.id else { return }
+        guard !deviceLimitReached, let owner = account?.id else { return }
         let client = api, server = origin, generation = sessionGeneration
         let network = networkGeneration
         await libraryRefresh.run { [weak self] in
             guard let self else { return }
             @MainActor func current() -> Bool {
-                !Task.isCancelled && self.hasNetworkPath &&
+                !Task.isCancelled && !self.deviceLimitReached && self.hasNetworkPath &&
                     self.networkGeneration == network && self.sessionGeneration == generation &&
                     self.account?.id == owner && self.origin == server
             }
@@ -1156,23 +1399,31 @@ struct NightwellAccountDevicesResponse: Decodable {
                 do {
                     let value: TrackResult = try await client.request("/api/tracks", timeout: 15)
                     guard current() else { return }
+                    let previous = self.favoriteDisplayTracks
                     self.catalog = value.tracks
+                    // Keep liked tracks that temporarily disappear from the catalog.
+                    let savedIDs = Set(self.favoriteTrackDetails.map(\.id))
+                    self.favoriteTrackDetails.append(contentsOf: previous.filter { !savedIDs.contains($0.id) })
+                    self.persistFavoriteTrackDetails()
                     self.syncFavoriteDownloadsIfEnabled()
                     successes += 1
                     self.markServerReachable()
                     self.saveSessionSnapshot()
-                } catch { if current() { failures.append(error.localizedDescription) } }
+                } catch { if current() { failures.append(error.localizedDescription); self.handleDeviceLimit(error) } }
             }, likes: {
                 do {
+                    let revision = self.likeRevision
                     let value: LikeResult = try await client.request("/api/likes", timeout: 10)
                     guard current() else { return }
-                    self.likes = Set(value.ids)
-                    self.reconcileFavoriteOrder(value.ids)
+                    // A response started before a heart tap cannot restore a removed ID.
+                    if revision == self.likeRevision {
+                        self.applyFavoriteSnapshot(value.ids)
+                    }
                     self.syncFavoriteDownloadsIfEnabled()
                     successes += 1
                     self.markServerReachable()
                     self.saveSessionSnapshot()
-                } catch { if current() { failures.append(error.localizedDescription) } }
+                } catch { if current() { failures.append(error.localizedDescription); self.handleDeviceLimit(error) } }
             }, playlists: {
                 do {
                     let value: PlaylistResult = try await client.request("/api/playlists", timeout: 10)
@@ -1182,9 +1433,38 @@ struct NightwellAccountDevicesResponse: Decodable {
                     successes += 1
                     self.markServerReachable()
                     self.saveSessionSnapshot()
-                } catch { if current() { failures.append(error.localizedDescription) } }
+                } catch { if current() { failures.append(error.localizedDescription); self.handleDeviceLimit(error) } }
             })
             guard current() else { return }
+            // Persist known liked records before a future catalog refresh can
+            // drop them. Resolve missing metadata through the existing shared
+            // track endpoint, without removing the user's saved likes.
+            let known = self.favoriteDisplayTracks
+            self.favoriteTrackDetails = known
+            self.persistFavoriteTrackDetails()
+            let missing = self.likes.subtracting(Set(known.map(\.id)))
+            let ids = missing.sorted().filter { $0.count == 32 && $0.allSatisfy { $0.isHexDigit } }
+            for start in stride(from: 0, to: min(12, ids.count), by: 3) {
+                guard current() else { return }
+                let batch = Array(ids[start..<min(start + 3, min(12, ids.count))])
+                let recovered = await withTaskGroup(of: Track?.self, returning: [Track].self) { group in
+                    for id in batch {
+                        group.addTask {
+                            let value: TrackResult? = try? await client.request("/api/shared-track/" + id, timeout: 5)
+                            return value?.tracks.first { $0.id == id }
+                        }
+                    }
+                    var found: [Track] = []
+                    for await track in group { if let track { found.append(track) } }
+                    return found
+                }
+                guard current() else { return }
+                for track in recovered where self.likes.contains(track.id) {
+                    self.rememberFavoriteTrack(track)
+                }
+            }
+            guard current() else { return }
+            self.syncFavoriteDownloadsIfEnabled()
             if successes == 0 {
                 // One failed library refresh does not override a healthy API
                 // ping. The connection watcher is the only outage authority.
@@ -1198,6 +1478,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             return false
         }
         guard let user = response.user else { throw APIError(message: "Сервер не подтвердил вход") }
+        cancelWavePreparation()
+        waveStarterHistory.removeAll()
         sessionGeneration = UUID()
         starting = false
         snapshotSaveTask?.cancel()
@@ -1206,6 +1488,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         connectionCheck = nil
         connectionCheckGeneration = UUID()
         if account?.id != user.id {
+            clearDeviceLimit()
             NativePlayer.shared.stop()
             catalog = []; likes = []; favoriteOrder = []; playlists = []; lastWave = []; results = []
             searchTask?.cancel(); artistSearchTask?.cancel(); searchGeneration = UUID(); searchCache = [:]; artistResults = []; artistSearchCache = [:]
@@ -1226,6 +1509,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         authPresented = false
         restorePlayback()
         startLiveSync()
+        prepareNextWaveIfNeeded()
         // Present the authenticated session immediately while the library refreshes.
         let generation = sessionGeneration
         Task { [weak self] in
@@ -1275,11 +1559,14 @@ struct NightwellAccountDevicesResponse: Decodable {
     func logout() async {
         do {
             let _: OK = try await api.request("/api/logout", method: "POST")
+            cancelWavePreparation()
+            waveStarterHistory.removeAll()
             NativePlayer.shared.stop(); preloadTask?.cancel(); preloadTask = nil; lastPreloadIDs = []; lastPreloadAt = .distantPast; searchTask?.cancel(); artistSearchTask?.cancel(); searchGeneration = UUID(); searchCache = [:]; artistResults = []; artistSearchCache = [:]
             sessionGeneration = UUID(); starting = false; snapshotSaveTask?.cancel(); libraryRefresh.cancel()
             connectionCheck?.cancel(); connectionCheck = nil; connectionCheckGeneration = UUID(); sessionReady = false
             stopLiveSync()
             accountDevices = []; accountDeviceNotice = ""; accountDeviceSupported = false
+            clearDeviceLimit(); deviceAccessChecking = false; deviceRegistrationRevision = UUID()
             await api.clearDeviceSession()
             account = nil; profileNickname = ""; profileAvatar = nil; restoreAutoFavoritesSetting(); mixRecentIDs = []; cacheAccount(); catalog = []; results = []; likes = []; favoriteOrder = []; playlists = []; lastWave = []; query = ""; await api.setCSRF(nil)
         } catch { self.error = error.localizedDescription }
@@ -1295,12 +1582,16 @@ struct NightwellAccountDevicesResponse: Decodable {
                 let names = ArtistNames.matches(query: text, tracks: visibleTracks)
                 let byKey = Dictionary(directory.map { (ArtistNames.normalized($0.name), $0) },
                                        uniquingKeysWith: { first, _ in first })
-                return names.map { name in
+                var seen = Set<String>()
+                let queryKey = ArtistNames.normalized(text)
+                let matching = directory.filter { ArtistNames.normalized($0.name).contains(queryKey) }
+                let local = names.map { name in
                     let key = ArtistNames.normalized(name)
                     return byKey[key] ?? ArtistDirectoryItem(
                         id: key, name: name, image_url: nil,
                         track_count: nil, source: nil)
                 }
+                return Array((matching + local).filter { seen.insert(ArtistNames.normalized($0.name)).inserted }.prefix(16))
             }.value
             guard !Task.isCancelled, generation == searchGeneration else { return }
             if searchArtistSuggestions != suggestions {
@@ -1353,13 +1644,14 @@ struct NightwellAccountDevicesResponse: Decodable {
             return
         }
         searchDebounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 260_000_000)
+            try? await Task.sleep(nanoseconds: 140_000_000)
             guard !Task.isCancelled, let self, self.query == expected,
                   self.screen == .search else { return }
             self.search()
         }
     }
     func search() {
+        guard !deviceLimitReached else { return }
         ensureLibrarySearchIndex()
         searchTask?.cancel(); artistSearchTask?.cancel(); searchArtistSuggestionTask?.cancel()
         searchGeneration = UUID()
@@ -1422,7 +1714,39 @@ struct NightwellAccountDevicesResponse: Decodable {
                 results = NightwellSearch.ordered(pool.all,query:text,priorityIDs:owned,providerRanks:pool.providerRanks,
                     id: { $0.id },title: { $0.title },artist: { $0.artist })
                 refreshSearchArtists(for:text,generation:generation)
-                searchMessage = "Ищем полные версии…"
+                // A local server index can return existing playable tracks
+                // without waiting for any external provider. Older servers
+                // simply fall through to the existing complete search.
+                if account != nil {
+                    let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
+                    let encoded = text.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+                    if let indexed: TrackResult = try? await api.request(
+                        "/api/search/fast?q=" + encoded, timeout: 1.8, retry: false) {
+                        guard generation == searchGeneration, !Task.isCancelled else { return }
+                        pool.mergeProvider(indexed.tracks, queryPriority: Int.max - 1, id: { $0.id })
+                        let candidates = pool.all
+                        let ranks = pool.providerRanks
+                        let ranking = Task.detached(priority: .userInitiated) {
+                            NightwellSearch.ordered(candidates, query: text, priorityIDs: owned,
+                                providerRanks: ranks, id: { $0.id }, title: { $0.title }, artist: { $0.artist })
+                        }
+                        let visible = await withTaskCancellationHandler(operation: { await ranking.value },
+                            onCancel: { ranking.cancel() })
+                        guard generation == searchGeneration, !Task.isCancelled else { return }
+                        results = visible
+                        refreshSearchArtists(for: text, generation: generation)
+                        if indexed.fast_index_ready == true && indexed.fast_index_sufficient == true && !indexed.tracks.isEmpty {
+                            searchCache[cacheKey] = visible
+                            if searchCache.count > 64, let key = searchCache.keys.first(where: { $0 != cacheKey }) {
+                                searchCache.removeValue(forKey: key)
+                            }
+                            searchMessage = ""
+                            return
+                        }
+                    }
+                }
+                try Task.checkCancellation()
+                searchMessage = results.isEmpty ? "Ищем полные версии…" : "Ищем ещё треки…"
                 var requests = NightwellSearch.RequestPlan(queries:NightwellSearch.queries(text))
                 while let request = requests.next(now:ProcessInfo.processInfo.systemUptime) {
                     try Task.checkCancellation()
@@ -1461,8 +1785,10 @@ struct NightwellAccountDevicesResponse: Decodable {
                 }
                 guard generation == searchGeneration, !Task.isCancelled else { return }
                 if requests.isComplete {
-                    if searchCache.count >= 20 { searchCache.removeAll(keepingCapacity:true) }
                     searchCache[cacheKey] = results
+                    if searchCache.count > 64, let key = searchCache.keys.first(where: { $0 != cacheKey }) {
+                        searchCache.removeValue(forKey: key)
+                    }
                     searchMessage = results.isEmpty ? "Совпадений пока нет. Попробуй название вместе с исполнителем" : ""
                 } else {
                     searchMessage = "Не все источники завершили поиск. Можно повторить запрос"
@@ -1510,6 +1836,10 @@ struct NightwellAccountDevicesResponse: Decodable {
     // Use the same download/authentication checks for starting playback and
     // requesting a song without replacing the active source queue.
     private func playbackSelection(_ track: Track, downloaded: [String: Track]) -> Track? {
+        guard ChildPlaybackPolicy.read().allows(id: track.id, origin: origin, owner: account?.id ?? "device") else {
+            error = "Трек не одобрен для детского режима."
+            return nil
+        }
         let selected = downloaded[track.id] ?? track
         let scope = selected._offline_account ?? account?.id ?? "device"
         let damaged = selected._offline == true &&
@@ -1578,14 +1908,30 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     func play(_ track: Track, in queue: [Track], wave: Bool = false,
-              seedArtists: [String] = []) {
+              seedArtists: [String] = [], waveAudio: WaveStartupAudio? = nil,
+              holidayWave: Bool = false) {
         // Reuse the downloaded audio for tracks listed in favorites or playlists.
         let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard let selected = playbackSelection(track, downloaded: downloaded) else { return }
+        if deviceLimitReached && downloaded[selected.id] == nil {
+            error = deviceLimitMessage
+            return
+        }
         // Old restored queues may contain an _offline marker for a file that no
         // longer exists. Fall back to the online source instead of silence.
-        let localQueue = queue.map { verifiedPlaybackTrack(downloaded[$0.id] ?? $0) }
-        NativePlayer.shared.prepare(["id": selected.id, "queue": localQueue.map(\.dictionary), "account": account?.id ?? "device", "wave": wave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [])
+        let permittedQueue = deviceLimitReached ? queue.filter { downloaded[$0.id] != nil } : queue
+        let localQueue = permittedQueue.map { item -> Track in
+            if item.id == selected.id { return selected }
+            if let local = downloaded[item.id] { return local }
+            // The verified library snapshot is enough for upcoming entries;
+            // the player validates the actual file when that entry is opened.
+            var remote = item
+            if remote._offline == true && !remote.id.hasPrefix("local_") {
+                remote._offline = false; remote._offline_account = nil
+            }
+            return remote
+        }
+        NativePlayer.shared.prepare(["id": selected.id, "account": account?.id ?? "device", "wave": wave, "holiday_wave": holidayWave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [], typedQueue: localQueue, waveAudio: waveAudio)
         NativePlayer.shared.play()
         Task { await publishLiveSync(takeover: true) }
     }
@@ -1619,6 +1965,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     private func playSeededRhythm(seeds: [Track], startWithSeed: Track?) async {
+        guard !deviceLimitReached else { error = deviceLimitMessage; return }
         guard account != nil else { authPresented = true; return }
         guard !loading else { return }
         guard !seeds.isEmpty else { return }
@@ -1684,67 +2031,313 @@ struct NightwellAccountDevicesResponse: Decodable {
     func applyWaveSettings(_ value: WaveSettings) async throws {
         guard let id = account?.id else { authPresented = true; throw APIError(message: "Войди в аккаунт") }
         guard !loading else { throw APIError(message: "Дождись завершения текущей подборки") }
-        do {
-            let capabilities: WaveOptionsResponse = try await api.request("/api/wave-options")
-            guard capabilities.version >= 1 else { throw URLError(.unsupportedURL) }
-        } catch { throw APIError(message: "Для настроек подборки нужно обновить сервер Nightwell Music.") }
+        // Seasonal mode uses the existing search API, including cached and
+        // downloaded songs, and needs no new server-side option.
+        if !value.holidayEnabled && hasNetworkPath {
+            do {
+                let capabilities: WaveOptionsResponse = try await api.request("/api/wave-options", timeout: 5, retry: false)
+                guard capabilities.version >= 1 else { throw URLError(.unsupportedURL) }
+            } catch { throw APIError(message: "Для настроек подборки нужно обновить сервер Nightwell Music.") }
+        }
         guard account?.id == id else { throw CancellationError() }
         guard !loading else { throw APIError(message: "Дождись завершения текущей подборки") }
-        value.save(origin, id)
+        try Task.checkCancellation()
+        let previous = WaveSettings.read(origin, id)
+        let previousWave = lastWave
+        let server = origin
+        if previous.holidayEnabled != value.holidayEnabled { lastWave = [] }
+        value.save(server, id)
+        cancelWavePreparation()
+        error = nil
         await wave()
-    }
-    func wave() async {
-        guard !loading else { return }
-        guard account != nil else { authPresented = true; return }
-        let mixAccount = account?.id
-        let settings = WaveSettings.read(origin, mixAccount ?? "device")
-        loading = true; defer { loading = false }
-        do {
-            let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: mixAccount ?? "device"))
-            var ids = Array(Set(mixRecentIDs + Array(clock.queue.prefix(8)).map(\.id)))
-            ids.append(contentsOf: hidden.sorted().prefix(80))
-            if !clock.id.isEmpty { ids.removeAll { $0 == clock.id }; ids.append(clock.id) }
-            let excluded = Array(ids.suffix(200)), nonce = UUID().uuidString
-            let query = excluded.joined(separator: ",").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            var result: TrackResult = try await api.request("/api/wave?mix=" + nonce + settings.query + "&exclude=" + query)
-            if result.tracks.isEmpty, !clock.id.isEmpty {
-                let recent = Array(Set(Array(mixRecentIDs.suffix(4)) + [clock.id]))
-                result = try await api.request("/api/wave?mix=" + nonce + settings.query + "&exclude=" + recent.joined(separator: ","))
+        if Task.isCancelled || (error != nil && error != "") {
+            let failure = error ?? "Подборка отменена."
+            if origin == server, account?.id == id {
+                previous.save(server, id)
+                lastWave = previousWave
+                cancelWavePreparation()
             }
-            guard account?.id == mixAccount else { return }
-            let recent = Set(mixRecentIDs.suffix(20))
-            let hiddenArtists = blockedArtists, currentID = clock.id
-            let candidates = result.tracks
-            // Ranking a large provider result must not block gestures or audio UI.
-            let fresh = await Task.detached(priority: .userInitiated) {
-                RecommendationOrder.arrange(candidates, recent: recent, hidden: hidden,
-                    hiddenArtists: hiddenArtists, current: currentID, identity: { $0.id },
-                    title: { $0.title }, artist: { $0.artist }, source: { $0.source })
-            }.value
-            guard account?.id == mixAccount, !Task.isCancelled else { return }
-            if let first = fresh.first {
-                lastWave = fresh
-                saveSessionSnapshot()
-                play(first, in: fresh, wave: true)
-                let server = origin
-                Task(priority: .utility) {
-                    let covers = fresh.prefix(4).compactMap { CoverImagePipeline.coverURL(for: $0, origin: server) }
-                    await CoverImagePipeline.shared.prefetch(covers)
+            try Task.checkCancellation()
+            throw APIError(message: failure)
+        }
+    }
+    private struct WaveScope: Equatable {
+        let owner: String
+        let origin: URL
+        let session: UUID
+        let settings: WaveSettings
+    }
+    private struct PreparedWave {
+        let scope: WaveScope
+        let tracks: [Track]
+        let created: Date
+        let message: String?
+    }
+    private var preparedWave: PreparedWave?
+    private var wavePreparationTask: Task<PreparedWave?, Never>?
+    private var wavePreparationScope: WaveScope?
+    private var wavePreparationID = UUID()
+    private var waveWarmupTask: Task<Void, Never>?
+    private var preparedWaveAudio: WaveStartupAudio?
+    private var waveWarmupID = UUID()
+    private var waveStarterHistory: [String] = []
+    private var waveRetryAt = Date.distantPast
+
+    private var waveScope: WaveScope? {
+        guard !deviceLimitReached, let owner = account?.id else { return nil }
+        return WaveScope(owner: owner, origin: origin, session: sessionGeneration,
+                         settings: WaveSettings.read(origin, owner))
+    }
+
+    func cancelWaveSettingsApplication() {
+        cancelWavePreparation()
+    }
+
+    private func cancelWavePreparation(keepPrepared: Bool = false) {
+        wavePreparationID = UUID()
+        wavePreparationTask?.cancel()
+        wavePreparationTask = nil
+        wavePreparationScope = nil
+        waveWarmupID = UUID()
+        waveWarmupTask?.cancel()
+        waveWarmupTask = nil
+        waveRetryAt = .distantPast
+        if !keepPrepared { preparedWave = nil; preparedWaveAudio = nil }
+    }
+
+    private func usableWave(_ value: PreparedWave, scope: WaveScope) -> [Track] {
+        guard value.scope == scope, Date().timeIntervalSince(value.created) < 180 else { return [] }
+        let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
+        let candidates = scope.settings.holidayEnabled ? value.tracks.filter(HolidayWave.matches) : value.tracks
+        return WavePreparationPolicy.candidates(candidates, current: clock.id,
+            previousStarter: waveStarterHistory.last, hidden: hidden, blockedArtists: blockedArtists)
+    }
+
+    private func prepareNextWaveIfNeeded(force: Bool = false) {
+        guard let scope = waveScope, hasNetworkPath,
+              force || applicationIsActive else { return }
+        if let ready = preparedWave, !usableWave(ready, scope: scope).isEmpty {
+            if waveWarmupTask == nil, let first = usableWave(ready, scope: scope).first {
+                warmPreparedWave(first, scope: scope)
+            }
+            return
+        }
+        if wavePreparationTask != nil, wavePreparationScope == scope { return }
+        if !force && Date() < waveRetryAt { return }
+        cancelWavePreparation()
+        let ticket = wavePreparationID
+        let client = api
+        let currentID = clock.id
+        let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
+        let artists = blockedArtists
+        let recent = Set(mixRecentIDs.suffix(20))
+        let starters = Array(waveStarterHistory.suffix(16))
+        let queued = Array(clock.queue.prefix(8)).map(\.id)
+        let excluded = WavePreparationPolicy.exclusions(recent: mixRecentIDs, queued: queued,
+            hidden: hidden, starters: starters, current: currentID)
+        let nonce = UUID().uuidString
+        let holidayLocal = scope.settings.holidayEnabled
+            ? (catalog + offline + favoriteTrackDetails + indexedPlaylistTracks + lastWave).filter(HolidayWave.matches)
+            : []
+        wavePreparationScope = scope
+        wavePreparationTask = Task(priority: force ? .userInitiated : .utility) { [weak self] in
+            guard let self else { return nil }
+            var prepared: PreparedWave?
+            do {
+                if scope.settings.holidayEnabled {
+                    // Do not wait for a full catalogue: a small verified
+                    // queue can start immediately and the player refills it.
+                    var found = WavePreparationPolicy.candidates(holidayLocal,
+                        current: currentID, previousStarter: starters.last,
+                        hidden: hidden, blockedArtists: artists)
+                    if found.count < 12 {
+                        let local = found
+                        let queries = ["новогодние песни", "christmas songs", "happy new year", "last christmas"]
+                        let paths = queries.enumerated().map { index, query in
+                            var components = URLComponents()
+                            components.path = "/api/tracks"
+                            components.queryItems = [
+                                URLQueryItem(name: "q", value: query),
+                                URLQueryItem(name: "provider", value: index == 3 ? "audius" : "soundcloud")
+                            ]
+                            return components.string ?? ""
+                        }
+                        found = await withTaskGroup(of: [Track]?.self, returning: [Track].self) { group in
+                            for path in paths where !path.isEmpty {
+                                group.addTask {
+                                    do {
+                                        let result: TrackResult = try await client.request(path, timeout: 5, retry: false)
+                                        return result.tracks.filter(HolidayWave.matches)
+                                    } catch { return [] }
+                                }
+                            }
+                            // The timer is independent of request retries and
+                            // provider polling. Cancel all remaining searches.
+                            group.addTask {
+                                do { try await Task.sleep(nanoseconds: 8_000_000_000) }
+                                catch { return [] }
+                                return nil
+                            }
+                            var collected: [Track] = local
+                            while let result = await group.next() {
+                                guard let result else { break }
+                                collected.append(contentsOf: result)
+                                collected = WavePreparationPolicy.candidates(collected,
+                                    current: currentID, previousStarter: starters.last,
+                                    hidden: hidden, blockedArtists: artists)
+                                if collected.count >= 12 || Task.isCancelled { break }
+                            }
+                            group.cancelAll()
+                            return collected
+                        }
+                    }
+                    try Task.checkCancellation()
+                    let shuffled = found.shuffled()
+                    let fresh = await Task.detached(priority: .utility) {
+                        WavePreparationPolicy.candidates(shuffled, current: currentID,
+                            previousStarter: starters.last, hidden: hidden, blockedArtists: artists)
+                    }.value
+                    prepared = PreparedWave(scope: scope, tracks: fresh, created: Date(),
+                        message: fresh.isEmpty ? "Новогодние треки пока не найдены." : nil)
+                } else {
+                func path(_ ids: [String]) -> String {
+                    let query = ids.joined(separator: ",").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                    return "/api/wave?mix=" + nonce + scope.settings.query + "&exclude=" + query
+                }
+                var result: TrackResult = try await client.request(path(excluded), timeout: 8, retry: false)
+                try Task.checkCancellation()
+                if result.tracks.isEmpty && !excluded.isEmpty {
+                    let reduced = WavePreparationPolicy.exclusions(recent: Array(starters.suffix(4)),
+                        queued: [], hidden: hidden, starters: starters, current: currentID)
+                    result = try await client.request(path(reduced), timeout: 5, retry: false)
+                }
+                let candidates = result.tracks
+                let fresh = await Task.detached(priority: .utility) {
+                    let arranged = RecommendationOrder.arrange(candidates,
+                        recent: recent.union(starters), hidden: hidden, hiddenArtists: artists,
+                        current: currentID, identity: { $0.id }, title: { $0.title },
+                        artist: { $0.artist }, source: { $0.source })
+                    return WavePreparationPolicy.candidates(arranged, current: currentID,
+                        previousStarter: starters.last, hidden: hidden, blockedArtists: artists)
+                }.value
+                prepared = PreparedWave(scope: scope, tracks: fresh, created: Date(), message: result.message)
+                }
+            } catch {
+                if !Task.isCancelled {
+                    prepared = PreparedWave(scope: scope, tracks: [], created: Date(), message: error.localizedDescription)
                 }
             }
-            else { error = result.message ?? "Нет подходящих треков. Измени настройки или попробуй позже." }
-        } catch {
-            let cooled = SkipFeedback.recentIDs(origin: origin, account: mixAccount ?? "device")
-            let cached = lastWave.filter { $0.id != clock.id && !hiddenRecommendationIDs.contains($0.id) && !cooled.contains($0.id) && !blockedArtists.contains(RecommendationOrder.key($0.artist)) }
-                .enumerated().sorted {
-                    let a = RecommendationOrder.sourcePriority($0.element.source)
-                    let b = RecommendationOrder.sourcePriority($1.element.source)
-                    return a == b ? $0.offset < $1.offset : a < b
-                }.map(\.element)
-            if let first = cached.first {
-                play(first, in: cached, wave: true)
-            } else { self.error = error.localizedDescription }
+            guard !Task.isCancelled, self.wavePreparationID == ticket, self.waveScope == scope else { return nil }
+            self.wavePreparationTask = nil
+            self.wavePreparationScope = nil
+            if let prepared, let first = self.usableWave(prepared, scope: scope).first {
+                self.preparedWave = prepared
+                self.warmPreparedWave(first, scope: scope)
+            } else {
+                self.waveRetryAt = Date().addingTimeInterval(20)
+            }
+            return prepared
         }
+    }
+
+    private var lastWarmedWaveID = ""
+    private var lastWarmedWaveAt = Date.distantPast
+    private func warmPreparedWave(_ first: Track, scope: WaveScope) {
+        guard hasNetworkPath, applicationIsActive, waveScope == scope else { return }
+        let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
+        let key = scope.origin.absoluteString + "|" + scope.owner + "|" + first.id + "|" + quality
+        if let audio = preparedWaveAudio,
+           audio.matches(id: first.id, origin: scope.origin, owner: scope.owner, quality: quality) { return }
+        preparedWaveAudio = nil
+        guard key != lastWarmedWaveID || Date().timeIntervalSince(lastWarmedWaveAt) > 20 else { return }
+        waveWarmupTask?.cancel()
+        let ticket = UUID()
+        waveWarmupID = ticket
+        let client = api
+        waveWarmupTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer { if self.waveWarmupID == ticket { self.waveWarmupTask = nil } }
+            // Wait briefly for a just-started track so speculative audio
+            // does not compete with the current player's startup.
+            for _ in 0..<20 {
+                guard !Task.isCancelled, self.waveWarmupID == ticket, self.waveScope == scope else { return }
+                if !self.clock.playing || NativePlayer.shared.snapshot(includeQueue: false)["audible"] as? Bool == true { break }
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            }
+            guard !Task.isCancelled, self.waveWarmupID == ticket, self.waveScope == scope,
+                  !self.clock.playing || NativePlayer.shared.snapshot(includeQueue: false)["audible"] as? Bool == true else { return }
+            self.lastWarmedWaveID = key
+            self.lastWarmedWaveAt = Date()
+            let art = Task(priority: .utility) {
+                if let url = CoverImagePipeline.coverURL(for: first, origin: scope.origin) {
+                    await CoverImagePipeline.shared.prefetch([url], maxPixel: 512)
+                }
+            }
+            defer { art.cancel() }
+            if !self.isDownloaded(first) {
+                // A server preload alone does not put audio on the phone.
+                // In automatic quality mode, retain a validated local M4A
+                // so the next selection needs no audio network round trip.
+                if let audio = await client.prepareWaveAudio(first.id, owner: scope.owner, quality: quality) {
+                    guard !Task.isCancelled, self.waveWarmupID == ticket, self.waveScope == scope,
+                          self.preparedWave.flatMap({ self.usableWave($0, scope: scope).first?.id }) == first.id
+                    else { return }
+                    self.preparedWaveAudio = audio
+                } else if !Task.isCancelled {
+                    let _: OK? = try? await client.request("/api/preload", method: "POST",
+                        body: ["ids": [first.id], "current_id": self.clock.id], timeout: 10)
+                }
+            }
+            _ = await art.value
+        }
+    }
+
+    func wave() async {
+        guard !deviceLimitReached else { error = deviceLimitMessage; return }
+        guard !loading else { return }
+        guard let scope = waveScope else { authPresented = true; return }
+        loading = true
+        defer { loading = false }
+        var ready = preparedWave
+        if ready.map({ usableWave($0, scope: scope).isEmpty }) ?? true {
+            prepareNextWaveIfNeeded(force: true)
+            // Reuse the already-running startup request, never start a second
+            // identical request when the user taps while it is still pending.
+            if let task = wavePreparationTask { ready = await task.value }
+        }
+        guard !Task.isCancelled, waveScope == scope else { return }
+        var tracks = ready.map { usableWave($0, scope: scope) } ?? []
+        if tracks.isEmpty {
+            let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
+            // Preserve existing cached-wave fallback, but never replay the
+            // immediately previous starter or the currently playing track.
+            let cached = hasNetworkPath ? lastWave : offline
+            let seasonalCache = hasNetworkPath
+                ? (cached + catalog + offline + favoriteTrackDetails + indexedPlaylistTracks)
+                : offline
+            let eligible = scope.settings.holidayEnabled ? seasonalCache.filter(HolidayWave.matches) : cached
+            tracks = WavePreparationPolicy.candidates(eligible, current: clock.id,
+                previousStarter: waveStarterHistory.last, hidden: hidden, blockedArtists: blockedArtists)
+        }
+        guard let first = tracks.first else {
+            error = scope.settings.holidayEnabled
+                ? (hasNetworkPath ? "Новогодние треки пока не найдены. Попробуй ещё раз." : "Нет скачанных новогодних треков.")
+                : (ready?.message ?? "Нет подходящих треков. Измени настройки или попробуй позже.")
+            return
+        }
+        let quality = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
+        let warmAudio = preparedWaveAudio.flatMap {
+            $0.matches(id: first.id, origin: scope.origin, owner: scope.owner, quality: quality) ? $0 : nil
+        }
+        cancelWavePreparation()
+        waveStarterHistory.append(first.id)
+        waveStarterHistory = Array(waveStarterHistory.suffix(16))
+        lastWave = tracks
+        saveSessionSnapshot()
+        play(first, in: tracks, wave: true, waveAudio: warmAudio, holidayWave: scope.settings.holidayEnabled)
+        // Consuming a prepared wave immediately schedules a different one.
+        // This task cannot start playback itself and never modifies the queue.
+        prepareNextWaveIfNeeded()
     }
     @Published private(set) var automaticFavoritesDownload = false
     private var lastAutoFavoritesCheck = Date.distantPast
@@ -1773,106 +2366,133 @@ struct NightwellAccountDevicesResponse: Decodable {
             return
         }
         guard force || Date().timeIntervalSince(lastAutoFavoritesCheck) > 120 else { return }
-        let missing = catalog.filter { likes.contains($0.id) && !isDownloaded($0) }
+        let missing = favoriteDisplayTracks.filter { !isDownloaded($0) }
         guard !missing.isEmpty else { return }
         lastAutoFavoritesCheck = Date()
         Task { await download(Array(missing.prefix(500))) }
     }
-    private var likesInFlight: Set<String> = []
+    private struct PendingFavorite {
+        let desired: Bool
+        let token: UUID
+        let session: UUID
+        let owner: String
+        let origin: URL
+    }
+    private var pendingFavorites: [String: PendingFavorite] = [:]
     private var likeRevision = 0
-    func like(_ track: Track) async {
-        guard account != nil else { authPresented = true; return }
-        guard likesInFlight.insert(track.id).inserted else { return }
-        defer { likesInFlight.remove(track.id) }
-        likeRevision += 1
-        let revision = likeRevision
-        let owner = account?.id
-        let desired = !likes.contains(track.id)
-        let previousPosition = favoriteOrder.firstIndex(of: track.id)
-        let previousDetails = favoriteTrackDetails.first { $0.id == track.id }
+
+    private func pendingFavoriteStates() -> [String: Bool] {
+        guard let owner = account?.id else { return [:] }
+        return pendingFavorites.compactMapValues {
+            $0.session == sessionGeneration && $0.owner == owner && $0.origin == origin ? $0.desired : nil
+        }
+    }
+
+    private func applyFavoriteSnapshot(_ ids: [String]) {
+        let membership = FavoriteMutationPolicy.membership(server: ids, pending: pendingFavoriteStates())
+        let canonical = FavoriteMutationPolicy.order(server: ids, membership: membership, local: favoriteOrder)
+        let order = ReplacementCollectionOrder.merge(canonical: canonical,
+            preferred: replacementOrder("favorites"), newAtFront: true)
+        if likes != membership { likes = membership }
+        if favoriteOrder != order { favoriteOrder = order; saveFavoriteOrder() }
+        favoriteTrackDetails.removeAll { !membership.contains($0.id) }
+        persistFavoriteTrackDetails()
+    }
+
+    private func setFavoriteMembership(_ track: Track, desired: Bool, oldPosition: Int? = nil) {
         if desired {
-            rememberFavoriteTrack(track)
             likes.insert(track.id)
+            favoriteTrackDetails.removeAll { $0.id == track.id }
+            favoriteTrackDetails.insert(track, at: 0)
             favoriteOrder.removeAll { $0 == track.id }
-            favoriteOrder.insert(track.id, at: 0)
-            likeFlash += 1
+            favoriteOrder.insert(track.id, at: min(oldPosition ?? 0, favoriteOrder.count))
         } else {
             likes.remove(track.id)
             favoriteOrder.removeAll { $0 == track.id }
             favoriteTrackDetails.removeAll { $0.id == track.id }
-            persistFavoriteTrackDetails()
         }
+        persistFavoriteTrackDetails()
         saveFavoriteOrder()
         saveSessionSnapshot()
-        var failure: Error?
-        do {
-            // An empty successful response is not proof that the server
-            // rejected the mutation. Canonical GET determines the outcome.
-            let _: OK = try await api.request("/api/likes/" + track.id,
-                                              method: desired ? "POST" : "DELETE")
-        } catch {
-            failure = error
+    }
+
+    func like(_ track: Track) async {
+        guard let owner = account?.id else { authPresented = true; return }
+        let id = track.id
+        let session = sessionGeneration
+        let server = origin
+        let client = api
+        if let existing = pendingFavorites[id],
+           existing.session == session && existing.owner == owner && existing.origin == server { return }
+        let desired = !likes.contains(id)
+        let previousPosition = favoriteOrder.firstIndex(of: id)
+        let previousDetails = favoriteTrackDetails.first { $0.id == id } ?? track
+        let token = UUID()
+        pendingFavorites[id] = PendingFavorite(desired: desired, token: token,
+                                                session: session, owner: owner, origin: server)
+        likeRevision &+= 1
+        func valid() -> Bool {
+            account?.id == owner && sessionGeneration == session && origin == server &&
+                pendingFavorites[id]?.token == token
         }
-        guard account?.id == owner else { return }
-        do {
-            let response: LikeResult = try await api.request("/api/likes")
-            guard account?.id == owner else { return }
-            let canonical = Set(response.ids)
-            if revision == likeRevision {
-                var merged = canonical
-                // Other heart taps may still be in flight. Preserve only
-                // their optimistic states until each has its own readback.
-                for id in likesInFlight where id != track.id {
-                    if likes.contains(id) { merged.insert(id) }
-                    else { merged.remove(id) }
-                }
-                likes = merged
-            } else {
-                // A late response for an older tap must not revert a newer tap.
-                if canonical.contains(track.id) { likes.insert(track.id) }
-                else { likes.remove(track.id) }
+        defer {
+            if pendingFavorites[id]?.token == token {
+                pendingFavorites.removeValue(forKey: id)
+                likeRevision &+= 1
+                saveSessionSnapshot()
             }
-            // A Set loses chronology. Use the server's canonical newest-first
-            // sequence, then append only optimistic favorites not on the server
-            // yet. The reconciliation step preserves newest-first presentation.
-            let pendingIDs = favoriteOrder.filter {
-                likes.contains($0) && !canonical.contains($0)
-            }
-            reconcileFavoriteOrder(response.ids.filter { likes.contains($0) },
-                                   newestID: desired && canonical.contains(track.id)
-                                       ? track.id : nil,
-                                   pendingIDs: pendingIDs)
-            saveSessionSnapshot()
-            if canonical.contains(track.id) == desired {
-                if desired { syncFavoriteDownloadsIfEnabled(newest: track) }
-                return
-            }
-            self.error = failure?.localizedDescription ??
-                "Не удалось обновить избранное. Попробуйте ещё раз."
-        } catch {
-            guard account?.id == owner else { return }
-            // Roll back this track only. Replacing the full like/details
-            // snapshots would erase another simultaneous heart tap.
-            if desired {
-                likes.remove(track.id)
-                favoriteOrder.removeAll { $0 == track.id }
-                favoriteTrackDetails.removeAll { $0.id == track.id }
-            } else {
-                likes.insert(track.id)
-                favoriteOrder.removeAll { $0 == track.id }
-                favoriteOrder.insert(track.id,
-                    at: min(previousPosition ?? favoriteOrder.count,
-                            favoriteOrder.count))
-                if let previousDetails {
-                    favoriteTrackDetails.removeAll { $0.id == track.id }
-                    favoriteTrackDetails.insert(previousDetails, at: 0)
-                }
-            }
-            persistFavoriteTrackDetails()
-            saveFavoriteOrder()
-            saveSessionSnapshot()
-            self.error = "Не удалось проверить избранное. Проверьте подключение и повторите."
         }
+        setFavoriteMembership(track, desired: desired)
+        if desired { likeFlash += 1 }
+
+        var writeError: Error?
+        var accepted = false
+        do {
+            let response: OK = try await client.request("/api/likes/" + id,
+                                                        method: desired ? "POST" : "DELETE", timeout: 12)
+            accepted = response.ok != false
+            if !accepted { writeError = APIError(message: "Сервер не подтвердил изменение избранного.") }
+        } catch { writeError = error }
+        guard valid() else { return }
+
+        // GET can race a write or be stale at the proxy. Never overwrite the
+        // optimistic removal while the server result is being verified.
+        var lastServerState: Bool?
+        for attempt in 0..<3 {
+            guard valid() else { return }
+            if attempt > 0 {
+                try? await Task.sleep(nanoseconds: attempt == 1 ? 400_000_000 : 1_200_000_000)
+                guard valid() else { return }
+            }
+            do {
+                let response: LikeResult = try await client.request("/api/likes", timeout: 5)
+                guard valid() else { return }
+                let confirmed = response.ids.contains(id)
+                lastServerState = confirmed
+                if confirmed == desired {
+                    // This read confirms this mutation only. A concurrent
+                    // write for another track must not be overwritten.
+                    if desired { syncFavoriteDownloadsIfEnabled(newest: track) }
+                    else { forgetReplacementPosition(id, collection: "favorites") }
+                    return
+                }
+            } catch {
+                guard valid() else { return }
+            }
+        }
+        guard valid() else { return }
+        if accepted && lastServerState == nil {
+            // A successful HTTP mutation is not undone merely because a
+            // follow-up read failed. The next normal refresh verifies it.
+            if desired { syncFavoriteDownloadsIfEnabled(newest: track) }
+            else { forgetReplacementPosition(id, collection: "favorites") }
+            return
+        }
+        // A contradictory fresh server response or a failed write without
+        // confirmation is surfaced rather than silently pretending success.
+        setFavoriteMembership(previousDetails, desired: !desired, oldPosition: previousPosition)
+        self.error = writeError?.localizedDescription ??
+            "Сервер не подтвердил изменение избранного. Повтори попытку."
     }
     private func playlistCacheKey(_ id: String) -> String? {
         guard !id.isEmpty else { return nil }
@@ -1892,7 +2512,7 @@ struct NightwellAccountDevicesResponse: Decodable {
 
     private func persistPlaylistTracks(_ tracks: [Track], playlist id: String) {
         guard let key = playlistCacheKey(id),
-              let data = try? JSONEncoder().encode(tracks),
+              let data = try? JSONEncoder().encode(orderedPlaylistTracks(tracks, playlist: id)),
               data.count < 3_500_000 else { return }
         UserDefaults.standard.set(data, forKey: key)
         librarySearchIndexScope = ""
@@ -1904,7 +2524,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         do {
             let value: TrackResult = try await api.request("/api/playlists/" + id + "/tracks", timeout: 10)
             if key != nil { persistPlaylistTracks(value.tracks, playlist: id) }
-            return value.tracks
+            return orderedPlaylistTracks(value.tracks, playlist: id)
         } catch {
             if key != nil, let saved = cachedPlaylistTracks(id) {
                 return saved
@@ -1921,12 +2541,61 @@ struct NightwellAccountDevicesResponse: Decodable {
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
+    // Copy with existing API routes. Never modify or delete the original.
+    func duplicatePlaylist(_ original: Playlist) async {
+        guard let owner = account?.id else { authPresented = true; return }
+        let server = origin, client = api, generation = sessionGeneration
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
+        var copy: Playlist?
+        var expected = Set<String>()
+        do {
+            // Do not silently duplicate a stale cache.
+            let source: TrackResult = try await client.request("/api/playlists/" + original.id + "/tracks", timeout: 15)
+            guard current(), !Task.isCancelled else { return }
+            let name = PlaylistOrganization.copyName(original.name, existing: playlists.map(\.name))
+            let created: Playlist = try await client.request("/api/playlists", method: "POST", body: ["name": name])
+            guard current() else { return }
+            copy = created
+            if !playlists.contains(where: { $0.id == created.id }) { playlists.append(created) }
+            librarySearchIndexScope = ""
+            saveSessionSnapshot()
+            let path = "/api/playlists/" + created.id + "/tracks"
+            expected = Set(source.tracks.map(\.id))
+            var sent = Set<String>()
+            for track in source.tracks where sent.insert(track.id).inserted {
+                guard current(), !Task.isCancelled else { return }
+                let _: OK = try await client.request(path + "/" + track.id, method: "POST")
+            }
+            let verified: TrackResult = try await client.request(path, timeout: 15)
+            guard current() else { return }
+            persistPlaylistTracks(verified.tracks, playlist: created.id)
+            guard Set(verified.tracks.map(\.id)) == expected else {
+                error = "Копия создана, но сервер подтвердил не все треки. Проверь новый плейлист."
+                return
+            }
+            await refresh()
+        } catch {
+            guard current() else { return }
+            if let copy {
+                let path = "/api/playlists/" + copy.id + "/tracks"
+                if let partial: TrackResult = try? await client.request(path, timeout: 10), current() {
+                    persistPlaylistTracks(partial.tracks, playlist: copy.id)
+                }
+                guard current() else { return }
+                self.error = "Копия создана, но копирование могло завершиться не полностью. Исходный плейлист не изменён."
+            } else {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     func deletePlaylist(_ id: String) async {
         do {
             let _: OK = try await api.request("/api/playlists/" + id, method: "DELETE")
             playlists.removeAll { $0.id == id }
             librarySearchIndexScope = ""
             if let key = playlistCacheKey(id) { UserDefaults.standard.removeObject(forKey: key) }
+            saveReplacementOrder([], collection: "playlist|" + id)
             saveSessionSnapshot()
             await refresh()
         } catch { self.error = error.localizedDescription }
@@ -1935,6 +2604,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         do {
             let _: OK = try await api.request("/api/playlists/" + playlist.id + "/tracks/" + track.id,
                                               method: remove ? "DELETE" : "POST")
+            if remove { forgetReplacementPosition(track.id, collection: "playlist|" + playlist.id) }
             if var cached = cachedPlaylistTracks(playlist.id) {
                 cached.removeAll { $0.id == track.id }
                 if !remove { cached.append(track) }
@@ -1942,6 +2612,198 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
         } catch { self.error = error.localizedDescription }
     }
+    // Bulk copy confirms the destination's actual contents, without changing the source.
+    @discardableResult
+    func removeUpcomingTracks(_ ids: Set<String>) -> Bool {
+        guard NativePlayer.shared.removeUpcomingTracks(ids: ids) else { return false }
+        clock.sync()
+        savePlayback(force: true)
+        Task { await publishLiveSync(takeover: false) }
+        return true
+    }
+
+    func saveQueueAsPlaylist(_ tracks: [Track], name: String) async -> Bool {
+        guard let owner = account?.id else { authPresented = true; return false }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !tracks.isEmpty else { return false }
+        let server = origin, client = api, generation = sessionGeneration
+        do {
+            let created: Playlist = try await client.request("/api/playlists", method: "POST",
+                body: ["name": String(title.prefix(80))])
+            guard account?.id == owner, origin == server, sessionGeneration == generation else { return false }
+            if !playlists.contains(where: { $0.id == created.id }) { playlists.append(created) }
+            librarySearchIndexScope = ""
+            saveSessionSnapshot()
+            guard let count = await addCollectionTracks(tracks, to: created) else { return false }
+            guard account?.id == owner, origin == server, sessionGeneration == generation else { return false }
+            if count != Set(tracks.map(\.id)).count {
+                error = "Плейлист создан, но не все треки подтверждены сервером."
+                return false
+            }
+            return true
+        } catch {
+            if account?.id == owner, origin == server, sessionGeneration == generation { self.error = error.localizedDescription }
+            return false
+        }
+    }
+
+    func addCollectionTracks(_ tracks: [Track], to target: Playlist) async -> Int? {
+        guard let owner = account?.id else { authPresented = true; return nil }
+        let server = origin, client = api, generation = sessionGeneration
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
+        let path = "/api/playlists/" + target.id + "/tracks"
+        let wanted = Set(tracks.map(\.id))
+        guard !wanted.isEmpty else { return 0 }
+        do {
+            let before: TrackResult = try await client.request(path, timeout: 15)
+            guard current(), !Task.isCancelled else { return nil }
+            var known = Set(before.tracks.map(\.id))
+            for track in tracks where known.insert(track.id).inserted {
+                guard current(), !Task.isCancelled else { return nil }
+                do {
+                    let _: OK = try await client.request(path + "/" + track.id, method: "POST")
+                } catch {
+                    // Verify any completed writes, including requests whose response was lost.
+                    break
+                }
+            }
+            guard current(), !Task.isCancelled else { return nil }
+            let after: TrackResult = try await client.request(path, timeout: 15)
+            guard current() else { return nil }
+            persistPlaylistTracks(after.tracks, playlist: target.id)
+            objectWillChange.send()
+            return Set(after.tracks.map(\.id)).intersection(wanted).count
+        } catch {
+            if current() { self.error = "Не удалось подтвердить добавление треков. Проверь плейлист и подключение." }
+            return nil
+        }
+    }
+
+    // Resolve real playlist membership even when the tool was opened from
+    // the full player, which has no playlist argument.
+    func replacementPlaylists(containing track: Track) async -> [Playlist] {
+        guard let owner = account?.id else { return [] }
+        let server = origin, client = api, generation = sessionGeneration
+        let available = playlists
+        var matches: [Playlist] = []
+        for item in available {
+            guard !Task.isCancelled, account?.id == owner, origin == server,
+                  sessionGeneration == generation else { return [] }
+            if let result: TrackResult = try? await client.request("/api/playlists/" + item.id + "/tracks", timeout: 8) {
+                guard account?.id == owner, origin == server, sessionGeneration == generation else { return [] }
+                persistPlaylistTracks(result.tracks, playlist: item.id)
+                if result.tracks.contains(where: { $0.id == track.id }) { matches.append(item) }
+            } else if cachedPlaylistTracks(item.id)?.contains(where: { $0.id == track.id }) == true {
+                matches.append(item)
+            }
+        }
+        return matches
+    }
+
+    // Auditioning should not discard the original playback queue.
+    func previewReplacement(_ candidate: Track) {
+        if clock.queue.isEmpty {
+            play(candidate, in: [candidate])
+            return
+        }
+        if !clock.queue.contains(where: { $0.id == candidate.id }) {
+            guard enqueue(candidate, next: true) else { return }
+        }
+        _ = NativePlayer.shared.playQueueTrackNow(trackID: candidate.id)
+        clock.sync()
+        savePlayback(force: true)
+        Task { await publishLiveSync(takeover: true) }
+    }
+
+    func replaceQueuedTrack(_ original: Track, with replacement: Track) -> Bool {
+        let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let selected = playbackSelection(replacement, downloaded: downloaded),
+              NativePlayer.shared.replaceQueueRecording(id: original.id, with: selected.dictionary) else { return false }
+        clock.sync()
+        savePlayback(force: true)
+        Task { await publishLiveSync(takeover: false) }
+        return true
+    }
+
+    func findReplacement(for track: Track) async -> [Track] {
+        let server = origin, owner = account?.id, client = api
+        var candidates = catalog + offline + results
+        var components = URLComponents()
+        components.path = "/api/tracks"
+        components.queryItems = [URLQueryItem(name: "q", value: track.artist + " " + track.title)]
+        if owner != nil, let path = components.string,
+           let response: TrackResult = try? await client.request(path, timeout: 12) {
+            candidates.append(contentsOf: response.tracks)
+        }
+        guard !Task.isCancelled, origin == server, account?.id == owner else { return [] }
+        return await Task.detached(priority: .utility) {
+            var seen = Set<String>()
+            return candidates.filter { seen.insert($0.id).inserted }
+                .map { ($0, TrackPersonalization.replacementScore(track, $0)) }
+                .filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(12).map { $0.0 }
+        }.value
+    }
+
+    // Add and verify the replacement before removing an old favorite.
+    // Never automatically mutate a user's playlists based on a similarity score.
+    func replaceFavorite(_ original: Track, with replacement: Track) async -> Bool {
+        guard account != nil, likes.contains(original.id), original.id != replacement.id else { return false }
+        let owner = account?.id, server = origin, generation = sessionGeneration, client = api
+        let before = FavoriteMutationPolicy.order(server: favoriteOrder, membership: likes, local: [])
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
+        if !likes.contains(replacement.id) { await like(replacement) }
+        guard current(), likes.contains(replacement.id) else { return false }
+        // Independently confirm the new membership before deleting the old track.
+        guard let added: LikeResult = try? await client.request("/api/likes", timeout: 10),
+              current(), added.ids.contains(replacement.id) else { return false }
+        if likes.contains(original.id) { await like(original) }
+        guard current(), !likes.contains(original.id), likes.contains(replacement.id),
+              let verified: LikeResult = try? await client.request("/api/likes", timeout: 10),
+              current(), verified.ids.contains(replacement.id), !verified.ids.contains(original.id) else { return false }
+        let desired = ReplacementCollectionOrder.replacing(original.id, with: replacement.id, in: before)
+        let canonical = FavoriteMutationPolicy.order(server: verified.ids, membership: likes, local: favoriteOrder)
+        favoriteOrder = ReplacementCollectionOrder.merge(canonical: canonical, preferred: desired, newAtFront: true)
+        saveReplacementOrder(favoriteOrder, collection: "favorites")
+        saveFavoriteOrder()
+        saveSessionSnapshot()
+        let scope = owner ?? "device"
+        let settings = TrackPersonalization.sound(origin: server, owner: scope, id: original.id)
+        if !TrackPersonalization.sound(origin: server, owner: scope, id: replacement.id).enabled {
+            TrackPersonalization.save(settings, origin: server, owner: scope, id: replacement.id)
+        }
+        return true
+    }
+
+    func replacePlaylistTrack(_ original: Track, with replacement: Track, playlist: Playlist) async -> Bool {
+        guard let owner = account?.id, original.id != replacement.id else { return false }
+        let server = origin, client = api, generation = sessionGeneration
+        let path = "/api/playlists/" + playlist.id + "/tracks"
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
+        do {
+            let before: TrackResult = try await client.request(path, timeout: 10)
+            guard current(), before.tracks.contains(where: { $0.id == original.id }) else { return false }
+            let originalOrder = orderedPlaylistTracks(before.tracks, playlist: playlist.id).map(\.id)
+            if !before.tracks.contains(where: { $0.id == replacement.id }) {
+                let _: OK = try await client.request(path + "/" + replacement.id, method: "POST")
+            }
+            guard current() else { return false }
+            let added: TrackResult = try await client.request(path, timeout: 10)
+            guard current(), added.tracks.contains(where: { $0.id == replacement.id }) else { return false }
+            let _: OK = try await client.request(path + "/" + original.id, method: "DELETE")
+            guard current() else { return false }
+            let after: TrackResult = try await client.request(path, timeout: 10)
+            guard current(), after.tracks.contains(where: { $0.id == replacement.id }),
+                  !after.tracks.contains(where: { $0.id == original.id }) else { return false }
+            let desired = ReplacementCollectionOrder.replacing(original.id, with: replacement.id, in: originalOrder)
+            let order = ReplacementCollectionOrder.merge(canonical: after.tracks.map(\.id),
+                preferred: desired, newAtFront: false)
+            saveReplacementOrder(order, collection: "playlist|" + playlist.id)
+            persistPlaylistTracks(after.tracks, playlist: playlist.id)
+            playlistReplacementRevision &+= 1
+            return true
+        } catch { return false }
+    }
+
     func share(kind: String, playlist: String = "", title: String = "", tracks: [Track] = []) async -> String? {
         // Prefer an actual hosted collection link if the current server supports it.
         // Older Nightwell servers do not expose /api/shares at all: fall back to
@@ -1980,6 +2842,23 @@ struct NightwellAccountDevicesResponse: Decodable {
         return lines.joined(separator: "\n")
     }
     func refreshOffline() async {
+        if let running = offlineRefreshTask {
+            offlineRefreshPending = true
+            await running.value
+            return
+        }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                self.offlineRefreshPending = false
+                await self.scanOffline()
+            } while self.offlineRefreshPending && !Task.isCancelled
+            self.offlineRefreshTask = nil
+        }
+        offlineRefreshTask = task
+        await task.value
+    }
+    private func scanOffline() async {
         let server = origin, generation = sessionGeneration
         let value = await Task.detached(priority: .utility) { () -> (tracks: [Track]?, damaged: [Track]?)? in
             guard let raw = try? OfflineStore.operation(["op": "listAll"], origin: server) else { return nil }
@@ -1990,10 +2869,19 @@ struct NightwellAccountDevicesResponse: Decodable {
             return (decode("tracks"), decode("damaged"))
         }.value
         guard origin == server, sessionGeneration == generation, let value else { return }
-        if let tracks = value.tracks, tracks != offline { offline = tracks }
+        let changed = value.tracks.map { $0 != offline } ?? false
+        if let tracks = value.tracks, changed { offline = tracks }
         if let broken = value.damaged, broken != damagedOffline { damagedOffline = broken }
+        syncPlaybackConnectivity()
+        if changed && hasNetworkPath && connectionStatus == "Онлайн" && !offline.isEmpty {
+            let savedTracks = offline
+            Task.detached(priority: .utility) {
+                await OfflineArtworkArchive.shared.backfill(savedTracks, origin: server)
+            }
+        }
     }
     func download(_ list: [Track]) async {
+        guard !deviceLimitReached else { error = deviceLimitMessage; return }
         guard !list.isEmpty else { return }
         guard let account else { authPresented = true; return }
         // The user may lock the phone immediately after pressing Download.
@@ -2053,10 +2941,9 @@ struct NightwellAccountDevicesResponse: Decodable {
         return min(0.999, total / Double(trackIDs.count))
     }
     func isDownloaded(_ track: Track) -> Bool {
-        if downloadedTrackIDs.contains(track.id) { return true }
-        guard track._offline == true else { return false }
-        let owner = track._offline_account ?? account?.id ?? "device"
-        return OfflineStore.audio(origin: origin, account: owner, id: track.id) != nil
+        // Row rendering is a pure in-memory lookup; playback still validates
+        // the actual file and refreshOffline supplies authoritative IDs.
+        downloadedTrackIDs.contains(track.id)
     }
     func removeDownload(_ track: Track) async {
         let owner = track._offline_account ?? account?.id ?? "device"
@@ -2104,9 +2991,12 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
     func changeServer(_ value: String) async {
         guard let url = ServerAddress.validated(value) else { error = "Нужен HTTPS-адрес без пути и параметров"; return }
+        cancelWavePreparation()
+        waveStarterHistory.removeAll()
         NativePlayer.shared.stop(); preloadTask?.cancel(); preloadTask = nil; lastPreloadIDs = []; lastPreloadAt = .distantPast; leaveSearch(); catalog = []; results = []; artistResults = []; playlists = []; likes = []; account = nil; profileNickname = ""; profileAvatar = nil; searchCache = [:]; artistSearchCache = [:]
         sessionGeneration = UUID(); starting = false; snapshotSaveTask?.cancel(); libraryRefresh.cancel(); connectionCheck?.cancel(); connectionCheck = nil; connectionCheckGeneration = UUID(); sessionReady = false
         stopLiveSync()
+        clearDeviceLimit(); deviceAccessChecking = false; deviceRegistrationRevision = UUID()
         origin = url; api = MusicAPI(origin: url); lastWave = []; restoreAutoFavoritesSetting(); cacheAccount(); await api.setCSRF(nil); UserDefaults.standard.set(url.absoluteString, forKey: "nightwell.server"); await start()
     }
 }

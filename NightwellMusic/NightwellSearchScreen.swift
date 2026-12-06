@@ -19,7 +19,10 @@ struct NightwellSearchScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Поиск").font(.largeTitle.bold()).id("nightwell-search-top")
+                    HStack {
+                        Text("Поиск").font(.largeTitle.bold())
+                        Spacer()
+                    }.id("nightwell-search-top")
                     HStack(spacing: 12) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 20))
@@ -43,7 +46,7 @@ struct NightwellSearchScreen: View {
                                 )
                             }
                         }
-                        .onChange(of: store.query) { _ in store.scheduleSearch() }
+                        .onChange(of: store.query) { _, _ in store.scheduleSearch() }
 
                         if !store.query.isEmpty {
                             Button { store.query = "" } label: {

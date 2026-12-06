@@ -46,6 +46,47 @@ import Combine
         XCTAssertTrue(store.favoriteDisplayTracks.isEmpty)
     }
 
+    func testReplacementPreservesOriginalSlotAcrossRefresh() {
+        let desired = ReplacementCollectionOrder.replacing("old", with: "new", in: ["a", "old", "b", "c"])
+        XCTAssertEqual(desired, ["a", "new", "b", "c"])
+        XCTAssertEqual(ReplacementCollectionOrder.merge(canonical: ["a", "b", "c", "new"], preferred: desired, newAtFront: false),
+                       ["a", "new", "b", "c"])
+        XCTAssertEqual(ReplacementCollectionOrder.merge(canonical: ["fresh", "new", "a", "b", "c"], preferred: desired, newAtFront: true),
+                       ["fresh", "a", "new", "b", "c"])
+        XCTAssertEqual(ReplacementCollectionOrder.merge(canonical: ["a", "new", "c", "added"], preferred: desired, newAtFront: false),
+                       ["a", "new", "c", "added"])
+    }
+
+    func testReplacementAlreadyPresentDoesNotDuplicateTrack() {
+        XCTAssertEqual(ReplacementCollectionOrder.replacing("old", with: "new", in: ["new", "a", "old", "b"]),
+                       ["a", "new", "b"])
+        XCTAssertEqual(ReplacementCollectionOrder.replacing("old", with: "new", in: ["a", "old", "b", "new"]),
+                       ["a", "new", "b"])
+        XCTAssertEqual(ReplacementCollectionOrder.replacing("old", with: "new", in: ["a", "b"]),
+                       ["a", "b"])
+    }
+
+    func testPendingRemovalCannotBeReinsertedByStaleServerSnapshot() {
+        let server = ["deleted", "keep", "keep"]
+        let membership = FavoriteMutationPolicy.membership(server: server, pending: ["deleted": false, "new": true])
+        XCTAssertEqual(membership, Set(["keep", "new"]))
+        XCTAssertEqual(FavoriteMutationPolicy.order(server: server, membership: membership, local: ["new", "deleted", "keep"]), ["new", "keep"])
+    }
+
+    func testFavoriteCountDropsEvenIfTrackRemainsInCatalogQueueAndDownloads() {
+        let store = MusicStore()
+        let removed = track("removed", "Removed")
+        let kept = track("kept", "Kept")
+        store.catalog = [removed, kept]
+        store.clock.queue = [removed]
+        store.offline = [removed]
+        store.likes = [removed.id, kept.id]
+        XCTAssertEqual(store.favoriteDisplayTracks.count, 2)
+        store.likes.remove(removed.id)
+        XCTAssertEqual(store.favoriteDisplayTracks.map(\.id), [kept.id])
+        XCTAssertEqual(store.likes.count, 1)
+    }
+
     func testLeavingInactiveSearchDoesNotPublishRedundantLibraryChanges() {
         let store = MusicStore()
         var changes = 0

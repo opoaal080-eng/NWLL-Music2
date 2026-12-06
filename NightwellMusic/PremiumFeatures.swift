@@ -134,7 +134,7 @@ struct PremiumPreferences: Codable {
 }
 
 @MainActor struct PremiumFeatureView: View {
-    enum Kind: String, Identifiable { case sound = "Эквалайзер", smart = "Умные плейлисты", statistics = "Статистика"; var id: String { rawValue } }
+    enum Kind: String, Identifiable { case sound = "Эквалайзер", smart = "Умные плейлисты", statistics = "Music Identity"; var id: String { rawValue } }
     let kind: Kind
     init(kind: Kind) { self.kind = kind }
     @EnvironmentObject private var store: MusicStore
@@ -272,7 +272,7 @@ struct PremiumPreferences: Codable {
     }
 }
 private struct SmartRule: Decodable, Identifiable { let id: String; let name: String }
-private struct PremiumStatistics: Decodable {
+struct PremiumStatistics: Decodable {
     struct Month: Decodable { let month: String; let seconds: Double }
     struct Artist: Decodable { let artist: String; let seconds: Double }
     struct TrackSummary: Decodable { let title: String; let seconds: Double }
