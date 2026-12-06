@@ -1338,6 +1338,13 @@ final class NativePlayer {
         return true
     }
 
+    private func resetStreamRoute(for track: NativeTrack) {
+        failedStreamRoutes[track.id] = nil
+        streamRouteOverrides[track.id] = nil
+        compatibilityAttempted.remove(track.id)
+        nativeFILEOnly.remove(track.id)
+    }
+
     private func streamPath(for track: NativeTrack) -> String {
         streamRouteOverrides[track.id] ?? primaryStreamPath(for: track)
     }
@@ -1358,7 +1365,7 @@ final class NativePlayer {
         let hls = "api/stream/" + track.id + "?cache=1&format=hls"
         let file = "api/stream/" + track.id + "?cache=1&format=file"
         let legacy = "api/stream/" + track.id + "?cache=1"
-        let candidates = [primaryStreamPath(for: track), qualityHLSPath(for: track) ?? hls, hls, file, legacy]
+        let candidates = [primaryStreamPath(for: track), file, qualityHLSPath(for: track) ?? hls, hls, legacy]
         guard let next = candidates.first(where: { !(failedStreamRoutes[track.id] ?? []).contains($0) }) else { return false }
         streamRouteOverrides[track.id] = next
         // Previously verified bytes are specific to their original URL.
@@ -1528,6 +1535,10 @@ final class NativePlayer {
         stallCheck?.cancel(); stallCheck = nil
         itemGeneration = UUID(); let generation = itemGeneration
         guard let current, let origin else { return }
+        if !recovering && diagnosticsTrack != current.id {
+            // A previous playback's fallback must not become the next session's primary route.
+            resetStreamRoute(for: current)
+        }
         if diagnosticsTrack != current.id { diagnosticsTrack = current.id; lastAudioFailure = "" }
         let personalScope = origin.absoluteString + "|" + offlineAccount
         if personalTrackID != current.id || personalTrackScope != personalScope || !recovering {
@@ -1804,7 +1815,7 @@ final class NativePlayer {
         }
         let rebuild = player.currentItem == nil || player.currentItem?.status == .failed || recovery.pending || !error.isEmpty
         if rebuild && !recovery.pending {
-            failedStreamRoutes[current.id] = nil; streamRouteOverrides[current.id] = nil; compatibilityAttempted.remove(current.id); nativeFILEOnly.remove(current.id)
+            resetStreamRoute(for: current)
         }
         recovery.cancel(resetBudget: true)
         resumeAfterInterruption = false
