@@ -351,7 +351,7 @@ public final class PlaybackService extends MediaSessionService {
         String q=("economy".equals(chosen)||"low".equals(chosen))?"economy":("high".equals(chosen)||"medium".equals(chosen))?"high":"";
         String qualityHls=origin+"api/audio-quality/stream/"+id+"?quality="+q+"&format=hls";
         boolean qualitySupported=!q.isEmpty()&&getSharedPreferences("playback",MODE_PRIVATE).getBoolean("nw-quality-ready",false)&&origin.equals(getSharedPreferences("playback",MODE_PRIVATE).getString("nw-quality-ready-origin",""));
-        String next=!failed.contains(file)?file:qualitySupported&&!failed.contains(qualityHls)?qualityHls:!failed.contains(hls)?hls:null;
+        String next=qualitySupported&&!failed.contains(qualityHls)?qualityHls:!failed.contains(hls)?hls:!failed.contains(file)?file:null;
         if(next==null)return false;
         boolean useHls=next.endsWith("format=hls");
         MediaItem replacement=current.buildUpon().setUri(next).setMimeType(useHls?MimeTypes.APPLICATION_M3U8:null).setCustomCacheKey(null).build();
@@ -1078,7 +1078,7 @@ public final class PlaybackService extends MediaSessionService {
         boolean soundcloud=track.optString("source").toLowerCase(java.util.Locale.ROOT).contains("soundcloud") ||
             track.optString("source_url").toLowerCase(java.util.Locale.ROOT).contains("soundcloud.com/");
         boolean explicitQuality=supported&&soundcloud&&("economy".equals(quality)||"high".equals(quality));
-        String stream=base+"api/stream/"+id+"?cache=1&format=file";
+        String stream=base+NativeAPI.nasFilePath(this,base,id);
         MediaItem.Builder item=new MediaItem.Builder().setMediaId(id).setUri(stream).setMediaMetadata(metadata.build());
         // FILE remains primary even when a quality preference is set.
         return item.build();

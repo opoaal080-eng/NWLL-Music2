@@ -2934,6 +2934,9 @@ public final class MainActivity extends Activity {
         final long revision=++libraryGeneration;
         final long favoritesAtStart=favoriteRevision;
         final NativeAPI client=api;
+        final java.util.concurrent.FutureTask<JSONObject> delta=new java.util.concurrent.FutureTask<>(()->client.libraryDelta(account));
+        io.execute(delta);
+        syncSavedArtists();
         if(forceCatalog||!fresh)io.execute(()->{
             try{
                 JSONObject value=client.request("api/tracks");
@@ -2948,7 +2951,8 @@ public final class MainActivity extends Activity {
         });
         io.execute(()->{
             try{
-                JSONObject value=client.request("api/likes");
+                JSONObject state=delta.get();
+                JSONObject value=state==null?client.request("api/likes"):new JSONObject().put("ids",state.getJSONArray("favorites"));
                 JSONArray ids=value.optJSONArray("ids");
                 ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)&&ids!=null){
                     if(favoritesAtStart!=favoriteRevision)return; // never overwrite a newer local like
@@ -2972,7 +2976,8 @@ public final class MainActivity extends Activity {
         });
         io.execute(()->{
             try{
-                JSONObject value=client.request("api/playlists");
+                JSONObject state=delta.get();
+                JSONObject value=state==null?client.request("api/playlists"):state;
                 JSONArray items=value.optJSONArray("playlists");
                 ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)&&items!=null){
                     playlists=items;ownedSearchIndex=null;saveLibrarySnapshot();warmPlaylistSearchIndex(items,account,revision);if(!full&&(screen.equals("Плейлисты")||screen.equals("Медиатека")))showScreen();
@@ -3463,10 +3468,79 @@ public final class MainActivity extends Activity {
         for(String item:savedArtists())if(RecommendationOrder.key(item).equals(RecommendationOrder.key(name)))return true;
         return false;
     }
+    private final java.util.HashSet<String> artistSyncBusy=new java.util.HashSet<>();
+    private JSONArray pendingArtistChanges(String scope){
+        try{return new JSONArray(getSharedPreferences("saved-artists",MODE_PRIVATE).getString(scope+"|pending","[]"));}
+        catch(Exception ex){return new JSONArray();}
+    }
+    private void syncSavedArtists(){
+        if(user.isEmpty()||deviceLimitReached||isDestroyed()||io.isShutdown())return;
+        final String scope=savedArtistKey(),owner=user;
+        final NativeAPI client=api;
+        if(!artistSyncBusy.add(scope))return;
+        android.content.SharedPreferences prefs=getSharedPreferences("saved-artists",MODE_PRIVATE);
+        final JSONArray pending=pendingArtistChanges(scope);
+        final boolean migrated=prefs.getBoolean(scope+"|nas2-migrated",false);
+        final java.util.LinkedHashMap<String,JSONObject> ops=new java.util.LinkedHashMap<>();
+        try{
+            if(!migrated)for(String artist:savedArtists())ops.put(RecommendationOrder.key(artist),new JSONObject().put("name",artist).put("favorite",true));
+            for(int i=0;i<pending.length();i++){JSONObject op=pending.getJSONObject(i);ops.put(RecommendationOrder.key(op.getString("name")),op);}
+        }catch(Exception e){artistSyncBusy.remove(scope);return;}
+        final java.util.HashSet<String> sent=new java.util.HashSet<>();
+        final JSONArray batch=new JSONArray();
+        try{
+            for(JSONObject op:ops.values()){
+                if(batch.length()>=500)break;
+                batch.put(new JSONObject().put("name",op.getString("name")).put("favorite",op.getBoolean("favorite")));
+                if(op.has("token"))sent.add(op.getString("token"));
+            }
+        }catch(Exception e){artistSyncBusy.remove(scope);return;}
+        io.execute(()->{
+            JSONObject result=null;
+            try{
+                result=batch.length()==0?client.request("api/v2/artists/favorites"):client.request("api/v2/artists/sync","POST",new JSONObject().put("account_id",owner).put("changes",batch));
+            }catch(Exception ignored){}
+            final JSONObject received=result;
+            ui.post(()->{
+                artistSyncBusy.remove(scope);
+                if(isDestroyed()||client!=api||!scope.equals(savedArtistKey())||!owner.equals(user)||received==null||!owner.equals(received.optString("account_id")))return;
+                JSONArray artists=received.optJSONArray("artists");if(artists==null)return;
+                ArrayList<String> names=new ArrayList<>();
+                JSONArray outstanding=new JSONArray();
+                try{
+                    for(int i=0;i<artists.length();i++)names.add(artists.getJSONObject(i).getString("name"));
+                    JSONArray current=pendingArtistChanges(scope);
+                    for(int i=0;i<current.length();i++){
+                        JSONObject op=current.getJSONObject(i);if(sent.contains(op.optString("token")))continue;
+                        outstanding.put(op);
+                        String name=op.getString("name");names.removeIf(x->RecommendationOrder.key(x).equals(RecommendationOrder.key(name)));
+                        if(op.getBoolean("favorite"))names.add(0,name);
+                    }
+                    android.content.SharedPreferences.Editor edit=prefs.edit().putString(scope,new JSONArray(names).toString()).putString(scope+"|pending",outstanding.toString());
+                    if(!migrated&&ops.size()<=500)edit.putBoolean(scope+"|nas2-migrated",true);
+                    edit.apply();
+                    if(!full&&"Медиатека".equals(screen))showScreen();
+                    if(outstanding.length()>0)syncSavedArtists();
+                }catch(Exception ignored){}
+            });
+        });
+    }
     private void toggleSavedArtist(String name){
         ArrayList<String> values=savedArtists();
-        if(!values.removeIf(item->RecommendationOrder.key(item).equals(RecommendationOrder.key(name))))values.add(0,name);
-        getSharedPreferences("saved-artists",MODE_PRIVATE).edit().putString(savedArtistKey(),new JSONArray(values).toString()).apply();
+        boolean desired=!values.removeIf(item->RecommendationOrder.key(item).equals(RecommendationOrder.key(name)));
+        if(desired){if(values.size()>=500)return;values.add(0,name);}
+        String scope=savedArtistKey();
+        android.content.SharedPreferences.Editor edit=getSharedPreferences("saved-artists",MODE_PRIVATE).edit().putString(scope,new JSONArray(values).toString());
+        if(!user.isEmpty()){
+            JSONArray pending=pendingArtistChanges(scope),next=new JSONArray();
+            try{
+                for(int i=0;i<pending.length();i++){JSONObject op=pending.getJSONObject(i);if(!RecommendationOrder.key(name).equals(RecommendationOrder.key(op.optString("name"))))next.put(op);}
+                next.put(new JSONObject().put("name",name).put("favorite",desired).put("token",java.util.UUID.randomUUID().toString()));
+                edit.putString(scope+"|pending",next.toString());
+            }catch(Exception ignored){}
+        }
+        edit.apply();
+        syncSavedArtists();
         if(!full&&"Медиатека".equals(screen))showScreen();
     }
     private int[] artistBackground(){
