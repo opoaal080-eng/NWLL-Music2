@@ -209,14 +209,17 @@ public final class PlaybackService extends MediaSessionService {
     private void prepareSelectedIndex(int destination){prepareSelectedIndex(destination,false);}
     void debugPreloadLocal(int destination){if(BuildConfig.DEBUG)prepareSelectedIndex(destination,true);}
     private void prepareSelectedIndex(int destination,boolean forceLocalTest) {
+        prepareSelectedIndex(destination,forceLocalTest,null);
+    }
+    private void prepareSelectedIndex(int destination,boolean forceLocalTest,MediaItem alternate) {
         if(player==null||destination<0||destination>=player.getMediaItemCount())return;
-        MediaItem candidate=player.getMediaItemAt(destination);
+        MediaItem candidate=alternate==null?primaryItem(player.getMediaItemAt(destination)):alternate;
         if(pendingNextItem!=null&&candidate.equals(pendingNextItem))return;
         // Already prepared playlist periods and local files can be used directly.
         long duration=player.getDuration(),position=player.getCurrentPosition();
         boolean adjacent=destination==player.getNextMediaItemIndex()||destination==player.getPreviousMediaItemIndex();
         boolean buffered=duration!=C.TIME_UNSET&&duration>position&&player.getTotalBufferedDuration()>duration-position+750;
-        if(!forceLocalTest&&(!keepCurrentUntilReady()||candidate.localConfiguration!=null&&"file".equals(candidate.localConfiguration.uri.getScheme())||adjacent&&buffered)){
+        if(alternate==null&&!forceLocalTest&&candidate.equals(player.getMediaItemAt(destination))&&(!keepCurrentUntilReady()||candidate.localConfiguration!=null&&"file".equals(candidate.localConfiguration.uri.getScheme())||adjacent&&buffered)){
             cancelPreparedNext();failedNext.clear();error="";player.seekTo(destination,0);if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();player.play();return;
         }
         cancelPreparedNext();releaseHandedOff();
@@ -242,7 +245,14 @@ public final class PlaybackService extends MediaSessionService {
     }
     private void failPreload(int ticket){
         if(ticket!=pendingNextGeneration||!nextPreparing)return;
-        String missed=pendingNextId,active=activeMediaId();cancelPreparedNext();reportNextLoadFailure(active,missed);
+        String missed=pendingNextId,active=activeMediaId();
+        int destination=pendingNextIndex;
+        MediaItem alternate=nextRoute(pendingNextItem);
+        cancelPreparedNext();
+        if(alternate!=null&&networkValidated()&&player.getPlayWhenReady()&&destination>=0&&destination<player.getMediaItemCount()&&missed.equals(player.getMediaItemAt(destination).mediaId)){
+            prepareSelectedIndex(destination,false,alternate);return;
+        }
+        reportNextLoadFailure(active,missed);
     }
     private void releaseHandedOff(){
         if(handedOffItem!=null&&nextPreloader!=null){nextPreloader.remove(handedOffItem);handedOffItem=null;nextPreloader.invalidate();}
@@ -299,6 +309,7 @@ public final class PlaybackService extends MediaSessionService {
                !player.getPlayWhenReady())return;
             if(waitForNetwork())return;
             if(bufferingRecoveries>=2){
+                if(advanceCurrentRoute())return;
                 player.pause();error="Соединение нестабильно. Нажми воспроизведение, чтобы повторить загрузку.";
                 return;
             }
@@ -320,7 +331,11 @@ public final class PlaybackService extends MediaSessionService {
     String playbackDiagnostics() {
         String prepared = readyAfterMs < 0 ? "…" : String.format(java.util.Locale.ROOT, "%.2f с", readyAfterMs / 1000.0);
         String sounded = audibleAfterMs < 0 ? "…" : String.format(java.util.Locale.ROOT, "%.2f с", audibleAfterMs / 1000.0);
-        return "Подготовка: " + prepared + " · Звук: " + sounded + " · Остановки: " + bufferingStalls;
+        MediaItem item=player==null?null:player.getCurrentMediaItem();
+        String route=item==null||item.localConfiguration==null?"—":
+            "file".equals(item.localConfiguration.uri.getScheme())?"Локальный файл":
+            MimeTypes.APPLICATION_M3U8.equals(item.localConfiguration.mimeType)?"HLS":"HTTPS FILE (native)";
+        return route + " · Подготовка: " + prepared + " · Звук: " + sounded + " · Остановки: " + bufferingStalls;
     }
     private void beginTrackTiming(MediaItem track) {
         String id = track == null ? "" : track.mediaId;
@@ -485,10 +500,14 @@ public final class PlaybackService extends MediaSessionService {
             if(own){
                 String cookie=NativeAPI.cookie(this,origin);
                 if(cookie!=null)headers.put("Cookie",cookie);
+                headers.put("X-NW-Device-ID",NativeAPI.deviceID(this));
+                headers.put("X-NW-Device-Platform","android");
             }else{
                 // Session cookies never accompany SoundCloud CDN segments.
                 headers.remove("Cookie");
                 headers.remove("Authorization");
+                headers.remove("X-NW-Device-ID");
+                headers.remove("X-NW-Device-Platform");
             }
             return data.buildUpon().setHttpRequestHeaders(headers).build();
         });
@@ -552,6 +571,8 @@ public final class PlaybackService extends MediaSessionService {
                 bufferingTrack="";
                 bufferingRecoveries=0;
                 loudnessAverage=0; loudnessGain=1;
+                if(item!=null&&!measuredTrack.isEmpty()&&!measuredTrack.equals(item.mediaId))
+                    restorePreviousRoute(measuredTrack);
                 beginTrackTiming(item);
                 cancelStreamRetry();
                 retriedTrackId = "";
@@ -615,6 +636,10 @@ public final class PlaybackService extends MediaSessionService {
             @Override public void onPlayerError(androidx.media3.common.PlaybackException ex) {
                 android.util.Log.e("NightwellMusic","Playback failed: "+ex.getErrorCodeName(),ex);
                 cancelBufferingWatchdog();releaseHandedOff();
+                if(waitForNetwork())return;
+                if(ex instanceof androidx.media3.exoplayer.ExoPlaybackException &&
+                   ((androidx.media3.exoplayer.ExoPlaybackException)ex).type==androidx.media3.exoplayer.ExoPlaybackException.TYPE_SOURCE &&
+                   !authenticationFailure(ex) && advanceCurrentRoute())return;
                 if (scheduleStreamRetry(ex)) return;
                 player.pause();
                 String detail=ex.getErrorCodeName();
@@ -969,7 +994,10 @@ public final class PlaybackService extends MediaSessionService {
         java.io.File saved=OfflineStore.audioForOwner(this,base,account,track.optString("_offline_account",account),id);
         if(saved!=null)return new MediaItem.Builder().setMediaId(id).setUri(Uri.fromFile(saved)).setMimeType(track.optString("_mime","audio/mp4")).setMediaMetadata(metadata.build()).build();
         if(track.optBoolean("_offline",false))throw new java.io.IOException("Offline file missing");
-        boolean remote=StreamPolicy.usesHls(track.optBoolean("is_remote",false),track.optString("source"),track.optString("source_url"));
+        return new MediaItem.Builder().setMediaId(id).setUri(StreamPolicy.primary(base,id))
+            .setMediaMetadata(metadata.build()).build();
+    }
+    private String fallbackQuality(JSONObject track,String base) {
         String chosenQuality=getSharedPreferences("playback",MODE_PRIVATE)
             .getString("nw-audio-quality","auto");
         String quality=("low".equals(chosenQuality)||"economy".equals(chosenQuality))?
@@ -980,12 +1008,70 @@ public final class PlaybackService extends MediaSessionService {
                 .getString("nw-quality-ready-origin",""));
         boolean soundcloud=track.optString("source").toLowerCase(java.util.Locale.ROOT).contains("soundcloud") ||
             track.optString("source_url").toLowerCase(java.util.Locale.ROOT).contains("soundcloud.com/");
-        String stream=(supported&&soundcloud&&("economy".equals(quality)||"high".equals(quality)))?
-            base+"api/audio-quality/stream/"+id+"?quality="+quality+"&format=hls":
-            base+"api/stream/"+id+"?cache=1&format="+(remote?"hls":"file");
-        MediaItem.Builder item=new MediaItem.Builder().setMediaId(id).setUri(stream).setMediaMetadata(metadata.build());
-        if(remote||(supported&&soundcloud&&("economy".equals(quality)||"high".equals(quality))))item.setMimeType(MimeTypes.APPLICATION_M3U8);
-        return item.build();
+        return supported&&soundcloud?quality:"auto";
+    }
+    private boolean ownStream(MediaItem item){
+        if(item==null||item.localConfiguration==null||!item.mediaId.matches("[A-Za-z0-9_-]{1,80}"))return false;
+        Uri uri=item.localConfiguration.uri;
+        String path=uri.getPath();
+        return "https".equals(uri.getScheme())&&ServerAddress.sameOrigin(origin,uri.toString())&&path!=null&&
+            (path.equals("/api/stream/"+item.mediaId)||path.equals("/api/audio-quality/stream/"+item.mediaId));
+    }
+    private MediaItem routeItem(MediaItem item,String route){
+        return item.buildUpon().setUri(route).setMimeType(route.endsWith("format=hls")?MimeTypes.APPLICATION_M3U8:null).build();
+    }
+    private MediaItem primaryItem(MediaItem item){
+        if(!ownStream(item))return item;
+        String route=StreamPolicy.primary(origin,item.mediaId);
+        return route.equals(item.localConfiguration.uri.toString())?item:routeItem(item,route);
+    }
+    private MediaItem nextRoute(MediaItem item){
+        if(!ownStream(item))return null;
+        String quality="auto";
+        try{Bundle extras=item.mediaMetadata.extras;if(extras!=null)quality=fallbackQuality(new JSONObject(extras.getString("track","{}")),origin);}catch(Exception ignored){}
+        String route=StreamPolicy.next(origin,item.mediaId,item.localConfiguration.uri.toString(),quality);
+        return route==null?null:routeItem(item,route);
+    }
+    private boolean authenticationFailure(Throwable failure){
+        for(Throwable cause=failure;cause!=null;cause=cause.getCause()){
+            if(cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException){
+                int code=((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)cause).responseCode;
+                if(code==401||code==403)return true;
+            }
+        }
+        return false;
+    }
+    private void restorePreviousRoute(String id){
+        final String scope=cacheScope;
+        waveHandler.post(()->{
+            if(player==null||!scope.equals(cacheScope)||id.equals(activeMediaId()))return;
+            for(int i=0;i<player.getMediaItemCount();i++){
+                MediaItem old=player.getMediaItemAt(i);
+                if(!id.equals(old.mediaId)||i==player.getCurrentMediaItemIndex())continue;
+                MediaItem primary=primaryItem(old);
+                if(!primary.equals(old))player.replaceMediaItem(i,primary);
+            }
+        });
+    }
+    private boolean advanceCurrentRoute(){
+        if(player==null||!player.getPlayWhenReady()||!networkValidated())return false;
+        MediaItem current=player.getCurrentMediaItem(),next=nextRoute(current);
+        if(next==null||!ChildPlaybackPolicy.read(this).allows(origin,offlineAccount,next.mediaId))return false;
+        int index=player.getCurrentMediaItemIndex();
+        long position=Math.max(0,player.getCurrentPosition());
+        cancelStreamRetry();cancelPreparedNext();cancelBufferingWatchdog();releaseHandedOff();
+        try{
+            MediaSource source=mediaSource(next);
+            player.addMediaSource(index+1,source);
+            player.seekTo(index+1,position);
+            player.removeMediaItem(index);
+            bufferingRecoveries=0;lastGoodPositionMs=position;
+            error="";
+            android.util.Log.i("NightwellMusic","Audio fallback: "+next.localConfiguration.uri.getQueryParameter("format"));
+            player.prepare();player.play();return true;
+        }catch(RuntimeException failure){
+            android.util.Log.w("NightwellMusic","Audio route handoff failed",failure);return false;
+        }
     }
     private void cancelWaveRequest() {
         waveGeneration++;waveLoading=false;pendingWaveNext=false;waveNextDeadline=0;waveHandler.removeCallbacks(waveNextTimeout);waveRequest.cancel();
