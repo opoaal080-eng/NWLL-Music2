@@ -45,7 +45,9 @@ public sealed class StreamProxy : IDisposable
         return path.StartsWith("api/audio-quality/stream/", StringComparison.Ordinal) ||
                path.StartsWith("api/stream/", StringComparison.Ordinal) ||
                path.StartsWith("api/soundcloud/media/", StringComparison.Ordinal) ||
-               path.StartsWith("api/audio-cache/", StringComparison.Ordinal);
+               path.StartsWith("api/audio-cache/", StringComparison.Ordinal) ||
+               path.StartsWith("api/v2/audio-resource/", StringComparison.Ordinal) ||
+               path.StartsWith("api/v2/audio/", StringComparison.Ordinal);
     }
 
     string Rewrite(string source, string path)
@@ -119,8 +121,25 @@ public sealed class StreamProxy : IDisposable
 
             // Do not buffer media in HttpClient. HLS segments can start relaying
             // immediately rather than waiting for the whole source response.
-            using var response = await api.HTTP.SendAsync(
-                request, HttpCompletionOption.ResponseHeadersRead, stop.Token);
+            // The initial FILE request is allowed 30 seconds to return headers.
+            // A definitive unsupported format or timeout may fall back to HLS.
+            bool fileAttempt=resource.StartsWith("api/stream/",StringComparison.Ordinal)
+                && path.EndsWith("format=file",StringComparison.Ordinal);
+            HttpResponseMessage? received=null;
+            using(var startup=CancellationTokenSource.CreateLinkedTokenSource(stop.Token)){
+                startup.CancelAfter(TimeSpan.FromSeconds(30));
+                try{received=await api.HTTP.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,startup.Token);}
+                catch(OperationCanceledException) when(fileAttempt&&!stop.IsCancellationRequested){}
+            }
+            if(fileAttempt&&(received==null||(int)received.StatusCode is 409 or 415 or 501 or 503 or 504)){
+                received?.Dispose();
+                path=resource+"?cache=1&format=hls";
+                using var fallback=new HttpRequestMessage(head?HttpMethod.Head:HttpMethod.Get,path);
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(30));
+                received=await api.HTTP.SendAsync(fallback,HttpCompletionOption.ResponseHeadersRead,deadline.Token);
+            }
+            using var response=received??throw new IOException("Аудиопоток недоступен");
 
             if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400)
             {

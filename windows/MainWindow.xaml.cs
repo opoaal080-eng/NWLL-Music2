@@ -69,7 +69,7 @@ public partial class MainWindow:Window {
  if(prefs.TryGetProperty("volume",out var vu)&&vu.TryGetDouble(out var v))userVolume=Math.Clamp(v,0,1);
 }catch{}
 Loaded+=async(_,_)=>{try{if(IsDesignPreview){IsEnabled=true;await CaptureDesignPreviews();Close();return;}_=StudioSplash();await Task.Run(()=>{api=new NativeAPI(origin);proxy=new StreamProxy(api);Core.Initialize();
-var audioArgs=new List<string>{"--no-video","--no-xlib"};
+var audioArgs=new List<string>{"--no-video","--no-xlib","--http-reconnect"};
 if(normalization>0){
  // VLC's native PCM volume normalizer avoids a second decoder and works on HLS and files.
  audioArgs.Add("--audio-filter=normvol");

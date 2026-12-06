@@ -28,9 +28,7 @@ public partial class MainWindow {
   try{await audioGate.WaitAsync(lifetime.Token);try{await Task.Run(command,lifetime.Token);}finally{audioGate.Release();}}
   catch(OperationCanceledException){}catch(Exception ex){if(!lifetime.IsCancellationRequested)Status.Text=ex.Message;}
  }
- string StreamPath(Track t)=>t.LocalPath??proxy.URL(
-  qualityReady&&(quality=="economy"||quality=="high")&&(t.source=="soundcloud"||t.is_remote)?"api/audio-quality/stream/"+Uri.EscapeDataString(t.id)+"?quality="+quality+"&format=hls":
-  "api/stream/"+Uri.EscapeDataString(t.id)+"?cache=1&format="+(t.is_remote||t.source=="soundcloud"?"hls":"file"));
+ string StreamPath(Track t)=>t.LocalPath??proxy.URL("api/stream/"+Uri.EscapeDataString(t.id)+"?cache=1&format=file");
  async Task SafeNext(){
   if(nextPreparing||queue.Count==0)return;
   if(roomCode.Length>0){await RoomCommand("next");return;}
@@ -45,7 +43,7 @@ public partial class MainWindow {
    staged=await Task.Run(()=>{var candidate=new LibVLCSharp.Shared.MediaPlayer(vlc){Mute=true};ApplyEqualizer(candidate,sound);using var media=new Media(vlc,path,track.LocalPath==null?FromType.FromLocation:FromType.FromPath);candidate.Play(media);return candidate;},token);
    var candidate=staged;
    await Task.Run(async()=>{
-    var deadline=DateTime.UtcNow.AddSeconds(25);
+    var deadline=DateTime.UtcNow.AddSeconds(60);
     while(candidate.Time<=0){token.ThrowIfCancellationRequested();if(candidate.State==VLCState.Error)throw new IOException("Следующий трек недоступен");if(DateTime.UtcNow>deadline)throw new IOException("Трек пока не готов. Текущий продолжает играть.");await Task.Delay(100,token);}
     candidate.SetPause(true);
    },token);
