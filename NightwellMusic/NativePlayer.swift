@@ -414,7 +414,7 @@ final class NativePlayer {
                 reason: "Следующий трек загружается слишком долго.")
         }
         pendingNextTimeout = deadline
-        DispatchQueue.main.asyncAfter(deadline: .now() + (manual ? 12 : 16), execute: deadline)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (manual ? 16 : 20), execute: deadline)
         publish()
     }
 
@@ -434,6 +434,11 @@ final class NativePlayer {
         let reachedEnd = ended || (length.isFinite && length > 0 &&
             playbackPosition >= length - 0.25)
         cancelPendingNext()
+        if let destination, tracks.indices.contains(destination),
+           wantsPlay, advanceStreamRoute(for: tracks[destination]) {
+            beginPreparedNext(at: destination, manual: manuallySelected, forwardButton: wasForwardButton)
+            return
+        }
         // A manual Next request must show a failure before a further press
         // can skip the failed candidate. The previous song stays audible.
         if manuallySelected, wasForwardButton, let destination,
@@ -616,6 +621,10 @@ final class NativePlayer {
             // its natural end; only the subsequent songs change.
             if onlineQueueBeforeOutage != nil {
                 restoreOriginalQueueAfterCurrent()
+            } else if changed, wantsPlay, current?.offline != true, !audible, !enginePlayback.ready {
+                recovery.cancel(resetBudget: true)
+                if let current { failedStreamRoutes[current.id] = nil }
+                load(position: lastPosition, recovering: true)
             }
         } else if changed || (onlineQueueBeforeOutage == nil && offlineSwitchWork == nil) {
             scheduleOfflineQueue()
@@ -802,15 +811,37 @@ final class NativePlayer {
 
     // AVPlayer can remain in an unknown or waiting state without reporting
     // .failed. Give it a chance to start, then use the usual recovery/skip path.
-    private func monitorStartup(generation: UUID) {
+    private func bufferedAudioSeconds() -> Double {
+        guard let item = player.currentItem else { return 0 }
+        let position = player.currentTime().seconds
+        guard position.isFinite else { return 0 }
+        return item.loadedTimeRanges.reduce(0.0) { result, value in
+            let range = value.timeRangeValue
+            let start = range.start.seconds, end = CMTimeRangeGetEnd(range).seconds
+            guard start.isFinite, end.isFinite, start <= position + 0.25, end >= position else { return result }
+            return max(result, end - position)
+        }
+    }
+
+    private func monitorStartup(generation: UUID, began: TimeInterval? = nil, previousBuffer: Double = 0) {
         startupTimeout?.cancel()
+        let start = began ?? ProcessInfo.processInfo.systemUptime
         let check = DispatchWorkItem { [weak self] in
             guard let self, self.itemGeneration == generation, self.wantsPlay,
                   (self.waitingForReady || !self.audible) else { return }
-            self.playbackFailed(URLError(.timedOut), generation: generation)
+            let buffered = self.bufferedAudioSeconds()
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            // Extend only while real buffered media is increasing; absolute
+            // cap prevents a slow manifest/decoder from waiting forever.
+            if elapsed < 24 && buffered > previousBuffer + 0.20 {
+                self.monitorStartup(generation: generation, began: start, previousBuffer: buffered)
+            } else {
+                self.playbackFailed(URLError(.timedOut), generation: generation)
+            }
         }
         startupTimeout = check
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: check)
+        let delay: TimeInterval = began == nil ? 10 : min(5, max(0.5, 24 - (ProcessInfo.processInfo.systemUptime - start)))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: check)
     }
     private var backgroundHandoffTask: UIBackgroundTaskIdentifier = .invalid
     private let recovery = PlaybackRecovery()
@@ -825,7 +856,12 @@ final class NativePlayer {
     var startupDiagnostics: String {
         let ready = readyAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
         let sound = audibleAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
-        let audio = "Подготовка: \(ready) · Звук: \(sound) · Остановки: \(streamStalls)"
+        let local = (player.currentItem?.asset as? AVURLAsset)?.url.isFileURL == true
+        let route = local ? "Локальный файл" : (current.map { routeLabel($0) } ?? "—")
+        let observed = player.currentItem?.accessLog()?.events.last?.observedBitrate ?? 0
+        let throughput = observed.isFinite && observed > 0 ? String(format: "%.2f Мбит/с", observed / 1_000_000) : "нет замера"
+        let state = audible ? "воспроизводится" : (wantsPlay ? "загрузка" : "пауза")
+        let audio = "NAS · API: \(connectionOnline ? "доступен" : "нет связи") · Аудио: \(state) · \(route) · \(current?.source ?? "источник неизвестен")\nПодготовка: \(ready) · Звук: \(sound) · Остановки: \(streamStalls)\nСкорость аудио: \(throughput) · Буфер: \(String(format: "%.1f с", bufferedAudioSeconds()))" + (lastAudioFailure.isEmpty ? "" : "\nПоследний сбой: " + lastAudioFailure)
         #if canImport(NowPlaying)
         if #available(iOS 27.0, *) {
             let nowPlaying = MainActor.assumeIsolated {
@@ -1061,6 +1097,7 @@ final class NativePlayer {
             (!seasonal || HolidayWave.matches(title: $0.title, artist: $0.artist))
         }
         guard let selectedIndex = queue.firstIndex(where: { $0.id == selected }) else { return }
+        streamRouteOverrides.removeAll(); failedStreamRoutes.removeAll(); recentStreamFiles.removeAll(); diagnosticsTrack = ""; lastAudioFailure = ""
         cancelPendingNext()
         invalidateNextAudioWarmup()
         directForwardTrackID = nil
@@ -1171,8 +1208,41 @@ final class NativePlayer {
         return (value.title, value.artist)
     }
 
+    // Nightwell Adaptive Streaming: routes are scoped to this queue/account.
+    // Always use the existing authenticated server endpoints; no new API.
+    private var streamRouteOverrides: [String: String] = [:]
+    private var failedStreamRoutes: [String: Set<String>] = [:]
+    private var lastAudioFailure = ""
+    private var diagnosticsTrack = ""
+    private var recentStreamFiles: [WaveStartupAudio] = []
+
     private func streamPath(for track: NativeTrack) -> String {
-        let format = (track.remote || track.source?.lowercased().contains("soundcloud") == true) ? "hls" : "file"
+        streamRouteOverrides[track.id] ?? primaryStreamPath(for: track)
+    }
+
+    private func advanceStreamRoute(for track: NativeTrack) -> Bool {
+        guard connectionOnline, !track.offline, let origin,
+              OfflineStore.audio(origin: origin, account: track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount, id: track.id) == nil else { return false }
+        let previous = streamPath(for: track)
+        failedStreamRoutes[track.id, default: []].insert(previous)
+        let hls = "api/stream/" + track.id + "?cache=1&format=hls"
+        let file = "api/stream/" + track.id + "?cache=1&format=file"
+        let candidates = [primaryStreamPath(for: track), hls, file]
+        guard let next = candidates.first(where: { !(failedStreamRoutes[track.id] ?? []).contains($0) }) else { return false }
+        streamRouteOverrides[track.id] = next
+        // Previously verified bytes are specific to their original URL.
+        invalidateNextAudioWarmup()
+        return true
+    }
+
+    private func routeLabel(_ track: NativeTrack) -> String {
+        let path = streamPath(for: track)
+        if path.contains("audio-quality/") { return "HLS (качество)" }
+        return path.hasSuffix("format=hls") ? "HLS" : "FILE"
+    }
+
+    private func primaryStreamPath(for track: NativeTrack) -> String {
+        let format = (track.remote || track.source?.lowercased().contains("soundcloud") == true || track.sourceURL?.lowercased().contains("soundcloud.com/") == true) ? "hls" : "file"
         let choice = UserDefaults.standard.string(forKey: "nw-audio-quality") ?? "auto"
         let quality = (choice == "low" || choice == "economy") ? "economy" :
             (choice == "medium" || choice == "high") ? "high" : "auto"
@@ -1318,6 +1388,7 @@ final class NativePlayer {
         stallCheck?.cancel(); stallCheck = nil
         itemGeneration = UUID(); let generation = itemGeneration
         guard let current, let origin else { return }
+        if diagnosticsTrack != current.id { diagnosticsTrack = current.id; lastAudioFailure = "" }
         let personalScope = origin.absoluteString + "|" + offlineAccount
         if personalTrackID != current.id || personalTrackScope != personalScope || !recovering {
             if personalTrackID != current.id || personalTrackScope != personalScope {
@@ -1364,7 +1435,13 @@ final class NativePlayer {
         let pausedFile = URL(string: streamPath(for: current), relativeTo: origin).flatMap { url in
             pausedAudio.removeValue(forKey: streamRequestIdentity(track: current, url: url.absoluteURL, origin: origin))
         }
-        let warm = (pendingWaveAudio ?? pausedFile ?? activeWaveAudio).flatMap {
+        if let previous = activeWaveAudio {
+            recentStreamFiles.removeAll { $0.id == previous.id }
+            recentStreamFiles.append(previous)
+            if recentStreamFiles.count > 3 { recentStreamFiles.removeFirst(recentStreamFiles.count - 3) }
+        }
+        let recent = recentStreamFiles.last { $0.matches(id: current.id, origin: origin, owner: offlineAccount, quality: quality) }
+        let warm = (pendingWaveAudio ?? pausedFile ?? recent ?? activeWaveAudio).flatMap {
             $0.matches(id: current.id, origin: origin, owner: offlineAccount, quality: quality) ? $0 : nil
         }
         pendingWaveAudio = nil
@@ -1472,7 +1549,11 @@ final class NativePlayer {
     private func playbackFailed(_ failure: Error?, generation: UUID) {
         guard generation == itemGeneration, !enginePlayback.ready else { return }
         if transportPausePending { finishTransportPause() }
+        guard !recovery.pending else { return }
         let failedDuringStartup = waitingForReady || audibleAfterSeconds == nil
+        let ns = failure as NSError?
+        let http = player.currentItem?.errorLog()?.events.last?.errorStatusCode ?? 0
+        lastAudioFailure = http != 0 ? "Код аудио: \(http)" : (ns.map { "\($0.domain) \($0.code)" } ?? "Нет аудиоданных")
         startupTimeout?.cancel(); startupTimeout = nil
         if !waitingForReady {
             let position = playbackPosition
@@ -1484,6 +1565,18 @@ final class NativePlayer {
            current?.offline != true, index + 1 < tracks.count {
             recovery.cancel(resetBudget: true)
             switchDirectly(to: index + 1)
+            return
+        }
+        // Try the same track using the other existing route, including fallback
+        // from the optional quality endpoint. Do not lose the saved playhead.
+        if wantsPlay, let track = current, player.currentItem?.asset is AVURLAsset,
+           let asset = player.currentItem?.asset as? AVURLAsset, !asset.url.isFileURL,
+           advanceStreamRoute(for: track) {
+            recovery.cancel()
+            let position = requestedPosition
+            load(position: position, recovering: true)
+            error = "Переключаем аудиопоток: " + routeLabel(track)
+            publish()
             return
         }
         if wantsPlay, current?.offline != true, PlaybackRecovery.isTransient(failure),
@@ -1506,11 +1599,12 @@ final class NativePlayer {
                 publish()
                 return
             }
-            if wantsPlay && skipUnavailable(at: index, whileCurrentPlays: false) { return }
+            // Network/HTTP failures must not drain the queue by silently skipping.
+            if wantsPlay, current?.offline == true, skipUnavailable(at: index, whileCurrentPlays: false) { return }
             wantsPlay = false
             error = current?.offline == true
                 ? "Скачанный аудиофайл не воспроизводится. Доступных следующих треков нет."
-                : "Трек недоступен. Других доступных треков в очереди нет."
+                : "Не удалось получить аудио. Нажми воспроизведение для повторной попытки."
         }
         if !wantsPlay { endBackgroundHandoff() }
         publish()
@@ -1559,6 +1653,7 @@ final class NativePlayer {
             publish(); return
         }
         let rebuild = player.currentItem == nil || player.currentItem?.status == .failed || recovery.pending || !error.isEmpty
+        if rebuild && !recovery.pending { failedStreamRoutes[current.id] = nil }
         recovery.cancel(resetBudget: true)
         resumeAfterInterruption = false
         wantsPlay = true; ended = false; error = ""
@@ -1702,6 +1797,7 @@ final class NativePlayer {
         eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; enginePlayback.stop(); player.isMuted = false
         artwork = nil; artworkImage = nil; artworkTrackID = nil; artworkIdentity = nil; artworkResolution = 0
         pausedBufferRequested = false; cancelPausedWarmup(clear: true)
+        streamRouteOverrides.removeAll(); failedStreamRoutes.removeAll(); recentStreamFiles.removeAll(); lastAudioFailure = ""; diagnosticsTrack = ""
         tracks = []; queuedIDs.removeAll(); waitingForReady = false; requestedPosition = 0; lastPosition = 0; error = ""
         queueRevision += 1; player.replaceCurrentItem(with: nil)
         pendingWaveAudio = nil; activeWaveAudio = nil
