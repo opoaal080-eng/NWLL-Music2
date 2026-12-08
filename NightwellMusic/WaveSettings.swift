@@ -69,9 +69,9 @@ enum HolidayWave {
                        "frosty the snowman", "santa tell me", "звенит январская вьюга",
                        "новый год к нам мчится", "расскажи снегурочка"]
         let padded = " " + name + " "
-        if phrases.contains(where: { padded.contains(" " + $0 + " ") }) { return true }
-        if name.hasPrefix("пять минут") && performer.contains("гурченко") { return true }
-        if name.hasPrefix("расскажи снегурочка") { return true }
+        if phrases.contains(where: { padded.contains(" " + normalized($0) + " ") }) { return true }
+        if name.hasPrefix(normalized("пять минут")) && performer.contains(normalized("гурченко")) { return true }
+        if name.hasPrefix(normalized("расскажи снегурочка")) { return true }
         return false
     }
 
