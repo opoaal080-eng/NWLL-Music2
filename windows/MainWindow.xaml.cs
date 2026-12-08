@@ -553,6 +553,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   var loud=new Slider{Minimum=0,Maximum=100,Value=normalization,TickFrequency=10,IsSnapToTickEnabled=true,Margin=new Thickness(0,4,0,8)};
   loud.ValueChanged+=(_,_)=>{normalization=(int)loud.Value;loudLabel.Text=$"Одинаковая громкость · {normalization}%";SaveSettings();};playback.Children.Add(loudLabel);playback.Children.Add(loud);
   playback.Children.Add(new TextBlock{Text="Выравнивает тихие и громкие записи. Для применения перезапусти приложение.",TextWrapping=TextWrapping.Wrap,Foreground=(Brush)FindResource("SecondaryBrush"),FontSize=12,LineHeight=19,Margin=new Thickness(0,4,0,4)});
+  AddCatalogExplicitPreference(playback);
   panel.Children.Add(SettingsCard(playback));
   panel.Children.Add(Label("ОФОРМЛЕНИЕ"));
   panel.Children.Add(SettingsCard(CreateVisualThemeSelector()));
@@ -571,5 +572,33 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   var panel=new StackPanel();panel.Children.Add(Label(title));panel.Children.Add(Label(hint));var value=new TextBox();panel.Children.Add(value);
   var save=new Button{Content="Сохранить",Style=(Style)FindResource("PrimaryButton"),Margin=new Thickness(0,20,0,0)};panel.Children.Add(save);var window=Sheet(title,panel,310);
   save.Click+=async(_,_)=>{save.IsEnabled=false;try{await Guard(()=>run(value.Text));window.Close();}finally{save.IsEnabled=true;}};
+ }
+
+ void AddCatalogExplicitPreference(StackPanel panel) {
+    var toggle=new CheckBox{Content="Исключать Explicit из рекомендаций",IsEnabled=false};
+    var hint=Label("Не влияет на избранное, плейлисты и ручной поиск.");
+    panel.Children.Add(toggle);panel.Children.Add(hint);
+    string owner=account;var client=api;
+    if(string.IsNullOrEmpty(owner)){hint.Text="Войди в аккаунт";return;}
+    bool SameAccount()=>account==owner&&ReferenceEquals(client,api);
+    async Task Load(){
+        try{
+            var data=await client.Request("api/catalog-cms/preferences");
+            if(!SameAccount())return;
+            toggle.IsChecked=data.GetProperty("exclude_explicit").GetBoolean();
+            toggle.IsEnabled=true;
+        }catch{hint.Text="Настройка недоступна на сервере";}
+    }
+    toggle.Loaded+=async(_,_)=>await Load();
+    toggle.Click+=async(_,_)=>{
+        bool wanted=toggle.IsChecked==true;toggle.IsEnabled=false;
+        try{
+            if(!SameAccount())return;
+            var data=await client.Request("api/catalog-cms/preferences","PUT",new{exclude_explicit=wanted});
+            if(!SameAccount())return;
+            toggle.IsChecked=data.GetProperty("exclude_explicit").GetBoolean();
+            hint.Text="Сохранено. Применяется к новым рекомендациям.";toggle.IsEnabled=true;
+        }catch{if(SameAccount()){toggle.IsChecked=!wanted;hint.Text="Не удалось сохранить настройку";toggle.IsEnabled=true;}}
+    };
  }
 }
