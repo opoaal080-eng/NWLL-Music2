@@ -808,7 +808,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         let preferred = replacementOrder("playlist|" + id)
         guard !preferred.isEmpty else { return tracks }
         let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let ids = ReplacementCollectionOrder.merge(canonical: tracks.map(\.id), preferred: preferred, newAtFront: false)
+        let ids = ReplacementCollectionOrder.merge(canonical: tracks.map(\.id), preferred: preferred, newAtFront: true)
         return ids.compactMap { byID[$0] }
     }
 
@@ -2779,16 +2779,31 @@ struct NightwellAccountDevicesResponse: Decodable {
         } catch { self.error = error.localizedDescription }
     }
     func add(_ track: Track, playlist: Playlist, remove: Bool = false) async {
+        let generation = sessionGeneration, server = origin, client = api
+        let path = "/api/playlists/" + playlist.id + "/tracks"
         do {
-            let _: OK = try await api.request("/api/playlists/" + playlist.id + "/tracks/" + track.id,
-                                              method: remove ? "DELETE" : "POST")
+            var before = cachedPlaylistTracks(playlist.id)
+            if !remove {
+                let snapshot: TrackResult = try await client.request(path, timeout: 10)
+                before = orderedPlaylistTracks(snapshot.tracks, playlist: playlist.id)
+            }
+            guard generation == sessionGeneration, server == origin else { return }
+            let _: OK = try await client.request(path + "/" + track.id, method: remove ? "DELETE" : "POST")
+            guard generation == sessionGeneration, server == origin else { return }
             if remove { forgetReplacementPosition(track.id, collection: "playlist|" + playlist.id) }
-            if var cached = cachedPlaylistTracks(playlist.id) {
-                cached.removeAll { $0.id == track.id }
-                if !remove { cached.append(track) }
+            if var cached = before {
+                if remove {
+                    cached.removeAll { $0.id == track.id }
+                } else if !cached.contains(where: { $0.id == track.id }) {
+                    cached.insert(track, at: 0)
+                    saveReplacementOrder(cached.map(\.id), collection: "playlist|" + playlist.id)
+                }
                 persistPlaylistTracks(cached, playlist: playlist.id)
             }
-        } catch { self.error = error.localizedDescription }
+            objectWillChange.send()
+        } catch {
+            if generation == sessionGeneration, server == origin { self.error = error.localizedDescription }
+        }
     }
     // Bulk copy confirms the destination's actual contents, without changing the source.
     @discardableResult
@@ -2848,6 +2863,14 @@ struct NightwellAccountDevicesResponse: Decodable {
             guard current(), !Task.isCancelled else { return nil }
             let after: TrackResult = try await client.request(path, timeout: 15)
             guard current() else { return nil }
+            let priorIDs = Set(before.tracks.map(\.id))
+            let existing = orderedPlaylistTracks(before.tracks, playlist: target.id).map(\.id)
+            let confirmed = Set(after.tracks.map(\.id))
+            var seen = Set<String>()
+            let added = tracks.map(\.id).filter { !priorIDs.contains($0) && confirmed.contains($0) && seen.insert($0).inserted }
+            if !added.isEmpty {
+                saveReplacementOrder(Array(added.reversed()) + existing, collection: "playlist|" + target.id)
+            }
             persistPlaylistTracks(after.tracks, playlist: target.id)
             objectWillChange.send()
             return Set(after.tracks.map(\.id)).intersection(wanted).count
