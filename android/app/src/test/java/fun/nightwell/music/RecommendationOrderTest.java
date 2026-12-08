@@ -34,4 +34,17 @@ public class RecommendationOrderTest {
             Collections.emptySet(),Collections.singleton("artist"),"",s->s.id,s->s.title,s->s.artist);
         assertTrue(withoutArtist.isEmpty());
     }
+    @Test public void searchStopsAfterCompletedExactMatch(){
+        SearchRequestPlan p=new SearchRequestPlan(java.util.Arrays.asList("грустный дэнс","grustnyy dens"));
+        SearchRequestPlan.Request r=p.next(0);
+        assertNotNull(r);
+        p.received(r,false,true,0,0);
+        assertTrue(p.isComplete());assertNull(p.next(0));
+    }
+    @Test public void searchSupportsLayoutAndOriginalTitle(){
+        assertTrue(RecommendationOrder.searchScore("ghbdtn","привет","")>=9000);
+        assertTrue(RecommendationOrder.searchScore("Грустный дэнс","Грустный дэнс","Artist")>RecommendationOrder.searchScore("Грустный дэнс","Грустный дэнс remix","Artist"));
+        assertTrue(RecommendationOrder.searchQueries("Грустный дэнс").stream().anyMatch(s->s.equals("grustny dens")));
+        assertEquals(0,RecommendationOrder.searchScore("грустный дэнс","completely unrelated","Other"));
+    }
 }
