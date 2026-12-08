@@ -556,8 +556,7 @@ struct NativeRoot: View {
     private var artworkEdgeGlow: some View {
         NightwellArtworkEdgeGlow(
             clock: store.clock,
-            active: !settings && !fullPlayer &&
-                !navigationMenuPresented && !profilePresented && !store.authPresented
+            active: !fullPlayer && !store.authPresented
         )
         .ignoresSafeArea()
         .allowsHitTesting(false)
