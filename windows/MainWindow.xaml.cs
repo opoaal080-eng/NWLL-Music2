@@ -578,27 +578,30 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
     var toggle=new CheckBox{Content="Исключать Explicit из рекомендаций",IsEnabled=false};
     var hint=Label("Не влияет на избранное, плейлисты и ручной поиск.");
     panel.Children.Add(toggle);panel.Children.Add(hint);
-    string owner=account;var client=api;
-    if(string.IsNullOrEmpty(owner)){hint.Text="Войди в аккаунт";return;}
-    bool SameAccount()=>account==owner&&ReferenceEquals(client,api);
+    string owner="";NativeAPI? client=null;int revision=0;
+    bool SameAccount()=>account==owner&&ReferenceEquals(client,api)&&!string.IsNullOrEmpty(owner);
     async Task Load(){
+        int ticket=++revision;owner=account;client=api;
+        var active=client;toggle.IsEnabled=false;toggle.IsChecked=false;
+        if(string.IsNullOrEmpty(owner)||active==null){hint.Text="Войди в аккаунт";return;}
         try{
-            var data=await client.Request("api/catalog-cms/preferences");
-            if(!SameAccount())return;
+            var data=await active.Request("api/catalog-cms/preferences");
+            if(ticket!=revision||!SameAccount())return;
             toggle.IsChecked=data.GetProperty("exclude_explicit").GetBoolean();
-            toggle.IsEnabled=true;
-        }catch{hint.Text="Настройка недоступна на сервере";}
+            hint.Text="Не влияет на избранное, плейлисты и ручной поиск.";toggle.IsEnabled=true;
+        }catch{if(ticket==revision)hint.Text="Настройка недоступна на сервере";}
     }
-    toggle.Loaded+=async(_,_)=>await Load();
+    toggle.IsVisibleChanged+=async(_,_)=>{if(toggle.IsVisible)await Load();else{revision++;toggle.IsEnabled=false;}};
     toggle.Click+=async(_,_)=>{
         bool wanted=toggle.IsChecked==true;toggle.IsEnabled=false;
+        if(!SameAccount()){await Load();return;}
+        var active=client!;int ticket=++revision;
         try{
-            if(!SameAccount())return;
-            var data=await client.Request("api/catalog-cms/preferences","PUT",new{exclude_explicit=wanted});
-            if(!SameAccount())return;
+            var data=await active.Request("api/catalog-cms/preferences","PUT",new{exclude_explicit=wanted});
+            if(ticket!=revision||!SameAccount())return;
             toggle.IsChecked=data.GetProperty("exclude_explicit").GetBoolean();
             hint.Text="Сохранено. Применяется к новым рекомендациям.";toggle.IsEnabled=true;
-        }catch{if(SameAccount()){toggle.IsChecked=!wanted;hint.Text="Не удалось сохранить настройку";toggle.IsEnabled=true;}}
+        }catch{if(ticket==revision&&SameAccount()){toggle.IsChecked=!wanted;hint.Text="Не удалось сохранить настройку";toggle.IsEnabled=true;}}
     };
  }
 }
