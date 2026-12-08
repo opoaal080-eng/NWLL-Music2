@@ -86,7 +86,10 @@ struct Card: Identifiable {
 }
 struct LoginView: View {
     @EnvironmentObject var api: CatalogAPI
-    @State private var email = "", password = "", code = "", error = ""
+    @State private var email = ""
+    @State private var password = ""
+    @State private var code = ""
+    @State private var error = ""
     @State private var busy = false
     var body: some View {
         VStack(spacing: 20) {
@@ -101,9 +104,14 @@ struct LoginView: View {
 }
 struct CatalogHome: View {
     @EnvironmentObject var api: CatalogAPI
-    @State private var cards: [Card] = [], selection = Set<String>()
-    @State private var q = "", error = ""
-    @State private var more = false, busy = false, bulk = false, alias = false
+    @State private var cards: [Card] = []
+    @State private var selection = Set<String>()
+    @State private var q = ""
+    @State private var error = ""
+    @State private var more = false
+    @State private var busy = false
+    @State private var bulk = false
+    @State private var alias = false
     @State private var editing: Card?
     var body: some View {
         NavigationStack {
@@ -111,12 +119,7 @@ struct CatalogHome: View {
                 if !error.isEmpty { Text(error).foregroundStyle(.red) }
                 if busy { ProgressView() }
                 ForEach(cards) { c in
-                    Button { if bulk { if selection.contains(c.id) { selection.remove(c.id) } else if selection.count < 30 { selection.insert(c.id) } } else { editing = c } } label: {
-                        HStack {
-                            if bulk { Image(systemName: selection.contains(c.id) ? "checkmark.circle.fill" : "circle") }
-                            VStack(alignment: .leading, spacing: 5) { HStack { Text(c.title).font(.headline); if c.explicit { Text("E").font(.caption2.bold()).padding(3).background(.gray.opacity(0.35), in: RoundedRectangle(cornerRadius: 3)) } }; Text(c.artist).font(.subheadline).foregroundStyle(.secondary); Text(c.original["source"] as? String ?? "local").font(.caption2).foregroundStyle(.tertiary) }; Spacer(); if c.revision > 0 { Image(systemName: "checkmark.seal").foregroundStyle(.purple) }
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    trackRow(c)
                 }
                 if more { Button("Загрузить ещё") { Task { await load(reset: false) } }.disabled(busy) }
                 if !q.isEmpty { Button("Искать также у поставщиков") { Task { await remoteSearch() } }.disabled(busy) }
@@ -127,6 +130,14 @@ struct CatalogHome: View {
                 .sheet(isPresented: $alias, onDismiss: { Task { await load() } }) { ArtistEditor().environmentObject(api) }
                 .task { if cards.isEmpty { await load() } }
         }
+    }
+    private func trackRow(_ c: Card) -> some View {
+        Button { if bulk { if selection.contains(c.id) { selection.remove(c.id) } else if selection.count < 30 { selection.insert(c.id) } } else { editing = c } } label: {
+                        HStack {
+                            if bulk { Image(systemName: selection.contains(c.id) ? "checkmark.circle.fill" : "circle") }
+                            VStack(alignment: .leading, spacing: 5) { HStack { Text(c.title).font(.headline); if c.explicit { Text("E").font(.caption2.bold()).padding(3).background(.gray.opacity(0.35), in: RoundedRectangle(cornerRadius: 3)) } }; Text(c.artist).font(.subheadline).foregroundStyle(.secondary); Text(c.original["source"] as? String ?? "local").font(.caption2).foregroundStyle(.tertiary) }; Spacer(); if c.revision > 0 { Image(systemName: "checkmark.seal").foregroundStyle(.purple) }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
     }
     func load(reset: Bool = true) async {
         guard !busy else { return }; busy = true; defer { busy = false }
@@ -139,13 +150,24 @@ struct Editor: View {
     @EnvironmentObject var api: CatalogAPI
     @Environment(\.dismiss) var dismiss
     @State var card: Card
-    @State private var fields: [String: String] = [:], initial: [String: String] = [:]
-    @State private var flags: [String: Int] = [:], initialFlags: [String: Int] = [:]
-    @State private var photo: PhotosPickerItem?, artistPhoto: PhotosPickerItem?
-    @State private var error = "", preview = "", pending: [String: Any] = [:]
-    @State private var confirm = false, busy = false, history = false
-    @State private var mergeConfirm = false, mergeMessage = "", mergeTarget = "", targetPicker: String?
-    @State private var candidateQuery = "", candidates: [Card] = []
+    @State private var fields: [String: String] = [:]
+    @State private var initial: [String: String] = [:]
+    @State private var flags: [String: Int] = [:]
+    @State private var initialFlags: [String: Int] = [:]
+    @State private var photo: PhotosPickerItem?
+    @State private var artistPhoto: PhotosPickerItem?
+    @State private var error = ""
+    @State private var preview = ""
+    @State private var pending: [String: Any] = [:]
+    @State private var confirm = false
+    @State private var busy = false
+    @State private var history = false
+    @State private var mergeConfirm = false
+    @State private var mergeMessage = ""
+    @State private var mergeTarget = ""
+    @State private var targetPicker: String?
+    @State private var candidateQuery = ""
+    @State private var candidates: [Card] = []
     @State private var events: [[String: Any]] = []
     let keys = ["title", "artist", "album", "genre", "year", "cover_url", "artist_image_url", "duplicate_of", "audio_track_id"]
     var body: some View {
@@ -162,10 +184,46 @@ struct Editor: View {
                 .onAppear { reset() }.onChange(of: photo) { _, item in if let item { Task { await upload(item,"cover_url") } } }.onChange(of: artistPhoto) { _, item in if let item { Task { await upload(item,"artist_image_url") } } }
                 .alert("Опубликовать изменения?", isPresented: $confirm) { Button("Отмена", role: .cancel) {}; Button("Опубликовать") { Task { await publish() } } } message: { Text(preview) }
                 .confirmationDialog("Объединение записей", isPresented: $mergeConfirm, titleVisibility: .visible) { Button("Перенести ссылки", role: .destructive) { Task { await mergeRecords() } }; Button("Отмена", role: .cancel) {} } message: { Text(mergeMessage) }
-                .sheet(isPresented: Binding(get: { targetPicker != nil }, set: { if !$0 { targetPicker = nil } })) {
-                    NavigationStack { List { ForEach(candidates.filter { $0.id != card.id }) { candidate in Button { if let key = targetPicker { fields[key] = candidate.id }; targetPicker = nil } label: { VStack(alignment: .leading) { Text(candidate.title); Text(candidate.artist + " · " + (candidate.original["source"] as? String ?? "local")).font(.caption).foregroundStyle(.secondary) } } } }.searchable(text: $candidateQuery).onSubmit(of: .search) { Task { await searchCandidates() } }.task { await searchCandidates() }.navigationTitle("Выбор записи").toolbar { Button("Закрыть") { targetPicker = nil } } }
+                .sheet(isPresented: Binding(get: { targetPicker != nil }, set: { if !$0 { targetPicker = nil } })) { candidateSheet }
+                .sheet(isPresented: $history) { historySheet }
+        }
+    }
+    private var candidateSheet: some View {
+        NavigationStack {
+            List {
+                ForEach(candidates.filter { $0.id != card.id }) { candidate in
+                    Button {
+                        if let key = targetPicker { fields[key] = candidate.id }
+                        targetPicker = nil
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(candidate.title)
+                            Text(candidate.artist + " · " + (candidate.original["source"] as? String ?? "local")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                .sheet(isPresented: $history) { NavigationStack { List { ForEach(events.indices, id: \.self) { i in let e = events[i]; VStack(alignment: .leading) { Text("Версия \(e["revision"] as? Int ?? 0)"); Text(Date(timeIntervalSince1970: e["timestamp"] as? Double ?? 0), style: .date).font(.caption); Button("Отменить эту правку") { Task { await rollback(e) } }.disabled(busy) } } }.navigationTitle("История").toolbar { Button("Закрыть") { history = false } } } }
+            }
+            .searchable(text: $candidateQuery)
+            .onSubmit(of: .search) { Task { await searchCandidates() } }
+            .task { await searchCandidates() }
+            .navigationTitle("Выбор записи")
+            .toolbar { Button("Закрыть") { targetPicker = nil } }
+        }
+    }
+    private var historySheet: some View {
+        NavigationStack {
+            List {
+                ForEach(events.indices, id: \.self) { i in
+                    let e = events[i]
+                    VStack(alignment: .leading) {
+                        Text("Версия \(e["revision"] as? Int ?? 0)")
+                        Text(Date(timeIntervalSince1970: e["timestamp"] as? Double ?? 0), style: .date).font(.caption)
+                        Button("Отменить эту правку") { Task { await rollback(e) } }.disabled(busy)
+                    }
+                }
+            }
+            .navigationTitle("История")
+            .toolbar { Button("Закрыть") { history = false } }
         }
     }
     func searchCandidates() async { do { let j = try await api.request(api.prefix + "/tracks", query: [.init(name: "q", value: candidateQuery), .init(name: "limit", value: "50")]); candidates = (j["items"] as? [[String: Any]] ?? []).map(Card.init) } catch { self.error = error.localizedDescription } }
@@ -187,7 +245,11 @@ struct Editor: View {
 struct ArtistEditor: View {
     @EnvironmentObject var api: CatalogAPI
     @Environment(\.dismiss) var dismiss
-    @State private var original = "", name = "", image = "", error = ""
-    @State private var photo: PhotosPickerItem?, busy = false
+    @State private var original = ""
+    @State private var name = ""
+    @State private var image = ""
+    @State private var error = ""
+    @State private var photo: PhotosPickerItem?
+    @State private var busy = false
     var body: some View { NavigationStack { Form { Section("Объединение страниц") { TextField("Старое имя", text: $original); TextField("Основное имя", text: $name); PhotosPicker("Фото исполнителя", selection: $photo, matching: .images); if !image.isEmpty { Text("Фото загружено").foregroundStyle(.secondary) }; Text("Меняется отображаемое имя; ID треков остаются прежними.").font(.caption) }; Text(error).foregroundStyle(.red) }.navigationTitle("Исполнитель").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { Task { busy = true; defer { busy = false }; do { var p = ["original":original,"name":name]; if !image.isEmpty { p["artist_image_url"] = image }; _ = try await api.request(api.prefix + "/artist", method: "POST", body: p); dismiss() } catch { self.error = error.localizedDescription } } }.disabled(busy || original.isEmpty || name.isEmpty) } }.onChange(of: photo) { _, item in if let item { Task { busy = true; defer { busy = false }; do { image = try await api.image(item) } catch { self.error = error.localizedDescription } } } } } }
 }
