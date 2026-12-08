@@ -3066,7 +3066,15 @@ public final class MainActivity extends Activity {
                     .put("artist","Восстановленный исполнитель"));
                 navigate("Избранное");
             }else if(page!=null)navigate(page);}catch(JSONException e){throw new IllegalStateException(e);}}
-    String friendly(Exception error){if(error instanceof java.net.UnknownHostException||error instanceof java.net.ConnectException||error instanceof java.net.SocketTimeoutException)return "Нет соединения. Офлайн-файлы доступны в меню.";String message=error.getMessage();return message!=null&&!message.startsWith("Unable")&&message.length()<180?message:"Не удалось выполнить действие. Повтори попытку.";}
+    private static boolean containsMusicProvider(String value){
+        if(value==null)return false;
+        String t=value.toLowerCase(java.util.Locale.ROOT);
+        return t.contains("soundcloud")||t.contains("sound cloud")||t.contains("audius")||t.contains("sndcdn")||t.contains("саундклауд")||t.contains("саунд клауд")||t.equals("cloud")||t.equals("клауд");
+    }
+    private static String lyricsSheetTitle(String source){
+        return source==null||source.isEmpty()||containsMusicProvider(source)?"Текст песни":"Текст песни · "+source;
+    }
+    String friendly(Exception error){if(error instanceof java.net.UnknownHostException||error instanceof java.net.ConnectException||error instanceof java.net.SocketTimeoutException)return "Нет соединения. Офлайн-файлы доступны в меню.";String message=error.getMessage();if(containsMusicProvider(message))return "Музыкальный каталог временно недоступен. Повтори попытку.";return message!=null&&!message.startsWith("Unable")&&message.length()<180?message:"Не удалось выполнить действие. Повтори попытку.";}
     interface Work{JSONObject run()throws Exception;} interface Done{void run(JSONObject value);}
     void task(Work work,Done done){if(isDestroyed()||io.isShutdown())return;try{io.execute(()->{try{JSONObject value=work.run();ui.post(()->{if(!isDestroyed())done.run(value);});}catch(Exception ex){ui.post(()->{if(!isDestroyed()&&status!=null){if(deviceLimitError(ex))markDeviceLimit(friendly(ex));status.setText(friendly(ex));}});}});}catch(java.util.concurrent.RejectedExecutionException busy){if(status!=null)status.setText("Слишком много запросов. Повтори чуть позже.");}}
     // Fill a small playlist index one by one in a separate executor.
@@ -4548,7 +4556,7 @@ public final class MainActivity extends Activity {
         if(!currentID.equals(id))return;acceptLyrics(id,v);lyricLines=v.optBoolean("synced")?v.optJSONArray("lines"):null;lyricsTrack=id;activeLyric=-2;activeLyricWord=-2;
         lyricsScroll=new android.widget.ScrollView(this);lyricsText=text("",26);lyricsText.setGravity(Gravity.CENTER);lyricsText.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);lyricsText.setPadding(dp(22),dp(28),dp(22),dp(28));lyricsText.setLineSpacing(dp(16),1);lyricsScroll.addView(lyricsText);
         if(lyricLines==null||lyricLines.length()==0)lyricsText.setText(v.optString("plain",v.optString("message",lyricsPending(v)?"Ищем подходящий текст…":"Текст пока не найден")));
-        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Текст песни · "+v.optString("source")).setView(lyricsScroll).setPositiveButton("Закрыть",null).create();dialog.setOnDismissListener(d->{ui.removeCallbacks(lyricTicker);lyricsText=null;lyricsScroll=null;lyricLines=null;lyricLayoutTrack="";lyricDynamicSpans.clear();});styleSheet(dialog);dialog.show();status.setText("");syncLyrics(playback==null?0:playback.player.getCurrentPosition()/1000.0);ui.removeCallbacks(lyricTicker);ui.postDelayed(lyricTicker,160);
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle(lyricsSheetTitle(v.optString("source"))).setView(lyricsScroll).setPositiveButton("Закрыть",null).create();dialog.setOnDismissListener(d->{ui.removeCallbacks(lyricTicker);lyricsText=null;lyricsScroll=null;lyricLines=null;lyricLayoutTrack="";lyricDynamicSpans.clear();});styleSheet(dialog);dialog.show();status.setText("");syncLyrics(playback==null?0:playback.player.getCurrentPosition()/1000.0);ui.removeCallbacks(lyricTicker);ui.postDelayed(lyricTicker,160);
     });}
     // Build clickable lyric spans once per lyrics payload. Each word tick updates
     // only the existing paint spans, not the text, its layout, or the scroll offset.
@@ -4987,7 +4995,7 @@ public final class MainActivity extends Activity {
             for(int i=0;i<owned.length();i++){JSONObject item=owned.optJSONObject(i);if(item==null)continue;String id=item.optString("id");if(!id.matches("[A-Za-z0-9_-]+"))continue;try{JSONArray tracks=client.request("api/playlists/"+id+"/tracks").optJSONArray("tracks");if(containsTrack(tracks,old))matches.add(item);}catch(Exception ignored){}}
             ui.post(()->{if(isDestroyed()||!window.isShowing()||!owner.equals(user)||!server.equals(origin)||client!=api)return;note.setText(found.isEmpty()?"Подходящих записей пока нет.":"Выбери подходящий вариант.");
                 for(int i=0;i<Math.min(12,found.size());i++){JSONObject candidate=found.get(i);LinearLayout card=premiumCard(results,"");LinearLayout header=row();ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setBackground(fieldSurface(0x20ffffff,9));art.setClipToOutline(true);if(artworkCache!=null)artworkCache.load(art,server,candidate.optString("cover_url"));header.addView(art,new LinearLayout.LayoutParams(dp(44),dp(44)));
-                    LinearLayout info=column();info.setPadding(dp(10),0,0,0);info.addView(text(candidate.optString("title"),15));TextView sub=text(candidate.optString("artist")+" · "+candidate.optString("source","Каталог"),12);sub.setTextColor(0xaaffffff);info.addView(sub);header.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+                    LinearLayout info=column();info.setPadding(dp(10),0,0,0);info.addView(text(candidate.optString("title"),15));TextView sub=text(candidate.optString("artist"),12);sub.setTextColor(0xaaffffff);info.addView(sub);header.addView(info,new LinearLayout.LayoutParams(0,-2,1));
                     TextView audition=action("▶",()->{if(playback!=null&&owner.equals(user)&&server.equals(origin)){if(queue.length()==0){play(candidate,new JSONArray().put(candidate),false);return;}if(playback.previewReplacement(candidate)){queue=new JSONObjectSafe(playback.snapshot(true)).tracks();updatePlayback();}else note.setText("Не удалось открыть запись.");}});audition.setContentDescription("Послушать");header.addView(audition,new LinearLayout.LayoutParams(dp(44),dp(44)));card.addView(header);
                     TextView replace=sheetAction("Заменить",()->{
                         java.util.ArrayList<String> labels=new java.util.ArrayList<>(),targets=new java.util.ArrayList<>();
