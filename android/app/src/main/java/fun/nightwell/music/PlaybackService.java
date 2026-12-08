@@ -68,7 +68,7 @@ public final class PlaybackService extends MediaSessionService {
     private long preferredPreloadUs() {
         // Keep native Media3 preloading, not an additional download/decoder.
         // On metered or unknown networks use the smaller existing budget.
-        return unmeteredConnection() ? 12_000_000L : 5_000_000L;
+        return unmeteredConnection() ? 15_000_000L : 8_000_000L;
     }
 
     // Share the actual prepared media source with the sole audible ExoPlayer.
@@ -353,37 +353,53 @@ public final class PlaybackService extends MediaSessionService {
         lastGoodPositionMs = Math.max(lastGoodPositionMs,current);
         pausedPositionMs = lastGoodPositionMs;
     }
-    // Prefetch a small cacheable FILE prefix only. Signed HLS playlists remain fresh.
-    // Never compete with the current track until it has an adequate buffer.
+    // Real audio bytes are cached under the same account/URL key used by Media3.
+    // The current track always gets priority; only one bounded worker runs.
+    private volatile boolean audioPrefetchActive;
+    private String audioPrefetchKey="";
+    private long audioPrefetchRetryAt;
     private void scheduleNextFilePrefetch() {
-        final int generation = ++audioPrefetchGeneration;
-        waveHandler.postDelayed(() -> {
-            if (generation != audioPrefetchGeneration || !player.isPlaying()
-                    || player.getTotalBufferedDuration() < 8000 || cachedSources == null) return;
-            int next = player.getNextMediaItemIndex();
-            if (next == C.INDEX_UNSET) return;
-            MediaItem item = player.getMediaItemAt(next);
-            if (item.localConfiguration == null || MimeTypes.APPLICATION_M3U8.equals(item.localConfiguration.mimeType)) return;
-            Uri uri = item.localConfiguration.uri;
-            if (!"https".equals(uri.getScheme()) || !ServerAddress.sameOrigin(origin, uri.toString())
-                    || uri.getPath() == null || !uri.getPath().startsWith("/api/stream/")) return;
-            audioPrefetchIO.execute(() -> {
-                if (generation != audioPrefetchGeneration) return;
-                DataSource reader = cachedSources.createDataSource();
-                try {
-                    reader.open(new DataSpec.Builder().setUri(uri).setLength(65536).build());
-                    byte[] bytes = new byte[8192];
-                    int remaining = 65536, n;
-                    while (remaining > 0 && generation == audioPrefetchGeneration
-                            && (n = reader.read(bytes, 0, Math.min(bytes.length, remaining))) != C.RESULT_END_OF_INPUT) {
-                        if (n <= 0) break;
-                        remaining -= n;
-                    }
-                } catch (Exception ignored) {
-                    // Prefetch must never prevent normal playback.
-                } finally { try { reader.close(); } catch (Exception ignored) {} }
-            });
-        }, 850);
+        if(player==null||!player.isPlaying()||nextPreparing||cachedSources==null||audioCache==null)return;
+        long remaining=player.getDuration()==C.TIME_UNSET?Long.MAX_VALUE:
+            Math.max(0,player.getDuration()-player.getCurrentPosition());
+        if(player.getTotalBufferedDuration()<Math.min(6000,remaining))return;
+        int next=player.getNextMediaItemIndex();
+        if(next==C.INDEX_UNSET||next==player.getCurrentMediaItemIndex())return;
+        MediaItem item=player.getMediaItemAt(next);
+        if(item.localConfiguration==null||MimeTypes.APPLICATION_M3U8.equals(item.localConfiguration.mimeType))return;
+        Uri uri=item.localConfiguration.uri;
+        if(!"https".equals(uri.getScheme())||!ServerAddress.sameOrigin(origin,uri.toString())||
+            uri.getPath()==null||!uri.getPath().startsWith("/api/stream/"))return;
+        final String scope=cacheScope,key=scope+"|"+uri.toString();
+        final int budget=unmeteredConnection()?768*1024:256*1024;
+        if(!key.equals(audioPrefetchKey)){
+            audioPrefetchGeneration++;audioPrefetchKey=key;audioPrefetchRetryAt=0;
+        }
+        if(audioPrefetchActive||android.os.SystemClock.elapsedRealtime()<audioPrefetchRetryAt)return;
+        if(audioCache.getCachedBytes(key,0,budget)>=budget)return;
+        final int generation=audioPrefetchGeneration;
+        audioPrefetchActive=true;
+        audioPrefetchRetryAt=android.os.SystemClock.elapsedRealtime()+8000;
+        audioPrefetchIO.execute(()->{
+            DataSource reader=null;
+            try{
+                if(generation!=audioPrefetchGeneration||!scope.equals(cacheScope))return;
+                reader=cachedSources.createDataSource();
+                reader.open(new DataSpec.Builder().setUri(uri).setLength(budget).build());
+                byte[] bytes=new byte[16384];
+                int remainingBytes=budget;
+                while(remainingBytes>0&&generation==audioPrefetchGeneration&&scope.equals(cacheScope)){
+                    int n=reader.read(bytes,0,Math.min(bytes.length,remainingBytes));
+                    if(n<=0)break;
+                    remainingBytes-=n;
+                }
+            }catch(Exception ignored){
+                // Prefetch failure never blocks the normal player.
+            }finally{
+                if(reader!=null)try{reader.close();}catch(Exception ignored){}
+                audioPrefetchActive=false;
+            }
+        });
     }
     private float baseVolume=1f;
     private float trackVolume=1f;
@@ -413,7 +429,7 @@ public final class PlaybackService extends MediaSessionService {
     private final com.google.common.util.concurrent.ListeningExecutorService artworkIO = com.google.common.util.concurrent.MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
     private final Handler waveHandler = new Handler(Looper.getMainLooper());
     private final Runnable waveTick = new Runnable() { public void run() {
-        tickListening();persistPlayback(false);refillWave();waveHandler.postDelayed(this,5000);
+        tickListening();persistPlayback(false);refillWave();scheduleNextFilePrefetch();waveHandler.postDelayed(this,2500);
     }};
     private final Runnable fadeTick = new Runnable() { public void run() {
         if(player==null || !player.isPlaying())return;
@@ -590,6 +606,7 @@ public final class PlaybackService extends MediaSessionService {
                     // Do not interfere with an explicit prepared-source handoff.
                     if(pendingNextItem==null&&handedOffItem==null)
                         player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
+                    scheduleNextFilePrefetch();
                 }
                 waveHandler.removeCallbacks(fadeTick);if(playing)waveHandler.post(fadeTick);
             }
@@ -603,6 +620,7 @@ public final class PlaybackService extends MediaSessionService {
             }
             @Override public void onPlayWhenReadyChanged(boolean ready,int reason) {
                 if(!ready){
+                    audioPrefetchGeneration++;
                     networkResume.cancel();cancelPreparedNext();
                     cancelBufferingWatchdog();
                     capturePausePosition();
@@ -616,7 +634,7 @@ public final class PlaybackService extends MediaSessionService {
                     readyAfterMs=Math.max(0,android.os.SystemClock.elapsedRealtime()-startupAt);
                 if(state==Player.STATE_BUFFERING && audibleAfterMs>=0 && player.getPlayWhenReady())
                     bufferingStalls++;
-                if(state==Player.STATE_BUFFERING){if(!nextPreparing)cancelPreparedNext();watchBuffering();}
+                if(state==Player.STATE_BUFFERING){audioPrefetchGeneration++;if(!nextPreparing)cancelPreparedNext();watchBuffering();}
                 else {
                     cancelBufferingWatchdog();
                     if(state==Player.STATE_READY){
@@ -855,7 +873,7 @@ public final class PlaybackService extends MediaSessionService {
             if(!account.matches("[A-Za-z0-9_-]{1,80}"))account=String.valueOf(NativeAPI.cookie(this,nextOrigin));
             byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest((nextOrigin+"|"+account).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder scope=new StringBuilder();for(byte value:digest)scope.append(String.format("%02x",value&255));
-            cacheScope=scope.toString();origin=nextOrigin;error="";
+            audioPrefetchGeneration++;cacheScope=scope.toString();origin=nextOrigin;error="";
             boolean nextWave=data.optBoolean("wave",false)&&!ChildPlaybackPolicy.read(this).enabled;
             waveSettings=new WaveSettings(data.optJSONObject("wave_preferences")==null?new JSONObject():data.optJSONObject("wave_preferences"));
             JSONArray seedArtists=data.optJSONArray("wave_seed_artists");
