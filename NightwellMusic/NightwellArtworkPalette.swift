@@ -353,9 +353,10 @@ struct NightwellArtworkEdgeGlow: View {
         let phase = phase(at: now)
         let energy = weights.perimeter > 0.01 && active && playing && !reduceMotion ? audioEnergy() : 0
         let strength = intensity * (appearance == .winter ? 0.67 : 1.0)
-        Canvas(opaque: false, rendersAsynchronously: false) { context, size in
+        let reduced = reduceMotion
+        Canvas(opaque: false, rendersAsynchronously: true) { context, size in
             draw(context: context, size: size, colors: colors,
-                 weights: weights, phase: phase, strength: strength, energy: energy)
+                 weights: weights, phase: phase, strength: strength, energy: energy, reduced: reduced)
         }
         // A view-owned cancellable task is recreated whenever foreground,
         // placement or playback changes. It never relies on a paused
@@ -381,7 +382,7 @@ struct NightwellArtworkEdgeGlow: View {
         let transitionDeadline = now + 1.35
         while !Task.isCancelled {
             let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-            let interval: UInt64 = (!request.active || lowPower) ? 66_666_667 : (request.playing ? 33_333_333 : 50_000_000)
+            let interval: UInt64 = (!request.active || lowPower) ? 100_000_000 : (request.playing ? 33_333_333 : 66_666_667)
             do { try await Task.sleep(nanoseconds: interval) }
             catch { return }
             guard !Task.isCancelled else { return }
@@ -415,7 +416,7 @@ struct NightwellArtworkEdgeGlow: View {
     }
 
     private func draw(context: GraphicsContext, size: CGSize, colors: NightwellArtworkColors,
-                      weights: NightwellGlowWeights, phase: Double, strength: Double, energy: Double) {
+                      weights: NightwellGlowWeights, phase: Double, strength: Double, energy: Double, reduced: Bool) {
         let w = Double(size.width), h = Double(size.height)
         guard w > 1, h > 1 else { return }
         let short = min(w, h)
@@ -428,39 +429,41 @@ struct NightwellArtworkEdgeGlow: View {
         if weights.perimeter > 0.001 {
             let alpha = weights.perimeter * strength
             let radius = short * 0.96
+            let peak = min(0.72, (0.46 + energy * 0.12) * alpha)
+            let primaryGradient = glowGradient(main, opacity: peak)
+            let secondaryGradient = glowGradient(alternate, opacity: peak)
             for index in 0..<6 {
                 let position = perimeterPoint(phase + Double(index) / 6, width: w, height: h)
-                let tint = index.isMultiple(of: 2) ? main : alternate
-                let peak = min(0.72, (0.46 + energy * 0.12) * alpha)
-                light(context, bounds: bounds, tint: tint, center: position,
-                      radius: radius, opacity: peak)
+                light(context, bounds: bounds, gradient: index.isMultiple(of: 2) ? primaryGradient : secondaryGradient,
+                      center: position, radius: radius)
             }
             // A restrained base wash fills the gaps between moving edge lights.
+            let wash = glowGradient(main, opacity: min(0.32, 0.19 * alpha))
             for x in [0.0, w] {
-                light(context, bounds: bounds, tint: main, center: CGPoint(x: x, y: h * 0.5),
-                      radius: short * 0.78, opacity: min(0.32, 0.19 * alpha))
+                light(context, bounds: bounds, gradient: wash, center: CGPoint(x: x, y: h * 0.5),
+                      radius: short * 0.78)
             }
         }
 
         if weights.top > 0.001 {
             endGlow(context, bounds: bounds, main: main, alternate: alternate,
-                    width: w, height: h, upper: true, phase: phase, strength: weights.top * strength)
+                    width: w, height: h, upper: true, phase: phase, strength: weights.top * strength, reduced: reduced)
         }
         if weights.bottom > 0.001 {
             endGlow(context, bounds: bounds, main: main, alternate: alternate,
-                    width: w, height: h, upper: false, phase: phase, strength: weights.bottom * strength)
+                    width: w, height: h, upper: false, phase: phase, strength: weights.bottom * strength, reduced: reduced)
         }
     }
 
     private func endGlow(_ context: GraphicsContext, bounds: Path, main: Color, alternate: Color,
-                         width w: Double, height h: Double, upper: Bool, phase: Double, strength: Double) {
+                         width w: Double, height h: Double, upper: Bool, phase: Double, strength: Double, reduced: Bool) {
         let y = upper ? 0.0 : h
         let innerY = upper ? h * 0.12 : h * 0.88
         let short = min(w, h)
         let angle = phase * 2 * Double.pi
-        let wave = reduceMotion ? 0.0 : sin(angle)
-        let drift = reduceMotion ? 0.0 : cos(angle)
-        let secondaryWave = reduceMotion ? 0.0 : sin(angle + .pi * 0.67)
+        let wave = reduced ? 0.0 : sin(angle)
+        let drift = reduced ? 0.0 : cos(angle)
+        let secondaryWave = reduced ? 0.0 : sin(angle + .pi * 0.67)
         let direction = upper ? 1.0 : -1.0
         // Keep the original top/bottom falloff and brightness, moving the
         // light centers gently within their existing edge region.
@@ -478,8 +481,7 @@ struct NightwellArtworkEdgeGlow: View {
               radius: short * 0.64, opacity: min(0.65, 0.42 * strength))
     }
 
-    private func light(_ context: GraphicsContext, bounds: Path, tint: Color,
-                       center: CGPoint, radius: Double, opacity: Double) {
+    private func glowGradient(_ tint: Color, opacity: Double) -> Gradient {
         let stops: [Gradient.Stop] = [
             .init(color: tint.opacity(opacity), location: 0),
             .init(color: tint.opacity(opacity * 0.62), location: 0.24),
@@ -487,8 +489,17 @@ struct NightwellArtworkEdgeGlow: View {
             .init(color: tint.opacity(opacity * 0.025), location: 0.86),
             .init(color: tint.opacity(0), location: 1)
         ]
-        context.fill(bounds, with: .radialGradient(Gradient(stops: stops),
-            center: center, startRadius: 0, endRadius: radius))
+        return Gradient(stops: stops)
+    }
+
+    private func light(_ context: GraphicsContext, bounds: Path, tint: Color,
+                       center: CGPoint, radius: Double, opacity: Double) {
+        light(context, bounds: bounds, gradient: glowGradient(tint, opacity: opacity), center: center, radius: radius)
+    }
+
+    private func light(_ context: GraphicsContext, bounds: Path, gradient: Gradient,
+                       center: CGPoint, radius: Double) {
+        context.fill(bounds, with: .radialGradient(gradient, center: center, startRadius: 0, endRadius: radius))
     }
 
     private func perimeterPoint(_ phase: Double, width w: Double, height h: Double) -> CGPoint {
