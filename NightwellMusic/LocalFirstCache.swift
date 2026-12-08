@@ -5,10 +5,17 @@ import SQLite3
 /// The database contains no credentials or audio; it can be rebuilt from the API.
 final class LocalFirstCache: @unchecked Sendable {
     static let shared = LocalFirstCache()
+    static let playlists = LocalFirstCache(file: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first?.appendingPathComponent("NightwellLocalFirst", isDirectory: true).appendingPathComponent("playlists.sqlite"),
+        maxPayload: 16_000_000, maxEntries: 64, maxTotal: 128_000_000)
     private let file: URL?
+    private let maxPayload: Int
+    private let maxEntries: Int
+    private let maxTotal: Int
     private let lock = NSLock()
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    init(file: URL? = nil) {
+    init(file: URL? = nil, maxPayload: Int = 4_000_000, maxEntries: Int = 16, maxTotal: Int = 64_000_000) {
+        self.maxPayload = maxPayload; self.maxEntries = maxEntries; self.maxTotal = maxTotal
         if let file { self.file = file }
         else {
             self.file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -47,13 +54,13 @@ final class LocalFirstCache: @unchecked Sendable {
             guard sqlite3_bind_text(statement, 1, key, -1, transient) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_ROW else { return nil }
             let length = Int(sqlite3_column_bytes(statement, 0))
-            guard length > 0, length <= 4_000_000, let bytes = sqlite3_column_blob(statement, 0) else { return nil }
+            guard length > 0, length <= maxPayload, let bytes = sqlite3_column_blob(statement, 0) else { return nil }
             return Data(bytes: bytes, count: length)
         }
     }
     @discardableResult
     func write(_ data: Data, key: String) -> Bool {
-        guard !data.isEmpty, data.count <= 4_000_000 else { return false }
+        guard !data.isEmpty, data.count <= maxPayload else { return false }
         return withDatabase { db -> Bool? in
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO snapshot(key,payload,updated) VALUES(?,?,?)", -1, &statement, nil) == SQLITE_OK,
@@ -63,7 +70,8 @@ final class LocalFirstCache: @unchecked Sendable {
                   data.withUnsafeBytes({ sqlite3_bind_blob(statement, 2, $0.baseAddress, Int32($0.count), transient) }) == SQLITE_OK,
                   sqlite3_bind_double(statement, 3, Date().timeIntervalSince1970) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else { return false }
-            _ = sqlite3_exec(db, "DELETE FROM snapshot WHERE key NOT IN (SELECT key FROM snapshot ORDER BY updated DESC LIMIT 16)", nil, nil, nil)
+            _ = sqlite3_exec(db, "DELETE FROM snapshot WHERE key NOT IN (SELECT key FROM snapshot ORDER BY updated DESC LIMIT \(maxEntries))", nil, nil, nil)
+            _ = sqlite3_exec(db, "DELETE FROM snapshot WHERE key IN (SELECT key FROM (SELECT key,SUM(length(payload)) OVER (ORDER BY updated DESC,key) AS running_total FROM snapshot) WHERE running_total > \(maxTotal))", nil, nil, nil)
             return true
         } ?? false
     }
