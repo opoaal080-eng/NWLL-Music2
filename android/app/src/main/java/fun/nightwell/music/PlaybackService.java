@@ -315,7 +315,7 @@ public final class PlaybackService extends MediaSessionService {
             }
             bufferingRecoveries++;
             long position=Math.max(0,player.getCurrentPosition());
-            error="Долгая буферизация. Переподключаем аудиопоток…";
+            error="Долгая буферизация. Повторяем загрузку…";
             player.seekTo(player.getCurrentMediaItemIndex(),position);
             player.prepare();
             player.play();
@@ -331,11 +331,7 @@ public final class PlaybackService extends MediaSessionService {
     String playbackDiagnostics() {
         String prepared = readyAfterMs < 0 ? "…" : String.format(java.util.Locale.ROOT, "%.2f с", readyAfterMs / 1000.0);
         String sounded = audibleAfterMs < 0 ? "…" : String.format(java.util.Locale.ROOT, "%.2f с", audibleAfterMs / 1000.0);
-        MediaItem item=player==null?null:player.getCurrentMediaItem();
-        String route=item==null||item.localConfiguration==null?"—":
-            "file".equals(item.localConfiguration.uri.getScheme())?"Локальный файл":
-            MimeTypes.APPLICATION_M3U8.equals(item.localConfiguration.mimeType)?"HLS":"HTTPS FILE (native)";
-        return route + " · Подготовка: " + prepared + " · Звук: " + sounded + " · Остановки: " + bufferingStalls;
+        return "Подготовка: " + prepared + " · Звук: " + sounded + " · Остановки: " + bufferingStalls;
     }
     private void beginTrackTiming(MediaItem track) {
         String id = track == null ? "" : track.mediaId;
