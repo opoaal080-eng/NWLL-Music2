@@ -8,11 +8,15 @@ enum NightwellSearch {
         let compact: String
         let tokens: [String]
         let title: TransferText.Title
+        let phonetic: String
+        let hasCyrillic: Bool
         init(_ raw: String) {
             text = TransferText.key(raw)
             compact = TransferText.compact(text)
             tokens = text.split(separator: " ").map(String.init)
             title = TransferText.title(raw)
+            phonetic = NightwellSearch.latinKey(raw)
+            hasCyrillic = NightwellSearch.cyrillic(raw)
         }
         func score(title rawTitle: String, artist rawArtist: String) -> Int {
             guard !compact.isEmpty else { return 0 }
@@ -45,6 +49,14 @@ enum NightwellSearch {
             }
             if n.hasPrefix(compact) { return 6800 - versionPenalty }
             if n.contains(compact) || a.contains(compact) { return 6000 - versionPenalty }
+            // Only transliterate across scripts, never let a phonetic match outrank the literal recording.
+            if compact.count >= 4, hasCyrillic != NightwellSearch.cyrillic(rawTitle) {
+                let latinTitle = NightwellSearch.latinKey(rawTitle)
+                let latinArtist = NightwellSearch.latinKey(rawArtist)
+                if !phonetic.isEmpty && (phonetic == latinTitle || phonetic == latinArtist + latinTitle || phonetic == latinTitle + latinArtist) {
+                    return 9400 - versionPenalty
+                }
+            }
             // Cheap trigrams reject unrelated catalogue entries before edit distance.
             // Very short queries deliberately do not use fuzzy matching.
             guard compact.count >= 5 else { return 0 }
@@ -74,7 +86,8 @@ enum NightwellSearch {
             let identity = id(value)
             guard seen.insert(identity).inserted else { continue }
             let score = wanted.score(title:title(value),artist:artist(value))
-            if !localOnly || score > 0 {
+            // A broad secondary query must not display unrelated tracks.
+            if score > 0 {
                 ranked.append((value,score,providerRanks[identity] ?? Int.max,priorityIDs.contains(identity),offset))
             }
         }
@@ -143,16 +156,18 @@ enum NightwellSearch {
         private var primaryCalls = 0
         private var fallback = false
         private var hasPrimaryMatch = false
+        private var completedStrong = Set<Int>()
         private var attempts: [Int:Int] = [:]
         private var failures: [Int:Int] = [:]
         private var readyAt: [Int:Double] = [:]
         private var completed = Set<Int>()
         var isComplete: Bool {
+            if completed.contains(0) && !completedStrong.isEmpty { return true }
             let offset = fallback ? queries.count : 0
-            return queries.indices.allSatisfy { completed.contains(offset + $0) }
+            return !queries.isEmpty && queries.indices.allSatisfy { completed.contains(offset + $0) }
         }
 
-        init(queries: [String], maxCalls: Int = 18) {
+        init(queries: [String], maxCalls: Int = 12) {
             self.queries = queries
             self.maxCalls = maxCalls
             // Keep at least one request per backup variant if the primary
@@ -161,6 +176,8 @@ enum NightwellSearch {
             queue = Array(queries.indices)
         }
         mutating func next(now: Double) -> Request? {
+            guard !queries.isEmpty else { return nil }
+            if completed.contains(0) && !completedStrong.isEmpty { return nil }
             if !fallback, queue.isEmpty || primaryCalls >= primaryBudget {
                 guard !hasPrimaryMatch || !queries.indices.allSatisfy({ completed.contains($0) }) else { return nil }
                 fallback = true
@@ -177,8 +194,12 @@ enum NightwellSearch {
         mutating func received(_ request: Request, pending: Bool, retryAfter: Double?,
                                relevant: Bool = false, now: Double) {
             if request.provider == "soundcloud", relevant { hasPrimaryMatch = true }
-            if !pending { completed.insert(request.priority); return }
-            if attempts[request.priority,default:0] < 9 {
+            if !pending {
+                completed.insert(request.priority)
+                if relevant { completedStrong.insert(request.priority) }
+                return
+            }
+            if attempts[request.priority,default:0] < 5 {
                 let delay = retryAfter.flatMap { $0.isFinite ? max(1,min(4,$0)) : nil } ?? 1.5
                 readyAt[request.priority] = now + delay
                 queue.append(request.priority)
@@ -186,11 +207,23 @@ enum NightwellSearch {
         }
         mutating func failed(_ request: Request, now: Double) {
             failures[request.priority,default:0] += 1
-            if failures[request.priority] == 1, attempts[request.priority,default:0] < 9 {
+            if failures[request.priority] == 1, attempts[request.priority,default:0] < 5 {
                 readyAt[request.priority] = now + 1.5
                 queue.append(request.priority)
             }
         }
+    }
+
+    static func cyrillic(_ value: String) -> Bool {
+        value.unicodeScalars.contains { (0x0400...0x052F).contains(Int($0.value)) }
+    }
+
+    static func latinKey(_ value: String) -> String {
+        let lower = value.lowercased().replacingOccurrences(of:"э",with:"е").replacingOccurrences(of:"ё",with:"е")
+        let latin = (lower.applyingTransform(.toLatin, reverse:false) ?? lower)
+            .folding(options:[.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX"))
+        return TransferText.compact(latin.replacingOccurrences(of:"j",with:"y")
+            .replacingOccurrences(of:"yy",with:"y").replacingOccurrences(of:"iy",with:"y"))
     }
 
     static func queries(_ raw: String) -> [String] {
@@ -198,17 +231,20 @@ enum NightwellSearch {
         let plain = literal.precomposedStringWithCompatibilityMapping
             .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
         let lower = plain.lowercased()
-        var candidates = [literal, plain, TransferText.cleanTitle(plain), TransferText.key(plain)]
-        // Common alternate spellings and provider-side transliterated titles.
-        candidates.append(lower.replacingOccurrences(of:"э",with:"е"))
-        candidates.append(lower.replacingOccurrences(of:"ё",with:"е"))
-        if let latin = lower.applyingTransform(.toLatin, reverse:false) {
+        var candidates = [literal]
+        // The v2 server already expands spellings and scans upstream pages.
+        // Use a few complementary alternatives only when the literal search fails.
+        candidates.append(lower.replacingOccurrences(of:"э",with:"е").replacingOccurrences(of:"ё",with:"е"))
+        if cyrillic(lower), let latin = lower.applyingTransform(.toLatin, reverse:false) {
             candidates.append(latin.folding(options:[.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX")))
         }
-        // Keep the original query first; a known recording alias is not a fabricated result.
-        if TransferText.key(plain) == TransferText.key("грустный дэнс") || TransferText.key(plain) == TransferText.key("грустный денс") {
-            candidates.insert("Artik Asti Артем Качер Грустный дэнс",at:1)
-            candidates.insert("Artik Asti Grustnyy Dens",at:2)
+        let en = Array("qwertyuiop[]asdfghjkl;'zxcvbnm,.")
+        let ru = Array("йцукенгшщзхъфывапролджэячсмитьбю")
+        let from = cyrillic(lower) ? ru : en
+        let to = cyrillic(lower) ? en : ru
+        let layout = Dictionary(uniqueKeysWithValues: zip(from,to))
+        if lower.count >= 4 {
+            candidates.append(String(lower.map { layout[$0] ?? $0 }))
         }
         for divider in [" - "," — "," – "] {
             if let range = literal.range(of:divider) {
@@ -217,16 +253,10 @@ enum NightwellSearch {
             }
         }
         let words = plain.split(separator:" ").map(String.init).filter { $0.count >= 4 }
-        if words.count >= 2 {
-            // If a misspelled word makes the provider's AND query empty, search
-            // the other distinctive words and rank the union against the full input.
-            candidates.append(words.suffix(2).joined(separator:" "))
-            candidates.append(words.last!)
-            candidates.append(words.first!)
-        }
+        if words.count >= 2 { candidates.append(words.last!) }
         var seen = Set<String>()
         return candidates.map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter {
             $0.count >= 2 && seen.insert($0.lowercased()).inserted
-        }.prefix(6).map { $0 }
+        }.prefix(4).map { $0 }
     }
 }
