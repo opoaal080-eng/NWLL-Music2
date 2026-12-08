@@ -132,6 +132,7 @@ struct TrackResult: Codable {
     var tracks: [Track]
     var message: String?
     var search_pending: Bool?
+    var search_limited: Bool? = nil
     var search_retry_after: Double?
     var search_message: String?
     var fast_index_ready: Bool? = nil
