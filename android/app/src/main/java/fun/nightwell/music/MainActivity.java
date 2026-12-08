@@ -382,7 +382,7 @@ public final class MainActivity extends Activity {
     private ScrollView playlistCollectionScroll;
     private int savedCollectionFirst, savedCollectionTop, savedPlaylistY;
     private String savedCollectionScreen = "";
-    private TextView status,miniTitle,miniArtist,miniPlay,miniPrev,miniNext,miniLike;
+    private TextView status,miniTitle,miniArtist,miniPlay,miniPrev,miniNext,miniLike,miniExplicit;
     private String lastNextLoadNotice="";
     private String lastDisplayedPlayerError="";
     private android.widget.ImageView miniCover;private CircularProgressRing miniProgressRing;
@@ -1238,7 +1238,7 @@ public final class MainActivity extends Activity {
         dock.setBackground(null);
         LinearLayout miniPage=row();miniPage.setGravity(Gravity.CENTER_VERTICAL);miniPage.setClickable(true);miniPage.setOnClickListener(v->openPlayer());
         miniCover=new android.widget.ImageView(this);miniCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);GradientDrawable coverShape=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff53565c,0xff24262c});coverShape.setCornerRadius(dp(14));miniCover.setBackground(coverShape);miniCover.setClipToOutline(true);miniCover.setOnClickListener(v->openPlayer());LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));coverParams.rightMargin=dp(7);miniPage.addView(miniCover,coverParams);
-        LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(landscape?12:14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(landscape?10:12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(miniTitle);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());miniPage.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout labels=column();miniTitle=text("Выбери трек",14);miniTitle.setMaxLines(1);miniTitle.setTextSize(landscape?12:14);miniTitle.setLetterSpacing(-.015f);miniTitle.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);miniArtist=text("Nightwell Music",12);miniArtist.setMaxLines(1);miniArtist.setTextSize(landscape?10:12);miniArtist.setLetterSpacing(.005f);miniArtist.setTextColor(0xa6ffffff);miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);LinearLayout miniTitleRow=row();miniTitleRow.setGravity(Gravity.CENTER_VERTICAL);miniTitleRow.addView(miniTitle,new LinearLayout.LayoutParams(0,-2,1));miniExplicit=playerExplicitBadge();miniExplicit.setVisibility(View.GONE);miniTitleRow.addView(miniExplicit);labels.addView(miniTitleRow);labels.addView(miniArtist);labels.setOnClickListener(v->openPlayer());miniPage.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         miniSwipe=newTrackCarousel(false,miniPage,landscape,14);dock.addView(miniSwipe,new LinearLayout.LayoutParams(0,-1,1));miniPrev=action("|‹",()->previous());miniPlay=action("▶",()->toggle());miniNext=action("›|",()->{nextTrack();});miniLike=action("♡",()->toggleFavorite(current()));miniLike.setTextColor(Color.WHITE);miniLike.setTextSize(19);miniPlay.setTextSize(23);miniNext.setTextSize(24);miniPlay.setPadding(0,0,0,0);miniNext.setPadding(0,0,0,0);miniPlay.setTextColor(0xffeeeeee);miniPlay.setBackground(null);miniPrev.setPadding(0,0,0,0);miniLike.setPadding(0,0,0,0);miniLike.setBackground(null);miniLike.setVisibility(current()==null?View.GONE:View.VISIBLE);dock.addView(miniLike,new LinearLayout.LayoutParams(dp(landscape?26:29),dp(44)));miniProgressRing=new CircularProgressRing(this);miniProgressRing.addView(miniPlay,new android.widget.FrameLayout.LayoutParams(-1,-1));dock.addView(miniProgressRing,new LinearLayout.LayoutParams(dp(landscape?40:48),dp(landscape?40:48)));
         FrameLayout dockContainer=new FrameLayout(this);
         dockContainer.setBackground(new MiniPlayerSurface(this));
@@ -4010,7 +4010,7 @@ public final class MainActivity extends Activity {
         if(queueChanged&&!user.isEmpty()&&!smokeMode){
             if(favoriteTracks.rememberLikedAndCount(queue,likes)>0)saveFavoriteIndex();
         }
-        JSONObject t=null;if(queueChanged){for(int i=0;i<queue.length();i++){JSONObject item=queue.optJSONObject(i);if(item!=null&&next.equals(item.optString("id"))){t=item;break;}}setLabel(miniTitle,t==null?"Выбери трек":catalogDisplayTitle(t, ""));setLabel(miniArtist,t==null?"Nightwell Music":t.optString("artist"));}if(miniLike!=null)miniLike.setVisibility(next.isEmpty()?View.GONE:View.VISIBLE);if(miniProgressRing!=null){
+        JSONObject t=null;if(queueChanged){for(int i=0;i<queue.length();i++){JSONObject item=queue.optJSONObject(i);if(item!=null&&next.equals(item.optString("id"))){t=item;break;}}setLabel(miniTitle,t==null?"Выбери трек":t.optString("title"));if(miniExplicit!=null)miniExplicit.setVisibility(t!=null&&t.optBoolean("explicit",false)?View.VISIBLE:View.GONE);setLabel(miniArtist,t==null?"Nightwell Music":t.optString("artist"));}if(miniLike!=null)miniLike.setVisibility(next.isEmpty()?View.GONE:View.VISIBLE);if(miniProgressRing!=null){
         boolean pending=state.optBoolean("nextPreparing");
         boolean buffering=state.optBoolean("buffering");
         miniProgressRing.setPlaybackState(
@@ -4135,7 +4135,7 @@ public final class MainActivity extends Activity {
         addPlayerArtwork(track,artworkColumn);
         LinearLayout metadata=row();metadata.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout names=column();
-        TextView title=text(catalogDisplayTitle(track, ""),20);title.setMaxLines(2);title.setLetterSpacing(-.025f);title.setLineSpacing(dp(2),1f);title.setAutoSizeTextTypeUniformWithConfiguration(17,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setPadding(0,dp(5),dp(4),dp(8));title.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.primary(this):Color.WHITE);names.addView(title);
+        TextView title=text(track.optString("title"),20);title.setMaxLines(2);title.setLetterSpacing(-.025f);title.setLineSpacing(dp(2),1f);title.setAutoSizeTextTypeUniformWithConfiguration(17,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setPadding(0,dp(5),dp(4),dp(8));title.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.primary(this):Color.WHITE);LinearLayout fullTitleRow=row();fullTitleRow.setGravity(Gravity.CENTER_VERTICAL);fullTitleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView fullExplicit=playerExplicitBadge();fullExplicit.setVisibility(track.optBoolean("explicit",false)?View.VISIBLE:View.GONE);fullTitleRow.addView(fullExplicit);names.addView(fullTitleRow);
         TextView artist=text(track.optString("artist")+"  ›",12);artist.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.progress(this):NightwellMaterial.secondary(this));artist.setMaxLines(1);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);artist.setPadding(dp(10),dp(5),dp(10),dp(5));artist.setBackground(touchSurface(0x14ffffff,20));artist.setOnClickListener(v->chooseArtist(track.optString("artist")));artist.setContentDescription("Открыть исполнителя");names.addView(artist);
         metadata.addView(names,new LinearLayout.LayoutParams(0,-2,1));
         fullLike=iconButton(likes.contains(track.optString("id"))?"♥":"♡",()->toggleFavorite(current()));
@@ -6470,5 +6470,14 @@ public final class MainActivity extends Activity {
                 });
             }catch(Exception error){ui.post(()->hint.setText("Настройка недоступна на сервере"));}
         }).start();
+    }
+
+    private TextView playerExplicitBadge(){
+        TextView badge=text("E",9);badge.setTextColor(Color.WHITE);
+        badge.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        badge.setPadding(dp(4),dp(2),dp(4),dp(2));badge.setGravity(Gravity.CENTER);
+        GradientDrawable bg=new GradientDrawable();bg.setColor(0x33ffffff);bg.setCornerRadius(dp(3));badge.setBackground(bg);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.leftMargin=dp(5);badge.setLayoutParams(lp);
+        badge.setContentDescription("Explicit");return badge;
     }
 }
