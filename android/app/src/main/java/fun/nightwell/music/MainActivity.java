@@ -348,7 +348,7 @@ public final class MainActivity extends Activity {
     private volatile int generation;
     private final LatestRequest waveRequest=new LatestRequest(),accountRequest=new LatestRequest();
     private JSONArray catalog=new JSONArray(),shown=new JSONArray(),playlists=new JSONArray(),queue=new JSONArray();
-    private final Set<String> likes=new HashSet<>();
+    private final Set<String> likes=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final FavoriteTracks favoriteTracks=new FavoriteTracks();
     private final Set<String> favoritePending=new HashSet<>();
     private final java.util.Map<String,Long> favoriteRecoveryAttempts=new java.util.HashMap<>();
@@ -3178,6 +3178,7 @@ public final class MainActivity extends Activity {
             scores.put(item.optString("id"),RecommendationOrder.searchScore(
                 query,item.optString("title"),item.optString("artist")));
         }
+        ranked.removeIf(item->scores.getOrDefault(item.optString("id"),0)<=0);
         ranked.sort((x,y)->{
             String a=x.optString("id"),b=y.optString("id");
             int relevance=Integer.compare(scores.getOrDefault(b,0),scores.getOrDefault(a,0));
@@ -3189,23 +3190,8 @@ public final class MainActivity extends Activity {
         return out;
     }
     private JSONArray matchingOwnTracks(String query,JSONArray playlistTracks){
-        JSONArray values=concatTracks(playlistTracks,catalog);
-        JSONArray result=new JSONArray();
-        String wanted=RecommendationOrder.key(query);
-        String[] words=query.trim().split("\\s+");
-        for(int i=0;i<values.length();i++){
-            JSONObject item=values.optJSONObject(i);if(item==null)continue;
-            String combined=RecommendationOrder.key(item.optString("title")+" "+item.optString("artist"));
-            boolean matches=combined.contains(wanted);
-            if(!matches&&words.length>1){
-                matches=true;
-                for(String part:words)if(!combined.contains(RecommendationOrder.key(part))){
-                    matches=false;break;
-                }
-            }
-            if(matches)result.put(item);
-        }
-        return rankOwnedSearch(result,query,playlistTracks);
+        // Use the same scoring for saved and external tracks, including phonetic matches.
+        return rankOwnedSearch(concatTracks(playlistTracks,catalog),query,playlistTracks);
     }
     private String hiddenRecommendationKey() { return origin + "|" + (user.isEmpty() ? "device" : user); }
     private String recentKey() { return origin + "|" + (user.isEmpty() ? "device" : user); }
@@ -3294,31 +3280,21 @@ public final class MainActivity extends Activity {
 
     private boolean hasStrongSearchMatch(JSONArray tracks,String query){
         if(tracks==null)return false;
-        String wanted=RecommendationOrder.key(query);
         for(int i=0;i<tracks.length();i++){
             JSONObject track=tracks.optJSONObject(i);if(track==null)continue;
-            String title=RecommendationOrder.key(track.optString("title")),artist=RecommendationOrder.key(track.optString("artist"));
-            if(title.equals(wanted)||(artist+title).equals(wanted)||(title+artist).equals(wanted))return true;
+            if(RecommendationOrder.searchScore(query,track.optString("title"),track.optString("artist"))>=9000)return true;
         }
         return false;
     }
-    private java.util.List<String> expandedSearchQueries(String query){
-        java.util.LinkedHashSet<String> variants=new java.util.LinkedHashSet<>();
-        variants.add(query);
-        String key=java.text.Normalizer.normalize(query,java.text.Normalizer.Form.NFKC).toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
-        if(RecommendationOrder.key(key).equals(RecommendationOrder.key("грустный дэнс"))||RecommendationOrder.key(key).equals(RecommendationOrder.key("грустный денс"))){
-            variants.add("Artik Asti Артем Качер Грустный дэнс");
-            variants.add("Artik Asti Grustnyy Dens");
+    private boolean mergeSearchRows(java.util.LinkedHashMap<String,JSONObject> pool,JSONArray rows){
+        boolean changed=false;
+        if(rows!=null)for(int i=0;i<rows.length();i++){
+            JSONObject track=rows.optJSONObject(i);if(track==null)continue;
+            String id=track.optString("id");if(id.isEmpty())continue;
+            JSONObject before=pool.get(id);
+            if(before==null||!before.toString().equals(track.toString())){pool.put(id,track);changed=true;}
         }
-        variants.add(key.replace('э','е').replace('ё','е'));
-        if(android.os.Build.VERSION.SDK_INT>=29){
-            try{variants.add(android.icu.text.Transliterator.getInstance("Any-Latin; Latin-ASCII").transliterate(key));}catch(Exception ignored){}
-        }
-        String[] words=key.split(" ");
-        if(words.length>=2){variants.add(words[words.length-1]);variants.add(words[0]);}
-        java.util.ArrayList<String> result=new java.util.ArrayList<>();
-        for(String v:variants)if(v.length()>=2&&result.size()<6)result.add(v);
-        return result;
+        return changed;
     }
     void search(String value) { search(value,0); }
     void search(String value,int attempt) {
@@ -3402,47 +3378,48 @@ public final class MainActivity extends Activity {
                         }catch(Exception ignored){if(gen!=generation)return;}
                     }
                     if(gen!=generation)return;
-                    JSONArray accumulated=concatTracks(own,cached,indexedTracks);
-                    java.util.List<String> variants=expandedSearchQueries(text);
-                    boolean incomplete=false;
-                    boolean primaryStrong=false;
-                    int calls=0;
-                    for(String provider:new String[]{"soundcloud","audius"}){
-                        if(provider.equals("audius")&&primaryStrong&&!incomplete)break;
-                        for(String variant:variants){
+                    java.util.LinkedHashMap<String,JSONObject> pool=new java.util.LinkedHashMap<>();
+                    mergeSearchRows(pool,concatTracks(own,cached,indexedTracks));
+                    SearchRequestPlan plan=new SearchRequestPlan(RecommendationOrder.searchQueries(text));
+                    JSONArray visible=rankOwnedSearch(new JSONArray(pool.values()),text,library);
+                    SearchRequestPlan.Request request;
+                    while((request=plan.next(SystemClock.elapsedRealtime()))!=null){
+                        if(gen!=generation)return;
+                        long until=SystemClock.elapsedRealtime()+request.delay;
+                        while(gen==generation&&SystemClock.elapsedRealtime()<until)Thread.sleep(100);
+                        if(gen!=generation)return;
+                        JSONObject response;
+                        try{
+                            response=api.search("api/tracks?q="+java.net.URLEncoder.encode(request.query,"UTF-8")+"&provider="+request.provider);
+                        }catch(Exception failed){
                             if(gen!=generation)return;
-                            if(calls>=18){incomplete=true;break;}
-                            String path="api/tracks?q="+java.net.URLEncoder.encode(variant,"UTF-8")+"&provider="+provider;
-                            boolean pending=true;
-                            for(int poll=0;poll<2&&pending&&calls<18;poll++){
-                                if(gen!=generation)return;
-                                JSONObject response;
-                                try{calls++;response=api.search(path);}catch(Exception failed){incomplete=true;break;}
-                                if(gen!=generation)return;
-                                JSONArray incoming=response.optJSONArray("tracks");
-                                accumulated=concatTracks(accumulated,incoming);
-                                final JSONArray visible=rankOwnedSearch(accumulated,text,library);
-                                final JSONArray artists=localArtistSuggestions(text,visible);
-                                if(provider.equals("soundcloud")&&hasStrongSearchMatch(incoming,text))primaryStrong=true;
+                            plan.failed(request,SystemClock.elapsedRealtime());
+                            android.util.Log.d("NightwellMusic","Track search request failed: "+failed.getClass().getSimpleName());
+                            continue;
+                        }
+                        if(gen!=generation)return;
+                        JSONArray incoming=response.optJSONArray("tracks");
+                        boolean pending=response.optBoolean("search_pending"),limited=response.optBoolean("search_limited");
+                        plan.received(request,pending||limited,hasStrongSearchMatch(incoming,text),
+                            response.optLong("search_retry_after",2)*1000,SystemClock.elapsedRealtime());
+                        if(mergeSearchRows(pool,incoming)){
+                            JSONArray updated=rankOwnedSearch(new JSONArray(pool.values()),text,library);
+                            if(!updated.toString().equals(visible.toString())){
+                                visible=updated;
+                                final JSONArray shownResult=visible,artists=localArtistSuggestions(text,visible);
                                 ui.post(()->{if(gen==generation&&screen.equals("Поиск")){
-                                    shown=visible;updateList();showArtistStrip(artists);status.setText("Ищем ещё треки…");
+                                    shown=shownResult;updateList();showArtistStrip(artists);status.setText("Ищем ещё треки…");
                                 }});
-                                pending=response.optBoolean("search_pending");
-                                if(pending&&poll==0&&calls<18){
-                                    long delay=Math.max(1000,Math.min(4000,response.optLong("search_retry_after",2)*1000));
-                                    long until=SystemClock.elapsedRealtime()+delay;
-                                    while(gen==generation&&SystemClock.elapsedRealtime()<until)Thread.sleep(100);
-                                }
                             }
-                            if(pending)incomplete=true;
                         }
                     }
-                    final JSONArray remote=rankOwnedSearch(accumulated,text,library);
+                    final JSONArray remote=visible;
                     final JSONArray remoteArtists=localArtistSuggestions(text,remote);
-                    final boolean complete=!incomplete;
+                    final boolean complete=plan.isComplete();
                     ui.post(()->{
                         if(gen!=generation||!screen.equals("Поиск"))return;
-                        shown=remote;updateList();showArtistStrip(remoteArtists);
+                        if(!shown.toString().equals(remote.toString())){shown=remote;updateList();}
+                        showArtistStrip(remoteArtists);
                         if(complete){searchCache.put(cacheKey,remote);searchCompletedAt.put(cacheKey,SystemClock.elapsedRealtime());}
                         status.setText(complete?(remote.length()==0?"Совпадений пока нет":""):"Не все источники завершили поиск. Можно повторить запрос");
                     });
