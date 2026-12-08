@@ -13,8 +13,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Nightwell Catalog
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        MARKETING_VERSION: '2.0'
-        CURRENT_PROJECT_VERSION: '1'
+        MARKETING_VERSION: '2.1'
+        CURRENT_PROJECT_VERSION: '2'
         SWIFT_VERSION: '5.0'
 schemes:
   NightwellCatalog:

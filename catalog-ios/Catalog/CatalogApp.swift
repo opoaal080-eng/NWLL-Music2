@@ -4,6 +4,7 @@ import UIKit
 
 struct CatalogError: LocalizedError {
     var message: String
+    var status: Int = 0
     var errorDescription: String? { message }
 }
 struct Card: Identifiable {
@@ -21,6 +22,12 @@ struct Card: Identifiable {
     var title: String { track["title"] as? String ?? "Без названия" }
     var artist: String { track["artist"] as? String ?? "" }
     var explicit: Bool { track["explicit"] as? Bool == true }
+    var artwork: String? { track["cover_url"] as? String }
+    var isPreview: Bool { track["_catalog_preview"] as? Bool == true }
+    static func preview(_ raw: [String: Any]) -> Card {
+        var item = raw; item["_catalog_preview"] = true
+        return Card(["track":item,"original":raw,"override":[:],"revision":0])
+    }
 }
 @MainActor final class CatalogAPI: ObservableObject {
     private let origin = URL(string: "https://music.nightwell.fun")!
@@ -33,7 +40,8 @@ struct Card: Identifiable {
         var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
         components.path = path; components.queryItems = query.isEmpty ? nil : query
         guard let url = components.url else { throw CatalogError(message: "Некорректный адрес") }
-        var r = URLRequest(url: url); r.httpMethod = method; r.timeoutInterval = 45
+        var r = URLRequest(url: url); r.httpMethod = method; r.timeoutInterval = 45; r.cachePolicy = .reloadIgnoringLocalCacheData
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token")
         if let upload {
             let boundary = UUID().uuidString
@@ -46,12 +54,35 @@ struct Card: Identifiable {
         }
         let (data, response) = try await session.data(for: r)
         guard let http = response as? HTTPURLResponse else { throw CatalogError(message: "Нет ответа сервера") }
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 401 && loggedIn { loggedIn = false; csrf = "" }
-            throw CatalogError(message: json["detail"] as? String ?? json["error"] as? String ?? "HTTP \(http.statusCode)")
+            throw CatalogError(message: json?["detail"] as? String ?? json?["error"] as? String ?? "HTTP \(http.statusCode)", status: http.statusCode)
         }
+        guard let json else { throw CatalogError(message: "Сервер вернул не JSON. Проверь адрес и обновление сервера.") }
         return json
+    }
+    private let artworkCache = NSCache<NSString, UIImage>()
+    func cover(_ path: String) async -> UIImage? {
+        guard let url = URL(string: path, relativeTo: origin)?.absoluteURL, url.scheme == "https", url.host == origin.host else { return nil }
+        if let image = artworkCache.object(forKey: url.absoluteString as NSString) { return image }
+        guard let (data, response) = try? await session.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200, data.count < 8_000_000, let image = UIImage(data: data) else { return nil }
+        artworkCache.setObject(image, forKey: url.absoluteString as NSString); return image
+    }
+    func page(_ query: String, offset: Int = 0) async throws -> ([Card], Bool, Int) {
+        let j = try await request(prefix + "/tracks", query: [.init(name:"q",value:query),.init(name:"offset",value:String(offset)),.init(name:"limit",value:"50")])
+        guard let items = j["items"] as? [[String:Any]] else { throw CatalogError(message:"Несовместимый ответ Catalog API. Обнови сервер.") }
+        return (items.map(Card.init).filter { !$0.id.isEmpty }, j["has_more"] as? Bool == true, j["total"] as? Int ?? items.count)
+    }
+    func detail(_ id: String) async throws -> Card {
+        let j = try await request(prefix + "/tracks/" + id)
+        let card = Card(j); guard card.id == id else { throw CatalogError(message:"Сервер не подтвердил запись каталога") }; return card
+    }
+    func searchRemote(_ query: String) async throws -> ([Card], Bool, Double, String) {
+        let j = try await request("/api/tracks", query:[.init(name:"q",value:query)])
+        guard let raw = j["tracks"] as? [[String:Any]] else { throw CatalogError(message:"Неизвестный формат ответа поиска") }
+        let messages = ["search_message","soundcloud_message","audius_message"].compactMap { j[$0] as? String }.filter { !$0.isEmpty }.joined(separator:" · ")
+        return (raw.map(Card.preview).filter { !$0.id.isEmpty },j["search_pending"] as? Bool == true,j["search_retry_after"] as? Double ?? 2,messages)
     }
     func login(email: String, password: String, code: String) async throws {
         let body: [String: Any]
@@ -84,6 +115,55 @@ struct Card: Identifiable {
     @StateObject private var api = CatalogAPI()
     var body: some Scene { WindowGroup { Group { if api.loggedIn { CatalogHome() } else { LoginView() } }.environmentObject(api).preferredColorScheme(.dark).tint(.purple) } }
 }
+
+private let catalogBackground = Color(red: 0.045, green: 0.047, blue: 0.058)
+private let catalogPanel = Color.white.opacity(0.065)
+private let catalogAccent = Color(red: 0.75, green: 0.64, blue: 1)
+struct CatalogSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(15).background(catalogPanel, in: RoundedRectangle(cornerRadius: 19))
+    }
+}
+extension View {
+    func catalogSurface() -> some View { modifier(CatalogSurface()) }
+}
+struct CatalogCover: View {
+    @EnvironmentObject private var api: CatalogAPI
+    let card: Card
+    var size: CGFloat = 56
+    @State private var image: UIImage?
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.09))
+            if let image { Image(uiImage: image).resizable().scaledToFill() }
+            else { Image(systemName: "music.note").font(.system(size: size * 0.36, weight: .medium)).foregroundStyle(.white.opacity(0.35)) }
+        }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
+        .task(id:card.artwork) { image = nil; if let path = card.artwork { let loaded = await api.cover(path); if !Task.isCancelled { image = loaded } } }
+    }
+}
+struct CatalogAction: View {
+    let title: String
+    var icon: String = "arrow.right"
+    var prominent = false
+    let action: () -> Void
+    var body: some View {
+        Button(action:action) {
+            HStack(spacing:10) { Image(systemName:icon); Text(title).fontWeight(.semibold); Spacer(minLength:0) }
+                .font(.subheadline).padding(14).foregroundStyle(prominent ? .black : .white)
+                .background(prominent ? Color.white : catalogPanel, in: RoundedRectangle(cornerRadius:14))
+        }.buttonStyle(.plain)
+    }
+}
+struct CatalogGroup<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment:.leading,spacing:12) {
+            if !title.isEmpty { Text(title.uppercased()).font(.caption.weight(.semibold)).tracking(1).foregroundStyle(.secondary) }
+            content
+        }.frame(maxWidth:.infinity,alignment:.leading).catalogSurface()
+    }
+}
 struct LoginView: View {
     @EnvironmentObject var api: CatalogAPI
     @State private var email = ""
@@ -92,14 +172,25 @@ struct LoginView: View {
     @State private var error = ""
     @State private var busy = false
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer(); Image(systemName: "waveform").font(.system(size: 65, weight: .light)).foregroundStyle(.purple)
-            Text("Nightwell Catalog").font(.largeTitle.bold()); Text("Управление музыкальным каталогом").foregroundStyle(.secondary)
-            if api.challenge == nil { TextField("Электронная почта", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never); SecureField("Пароль", text: $password) }
-            else { TextField("Код из письма", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode) }
-            Button(busy ? "Вход…" : "Войти") { Task { busy = true; defer { busy = false }; do { try await api.login(email: email, password: password, code: code); password = ""; error = "" } catch { self.error = error.localizedDescription } } }.buttonStyle(.borderedProminent).disabled(busy)
-            Text(error).font(.footnote).foregroundStyle(.red); Spacer()
-        }.textFieldStyle(.roundedBorder).padding(28)
+        ScrollView {
+            VStack(alignment:.leading,spacing:22) {
+                Image(systemName:"waveform").font(.system(size:48,weight:.medium)).foregroundStyle(catalogAccent).padding(.top,64)
+                VStack(alignment:.leading,spacing:6) {
+                    Text("Nightwell").font(.system(size:42,weight:.bold,design:.rounded))
+                    Text("Catalog").font(.system(size:42,weight:.light,design:.rounded)).foregroundStyle(catalogAccent)
+                    Text("Панель управления музыкой").font(.subheadline).foregroundStyle(.secondary)
+                }
+                VStack(spacing:12) {
+                    if api.challenge == nil {
+                        TextField("Электронная почта",text:$email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().catalogSurface()
+                        SecureField("Пароль",text:$password).catalogSurface()
+                    } else { TextField("Код из письма",text:$code).keyboardType(.numberPad).textContentType(.oneTimeCode).catalogSurface() }
+                    CatalogAction(title:busy ? "Вход…" : "Войти",icon:"arrow.right",prominent:true) { Task { busy=true; defer { busy=false }; do { try await api.login(email:email,password:password,code:code); password=""; error="" } catch { self.error=error.localizedDescription } } }.disabled(busy)
+                }
+                if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.orange).catalogSurface() }
+                Text("Доступ только для администраторов").font(.caption).foregroundStyle(.secondary)
+            }.padding(26)
+        }.background(catalogBackground.ignoresSafeArea())
     }
 }
 struct CatalogHome: View {
@@ -108,43 +199,188 @@ struct CatalogHome: View {
     @State private var selection = Set<String>()
     @State private var q = ""
     @State private var error = ""
+    @State private var status = ""
     @State private var more = false
     @State private var busy = false
     @State private var bulk = false
     @State private var alias = false
     @State private var editing: Card?
+    @State private var generation = UUID()
+    @State private var reload = 0
+    @State private var localOffset = 0
+    @State private var total = 0
+    @State private var cmsAvailable = true
+    @FocusState private var searchFocused: Bool
+    private var query: String { String(q.trimmingCharacters(in:.whitespacesAndNewlines).prefix(200)) }
+    private var searchKey: String { query + "|" + String(reload) }
     var body: some View {
-        NavigationStack {
-            List {
-                if !error.isEmpty { Text(error).foregroundStyle(.red) }
-                if busy { ProgressView() }
-                ForEach(cards) { c in
-                    trackRow(c)
-                }
-                if more { Button("Загрузить ещё") { Task { await load(reset: false) } }.disabled(busy) }
-                if !q.isEmpty { Button("Искать также у поставщиков") { Task { await remoteSearch() } }.disabled(busy) }
-            }.navigationTitle("Каталог").searchable(text: $q, prompt: "Трек или исполнитель").onSubmit(of: .search) { Task { await load() } }.refreshable { await load() }
-                .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Выйти") { Task { await api.logout() } } }; ToolbarItem(placement: .topBarTrailing) { Menu { Button(bulk ? "Отменить выбор" : "Выбрать треки") { bulk.toggle(); selection.removeAll() }; Button("Объединить исполнителей") { alias = true }; Button("Обновить") { Task { await load() } } } label: { Image(systemName: "ellipsis.circle") } } }
-                .safeAreaInset(edge: .bottom) { if bulk { HStack { Text("Выбрано: \(selection.count)"); Spacer(); Menu("Изменить") { Button("Explicit: E") { applyBulk(["explicit": true]) }; Button("Explicit: нет") { applyBulk(["explicit": false]) }; Button("Скрыть из поиска") { applyBulk(["hidden_search": true]) }; Button("Скрыть из рекомендаций") { applyBulk(["hidden_recommendations": true]) }; Button("Вернуть видимость") { applyBulk(["hidden_search": false, "hidden_recommendations": false]) } }.disabled(selection.isEmpty || busy) }.padding().background(.ultraThinMaterial) } }
-                .sheet(item: $editing, onDismiss: { Task { await load() } }) { Editor(card: $0).environmentObject(api) }
-                .sheet(isPresented: $alias, onDismiss: { Task { await load() } }) { ArtistEditor().environmentObject(api) }
-                .task { if cards.isEmpty { await load() } }
+        VStack(spacing:0) {
+            header
+            searchBar.padding(.horizontal,18).padding(.bottom,12)
+            summary.padding(.horizontal,20).padding(.bottom,8)
+            ScrollView {
+                LazyVStack(spacing:8) {
+                    if !error.isEmpty { Text(error).font(.subheadline).foregroundStyle(.orange).frame(maxWidth:.infinity,alignment:.leading).catalogSurface() }
+                    if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading) }
+                    if cards.isEmpty && busy { ProgressView().padding(40) }
+                    if cards.isEmpty && !busy && error.isEmpty { emptyState }
+                    ForEach(cards) { trackRow($0) }
+                    if more { CatalogAction(title:"Загрузить ещё",icon:"chevron.down") { Task { await loadMore() } }.disabled(busy) }
+                }.padding(.horizontal,18).padding(.bottom,24)
+            }.scrollDismissesKeyboard(.interactively).refreshable { reload += 1 }
+            if bulk { bulkBar }
+            else { footer }
+        }
+        .background(catalogBackground.ignoresSafeArea())
+        .sheet(item:$editing,onDismiss:{reload += 1}) { Editor(card:$0).environmentObject(api) }
+        .sheet(isPresented:$alias,onDismiss:{reload += 1}) { ArtistEditor().environmentObject(api) }
+        .task(id:searchKey) {
+            if !query.isEmpty { do { try await Task.sleep(nanoseconds:350_000_000) } catch { return } }
+            await search()
         }
     }
+    private var header: some View {
+        HStack(alignment:.center) {
+            VStack(alignment:.leading,spacing:3) {
+                Text("NIGHTWELL STUDIO").font(.system(size:10,weight:.semibold)).tracking(2).foregroundStyle(catalogAccent)
+                Text("Каталог").font(.system(size:34,weight:.bold,design:.rounded))
+            }
+            Spacer()
+            Button { bulk.toggle(); selection.removeAll() } label: { Image(systemName:bulk ? "xmark" : "checkmark.circle").font(.system(size:21)).frame(width:44,height:44).background(catalogPanel,in:Circle()) }.buttonStyle(.plain).accessibilityLabel("Массовый выбор")
+            Menu {
+                Button("Обновить",systemImage:"arrow.clockwise") { reload += 1 }
+                Button("Исполнители",systemImage:"person.2") { alias = true }.disabled(!cmsAvailable)
+                Button("Выйти",systemImage:"rectangle.portrait.and.arrow.right",role:.destructive) { Task { await api.logout() } }
+            } label: { Image(systemName:"ellipsis").font(.system(size:21,weight:.medium)).frame(width:44,height:44).background(catalogPanel,in:Circle()) }.accessibilityLabel("Меню")
+        }.padding(.horizontal,20).padding(.top,15).padding(.bottom,18)
+    }
+    private var searchBar: some View {
+        HStack(spacing:12) {
+            Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+            TextField("Трек, исполнитель или альбом",text:$q).focused($searchFocused).autocorrectionDisabled().submitLabel(.search).onSubmit { searchFocused=false; reload += 1 }
+            if busy { ProgressView().controlSize(.small) }
+            if !q.isEmpty { Button { q="" } label: { Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain) }
+        }.padding(14).background(catalogPanel,in:RoundedRectangle(cornerRadius:16))
+    }
+    private var summary: some View {
+        HStack {
+            Text(query.isEmpty ? "ВСЕ ТРЕКИ" : "РЕЗУЛЬТАТЫ").font(.caption.weight(.semibold)).tracking(1).foregroundStyle(.secondary)
+            Spacer()
+            Text("\(cards.count)" + (total > cards.count ? " / \(total)" : "")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+    private var emptyState: some View {
+        VStack(spacing:10) {
+            Image(systemName:query.isEmpty ? "music.note.list" : "magnifyingglass").font(.system(size:34)).foregroundStyle(catalogAccent)
+            Text(query.isEmpty ? "Каталог пуст" : "Ничего не найдено").font(.headline)
+            Text(query.isEmpty ? "Введи название композиции или исполнителя." : "Попробуй другое написание или повтори поиск.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            CatalogAction(title:"Повторить",icon:"arrow.clockwise") { reload += 1 }
+        }.padding(25).frame(maxWidth:.infinity).catalogSurface()
+    }
+    private var footer: some View {
+        HStack(spacing:12) {
+            Image(systemName:"waveform").foregroundStyle(catalogAccent)
+            Text(cmsAvailable ? "Nightwell Catalog" : "Каталог · просмотр").font(.caption.weight(.medium))
+            Spacer()
+            Text("ADMIN").font(.system(size:10,weight:.semibold)).tracking(1).foregroundStyle(.secondary)
+        }.padding(.horizontal,24).padding(.vertical,13).background(catalogPanel)
+    }
+    private var bulkBar: some View {
+        HStack {
+            Text("Выбрано: \(selection.count)").font(.subheadline.weight(.semibold)); Spacer()
+            Menu("Изменить") {
+                Button("Explicit: E") { applyBulk(["explicit":true]) }
+                Button("Explicit: нет") { applyBulk(["explicit":false]) }
+                Button("Скрыть из поиска") { applyBulk(["hidden_search":true]) }
+                Button("Скрыть из рекомендаций") { applyBulk(["hidden_recommendations":true]) }
+                Button("Вернуть видимость") { applyBulk(["hidden_search":false,"hidden_recommendations":false]) }
+            }.disabled(selection.isEmpty || busy || !cmsAvailable)
+        }.padding(18).background(catalogPanel)
+    }
     private func trackRow(_ c: Card) -> some View {
-        Button { if bulk { if selection.contains(c.id) { selection.remove(c.id) } else if selection.count < 30 { selection.insert(c.id) } } else { editing = c } } label: {
-                        HStack {
-                            if bulk { Image(systemName: selection.contains(c.id) ? "checkmark.circle.fill" : "circle") }
-                            VStack(alignment: .leading, spacing: 5) { HStack { Text(c.title).font(.headline); if c.explicit { Text("E").font(.caption2.bold()).padding(3).background(.gray.opacity(0.35), in: RoundedRectangle(cornerRadius: 3)) } }; Text(c.artist).font(.subheadline).foregroundStyle(.secondary); Text(c.original["source"] as? String ?? "local").font(.caption2).foregroundStyle(.tertiary) }; Spacer(); if c.revision > 0 { Image(systemName: "checkmark.seal").foregroundStyle(.purple) }
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+        Button {
+            searchFocused=false
+            if bulk { if !c.isPreview { if selection.contains(c.id) { selection.remove(c.id) } else if selection.count<30 { selection.insert(c.id) } } }
+            else { Task { await open(c) } }
+        } label: {
+            HStack(spacing:12) {
+                if bulk { Image(systemName:selection.contains(c.id) ? "checkmark.circle.fill":"circle").foregroundStyle(catalogAccent) }
+                CatalogCover(card:c)
+                VStack(alignment:.leading,spacing:5) {
+                    HStack(spacing:5) {
+                        Text(c.title).font(.system(size:15,weight:.semibold)).lineLimit(2)
+                        if c.explicit { Text("E").font(.system(size:9,weight:.bold)).padding(4).background(.white.opacity(0.16),in:RoundedRectangle(cornerRadius:4)) }
+                    }
+                    Text(c.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(c.original["source"] as? String ?? "local").font(.system(size:10,weight:.medium)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength:0)
+                Image(systemName:c.revision>0 ? "checkmark.seal":"chevron.right").font(.system(size:13,weight:.medium)).foregroundStyle(c.revision>0 ? catalogAccent : .secondary)
+            }.padding(11).frame(maxWidth:.infinity,alignment:.leading).background(catalogPanel,in:RoundedRectangle(cornerRadius:17)).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
-    func load(reset: Bool = true) async {
-        guard !busy else { return }; busy = true; defer { busy = false }
-        do { let j = try await api.request(api.prefix + "/tracks", query: [.init(name: "q", value: q), .init(name: "offset", value: String(reset ? 0 : cards.count))]); let next = (j["items"] as? [[String: Any]] ?? []).map(Card.init); if reset { cards = next; selection.removeAll() } else { cards += next }; more = j["has_more"] as? Bool == true; error = "" } catch { self.error = error.localizedDescription }
+    private func merge(_ incoming:[Card]) {
+        var seen=Set(cards.map(\.id))
+        cards += incoming.filter { seen.insert($0.id).inserted }
     }
-    func remoteSearch() async { busy = true; do { _ = try await api.request("/api/tracks", query: [.init(name: "q", value: q)]) } catch { self.error = error.localizedDescription }; busy = false; await load() }
-    func applyBulk(_ patch: [String: Any]) { Task { busy = true; defer { busy = false }; do { let entries = cards.filter { selection.contains($0.id) }.map { ["id": $0.id, "revision": $0.revision, "patch": patch] as [String: Any] }; _ = try await api.request(api.prefix + "/bulk", method: "POST", body: ["entries": entries]); selection.removeAll(); bulk = false; busy = false; await load() } catch { self.error = error.localizedDescription } } }
+    private func search() async {
+        let term=query, ticket=UUID()
+        generation=ticket; cards=[]; selection.removeAll(); more=false; localOffset=0; total=0; error=""; status=""; busy=true
+        defer { if generation==ticket { busy=false } }
+        do {
+            let (page,hasMore,count)=try await api.page(term)
+            guard !Task.isCancelled, generation==ticket,query==term else { return }
+            cards=page; localOffset=page.count; more=hasMore; total=count; cmsAvailable=true
+        } catch {
+            guard !Task.isCancelled,generation==ticket,query==term else { return }
+            if let failure=error as? CatalogError, failure.status==404 {
+                cmsAvailable=false
+                self.error="Модуль Catalog API не найден. Обнови сервер. Поиск доступен, сохранение правок недоступно."
+                if term.isEmpty {
+                    do {
+                        let j=try await api.request("/api/admin/tracks",query:[.init(name:"limit",value:"50")])
+                        guard !Task.isCancelled,generation==ticket else { return }
+                        cards=(j["tracks"] as? [[String:Any]] ?? []).map(Card.preview).filter{ !$0.id.isEmpty }; total=j["total"] as? Int ?? cards.count
+                    } catch { if !Task.isCancelled { status=error.localizedDescription } }
+                }
+            } else { self.error="Каталог: "+error.localizedDescription }
+        }
+        guard !term.isEmpty,!Task.isCancelled,generation==ticket,query==term else { return }
+        status="Ищем в музыкальных источниках…"
+        for attempt in 0..<4 {
+            do {
+                let (found,pending,retry,message)=try await api.searchRemote(term)
+                guard !Task.isCancelled,generation==ticket,query==term else { return }
+                merge(found)
+                if !pending { status=message; return }
+                status="Источники продолжают поиск…"
+                if attempt<3 { try await Task.sleep(nanoseconds:UInt64(max(1,min(4,retry))*1_000_000_000)) }
+            } catch {
+                if !Task.isCancelled,generation==ticket { status="Поиск источников: "+error.localizedDescription }; return
+            }
+        }
+        status="Часть источников ещё отвечает. Нажми обновить для продолжения."
+    }
+    private func loadMore() async {
+        guard !busy,more else { return }; let ticket=generation,term=query; busy=true
+        defer { if generation==ticket { busy=false } }
+        do {
+            let (page,hasMore,count)=try await api.page(term,offset:localOffset)
+            guard generation==ticket,query==term else { return }
+            localOffset += page.count; merge(page); more=hasMore; total=count
+        } catch { if generation==ticket { self.error=error.localizedDescription } }
+    }
+    private func open(_ c:Card) async {
+        guard cmsAvailable else { error="Сначала установи серверный модуль Catalog."; return }
+        do { editing=try await api.detail(c.id) }
+        catch { self.error="Не удалось открыть запись: "+error.localizedDescription }
+    }
+    private func applyBulk(_ patch:[String:Any]) {
+        Task { busy=true; defer { busy=false }; do {
+            let entries=cards.filter{selection.contains($0.id) && !$0.isPreview}.map{["id":$0.id,"revision":$0.revision,"patch":patch] as [String:Any]}
+            _ = try await api.request(api.prefix+"/bulk",method:"POST",body:["entries":entries]); selection.removeAll(); bulk=false; reload += 1
+        } catch { self.error=error.localizedDescription } }
+    }
 }
 struct Editor: View {
     @EnvironmentObject var api: CatalogAPI
@@ -172,15 +408,18 @@ struct Editor: View {
     let keys = ["title", "artist", "album", "genre", "year", "cover_url", "artist_image_url", "duplicate_of", "audio_track_id"]
     var body: some View {
         NavigationStack {
-            Form {
+            ScrollView {
+              VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing:16) { CatalogCover(card:card,size:82); VStack(alignment:.leading,spacing:5) { Text(card.title).font(.title2.bold()); Text(card.artist).foregroundStyle(.secondary) }; Spacer(minLength:0) }.catalogSurface()
                 Section("Оригинал · \(card.original["source"] as? String ?? "local")") { Text(card.original["title"] as? String ?? ""); Text(card.original["artist"] as? String ?? "").foregroundStyle(.secondary); Text(card.id).font(.caption).textSelection(.enabled) }
-                Section("Метаданные") { input("Название", "title"); input("Исполнитель", "artist"); input("Альбом", "album"); input("Жанр", "genre"); input("Год", "year").keyboardType(.numberPad); flag("Explicit", "explicit") }
-                Section("Изображения") { PhotosPicker("Загрузить обложку", selection: $photo, matching: .images); if !(fields["cover_url"] ?? "").isEmpty { Text(fields["cover_url"] ?? "").font(.caption); Button("Сбросить обложку") { fields["cover_url"] = "" } }; PhotosPicker("Фото исполнителя", selection: $artistPhoto, matching: .images); if !(fields["artist_image_url"] ?? "").isEmpty { Button("Сбросить фото") { fields["artist_image_url"] = "" } } }
-                Section("Текст песни") { TextEditor(text: binding("plain")).frame(minHeight: 100); Text("Синхронизация: 12.50|Строка текста").font(.caption).foregroundStyle(.secondary); TextEditor(text: binding("synced")).frame(minHeight: 100) }
-                Section("Видимость и дубликаты") { flag("Скрыть из поиска", "hidden_search"); flag("Скрыть из рекомендаций", "hidden_recommendations"); input("ID основной версии", "duplicate_of").textInputAutocapitalization(.never); Button("Найти основную запись") { candidateQuery = card.artist + " " + card.title; targetPicker = "duplicate_of" }; if card.overrides["duplicate_of"] is String { Button("Объединить избранное и плейлисты") { Task { await previewMerge() } }.disabled(busy) }; Text("После публикации связи можно перенести ссылки из избранного и плейлистов. Исходная запись и аудиофайл сохраняются.").font(.caption).foregroundStyle(.secondary) }
-                Section("Аудиоисточник") { input("ID записи с нужным аудио", "audio_track_id").textInputAutocapitalization(.never); Button("Выбрать запись") { candidateQuery = card.artist + " " + card.title; targetPicker = "audio_track_id" }; Text("Выбирай ту же композицию из опубликованного каталога. Пустое поле возвращает исходное аудио. Ранее скачанные копии нужно обновить.").font(.caption).foregroundStyle(.secondary) }
-                Section { Button("Предложить исправления") { Task { await suggest() } }; Button("История изменений") { Task { await loadHistory() } }; Button("Сбросить все правки") { for k in keys + ["plain", "synced"] { fields[k] = "" }; for k in ["explicit", "hidden_search", "hidden_recommendations"] { flags[k] = 0 } }; if !error.isEmpty { Text(error).foregroundStyle(.red) } }
-            }.navigationTitle("Редактирование").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Проверить") { Task { await prepare() } }.disabled(busy) } }
+                CatalogGroup(title: "Метаданные") { input("Название", "title"); input("Исполнитель", "artist"); input("Альбом", "album"); input("Жанр", "genre"); input("Год", "year").keyboardType(.numberPad); flag("Explicit", "explicit") }
+                CatalogGroup(title: "Изображения") { PhotosPicker("Загрузить обложку", selection: $photo, matching: .images); if !(fields["cover_url"] ?? "").isEmpty { Text(fields["cover_url"] ?? "").font(.caption); Button("Сбросить обложку") { fields["cover_url"] = "" } }; PhotosPicker("Фото исполнителя", selection: $artistPhoto, matching: .images); if !(fields["artist_image_url"] ?? "").isEmpty { Button("Сбросить фото") { fields["artist_image_url"] = "" } } }
+                CatalogGroup(title: "Текст песни") { TextEditor(text: binding("plain")).scrollContentBackground(.hidden).frame(minHeight: 100).padding(5).background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10)); Text("Синхронизация: 12.50|Строка текста").font(.caption).foregroundStyle(.secondary); TextEditor(text: binding("synced")).scrollContentBackground(.hidden).frame(minHeight: 100).padding(5).background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10)) }
+                CatalogGroup(title: "Видимость и дубликаты") { flag("Скрыть из поиска", "hidden_search"); flag("Скрыть из рекомендаций", "hidden_recommendations"); input("ID основной версии", "duplicate_of").textInputAutocapitalization(.never); Button("Найти основную запись") { candidateQuery = card.artist + " " + card.title; targetPicker = "duplicate_of" }; if card.overrides["duplicate_of"] is String { Button("Объединить избранное и плейлисты") { Task { await previewMerge() } }.disabled(busy) }; Text("После публикации связи можно перенести ссылки из избранного и плейлистов. Исходная запись и аудиофайл сохраняются.").font(.caption).foregroundStyle(.secondary) }
+                CatalogGroup(title: "Аудиоисточник") { input("ID записи с нужным аудио", "audio_track_id").textInputAutocapitalization(.never); Button("Выбрать запись") { candidateQuery = card.artist + " " + card.title; targetPicker = "audio_track_id" }; Text("Выбирай ту же композицию из опубликованного каталога. Пустое поле возвращает исходное аудио. Ранее скачанные копии нужно обновить.").font(.caption).foregroundStyle(.secondary) }
+                CatalogGroup(title: "Управление") { Button("Предложить исправления") { Task { await suggest() } }; Button("История изменений") { Task { await loadHistory() } }; Button("Сбросить все правки") { for k in keys + ["plain", "synced"] { fields[k] = "" }; for k in ["explicit", "hidden_search", "hidden_recommendations"] { flags[k] = 0 } }; if !error.isEmpty { Text(error).foregroundStyle(.red) } }
+              }.padding(18)
+            }.background(catalogBackground.ignoresSafeArea()).navigationTitle("Редактирование").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Проверить") { Task { await prepare() } }.disabled(busy) } }
                 .onAppear { reset() }.onChange(of: photo) { _, item in if let item { Task { await upload(item,"cover_url") } } }.onChange(of: artistPhoto) { _, item in if let item { Task { await upload(item,"artist_image_url") } } }
                 .alert("Опубликовать изменения?", isPresented: $confirm) { Button("Отмена", role: .cancel) {}; Button("Опубликовать") { Task { await publish() } } } message: { Text(preview) }
                 .confirmationDialog("Объединение записей", isPresented: $mergeConfirm, titleVisibility: .visible) { Button("Перенести ссылки", role: .destructive) { Task { await mergeRecords() } }; Button("Отмена", role: .cancel) {} } message: { Text(mergeMessage) }
@@ -226,12 +465,12 @@ struct Editor: View {
             .toolbar { Button("Закрыть") { history = false } }
         }
     }
-    func searchCandidates() async { do { let j = try await api.request(api.prefix + "/tracks", query: [.init(name: "q", value: candidateQuery), .init(name: "limit", value: "50")]); candidates = (j["items"] as? [[String: Any]] ?? []).map(Card.init) } catch { self.error = error.localizedDescription } }
+    func searchCandidates() async { do { let (local,_,_)=try await api.page(candidateQuery); candidates=local; if !candidateQuery.isEmpty { let (remote,_,_,_)=try await api.searchRemote(candidateQuery); let known=Set(local.map(\.id)); candidates += remote.filter{!known.contains($0.id)} } } catch { self.error = error.localizedDescription } }
     func previewMerge() async { busy = true; defer { busy = false }; do { let j = try await api.request(api.prefix + "/merge-preview", method: "POST", body: ["id": card.id]); guard let target = j["target"] as? String else { throw CatalogError(message: "Основная запись не найдена") }; mergeTarget = target; mergeMessage = "Избранное: \(j["favorites"] as? Int ?? 0), плейлисты: \(j["playlists"] as? Int ?? 0). Исходная запись сохранится. Откат ссылок требует резервной копии."; mergeConfirm = true } catch { self.error = error.localizedDescription } }
     func mergeRecords() async { busy = true; defer { busy = false }; do { _ = try await api.request(api.prefix + "/merge", method: "POST", body: ["id": card.id, "target": mergeTarget]); error = "Ссылки объединены" } catch { self.error = error.localizedDescription } }
     func binding(_ key: String) -> Binding<String> { Binding(get: { fields[key] ?? "" }, set: { fields[key] = $0 }) }
-    func input(_ title: String, _ key: String) -> some View { TextField(title, text: binding(key)) }
-    func flag(_ title: String, _ key: String) -> some View { Picker(title, selection: Binding(get: { flags[key] ?? 0 }, set: { flags[key] = $0 })) { Text("Как в источнике").tag(0); Text("Да").tag(1); Text("Нет").tag(2) } }
+    func input(_ title: String, _ key: String) -> some View { VStack(alignment:.leading,spacing:6) { Text(title).font(.caption).foregroundStyle(.secondary); TextField(card.track[key] as? String ?? title,text:binding(key)).padding(11).background(.black.opacity(0.22),in:RoundedRectangle(cornerRadius:10)) } }
+    func flag(_ title: String, _ key: String) -> some View { HStack { Text(title); Spacer(); Menu(["Как в источнике","Да","Нет"][flags[key] ?? 0]) { Button("Как в источнике") { flags[key]=0 }; Button("Да") { flags[key]=1 }; Button("Нет") { flags[key]=2 } } }.padding(10).background(.black.opacity(0.2),in:RoundedRectangle(cornerRadius:10)) }
     func reset() { for k in keys { let v = card.overrides[k]; fields[k] = v as? String ?? (v as? Int).map(String.init) ?? "" }; let l = card.overrides["lyrics"] as? [String: Any]; fields["plain"] = l?["plain"] as? String ?? ""; fields["synced"] = (l?["lines"] as? [[String: Any]] ?? []).map { "\($0["time"] ?? 0)|\($0["text"] ?? "")" }.joined(separator: "\n"); for k in ["explicit", "hidden_search", "hidden_recommendations"] { flags[k] = (card.overrides[k] as? Bool).map { $0 ? 1 : 2 } ?? 0 }; initial = fields; initialFlags = flags }
     func patch() throws -> [String: Any] { var p: [String: Any] = [:]; for k in keys where fields[k] != initial[k] { let v = fields[k] ?? ""; if v.isEmpty { p[k] = NSNull() } else if k == "year" { guard let n = Int(v) else { throw CatalogError(message: "Неверный год") }; p[k] = n } else { p[k] = v } }; for (k,v) in flags where v != initialFlags[k] { p[k] = v == 0 ? NSNull() as Any : (v == 1) as Any }; if fields["plain"] != initial["plain"] || fields["synced"] != initial["synced"] { let plain = fields["plain"] ?? "", sync = fields["synced"] ?? ""; var lines: [[String: Any]] = []; for line in sync.split(separator: "\n") { let parts = line.split(separator: "|", maxSplits: 1); guard parts.count == 2, let time = Double(parts[0]), time.isFinite else { throw CatalogError(message: "Синхронизация: секунды|текст") }; lines.append(["time": time,"text": String(parts[1])]) }; p["lyrics"] = plain.isEmpty && lines.isEmpty ? NSNull() as Any : ["plain": plain,"lines": lines] as Any }; return p }
     func entry(_ p: [String: Any]) -> [String: Any] { ["id": card.id,"revision":card.revision,"patch":p] }
