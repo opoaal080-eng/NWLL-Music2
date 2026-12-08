@@ -349,6 +349,13 @@ final class ProgressiveHTTPSLoader: NSObject, AVAssetResourceLoaderDelegate {
         }
     }
 
+    static func hasFailed(_ asset: AVURLAsset) async -> Bool {
+        guard let loader = objc_getAssociatedObject(asset, &association) as? ProgressiveHTTPSLoader else { return true }
+        return await withCheckedContinuation { continuation in
+            loader.queue.async { continuation.resume(returning: loader.failure != nil) }
+        }
+    }
+
     static func stopWarm(_ asset: AVURLAsset?) {
         guard let asset, let loader = objc_getAssociatedObject(asset, &association) as? ProgressiveHTTPSLoader else { return }
         loader.queue.async { [weak loader] in loader?.warmCursor = nil }
