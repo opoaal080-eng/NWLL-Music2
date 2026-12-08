@@ -19,6 +19,10 @@ enum NightwellSearch {
             let name = TransferText.key(rawTitle), artist = TransferText.key(rawArtist)
             let n = TransferText.compact(name), a = TransferText.compact(artist)
             if compact == n || compact == a + n || compact == n + a { return 10_000 }
+            // Treat common Cyrillic spelling variants as near-exact, but keep the literal title first.
+            let relaxed = compact.replacingOccurrences(of:"э",with:"е").replacingOccurrences(of:"ё",with:"е")
+            let relaxedName = n.replacingOccurrences(of:"э",with:"е").replacingOccurrences(of:"ё",with:"е")
+            if relaxed == relaxedName { return 9600 }
             let cleaned = TransferText.title(rawTitle)
             let core = TransferText.compact(cleaned.core)
             let wanted = TransferText.compact(title.core)
@@ -202,7 +206,7 @@ enum NightwellSearch {
             candidates.append(latin.folding(options:[.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX")))
         }
         // Keep the original query first; a known recording alias is not a fabricated result.
-        if TransferText.key(plain) == "грустный дэнс" || TransferText.key(plain) == "грустный денс" {
+        if TransferText.key(plain) == TransferText.key("грустный дэнс") || TransferText.key(plain) == TransferText.key("грустный денс") {
             candidates.insert("Artik Asti Артем Качер Грустный дэнс",at:1)
             candidates.insert("Artik Asti Grustnyy Dens",at:2)
         }
