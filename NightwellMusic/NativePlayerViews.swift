@@ -164,13 +164,19 @@ private struct HomePlaybackTouch: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         var parent: HomePlaybackTouch
+        private var held = false
         init(_ parent: HomePlaybackTouch) { self.parent = parent }
-        @objc func didTap(_ recognizer: UITapGestureRecognizer) {
-            if recognizer.state == .ended { parent.tap() }
+        @objc func down(_ sender: UIButton) { held = false; parent.pressed(true) }
+        @objc func up(_ sender: UIButton) {
+            parent.pressed(false)
+            if !held { parent.tap() }
+            held = false
         }
+        @objc func cancel(_ sender: UIButton) { parent.pressed(false) }
         @objc func didHold(_ recognizer: UILongPressGestureRecognizer) {
             switch recognizer.state {
             case .began:
+                held = true
                 parent.pressed(true)
                 parent.hold()
             case .ended, .cancelled, .failed:
@@ -180,22 +186,23 @@ private struct HomePlaybackTouch: UIViewRepresentable {
         }
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> UIButton {
+        // UIButton delivers the normal tap directly. The hold recognizer only
+        // cancels that touch after it has actually recognized a long press.
+        let view = UIButton(type: .custom)
         view.backgroundColor = .clear
         view.isAccessibilityElement = false
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.didTap(_:)))
+        view.addTarget(context.coordinator, action: #selector(Coordinator.down(_:)), for: .touchDown)
+        view.addTarget(context.coordinator, action: #selector(Coordinator.up(_:)), for: .touchUpInside)
+        view.addTarget(context.coordinator, action: #selector(Coordinator.cancel(_:)), for: [.touchCancel, .touchUpOutside, .touchDragExit])
         let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.didHold(_:)))
         hold.minimumPressDuration = 0.55
         hold.allowableMovement = 14
-        tap.require(toFail: hold)
+        hold.cancelsTouchesInView = true
         view.addGestureRecognizer(hold)
-        view.addGestureRecognizer(tap)
         return view
     }
-    func updateUIView(_ uiView: UIView, context: Context) {
-        context.coordinator.parent = self
-    }
+    func updateUIView(_ uiView: UIButton, context: Context) { context.coordinator.parent = self }
 }
 
 struct NativeHome: View {
