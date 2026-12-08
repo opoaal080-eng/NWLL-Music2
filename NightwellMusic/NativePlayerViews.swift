@@ -156,11 +156,53 @@ private struct HomeSparkles: View {
     }
 }
 
+// Native recognizers make a short tap independent of the hold action.
+private struct HomePlaybackTouch: UIViewRepresentable {
+    let tap: () -> Void
+    let hold: () -> Void
+    let pressed: (Bool) -> Void
+
+    final class Coordinator: NSObject {
+        var parent: HomePlaybackTouch
+        init(_ parent: HomePlaybackTouch) { self.parent = parent }
+        @objc func didTap(_ recognizer: UITapGestureRecognizer) {
+            if recognizer.state == .ended { parent.tap() }
+        }
+        @objc func didHold(_ recognizer: UILongPressGestureRecognizer) {
+            switch recognizer.state {
+            case .began:
+                parent.pressed(true)
+                parent.hold()
+            case .ended, .cancelled, .failed:
+                parent.pressed(false)
+            default: break
+            }
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isAccessibilityElement = false
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.didTap(_:)))
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.didHold(_:)))
+        hold.minimumPressDuration = 0.55
+        hold.allowableMovement = 14
+        tap.require(toFail: hold)
+        view.addGestureRecognizer(hold)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+}
+
 struct NativeHome: View {
     @Environment(\.nightwellAppearance) private var appearance
     let configureWave: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var holdingPlay = false
+    @State private var holdingPlay = false
     @EnvironmentObject var store: MusicStore
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     @AppStorage("nw-ambient-lyrics") private var showHomeLyrics = true
@@ -202,10 +244,7 @@ struct NativeHome: View {
     }
 
     private func playButton(_ compact: Bool) -> some View {
-        let hold = LongPressGesture(minimumDuration: 0.55, maximumDistance: 14)
-            .updating($holdingPlay) { value, state, _ in state = value }
-        let tap = TapGesture()
-        return ZStack {
+        ZStack {
             if store.loading {
                 ProgressView().tint(.white).controlSize(.regular)
             } else {
@@ -228,13 +267,11 @@ struct NativeHome: View {
         .scaleEffect(holdingPlay && !reduceMotion ? 0.94 : 1)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: holdingPlay)
         .contentShape(Circle())
-        .gesture(hold.exclusively(before: tap).onEnded { result in
-            switch result {
-            case .first(true): requestNewWave()
-            case .second: togglePlayback()
-            default: break
-            }
-        })
+        .overlay {
+            HomePlaybackTouch(tap: togglePlayback, hold: requestNewWave,
+                              pressed: { holdingPlay = $0 })
+        }
+        .onDisappear { holdingPlay = false }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(store.loading ? "Подбираем" : status.playing ? "Пауза" : "Воспроизвести")
