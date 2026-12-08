@@ -17,26 +17,77 @@ final class RecommendationOrder {
         "ремикс", "лайв", "кавер", "концерт", "караоке", "акустика",
         "минус", "инструментал", "замедленная", "ускоренная"
     };
+    static String searchText(String value){
+        if(value==null)return "";
+        return Normalizer.normalize(value.toLowerCase(Locale.ROOT),Normalizer.Form.NFKC)
+            .replace('ё','е').replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
+    }
+    static String searchKey(String value){return searchText(value).replace(" ","");}
+    static boolean cyrillic(String value){return value!=null&&value.codePoints().anyMatch(x->x>=0x0400&&x<=0x052f);}
+    static String relaxed(String value){return searchKey(value).replace('э','е');}
+    static String layout(String value){
+        String en="qwertyuiop[]asdfghjkl;'zxcvbnm,.",ru="йцукенгшщзхъфывапролджэячсмитьбю";
+        String s=value.toLowerCase(Locale.ROOT),from=cyrillic(s)?ru:en,to=cyrillic(s)?en:ru;
+        StringBuilder out=new StringBuilder();
+        for(char ch:s.toCharArray()){int i=from.indexOf(ch);out.append(i<0?ch:to.charAt(i));}
+        return out.toString();
+    }
+    static String latinKey(String value){
+        String ru="абвгдежзийклмнопрстуфхцчшщъыьэюя";
+        String[] latin={"a","b","v","g","d","e","zh","z","i","y","k","l","m","n","o","p","r","s","t","u","f","kh","ts","ch","sh","shch","","y","","e","yu","ya"};
+        StringBuilder out=new StringBuilder();
+        for(char ch:searchText(value).toCharArray()){int index=ru.indexOf(ch);out.append(index<0?String.valueOf(ch):latin[index]);}
+        return searchKey(Normalizer.normalize(out.toString(),Normalizer.Form.NFD).replaceAll("\\p{M}",""))
+            .replace("j","y").replace("yy","y").replace("iy","y");
+    }
+    static List<String> searchQueries(String query){
+        LinkedHashSet<String> variants=new LinkedHashSet<>();
+        variants.add(query.trim());
+        String plain=searchText(query);
+        variants.add(plain.replace('э','е'));
+        if(cyrillic(plain))variants.add(latinKey(plain));
+        if(query.length()>=4)variants.add(layout(query));
+        int split=query.indexOf(" - ");if(split<0)split=query.indexOf(" — ");if(split<0)split=query.indexOf(" – ");
+        if(split>=0)variants.add(query.substring(split+3).trim());
+        String[] words=plain.split(" ");if(words.length>=2&&words[words.length-1].length()>=4)variants.add(words[words.length-1]);
+        ArrayList<String> result=new ArrayList<>();HashSet<String> seen=new HashSet<>();
+        for(String v:variants)if(v.length()>=2&&seen.add(v.toLowerCase(Locale.ROOT))&&result.size()<4)result.add(v);
+        return result;
+    }
+    private static double similarity(String a,String b){
+        if(a.isEmpty()||b.isEmpty()||Math.max(a.length(),b.length())>160)return 0;
+        if(Math.abs(a.length()-b.length())>Math.max(a.length(),b.length())*.27)return 0;
+        int[] row=new int[b.length()+1];for(int j=0;j<row.length;j++)row[j]=j;
+        for(int i=1;i<=a.length();i++){int last=row[0];row[0]=i;for(int j=1;j<=b.length();j++){int prev=row[j];row[j]=Math.min(Math.min(row[j]+1,row[j-1]+1),last+(a.charAt(i-1)==b.charAt(j-1)?0:1));last=prev;}}
+        return 1-row[b.length()]/(double)Math.max(a.length(),b.length());
+    }
     static int searchScore(String query, String title, String artist) {
-        String wanted = key(query), name = key(title), performer = key(artist);
-        if (wanted.isEmpty()) return 0;
-        String combined = key(title + " " + artist);
-        int score = 0;
-        if (name.equals(wanted)) score += 160;
-        else if (name.replace('э','е').replace('ё','е').equals(wanted.replace('э','е').replace('ё','е'))) score += 150;
-        else if (name.startsWith(wanted)) score += 95;
-        else if (name.contains(wanted)) score += 65;
-        if (performer.equals(wanted)) score += 85;
-        else if (performer.startsWith(wanted)) score += 40;
-        if (combined.contains(wanted)) score += 35;
-        String[] terms = query.trim().split("\\s+");
-        boolean allTerms = true;
-        for (String term : terms) if (!key(term).isEmpty() && !combined.contains(key(term))) allTerms = false;
-        if (allTerms) score += 40;
-        for (String variant : ALTERNATIVE_VERSIONS) {
-            if (name.contains(variant) && !wanted.contains(variant)) score -= 35;
+        String wanted=searchKey(query),name=searchKey(title),performer=searchKey(artist);
+        if(wanted.isEmpty())return 0;
+        if(wanted.equals(name)||wanted.equals(performer+name)||wanted.equals(name+performer))return 10000;
+        int penalty=0;
+        String queryWords=" "+searchText(query)+" ",titleWords=" "+searchText(title)+" ";
+        for(String variant:ALTERNATIVE_VERSIONS){
+            if(titleWords.contains(" "+variant+" ")!=queryWords.contains(" "+variant+" ")){penalty=2200;break;}
         }
-        return score;
+        if(relaxed(query).equals(relaxed(title)))return 9600-penalty;
+        if(wanted.equals(performer))return 8500;
+        if(cyrillic(query)!=cyrillic(title)&&wanted.length()>=4){
+            String q=latinKey(query),t=latinKey(title),a=latinKey(artist);
+            if(q.equals(t)||q.equals(a+t)||q.equals(t+a))return 9400-penalty;
+        }
+        if(wanted.length()>=4&&searchKey(layout(query)).equals(name))return 9200-penalty;
+        String core=searchKey(title.replaceAll("(?i)\\s*[\\[(](official audio|official video|lyrics|audio|video|remastered|remaster)[^\\])]*[\\])]",""));
+        if(!core.isEmpty()&&(wanted.equals(core)||wanted.equals(performer+core)||wanted.equals(core+performer)))return 10000-penalty;
+        String combined=name+performer;
+        boolean all=true;for(String term:searchText(query).split(" "))if(!combined.contains(searchKey(term)))all=false;
+        if(all)return Math.max(0,7500-penalty);
+        if(name.startsWith(wanted))return Math.max(0,6800-penalty);
+        if(name.contains(wanted)||performer.contains(wanted))return Math.max(0,6000-penalty);
+        if(wanted.length()<5)return 0;
+        double sim=Math.max(similarity(wanted,name),similarity(wanted,performer));
+        if(queryWords.trim().contains(" "))sim=Math.max(sim,Math.max(similarity(wanted,performer+name),similarity(wanted,name+performer)));
+        return sim>=.74?Math.max(0,3000+(int)(sim*1000)-penalty):0;
     }
     static <T> List<T> rankSearch(List<T> input, String query, Function<T,String> title, Function<T,String> artist) {
         List<T> ranked = new ArrayList<>(input);
