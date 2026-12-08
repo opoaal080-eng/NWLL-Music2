@@ -10,6 +10,7 @@ enum NightwellSearch {
         let title: TransferText.Title
         let phonetic: String
         let hasCyrillic: Bool
+        let correctedLayout: String
         init(_ raw: String) {
             text = TransferText.key(raw)
             compact = TransferText.compact(text)
@@ -17,6 +18,7 @@ enum NightwellSearch {
             title = TransferText.title(raw)
             phonetic = NightwellSearch.latinKey(raw)
             hasCyrillic = NightwellSearch.cyrillic(raw)
+            correctedLayout = raw.count >= 4 ? TransferText.compact(TransferText.key(NightwellSearch.layoutVariant(raw))) : ""
         }
         func score(title rawTitle: String, artist rawArtist: String) -> Int {
             guard !compact.isEmpty else { return 0 }
@@ -42,6 +44,7 @@ enum NightwellSearch {
                 // otherwise exact recording title a weaker search result.
                 return 10_000 - versionPenalty
             }
+            if !correctedLayout.isEmpty && correctedLayout == n { return 9200 - versionPenalty }
             if compact == a { return 8500 }
             let combined = name + " " + artist
             if !tokens.isEmpty && tokens.allSatisfy({ combined.contains($0) }) {
@@ -163,8 +166,7 @@ enum NightwellSearch {
         private var completed = Set<Int>()
         var isComplete: Bool {
             if completed.contains(0) && !completedStrong.isEmpty { return true }
-            let offset = fallback ? queries.count : 0
-            return !queries.isEmpty && queries.indices.allSatisfy { completed.contains(offset + $0) }
+            return !queries.isEmpty && fallback && queries.indices.allSatisfy { completed.contains($0) && completed.contains(queries.count + $0) }
         }
 
         init(queries: [String], maxCalls: Int = 12) {
@@ -184,7 +186,9 @@ enum NightwellSearch {
                 queue = queries.indices.map { queries.count + $0 }
             }
             guard calls < maxCalls, !queue.isEmpty else { return nil }
-            let priority = queue.removeFirst()
+            let choice = queue.firstIndex { (readyAt[$0] ?? now) <= now }
+                ?? queue.indices.min { (readyAt[queue[$0]] ?? now) < (readyAt[queue[$1]] ?? now) } ?? 0
+            let priority = queue.remove(at: choice)
             calls += 1
             if !fallback { primaryCalls += 1 }
             attempts[priority,default:0] += 1
@@ -226,6 +230,16 @@ enum NightwellSearch {
             .replacingOccurrences(of:"yy",with:"y").replacingOccurrences(of:"iy",with:"y"))
     }
 
+    static func layoutVariant(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        let en = Array("qwertyuiop[]asdfghjkl;'zxcvbnm,.")
+        let ru = Array("йцукенгшщзхъфывапролджэячсмитьбю")
+        let from = cyrillic(lower) ? ru : en
+        let to = cyrillic(lower) ? en : ru
+        let layout = Dictionary(uniqueKeysWithValues: zip(from,to))
+        return String(lower.map { layout[$0] ?? $0 })
+    }
+
     static func queries(_ raw: String) -> [String] {
         let literal = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let plain = literal.precomposedStringWithCompatibilityMapping
@@ -238,14 +252,7 @@ enum NightwellSearch {
         if cyrillic(lower), let latin = lower.applyingTransform(.toLatin, reverse:false) {
             candidates.append(latin.folding(options:[.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX")))
         }
-        let en = Array("qwertyuiop[]asdfghjkl;'zxcvbnm,.")
-        let ru = Array("йцукенгшщзхъфывапролджэячсмитьбю")
-        let from = cyrillic(lower) ? ru : en
-        let to = cyrillic(lower) ? en : ru
-        let layout = Dictionary(uniqueKeysWithValues: zip(from,to))
-        if lower.count >= 4 {
-            candidates.append(String(lower.map { layout[$0] ?? $0 }))
-        }
+        if lower.count >= 4 { candidates.append(layoutVariant(literal)) }
         for divider in [" - "," — "," – "] {
             if let range = literal.range(of:divider) {
                 candidates.append(String(literal[range.upperBound...]))
