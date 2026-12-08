@@ -195,7 +195,12 @@ final class NativePlayer {
                     return
                 }
                 self.nextFileDownload = nil
-                guard case let .success(file) = result else { return }
+                self.nextFileAttempt = nil
+                guard case let .success(file) = result else {
+                    NSLog("Nightwell next-file prefetch: %@", String(describing: result))
+                    self.nextWarmAttempt = ProcessInfo.processInfo.systemUptime + 8
+                    return
+                }
                 let asset = AVURLAsset(url: file)
                 Task { @MainActor [weak self] in
                     let duration = (try? await asset.load(.duration).seconds) ?? 0
@@ -215,6 +220,7 @@ final class NativePlayer {
     private var pausedWarmup: Task<Void, Never>?
     private var pausedWarmupID = UUID()
     private var pausedWarmupKey = ""
+    private var pausedWarmRetryAt: TimeInterval = 0
     private var pausedAudio: [Int: WaveStartupAudio] = [:]
     private var pausedAssets: [Int: AVURLAsset] = [:]
     private var pausedBufferRequested = false
@@ -223,6 +229,7 @@ final class NativePlayer {
         pausedWarmupID = UUID()
         pausedWarmup?.cancel(); pausedWarmup = nil
         pausedWarmupKey = ""
+        pausedWarmRetryAt = 0
         if clear { pausedAudio.removeAll(); pausedAssets.removeAll() }
     }
 
@@ -237,12 +244,15 @@ final class NativePlayer {
             item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
             ProgressiveHTTPSLoader.warm(asset, bytes: 2 * 1024 * 1024, fromPlayhead: true)
         }
-        let first = nextQueuedIndex ?? (!shuffle && index + 1 < tracks.count ? index + 1 : nil)
-        guard let first, tracks.indices.contains(first) else { return }
-        var indices = [first]
+        let first = nextPrefetchIndex()
+        var indices = [index]
+        if let first, tracks.indices.contains(first), first != index { indices.append(first) }
         if !shuffle {
-            for i in tracks.indices where i > index && i != first && indices.count < 3 {
+            for i in tracks.indices where i > index && !indices.contains(i) && indices.count < 4 {
                 indices.append(i)
+            }
+            if repeatMode == 1 && !waveActive {
+                for i in tracks.indices where !indices.contains(i) && indices.count < 4 { indices.append(i) }
             }
         }
         let candidates = indices.map { tracks[$0] }
@@ -255,16 +265,20 @@ final class NativePlayer {
         }
         let identities = Set(requests.map { $0.2 })
         let key = current.id + "|" + String(queueRevision) + "|" + quality + "|" + requests.map { String($0.2) }.joined(separator: ",")
-        guard key != pausedWarmupKey else { return }
+        if key == pausedWarmupKey {
+            guard pausedWarmup == nil, ProcessInfo.processInfo.systemUptime >= pausedWarmRetryAt else { return }
+        }
         cancelPausedWarmup()
         pausedAudio = pausedAudio.filter { identities.contains($0.key) }
         pausedAssets = pausedAssets.filter { identities.contains($0.key) }
         pausedWarmupKey = key
+        pausedWarmRetryAt = ProcessInfo.processInfo.systemUptime + 12
         let ticket = pausedWarmupID
         let owner = offlineAccount
         let cookieSnapshot = cookies
         pausedWarmup = Task(priority: .utility) { @MainActor [weak self] in
             guard let self else { return }
+            defer { if self.pausedWarmupID == ticket { self.pausedWarmup = nil } }
             // Current stream gets first opportunity to fill its forward buffer.
             do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
             for (track, url, identity) in requests {
@@ -272,11 +286,42 @@ final class NativePlayer {
                       self.pausedBufferRequested, !self.wantsPlay, self.connectionOnline,
                       self.current?.id == current.id,
                       self.streamRequestIdentity(track: track, url: url, origin: origin) == identity else { return }
-                if self.pausedAudio[identity] != nil { continue }
-                let asset = self.playbackAsset(track, url: url, cookies: cookieSnapshot)
+                if self.pausedAudio[identity] != nil || self.nextWarmFileIdentity == identity || self.nextFileAttempt == identity { continue }
+                let isCurrent = track.id == current.id
+                let asset = self.pausedAssets[identity] ?? self.playbackAsset(track, url: url, cookies: cookieSnapshot)
                 if asset.url.scheme == "nightwell-progressive" {
                     self.pausedAssets[identity] = asset
-                    ProgressiveHTTPSLoader.warm(asset, bytes: 512 * 1024)
+                    if !isCurrent {
+                        if await ProgressiveHTTPSLoader.hasPrefix(asset, bytes: 1024 * 1024) { continue }
+                        ProgressiveHTTPSLoader.warm(asset, bytes: 1024 * 1024)
+                    }
+                    if isCurrent { continue }
+                }
+                // Cache original FILE bytes without lossy conversion, including on pause.
+                if track.duration > 0, track.duration <= 720,
+                   AudioStreamPrefetch.sameOrigin(origin, url),
+                   URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems?.contains(where: { $0.name == "format" && $0.value == "file" }) == true {
+                    let download = EnvelopeDownload(origin: origin, byteLimit: 12 * 1024 * 1024, priority: URLSessionTask.lowPriority)
+                    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+                    request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookieSnapshot)
+                    request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
+                    request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
+                    if let credential = try? AccountDeviceVault.read(origin: origin, account: owner) {
+                        request.setValue(credential.device_token, forHTTPHeaderField: "X-NW-Device-Token")
+                    }
+                    let received: Result<URL, Error> = await withTaskCancellationHandler(operation: {
+                        await withCheckedContinuation { continuation in download.start(request) { continuation.resume(returning: $0) } }
+                    }, onCancel: { Task { @MainActor in download.cancel() } })
+                    if case let .success(file) = received {
+                        let local = AVURLAsset(url: file)
+                        let duration = (try? await local.load(.duration).seconds) ?? 0
+                        if !Task.isCancelled, self.pausedWarmupID == ticket, duration.isFinite, duration > 0, duration >= track.duration - 2 {
+                            self.pausedAudio[identity] = WaveStartupAudio(id: track.id, origin: origin, owner: owner, quality: quality, url: file, asset: local)
+                            continue
+                        }
+                        try? FileManager.default.removeItem(at: file)
+                    } else { NSLog("Nightwell paused FILE prefetch: %@", String(describing: received)) }
+                    guard !Task.isCancelled, self.pausedWarmupID == ticket else { return }
                     continue
                 }
                 let playable = (try? await asset.load(.isPlayable)) ?? false
@@ -483,8 +528,9 @@ final class NativePlayer {
                 // Real audio bytes for the SAME URL/account, verified recently,
                 // permit skipping the extra HTTP check. Metadata alone does not.
                 async let playable = asset.load(.isPlayable)
+                let cachedPrefix = await ProgressiveHTTPSLoader.hasPrefix(asset)
                 async let responding = self.hasFirstStreamBytes(
-                    url, origin: origin, cookies: requestCookies, reusable: trustWarm || asset.url.scheme == "nightwell-progressive")
+                    url, origin: origin, cookies: requestCookies, reusable: trustWarm || cachedPrefix)
                 let (isPlayable, hasBytes) = try await (playable, responding)
                 guard !Task.isCancelled,
                       self.pendingNextGeneration == ticket,
@@ -1145,7 +1191,10 @@ final class NativePlayer {
             object: nil, queue: .main) { [weak self] note in
                 self?.routeChanged(note)
             })
-        waveTimer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.refillWave() }
+        waveTimer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+            self?.refillWave()
+            self?.prepareWhilePaused()
+        }
         if let waveTimer { RunLoop.main.add(waveTimer, forMode: .common) }
         enginePlayback.onEnd = { [weak self] in self?.finishTrack() }
         engineTimer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
@@ -1539,7 +1588,7 @@ final class NativePlayer {
             independentMeter.prewarm(key: key, local: saved)
         }
         guard nextAssetWarmup == nil, wantsPlay,
-              ProcessInfo.processInfo.systemUptime >= nextWarmAttempt else { return }
+              nextFileDownload == nil, ProcessInfo.processInfo.systemUptime >= nextWarmAttempt else { return }
         nextWarmAttempt = ProcessInfo.processInfo.systemUptime + 4
         let ticket = UUID()
         warmupGeneration = ticket
@@ -1569,7 +1618,8 @@ final class NativePlayer {
                 self.prefetchNativeFile(next, url: url, origin: origin, identity: requestIdentity)
             }
             if playable {
-                let result: AudioStreamPrefetch.Outcome = saved != nil || asset.url.scheme == "nightwell-progressive" ? .audioBytes : .manifestOnly
+                let cachedPrefix = await ProgressiveHTTPSLoader.hasPrefix(asset)
+                let result: AudioStreamPrefetch.Outcome = saved != nil || cachedPrefix ? .audioBytes : .manifestOnly
                 guard !Task.isCancelled, self.warmupGeneration == ticket else { return }
                 if result.verifiedAudio, self.nextAsset === asset,
                    self.nextAssetID == next.id,
@@ -1874,7 +1924,7 @@ final class NativePlayer {
         cancelPausedWarmup()
         let resuming = !wantsPlay
         if resuming {
-            for asset in progressiveAssets.values where asset !== nextAsset { ProgressiveHTTPSLoader.stopWarm(asset) }
+            ProgressiveHTTPSLoader.stopWarm(player.currentItem?.asset as? AVURLAsset)
         }
         if resuming {
             let reversing = transportPausePending && audible
@@ -1914,8 +1964,13 @@ final class NativePlayer {
         if compatibilityDownload != nil {
             wantsPlay = true; ended = false; error = ""; publish(); return
         }
-        let rebuild = player.currentItem == nil || player.currentItem?.status == .failed || recovery.pending || !error.isEmpty
-        if rebuild && !recovery.pending {
+        let hasPausedFile = origin.flatMap { base in
+            URL(string: streamPath(for: current), relativeTo: base).map {
+                pausedAudio[streamRequestIdentity(track: current, url: $0.absoluteURL, origin: base)] != nil
+            }
+        } ?? false
+        let rebuild = hasPausedFile || player.currentItem == nil || player.currentItem?.status == .failed || recovery.pending || !error.isEmpty
+        if rebuild && !recovery.pending && !hasPausedFile {
             resetStreamRoute(for: current)
         }
         recovery.cancel(resetBudget: true)
@@ -1944,7 +1999,10 @@ final class NativePlayer {
         cancelTransportRamp()
         meterActivation?.cancel(); meterActivation = nil
         cancelPendingNext()
-        warmupGeneration = UUID()
+        if !clearIntent {
+            warmupGeneration = UUID()
+            cancelNextFileDownload()
+        }
         nextAssetWarmup?.cancel(); nextAssetWarmup = nil
         startupTimeout?.cancel(); startupTimeout = nil
         endBackgroundHandoff()
