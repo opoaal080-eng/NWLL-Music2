@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import UIKit
+import Security
 
 struct CatalogError: LocalizedError {
     var message: String
@@ -33,16 +34,21 @@ struct Card: Identifiable {
     private let origin = URL(string: "https://music.nightwell.fun")!
     private var session = URLSession(configuration: .ephemeral)
     private var csrf = ""
+    private var accountID = ""
+    private var deviceToken = ""
+    private var registration: Task<Void, Error>?
     @Published var loggedIn = false
     @Published var challenge: String?
     let prefix = "/api/admin/catalog-cms"
-    func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, query: [URLQueryItem] = [], upload: Data? = nil) async throws -> [String: Any] {
+    func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, query: [URLQueryItem] = [], upload: Data? = nil, allowDeviceRecovery: Bool = true) async throws -> [String: Any] {
         var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
         components.path = path; components.queryItems = query.isEmpty ? nil : query
         guard let url = components.url else { throw CatalogError(message: "Некорректный адрес") }
         var r = URLRequest(url: url); r.httpMethod = method; r.timeoutInterval = 45; r.cachePolicy = .reloadIgnoringLocalCacheData
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token")
+        if !deviceToken.isEmpty { r.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
+        r.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         if let upload {
             let boundary = UUID().uuidString
             r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -56,17 +62,60 @@ struct Card: Identifiable {
         guard let http = response as? HTTPURLResponse else { throw CatalogError(message: "Нет ответа сервера") }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 401 && loggedIn { loggedIn = false; csrf = "" }
+            let code = json?["code"] as? String ?? ""
+            if http.statusCode == 401 && code == "device_required" && loggedIn && method == "GET" && allowDeviceRecovery {
+                try await confirmDevice()
+                return try await self.request(path, method:method, body:body, query:query, upload:upload, allowDeviceRecovery:false)
+            }
+            if http.statusCode == 401 && loggedIn && (code.isEmpty || code == "session_revoked") { loggedIn = false; csrf = ""; accountID = ""; deviceToken = "" }
+            if code == "device_limit" { throw CatalogError(message:"Лимит устройств исчерпан. Освободи место в настройках аккаунта Nightwell Music и повтори поиск.",status:409) }
+            if code == "invalid_device_token" || code == "device_token_required" || code == "device_session_mismatch" { throw CatalogError(message:"Подтверждение устройства отклонено сервером. Проверь список устройств Nightwell Music.",status:http.statusCode) }
             throw CatalogError(message: json?["detail"] as? String ?? json?["error"] as? String ?? "HTTP \(http.statusCode)", status: http.statusCode)
         }
         guard let json else { throw CatalogError(message: "Сервер вернул не JSON. Проверь адрес и обновление сервера.") }
         return json
     }
+    private func keychainQuery(_ owner:String) -> [String:Any] {
+        [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"fun.nightwell.catalog.device",kSecAttrAccount as String:owner]
+    }
+    private func loadToken(_ owner:String) -> String {
+        var q=keychainQuery(owner); q[kSecReturnData as String]=true; q[kSecMatchLimit as String]=kSecMatchLimitOne
+        var item:CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary,&item)==errSecSuccess,let data=item as? Data else { return "" }
+        return String(data:data,encoding:.utf8) ?? ""
+    }
+    private func saveToken(_ token:String,owner:String) throws {
+        var q=keychainQuery(owner)
+        let data=Data(token.utf8)
+        let result=SecItemUpdate(q as CFDictionary,[kSecValueData as String:data] as CFDictionary)
+        if result==errSecItemNotFound {
+            q[kSecValueData as String]=data; q[kSecAttrAccessible as String]=kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            guard SecItemAdd(q as CFDictionary,nil)==errSecSuccess else { throw CatalogError(message:"Не удалось сохранить ключ устройства") }
+        } else if result != errSecSuccess { throw CatalogError(message:"Не удалось сохранить ключ устройства") }
+    }
+    private func confirmDevice() async throws {
+        if let registration { return try await registration.value }
+        let owner=accountID
+        guard !owner.isEmpty else { throw CatalogError(message:"Войди в аккаунт") }
+        let job=Task { @MainActor () throws -> Void in
+            var body:[String:Any]=["platform":"ios","name":"Nightwell Catalog · iPhone"]
+            if !self.deviceToken.isEmpty { body["device_token"]=self.deviceToken }
+            let result=try await self.request("/api/devices/register",method:"POST",body:body,allowDeviceRecovery:false)
+            guard self.accountID==owner,let token=result["device_token"] as? String,!token.isEmpty else { throw CatalogError(message:"Сервер не подтвердил устройство") }
+            self.deviceToken=token
+            try self.saveToken(token,owner:owner)
+        }
+        registration=job
+        defer { registration=nil }
+        try await job.value
+    }
     private let artworkCache = NSCache<NSString, UIImage>()
     func cover(_ path: String) async -> UIImage? {
         guard let url = URL(string: path, relativeTo: origin)?.absoluteURL, url.scheme == "https", url.host == origin.host else { return nil }
         if let image = artworkCache.object(forKey: url.absoluteString as NSString) { return image }
-        guard let (data, response) = try? await session.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200, data.count < 8_000_000, let image = UIImage(data: data) else { return nil }
+        var request=URLRequest(url:url)
+        if !deviceToken.isEmpty { request.setValue(deviceToken,forHTTPHeaderField:"X-NW-Device-Token") }
+        guard let (data, response) = try? await session.data(for:request), (response as? HTTPURLResponse)?.statusCode == 200, data.count < 8_000_000, let image = UIImage(data: data) else { return nil }
         artworkCache.setObject(image, forKey: url.absoluteString as NSString); return image
     }
     func page(_ query: String, offset: Int = 0) async throws -> ([Card], Bool, Int) {
@@ -95,10 +144,11 @@ struct Card: Identifiable {
             session.invalidateAndCancel(); session = URLSession(configuration: .ephemeral); challenge = nil
             throw CatalogError(message: "Нужны права администратора Nightwell Music")
         }
-        csrf = token; challenge = nil; loggedIn = true
+        guard let owner = user["id"] as? String, !owner.isEmpty else { throw CatalogError(message:"Сервер не вернул ID аккаунта") }
+        accountID=owner; deviceToken=loadToken(owner); csrf = token; challenge = nil; loggedIn = true
     }
     func logout() async {
-        _ = try? await request("/api/logout", method: "POST", body: [:]); session.invalidateAndCancel(); session = URLSession(configuration: .ephemeral); csrf = ""; loggedIn = false; challenge = nil
+        _ = try? await request("/api/logout", method: "POST", body: [:]); session.invalidateAndCancel(); session = URLSession(configuration: .ephemeral); csrf = ""; loggedIn = false; challenge = nil; accountID = ""; deviceToken = ""; registration?.cancel(); registration = nil; artworkCache.removeAllObjects()
     }
     func image(_ item: PhotosPickerItem) async throws -> String {
         guard let data = try await item.loadTransferable(type: Data.self), let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { throw CatalogError(message: "Не удалось открыть фото") }
@@ -250,7 +300,7 @@ struct CatalogHome: View {
             Menu {
                 Button("Обновить",systemImage:"arrow.clockwise") { reload += 1 }
                 Button("Исполнители",systemImage:"person.2") { alias = true }.disabled(!cmsAvailable)
-                Button("Выйти",systemImage:"rectangle.portrait.and.arrow.right",role:.destructive) { Task { await api.logout() } }
+                Button(role:.destructive) { Task { await api.logout() } } label: { Label("Выйти",systemImage:"rectangle.portrait.and.arrow.right") }
             } label: { Image(systemName:"ellipsis").font(.system(size:21,weight:.medium)).frame(width:44,height:44).background(catalogPanel,in:Circle()) }.accessibilityLabel("Меню")
         }.padding(.horizontal,20).padding(.top,15).padding(.bottom,18)
     }
@@ -320,8 +370,11 @@ struct CatalogHome: View {
         }.buttonStyle(.plain)
     }
     private func merge(_ incoming:[Card]) {
-        var seen=Set(cards.map(\.id))
-        cards += incoming.filter { seen.insert($0.id).inserted }
+        var positions=Dictionary(uniqueKeysWithValues:cards.enumerated().map { ($0.element.id,$0.offset) })
+        for card in incoming {
+            if let i=positions[card.id] { if cards[i].isPreview && !card.isPreview { cards[i]=card } }
+            else { positions[card.id]=cards.count; cards.append(card) }
+        }
     }
     private func search() async {
         let term=query, ticket=UUID()
@@ -330,7 +383,7 @@ struct CatalogHome: View {
         do {
             let (page,hasMore,count)=try await api.page(term)
             guard !Task.isCancelled, generation==ticket,query==term else { return }
-            cards=page; localOffset=page.count; more=hasMore; total=count; cmsAvailable=true
+            cards=[]; merge(page); localOffset=page.count; more=hasMore; total=count; cmsAvailable=true
         } catch {
             guard !Task.isCancelled,generation==ticket,query==term else { return }
             if let failure=error as? CatalogError, failure.status==404 {
@@ -411,7 +464,7 @@ struct Editor: View {
             ScrollView {
               VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing:16) { CatalogCover(card:card,size:82); VStack(alignment:.leading,spacing:5) { Text(card.title).font(.title2.bold()); Text(card.artist).foregroundStyle(.secondary) }; Spacer(minLength:0) }.catalogSurface()
-                Section("Оригинал · \(card.original["source"] as? String ?? "local")") { Text(card.original["title"] as? String ?? ""); Text(card.original["artist"] as? String ?? "").foregroundStyle(.secondary); Text(card.id).font(.caption).textSelection(.enabled) }
+                CatalogGroup(title:"Оригинал · \(card.original["source"] as? String ?? "local")") { Text(card.original["title"] as? String ?? ""); Text(card.original["artist"] as? String ?? "").foregroundStyle(.secondary); Text(card.id).font(.caption).textSelection(.enabled) }
                 CatalogGroup(title: "Метаданные") { input("Название", "title"); input("Исполнитель", "artist"); input("Альбом", "album"); input("Жанр", "genre"); input("Год", "year").keyboardType(.numberPad); flag("Explicit", "explicit") }
                 CatalogGroup(title: "Изображения") { PhotosPicker("Загрузить обложку", selection: $photo, matching: .images); if !(fields["cover_url"] ?? "").isEmpty { Text(fields["cover_url"] ?? "").font(.caption); Button("Сбросить обложку") { fields["cover_url"] = "" } }; PhotosPicker("Фото исполнителя", selection: $artistPhoto, matching: .images); if !(fields["artist_image_url"] ?? "").isEmpty { Button("Сбросить фото") { fields["artist_image_url"] = "" } } }
                 CatalogGroup(title: "Текст песни") { TextEditor(text: binding("plain")).scrollContentBackground(.hidden).frame(minHeight: 100).padding(5).background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10)); Text("Синхронизация: 12.50|Строка текста").font(.caption).foregroundStyle(.secondary); TextEditor(text: binding("synced")).scrollContentBackground(.hidden).frame(minHeight: 100).padding(5).background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10)) }
