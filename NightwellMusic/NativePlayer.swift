@@ -865,12 +865,10 @@ final class NativePlayer {
     var startupDiagnostics: String {
         let ready = readyAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
         let sound = audibleAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
-        let local = (player.currentItem?.asset as? AVURLAsset)?.url.isFileURL == true
-        let route = local ? "Локальный файл" : (current.map { routeLabel($0) } ?? "—")
         let observed = player.currentItem?.accessLog()?.events.last?.observedBitrate ?? 0
         let throughput = observed.isFinite && observed > 0 ? String(format: "%.2f Мбит/с", observed / 1_000_000) : "нет замера"
-        let state = compatibilityDownload != nil ? "резервная загрузка FILE" : (audible ? "воспроизводится" : (wantsPlay ? "загрузка" : "пауза"))
-        let audio = "NAS · API: \(connectionOnline ? "доступен" : "нет связи") · Аудио: \(state) · \(route) · \(current?.source ?? "источник неизвестен")\nПодготовка: \(ready) · Звук: \(sound) · Остановки: \(streamStalls)\nСкорость аудио: \(throughput) · Буфер: \(String(format: "%.1f с", bufferedAudioSeconds()))" + (lastAudioFailure.isEmpty ? "" : "\nПоследний сбой: " + lastAudioFailure)
+        let state = compatibilityDownload != nil ? "загрузка" : (audible ? "воспроизводится" : (wantsPlay ? "загрузка" : "пауза"))
+        let audio = "NAS · API: \(connectionOnline ? "доступен" : "нет связи") · Аудио: \(state) · \(current?.source ?? "источник неизвестен")\nПодготовка: \(ready) · Звук: \(sound) · Остановки: \(streamStalls)\nСкорость аудио: \(throughput) · Буфер: \(String(format: "%.1f с", bufferedAudioSeconds()))" + (lastAudioFailure.isEmpty ? "" : "\nПоследний сбой: " + lastAudioFailure)
         #if canImport(NowPlaying)
         if #available(iOS 27.0, *) {
             let nowPlaying = MainActor.assumeIsolated {
@@ -1300,7 +1298,7 @@ final class NativePlayer {
         stallCheck?.cancel(); stallCheck = nil
         waitingForReady = true
         error = ""
-        lastAudioFailure += " · пробуем загрузить FILE через URLSession"
+        NSLog("Nightwell audio: compatibility download")
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, self.compatibilityTicket == ticket else { return }
             self.compatibilityDownload?.cancel()
@@ -1322,14 +1320,14 @@ final class NativePlayer {
                     let asset = AVURLAsset(url: file)
                     self.pendingWaveAudio = WaveStartupAudio(id: track.id, origin: origin, owner: owner,
                         quality: quality, url: file, asset: asset)
-                    self.lastAudioFailure = "Резервный локальный FILE исходного качества"
+                    self.lastAudioFailure = ""
                     self.load(position: self.requestedPosition, recovering: true)
                 case let .failure(failure):
                     let ns = failure as NSError
-                    self.lastAudioFailure += " · FILE: " + ns.domain + " " + String(ns.code)
+                    self.lastAudioFailure = ns.domain + " " + String(ns.code)
                     self.waitingForReady = false
                     self.wantsPlay = false
-                    self.error = "Не удалось получить аудио даже через резервный FILE. Нажми воспроизведение для повторной попытки."
+                    self.error = "Не удалось получить аудио. Нажми воспроизведение для повторной попытки."
                     self.endBackgroundHandoff()
                     self.publish()
                 }
@@ -1735,7 +1733,7 @@ final class NativePlayer {
             recovery.cancel()
             let position = requestedPosition
             load(position: position, recovering: true)
-            error = "Переключаем аудиопоток: " + routeLabel(track)
+            NSLog("Nightwell audio route: %@", routeLabel(track))
             publish()
             return
         }
