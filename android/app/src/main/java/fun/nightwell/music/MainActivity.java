@@ -4963,7 +4963,7 @@ public final class MainActivity extends Activity {
     private static boolean containsTrack(JSONArray tracks,String id){if(tracks==null)return false;for(int i=0;i<tracks.length();i++){JSONObject t=tracks.optJSONObject(i);if(t!=null&&id.equals(t.optString("id")))return true;}return false;}
     private String replacementOrderKey(String playlist){return origin+"|"+user+"|"+playlist;}
     private JSONArray orderedPlaylistReplacement(JSONArray tracks,String playlist){
-        try{return ReplacementOrder.mergeTracks(tracks,new JSONArray(getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getString(replacementOrderKey(playlist),"[]")));}catch(Exception e){return tracks;}
+        try{return ReplacementOrder.mergeTracks(tracks,new JSONArray(getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getString(replacementOrderKey(playlist),"[]")),true);}catch(Exception e){return tracks;}
     }
     private void replacementPanel(JSONObject original){
         if(original==null||original.optString("id").isEmpty())return;
@@ -5125,12 +5125,41 @@ public final class MainActivity extends Activity {
                     String[] names=new String[playlists.length()];
                     for(int i=0;i<names.length;i++)names[i]=playlists.optJSONObject(i).optString("name");
                     NightwellDialog choose=new NightwellDialog.Builder(this).setTitle("В плейлист")
-                        .setItems(names,(x,i)->task(()->api.request(
-                            "api/playlists/"+playlists.optJSONObject(i).getString("id")+"/tracks/"+id,
-                            "POST",null),v->{})).create();
+                        .setItems(names,(x,i)->{
+                            JSONObject target=playlists.optJSONObject(i);
+                            if(target!=null)addPlaylistTrackAtFront(target.optString("id"),id);
+                        }).create();
                     styleSheet(choose);choose.show();
                 }
             });
+    }
+    private void addPlaylistTrackAtFront(String playlist,String id){
+        if(playlist.isEmpty()||id.isEmpty())return;
+        final String owner=user,server=origin;final NativeAPI client=api;
+        final String path="api/playlists/"+Uri.encode(playlist)+"/tracks";
+        final String orderKey=replacementOrderKey(playlist),snapshotKey=playlistSnapshotKey(playlist);
+        task(()->{
+            JSONArray before=client.request(path).optJSONArray("tracks");
+            if(before==null)throw new java.io.IOException("Не удалось получить плейлист");
+            JSONArray previous=new JSONArray(getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getString(orderKey,"[]"));
+            JSONArray oldOrder=ReplacementOrder.ids(ReplacementOrder.mergeTracks(before,previous,true));
+            boolean existed=containsTrack(before,id);
+            client.request(path+"/"+Uri.encode(id),"POST",null);
+            JSONArray after=client.request(path).optJSONArray("tracks");
+            if(after==null||!containsTrack(after,id))throw new java.io.IOException("Сервер не подтвердил добавление");
+            JSONArray preferred=new JSONArray();
+            if(!existed)preferred.put(id);
+            for(int j=0;j<oldOrder.length();j++)preferred.put(oldOrder.optString(j));
+            return new JSONObject().put("tracks",ReplacementOrder.mergeTracks(after,preferred,true)).put("order",preferred);
+        },result->{
+            if(!owner.equals(user)||!server.equals(origin))return;
+            JSONArray tracks=result.optJSONArray("tracks"),order=result.optJSONArray("order");
+            if(tracks==null||order==null)return;
+            getSharedPreferences("nw-replacement-order",MODE_PRIVATE).edit().putString(orderKey,order.toString()).apply();
+            if(tracks.toString().length()<750000)getSharedPreferences("playlist-snapshots",MODE_PRIVATE).edit().putString(snapshotKey,tracks.toString()).apply();
+            ownedSearchIndex=null;
+            if(playlist.equals(selectedPlaylist)){shown=tracks;updateList();}
+        });
     }
     private String playlistSnapshotKey(String id){return "playlist|"+origin+"|"+user+"|"+id;}
     void openPlaylist(JSONObject p){
