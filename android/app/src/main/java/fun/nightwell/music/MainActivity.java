@@ -3298,15 +3298,15 @@ public final class MainActivity extends Activity {
         for(int i=0;i<tracks.length();i++){
             JSONObject track=tracks.optJSONObject(i);if(track==null)continue;
             String title=RecommendationOrder.key(track.optString("title")),artist=RecommendationOrder.key(track.optString("artist"));
-            if(title.equals(wanted)||(artist+" "+title).equals(wanted)||(title+" "+artist).equals(wanted))return true;
+            if(title.equals(wanted)||(artist+title).equals(wanted)||(title+artist).equals(wanted))return true;
         }
         return false;
     }
     private java.util.List<String> expandedSearchQueries(String query){
         java.util.LinkedHashSet<String> variants=new java.util.LinkedHashSet<>();
         variants.add(query);
-        String key=RecommendationOrder.key(query);
-        if(key.equals("грустный дэнс")||key.equals("грустный денс")){
+        String key=java.text.Normalizer.normalize(query,java.text.Normalizer.Form.NFKC).toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
+        if(RecommendationOrder.key(key).equals(RecommendationOrder.key("грустный дэнс"))||RecommendationOrder.key(key).equals(RecommendationOrder.key("грустный денс"))){
             variants.add("Artik Asti Артем Качер Грустный дэнс");
             variants.add("Artik Asti Grustnyy Dens");
         }
