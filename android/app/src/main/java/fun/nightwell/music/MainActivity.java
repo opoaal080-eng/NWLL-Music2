@@ -4016,9 +4016,9 @@ public final class MainActivity extends Activity {
                 "Подготовка следующего трека"):
             buffering?"Подготовка аудио":
                 (state.optBoolean("playing")?"Пауза":"Воспроизвести"));
-    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(artworkGlow!=null)artworkGlow.playing(state.optBoolean("playing"));if(trackChanged){boolean swipeTransition=(miniSwipe!=null&&miniSwipe.isCommitting())||(fullSwipe!=null&&fullSwipe.isCommitting());if(miniSwipe!=null)miniSwipe.resetForTrackChange();if(fullSwipe!=null)fullSwipe.resetForTrackChange();currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();if(!swipeTransition)animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));seek.setMax(duration);seek.setProgress((int)state.optDouble("position"));seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(seek==null||!seek.isPressed())updatePlayerTime(state.optDouble("position"),state.optDouble("duration"));if(full&&fullRepeat!=null)updateRepeatControl();String playbackError=state.optString("error");
+    }setLabel(miniPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(homePlay!=null)setLabel(homePlay,state.optBoolean("playing")?"Ⅱ":"▶");if(fullPlay!=null)setLabel(fullPlay,state.optBoolean("playing")?"Ⅱ":"▶");if(artworkGlow!=null)artworkGlow.playing(state.optBoolean("playing"));if(trackChanged){boolean swipeTransition=(miniSwipe!=null&&miniSwipe.isCommitting())||(fullSwipe!=null&&fullSwipe.isCommitting());if(miniSwipe!=null)miniSwipe.resetForTrackChange();if(fullSwipe!=null)fullSwipe.resetForTrackChange();currentID=next;updateCoverBackdrop();refreshFavoriteButtons();if(!next.isEmpty()){rememberRecent(next);checkTrackAudioQuality(t);}activeLyrics=null;homeLine="";homeWord=-2;homeKineticSpans.clear();if(homeLyric!=null)homeLyric.setText("");loadMiniCover(t);fetchLyricsAndPreload();if(!swipeTransition)animateTrackTransition();updateList();if(full)openPlayer();}if(seek!=null&&!seek.isPressed()){int duration=(int)Math.max(1,state.optDouble("duration"));if(seek.getMax()!=duration)seek.setMax(duration);int progress=(int)state.optDouble("position");if(seek.getProgress()!=progress)seek.setProgress(progress);seek.setSecondaryProgress((int)(duration*state.optDouble("bufferFraction")));if(seek instanceof PreparingSeekBar)((PreparingSeekBar)seek).setPreparation(state.optBoolean("nextPreparing")||state.optBoolean("buffering"),state.optBoolean("nextPreparing")?state.optDouble("preparationFraction"):state.optDouble("bufferFraction"));}if(seek==null||!seek.isPressed())updatePlayerTime(state.optDouble("position"),state.optDouble("duration"));if(full&&fullRepeat!=null)updateRepeatControl();String playbackError=state.optString("error");
         if(!playbackError.isEmpty()&&status!=null){
-            status.setText(playbackError);
+            setLabel(status,playbackError);
             lastDisplayedPlayerError=playbackError;
         }else if(!lastDisplayedPlayerError.isEmpty()){
             if(status!=null&&lastDisplayedPlayerError.contentEquals(status.getText()))
@@ -4046,21 +4046,38 @@ public final class MainActivity extends Activity {
         }
     }
     String time(double seconds){int v=Math.max(0,(int)seconds);return String.format(java.util.Locale.ROOT,"%d:%02d",v/60,v%60);}
-    JSONObject current(){for(int i=0;i<queue.length();i++)if(queue.optJSONObject(i).optString("id").equals(currentID))return queue.optJSONObject(i);return null;}
+    JSONObject current(){if(queue==null)return null;for(int i=0;i<queue.length();i++){JSONObject t=queue.optJSONObject(i);if(t!=null&&t.optString("id").equals(currentID))return t;}return null;}
     String iconLabel(String icon){switch(icon){case "⌕":return "Поиск музыки";case "☰":return "Открыть меню";case "⋯":return "Действия с треком";case "⌄":return "Свернуть плеер";case "×":return "Закрыть";case "|‹":return "Предыдущий трек";case "›|":return "Следующий трек";case "♡":case "♥":return "Избранное";case "⇄":return "Перемешать";case "↻":return "Повтор";default:return "Воспроизведение";}}
+    private void closePlayer(){
+        if(!full)return;
+        full=false;
+        if(lyricsOpen)clearPlayerLyrics();
+        lyricsOpen=false;playerInlineLyric=null;playerArtworkColumn=null;seek=null;
+        fullTime=null;fullRemainingTime=null;fullPlay=null;fullLike=null;fullDislike=null;fullAudioOutput=null;fullShuffle=null;fullRepeat=null;repeatBadge=null;fullSwipe=null;
+        if(body==null||root==null||dock==null||headerHost==null){build();return;}
+        body.animate().cancel();body.setAlpha(1);body.setTranslationY(0);body.setTranslationX(0);
+        int visibility=backgroundOnly?View.GONE:View.VISIBLE;
+        dock.setVisibility(visibility);
+        if(dock.getParent() instanceof View)((View)dock.getParent()).setVisibility(visibility);
+        if(homeTabButton!=null&&homeTabButton.getParent() instanceof View)((View)homeTabButton.getParent()).setVisibility(visibility);
+        if(navigationGlassArtwork!=null&&navigationGlassArtwork.getParent() instanceof View)((View)navigationGlassArtwork.getParent()).setVisibility(visibility);
+        headerHost.setVisibility(visibility);
+        if(landscapeRail!=null)landscapeRail.setVisibility(visibility);
+        showScreen();updatePlayback();loadMiniCover(current());updateCoverBackdrop();
+    }
     void openPlayer(){
-        JSONObject track=current();if(track==null)return;detachHomeCoach();boolean opening=!full;if(opening)lyricsOpen=false;if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=true;if(dockContentHost!=null)dockContentHost.scrolling(false);updateCoverBackdrop();
+        JSONObject track=current();if(track==null)return;detachHomeCoach();boolean opening=!full;if(opening){retainCollectionPosition();lyricsOpen=false;}if(lyricsOpen)clearPlayerLyrics();playerInlineLyric=null;playerArtworkColumn=null;full=true;if(dockContentHost!=null)dockContentHost.scrolling(false);updateCoverBackdrop();
         if(landscapeRail!=null)landscapeRail.setVisibility(View.GONE);if(atmosphere!=null)atmosphere.setVisibility(View.GONE);dock.setVisibility(View.GONE);if(dock.getParent() instanceof View)((View)dock.getParent()).setVisibility(View.GONE);if(homeTabButton!=null&&homeTabButton.getParent() instanceof View)((View)homeTabButton.getParent()).setVisibility(View.GONE);if(navigationGlassArtwork!=null&&navigationGlassArtwork.getParent() instanceof View)((View)navigationGlassArtwork.getParent()).setVisibility(View.GONE);headerHost.setVisibility(View.GONE);body.removeAllViews();
         final boolean compactPlayer=isLandscapeLayout()||getResources().getConfiguration().screenHeightDp<670;
         LinearLayout top=row();
         TextView close=iconButton("⌄",()->{
             if(!android.animation.ValueAnimator.areAnimatorsEnabled()){
-                full=false;build();return;
+                closePlayer();return;
             }
             body.animate().cancel();
             body.animate().alpha(.35f).translationY(dp(36)).setDuration(180)
                 .setInterpolator(new android.view.animation.AccelerateInterpolator())
-                .withEndAction(()->{full=false;build();}).start();
+                .withEndAction(()->{closePlayer();}).start();
         });
         int headerButton=compactPlayer?38:44;close.setBackground(new PlayerGlassSurface(this,compactPlayer?20:24));close.setTextSize(20);top.addView(close,new LinearLayout.LayoutParams(dp(headerButton),dp(headerButton)));
         LinearLayout center=column();center.setGravity(Gravity.CENTER);
@@ -4318,7 +4335,7 @@ public final class MainActivity extends Activity {
                 trackTransitionDirection=direction;cancelMix();playback.selectTrack(to);return true;
             }
             public void tap(){if(!expanded)openPlayer();}
-            public void dismiss(){if(expanded&&full){full=false;build();}}
+            public void dismiss(){if(expanded&&full){closePlayer();}}
         },expanded);
         carousel.setContentDescription("Проведи влево или вправо, чтобы выбрать соседний трек");return carousel;
     }
@@ -6084,8 +6101,8 @@ public final class MainActivity extends Activity {
             }
         });
     }
-    android.view.GestureDetector gestures(boolean expanded){return new android.view.GestureDetector(this,new android.view.GestureDetector.SimpleOnGestureListener(){public boolean onDown(android.view.MotionEvent e){return true;}public boolean onSingleTapUp(android.view.MotionEvent e){if(!expanded)openPlayer();return true;}public boolean onFling(android.view.MotionEvent start,android.view.MotionEvent end,float vx,float vy){if(start==null||end==null)return false;float dx=end.getX()-start.getX(),dy=end.getY()-start.getY();if(Math.abs(dx)>dp(65)&&Math.abs(dx)>Math.abs(dy)*1.25f){if(playback==null)return false;if(dx<0)nextTrack();else previous();return true;}if(expanded&&dy>dp(90)&&dy>Math.abs(dx)*1.35f){full=false;build();return true;}return false;}});}
-    @Override public void onBackPressed(){if(homeCoach!=null){finishHomeCoach(false);return;}if(backgroundOnly){backgroundOnly=false;build();}else if(full){full=false;build();}else if(isCollectionScreen()&&!"Медиатека".equals(screen))backFromLibrary();else if(!screen.equals("Главная"))navigate("Главная");else super.onBackPressed();}
+    android.view.GestureDetector gestures(boolean expanded){return new android.view.GestureDetector(this,new android.view.GestureDetector.SimpleOnGestureListener(){public boolean onDown(android.view.MotionEvent e){return true;}public boolean onSingleTapUp(android.view.MotionEvent e){if(!expanded)openPlayer();return true;}public boolean onFling(android.view.MotionEvent start,android.view.MotionEvent end,float vx,float vy){if(start==null||end==null)return false;float dx=end.getX()-start.getX(),dy=end.getY()-start.getY();if(Math.abs(dx)>dp(65)&&Math.abs(dx)>Math.abs(dy)*1.25f){if(playback==null)return false;if(dx<0)nextTrack();else previous();return true;}if(expanded&&dy>dp(90)&&dy>Math.abs(dx)*1.35f){closePlayer();return true;}return false;}});}
+    @Override public void onBackPressed(){if(homeCoach!=null){finishHomeCoach(false);return;}if(backgroundOnly){backgroundOnly=false;build();}else if(full){closePlayer();}else if(isCollectionScreen()&&!"Медиатека".equals(screen))backFromLibrary();else if(!screen.equals("Главная"))navigate("Главная");else super.onBackPressed();}
     void importFiles(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(i,72);}
     void handleAudioImportResult(int request,int result,Intent data){if(request!=72||result!=RESULT_OK||data==null)return;ArrayList<Uri> uris=new ArrayList<>();if(data.getClipData()!=null)for(int i=0;i<data.getClipData().getItemCount();i++)uris.add(data.getClipData().getItemAt(i).getUri());else if(data.getData()!=null)uris.add(data.getData());io.execute(()->{for(Uri uri:uris)try{OfflineStore.importFile(this,origin,uri);}catch(Exception ex){ui.post(()->status.setText("Не удалось импортировать файл"));}ui.post(()->navigate("Офлайн"));});}
     // All four library screens use the same recyclable cover-first row.
