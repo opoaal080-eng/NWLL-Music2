@@ -381,7 +381,7 @@ struct NightwellArtworkEdgeGlow: View {
         let transitionDeadline = now + 1.35
         while !Task.isCancelled {
             let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-            let interval: UInt64 = (!request.active || lowPower || !request.playing) ? 100_000_000 : 50_000_000
+            let interval: UInt64 = (!request.active || lowPower) ? 66_666_667 : (request.playing ? 33_333_333 : 50_000_000)
             do { try await Task.sleep(nanoseconds: interval) }
             catch { return }
             guard !Task.isCancelled else { return }
@@ -393,14 +393,14 @@ struct NightwellArtworkEdgeGlow: View {
 
     private func phase(at time: TimeInterval) -> Double {
         guard let anchor = phaseAnchor else { return phaseOffset }
-        return phaseOffset + max(0, time - anchor) * 0.052 * phaseSpeed
+        return phaseOffset + max(0, time - anchor) * 0.085 * phaseSpeed
     }
 
     private func updateMotion(running: Bool, speed: Double, now: TimeInterval) {
         // Use the same monotonic time source for the anchor and every frame.
         // Retain the phase on suspension and navigation instead of resetting it.
         if !phaseInitialized {
-            phaseOffset = (now * 0.052 * speed).truncatingRemainder(dividingBy: 1)
+            phaseOffset = (now * 0.085 * speed).truncatingRemainder(dividingBy: 1)
             phaseInitialized = true
         } else {
             phaseOffset = phase(at: now).truncatingRemainder(dividingBy: 1)
@@ -460,6 +460,7 @@ struct NightwellArtworkEdgeGlow: View {
         let angle = phase * 2 * Double.pi
         let wave = reduceMotion ? 0.0 : sin(angle)
         let drift = reduceMotion ? 0.0 : cos(angle)
+        let secondaryWave = reduceMotion ? 0.0 : sin(angle + .pi * 0.67)
         let direction = upper ? 1.0 : -1.0
         // Keep the original top/bottom falloff and brightness, moving the
         // light centers gently within their existing edge region.
@@ -473,7 +474,7 @@ struct NightwellArtworkEdgeGlow: View {
               center: CGPoint(x: w - short * 0.12 * (1 - drift), y: innerY - direction * short * 0.055 * wave),
               radius: short * 0.72, opacity: min(0.65, 0.48 * strength))
         light(context, bounds: bounds, tint: main,
-              center: CGPoint(x: w * (0.5 - 0.21 * wave), y: y + direction * short * 0.04 * drift),
+              center: CGPoint(x: w * (0.5 - 0.25 * secondaryWave), y: y + direction * short * 0.04 * drift),
               radius: short * 0.64, opacity: min(0.65, 0.42 * strength))
     }
 
