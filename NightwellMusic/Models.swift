@@ -236,7 +236,21 @@ struct Lyrics: Codable, Equatable {
 }
 struct ShareResult: Codable { let path: String }
 struct OK: Codable { var ok: Bool? }
-struct APIError: LocalizedError { let message: String; var errorDescription: String? { message } }
+// Provider identifiers are internal routing metadata, not presentation labels.
+enum NightwellProviderPresentation {
+    static func containsMusicProvider(_ value: String) -> Bool {
+        let text = value.lowercased()
+        return ["soundcloud", "sound cloud", "audius", "sndcdn", "саундклауд", "саунд клауд"].contains { text.contains($0) }
+            || text == "cloud" || text == "клауд"
+    }
+    static func errorMessage(_ value: String) -> String {
+        containsMusicProvider(value) ? "Музыкальный каталог временно недоступен. Повтори попытку." : value
+    }
+}
+struct APIError: LocalizedError {
+    let message: String
+    var errorDescription: String? { NightwellProviderPresentation.errorMessage(message) }
+}
 
 protocol LyricsService: Sendable {
     func fetchLyrics(_ id: String) async throws -> Lyrics
