@@ -1988,7 +1988,10 @@ struct LyricsView: View {
                                 .multilineTextAlignment(.center)
                                 .lineSpacing(10)
                         }
-                        Text(lyrics.source ?? "").font(.caption).foregroundStyle(.secondary)
+                        if let source = lyrics.source, !source.isEmpty,
+                           !NightwellProviderPresentation.containsMusicProvider(source) {
+                            Text(source).font(.caption).foregroundStyle(.secondary)
+                        }
                     } else { ProgressView("Ищем текст…") }
                 }
                 .padding(.horizontal, 24)
