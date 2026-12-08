@@ -42,7 +42,7 @@ public partial class MainWindow
         string owner=account,collection=screen=="Избранное"?"favorites":playlist.Length>0?"playlist|"+playlist:"";
         if(collection.Length==0){Status.Text="Открой избранное или свой плейлист для замены версии.";return;}
         var panel=new StackPanel();panel.Children.Add(Label("Заменить версию"));
-        panel.Children.Add(Label(original.title+" · "+original.artist));
+        panel.Children.Add(Label(original.DisplayTitle+" · "+original.artist));
         var input=new TextBox{Text=original.artist+" "+original.title};panel.Children.Add(input);
         var results=new StackPanel();var note=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};panel.Children.Add(note);
         var search=new Button{Content="Найти другие версии"};panel.Children.Add(search);panel.Children.Add(results);
@@ -54,7 +54,7 @@ public partial class MainWindow
                 var found=ParseTracks(await api.Request("api/tracks?q="+Uri.EscapeDataString(input.Text.Trim()),cancellation:token.Token));
                 if(owner!=account||!window.IsVisible)return;
                 foreach(var candidate in found.Where(t=>t.id!=original.id).DistinctBy(t=>t.id).Take(15)){
-                    var block=new StackPanel();block.Children.Add(Label(candidate.title+" · "+candidate.artist));
+                    var block=new StackPanel();block.Children.Add(Label(candidate.DisplayTitle+" · "+candidate.artist));
                     var use=new Button{Content="Заменить",Style=(Style)FindResource("PrimaryButton")};
                     use.Click+=async(_,_)=>{
                         if(owner!=account)return;
