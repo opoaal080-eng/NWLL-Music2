@@ -23,6 +23,7 @@ final class RecommendationOrder {
         String combined = key(title + " " + artist);
         int score = 0;
         if (name.equals(wanted)) score += 160;
+        else if (name.replace('э','е').replace('ё','е').equals(wanted.replace('э','е').replace('ё','е'))) score += 150;
         else if (name.startsWith(wanted)) score += 95;
         else if (name.contains(wanted)) score += 65;
         if (performer.equals(wanted)) score += 85;
