@@ -13,6 +13,16 @@ private actor LyricsStub: LyricsService {
 }
 @MainActor final class NativeRegressionTests: XCTestCase {
     let origin = URL(string: "https://music.nightwell.fun/")!
+    func testSearchPlanStopsAfterCompletedStrongLiteral() throws {
+        var plan = NightwellSearch.RequestPlan(queries: ["грустный дэнс", "grustnyy dens"])
+        let first = try XCTUnwrap(plan.next(now: 0))
+        plan.received(first, pending: false, retryAfter: nil, relevant: true, now: 0)
+        XCTAssertTrue(plan.isComplete)
+        XCTAssertNil(plan.next(now: 0))
+    }
+    func testSearchQueryCorrectsKeyboardLayout() {
+        XCTAssertTrue(NightwellSearch.queries("ghbdtn").contains("привет"))
+    }
     func track(_ id: String = "regression") -> Track { Track(id: id, title: "Song", artist: "Artist") }
     func waitForResult(_ model: NativeLyrics) async throws {
         for _ in 0..<100 {
