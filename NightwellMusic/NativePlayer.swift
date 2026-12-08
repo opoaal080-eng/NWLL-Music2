@@ -295,7 +295,7 @@ final class NativePlayer {
                         if await ProgressiveHTTPSLoader.hasPrefix(asset, bytes: 1024 * 1024) { continue }
                         ProgressiveHTTPSLoader.warm(asset, bytes: 1024 * 1024)
                     }
-                    if isCurrent { continue }
+                    if !(await ProgressiveHTTPSLoader.hasFailed(asset)) { continue }
                 }
                 // Cache original FILE bytes without lossy conversion, including on pause.
                 if track.duration > 0, track.duration <= 720,
