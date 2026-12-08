@@ -995,7 +995,7 @@ final class NativePlayer {
         let observed = player.currentItem?.accessLog()?.events.last?.observedBitrate ?? 0
         let throughput = observed.isFinite && observed > 0 ? String(format: "%.2f Мбит/с", observed / 1_000_000) : "нет замера"
         let state = compatibilityDownload != nil ? "загрузка" : (audible ? "воспроизводится" : (wantsPlay ? "загрузка" : "пауза"))
-        let audio = "NAS · API: \(connectionOnline ? "доступен" : "нет связи") · Аудио: \(state) · \(current?.source ?? "источник неизвестен")\nПодготовка: \(ready) · Звук: \(sound) · Остановки: \(streamStalls)\nСкорость аудио: \(throughput) · Буфер: \(String(format: "%.1f с", bufferedAudioSeconds()))" + (lastAudioFailure.isEmpty ? "" : "\nПоследний сбой: " + lastAudioFailure)
+        let audio = "NAS · API: \(connectionOnline ? "доступен" : "нет связи") · Аудио: \(state)\nПодготовка: \(ready) · Звук: \(sound) · Остановки: \(streamStalls)\nСкорость аудио: \(throughput) · Буфер: \(String(format: "%.1f с", bufferedAudioSeconds()))" + (lastAudioFailure.isEmpty ? "" : "\nПоследний сбой: " + lastAudioFailure)
         #if canImport(NowPlaying)
         if #available(iOS 27.0, *) {
             let nowPlaying = MainActor.assumeIsolated {
