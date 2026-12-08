@@ -32,20 +32,21 @@ final class RecommendationOrder {
         for(char ch:s.toCharArray()){int i=from.indexOf(ch);out.append(i<0?ch:to.charAt(i));}
         return out.toString();
     }
-    static String latinKey(String value){
+    static String latinText(String value){
         String ru="абвгдежзийклмнопрстуфхцчшщъыьэюя";
         String[] latin={"a","b","v","g","d","e","zh","z","i","y","k","l","m","n","o","p","r","s","t","u","f","kh","ts","ch","sh","shch","","y","","e","yu","ya"};
         StringBuilder out=new StringBuilder();
         for(char ch:searchText(value).toCharArray()){int index=ru.indexOf(ch);out.append(index<0?String.valueOf(ch):latin[index]);}
-        return searchKey(Normalizer.normalize(out.toString(),Normalizer.Form.NFD).replaceAll("\\p{M}",""))
+        return Normalizer.normalize(out.toString(),Normalizer.Form.NFD).replaceAll("\\p{M}","")
             .replace("j","y").replace("yy","y").replace("iy","y");
     }
+    static String latinKey(String value){return searchKey(latinText(value));}
     static List<String> searchQueries(String query){
         LinkedHashSet<String> variants=new LinkedHashSet<>();
         variants.add(query.trim());
         String plain=searchText(query);
         variants.add(plain.replace('э','е'));
-        if(cyrillic(plain))variants.add(latinKey(plain));
+        if(cyrillic(plain))variants.add(latinText(plain));
         if(query.length()>=4)variants.add(layout(query));
         int split=query.indexOf(" - ");if(split<0)split=query.indexOf(" — ");if(split<0)split=query.indexOf(" – ");
         if(split>=0)variants.add(query.substring(split+3).trim());
