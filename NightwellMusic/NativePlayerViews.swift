@@ -1328,7 +1328,14 @@ struct FullPlayer: View {
             shuffleMode = (shuffleMode + 1) % 3
             NativePlayer.shared.setShuffleMode(shuffleMode)
         } label: {
-            Image(systemName: shuffleMode == 2 ? "shuffle.circle.fill" : "shuffle")
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "shuffle")
+                if shuffleMode == 2 {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 9, weight: .semibold))
+                        .offset(x: 4, y: -4)
+                }
+            }
                 .foregroundStyle(shuffleMode == 0 ? Color.secondary : appearance.progressTint)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -2451,6 +2458,7 @@ struct NativeSettings: View {
         case .playback:
                 VStack(alignment: .leading, spacing: 12) {
                     sectionHeading("Звук", icon: "waveform")
+                    CatalogExplicitPreference()
                     Button {
                         generalEqualizerPresented = true
                     } label: {
@@ -2657,6 +2665,46 @@ private struct NightwellSettingsToggleStyle: ToggleStyle {
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }
                 .toggleStyle(.switch)
+        }
+    }
+}
+
+
+private struct CatalogExplicitPreference: View {
+    @EnvironmentObject private var store: MusicStore
+    @State private var value = false
+    @State private var ready = false
+    @State private var busy = false
+    @State private var message = ""
+    private struct Result: Decodable { let exclude_explicit: Bool }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Исключать Explicit из рекомендаций", isOn: Binding(get: { value }, set: { next in
+                guard !busy, ready else { return }
+                let api = store.api
+                let owner = store.account?.id
+                busy = true
+                Task { @MainActor in
+                    defer { busy = false }
+                    do {
+                        let response: Result = try await api.request("/api/catalog-cms/preferences", method: "PUT", body: ["exclude_explicit": next])
+                        guard store.account?.id == owner else { return }
+                        value = response.exclude_explicit
+                        message = ""
+                    } catch { message = "Не удалось сохранить настройку. Повтори попытку." }
+                }
+            })).disabled(!ready || busy)
+            Text("Не влияет на избранное, плейлисты и ручной поиск.").font(.caption).foregroundStyle(.secondary)
+            if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
+        }
+        .task(id: store.account?.id) {
+            ready = false; value = false; message = ""
+            guard let owner = store.account?.id else { message = "Войди в аккаунт"; return }
+            do {
+                let response: Result = try await store.api.request("/api/catalog-cms/preferences")
+                guard !Task.isCancelled, store.account?.id == owner else { return }
+                value = response.exclude_explicit; ready = true
+            } catch { if !Task.isCancelled { message = "Настройка недоступна на сервере" } }
         }
     }
 }

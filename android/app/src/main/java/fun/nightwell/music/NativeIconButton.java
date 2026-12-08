@@ -32,8 +32,13 @@ final class NativeIconButton extends TextView {
             case "›|":canvas.drawLine(20,4,20,20,ink);p.moveTo(4,4);p.lineTo(18,12);p.lineTo(4,20);p.close();canvas.drawPath(p,ink);break;
             case "↻1":ink.setStyle(Paint.Style.FILL);ink.setTextSize(9);ink.setTextAlign(Paint.Align.CENTER);canvas.drawText("1",12,15,ink);ink.setStyle(Paint.Style.STROKE);
             case "↻":p.moveTo(4,8);p.cubicTo(7,1,19,1,21,10);p.lineTo(21,4);p.moveTo(21,10);p.lineTo(15,10);p.moveTo(20,16);p.cubicTo(17,23,5,23,3,14);p.lineTo(3,20);p.moveTo(3,14);p.lineTo(9,14);canvas.drawPath(p,ink);break;
-            case "⇄✦":ink.setStyle(Paint.Style.FILL);canvas.drawCircle(12,12,11.8f,ink);ink.setColor(0xff17171b);ink.setStyle(Paint.Style.STROKE);ink.setStrokeWidth(1.8f);canvas.save();canvas.scale(.68f,.68f,12,12);
-            case "⇄":p.moveTo(3,5);p.cubicTo(12,5,12,19,21,19);p.moveTo(17,15);p.lineTo(21,19);p.lineTo(17,23);p.moveTo(3,19);p.cubicTo(12,19,12,5,21,5);p.moveTo(17,1);p.lineTo(21,5);p.lineTo(17,9);canvas.drawPath(p,ink);if(symbol.equals("⇄✦"))canvas.restore();break;
+            case "⇄✦":case "⇄":
+                boolean smart=symbol.equals("⇄✦");
+                if(smart){canvas.save();canvas.scale(.83f,.83f,0,24);}
+                p.moveTo(3,5);p.cubicTo(12,5,12,19,21,19);p.moveTo(17,15);p.lineTo(21,19);p.lineTo(17,23);
+                p.moveTo(3,19);p.cubicTo(7,19,9,16,10.5f,14);p.moveTo(13.5f,10);p.cubicTo(16,6,18,5,21,5);p.moveTo(17,1);p.lineTo(21,5);p.lineTo(17,9);canvas.drawPath(p,ink);
+                if(smart){canvas.restore();ink.setStyle(Paint.Style.FILL);Path star=new Path();star.moveTo(20,0);star.quadTo(20.8f,3.8f,24,4);star.quadTo(20.8f,4.2f,20,8);star.quadTo(19.2f,4.2f,16,4);star.quadTo(19.2f,3.8f,20,0);star.close();canvas.drawPath(star,ink);}
+                break;
         }
         canvas.restore();
     }

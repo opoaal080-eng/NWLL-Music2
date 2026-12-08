@@ -5666,6 +5666,7 @@ public final class MainActivity extends Activity {
             });
             panel.addView(animatedCover);
         }else if("Воспроизведение".equals(page)){
+            addCatalogExplicitPreference(panel);
             TextView equalizer=sheetAction("Эквалайзер",()->feature("sound"));trackPremiumFeature(equalizer,"Эквалайзер");panel.addView(equalizer);
             android.widget.Switch keepPlaying=new android.widget.Switch(this);
             keepPlaying.setText("Играть текущий трек до готовности следующего");
@@ -6442,5 +6443,32 @@ public final class MainActivity extends Activity {
     private static String catalogDisplayTitle(JSONObject track, String fallback) {
         String title = track.optString("title", fallback);
         return track.optBoolean("explicit", false) ? title + " \uD83C\uDD74" : title;
+    }
+
+    private void addCatalogExplicitPreference(LinearLayout panel) {
+        android.widget.Switch choice = new android.widget.Switch(this);
+        choice.setText("Исключать Explicit из рекомендаций");
+        styleSwitch(choice); choice.setEnabled(false); panel.addView(choice);
+        TextView hint = text("Не влияет на избранное, плейлисты и ручной поиск.", 12); panel.addView(hint);
+        final NativeAPI client = api; final String owner = user, server = origin;
+        if(client == null || owner == null || owner.isEmpty()){hint.setText("Войди в аккаунт");return;}
+        new Thread(()->{
+            try {
+                boolean saved = client.request("api/catalog-cms/preferences").optBoolean("exclude_explicit",false);
+                ui.post(()->{
+                    if(!java.util.Objects.equals(owner,user)||!java.util.Objects.equals(server,origin))return;
+                    choice.setChecked(saved); choice.setEnabled(true);
+                    choice.setOnCheckedChangeListener((button,enabled)->{
+                        choice.setEnabled(false);
+                        new Thread(()->{
+                            try {
+                                boolean actual = client.request("api/catalog-cms/preferences","PUT",new JSONObject().put("exclude_explicit",enabled)).optBoolean("exclude_explicit",enabled);
+                                ui.post(()->{if(!java.util.Objects.equals(owner,user)||!java.util.Objects.equals(server,origin))return; if(actual!=choice.isChecked()){choice.setOnCheckedChangeListener(null);choice.setChecked(actual);hint.setText("Обнови настройки для изменения");}else choice.setEnabled(true);});
+                            } catch(Exception error){ui.post(()->{choice.setOnCheckedChangeListener(null);choice.setChecked(!enabled);hint.setText("Не удалось сохранить. Открой настройки снова.");});}
+                        }).start();
+                    });
+                });
+            }catch(Exception error){ui.post(()->hint.setText("Настройка недоступна на сервере"));}
+        }).start();
     }
 }
