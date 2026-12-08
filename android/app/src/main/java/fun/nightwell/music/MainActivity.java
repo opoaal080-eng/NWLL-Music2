@@ -65,6 +65,8 @@ public final class MainActivity extends Activity {
     }
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newFixedThreadPool(3);
+    private final ExecutorService playlistMutationIO=Executors.newSingleThreadExecutor();
+    private long playlistMutationRevision;
     private final java.util.concurrent.ThreadPoolExecutor searchIO=new java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(2),new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
     private final java.util.concurrent.ThreadPoolExecutor artistSearchIO=new java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(2),new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
     private final ExecutorService waveIO=Executors.newSingleThreadExecutor();
@@ -628,7 +630,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;scheduleHomeCoach();ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();if(!smokeMode){BackgroundDownloads.reconcile(this);BackgroundDownloads.resumePreparation(this);}if(artworkGlow!=null)artworkGlow.running(!smokeMode);ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
     @Override protected void onPause(){super.onPause();detachHomeCoach();if(redirectedToFirstRun)return;if(childEditingDialog!=null){childEditingDialog.dismiss();childEditingDialog=null;}ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(artworkGlow!=null)artworkGlow.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(artworkCache!=null)artworkCache.trimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)searchCache.clear();}
-    @Override protected void onDestroy(){if(artistProfileWindow!=null)artistProfileWindow.dismiss();detachHomeCoach();if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();searchIO.shutdownNow();artistSearchIO.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
+    @Override protected void onDestroy(){if(artistProfileWindow!=null)artistProfileWindow.dismiss();detachHomeCoach();if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();searchIO.shutdownNow();artistSearchIO.shutdownNow();playlistMutationIO.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     boolean isLandscapeLayout(){
         android.content.res.Configuration c=getResources().getConfiguration();
@@ -2330,8 +2332,7 @@ public final class MainActivity extends Activity {
                 item.addView(playlistCover,playlistCoverParams);
                 String playlistArt=p.optString("cover_url","");
                 if(playlistArt.isEmpty()){
-                    String raw=getSharedPreferences("playlist-snapshots",MODE_PRIVATE)
-                        .getString(playlistSnapshotKey(p.optString("id")),"");
+                    String raw=PlaylistSnapshotCache.read(this,playlistSnapshotKey(p.optString("id")),"");
                     if(!raw.isEmpty())try{
                         JSONArray savedTracks=new JSONArray(raw);
                         for(int artIndex=0;artIndex<Math.min(8,savedTracks.length());artIndex++){
@@ -2754,7 +2755,7 @@ public final class MainActivity extends Activity {
                     String id=playlist.optString("id");
                     if(id.isEmpty())continue;
                     try{
-                        String json=prefs.getString("playlist|"+server+"|"+owner+"|"+id,"");
+                        String json=PlaylistSnapshotCache.read(this,"playlist|"+server+"|"+owner+"|"+id,"");
                         if(json.isEmpty())continue;
                         JSONArray items=new JSONArray(json);
                         for(int k=0;k<Math.min(3000,items.length());k++){
@@ -3084,14 +3085,14 @@ public final class MainActivity extends Activity {
                     if(id.isEmpty())continue;
                     String key="playlist|"+server+"|"+owner+"|"+id;
                     android.content.SharedPreferences prefs=getSharedPreferences("playlist-snapshots",MODE_PRIVATE);
-                    if(prefs.contains(key))continue;
+                    if(PlaylistSnapshotCache.contains(this,key))continue;
                     try{
                         JSONObject payload=client.request("api/playlists/"+
                             java.net.URLEncoder.encode(id,"UTF-8")+"/tracks");
                         JSONArray songs=payload.optJSONArray("tracks");
                         if(revision!=libraryGeneration||!owner.equals(user)||!server.equals(origin)||deviceLimitReached)return;
-                        if(songs==null||songs.toString().length()>=750000)continue;
-                        prefs.edit().putString(key,songs.toString()).apply();
+                        if(songs==null)continue;
+                        PlaylistSnapshotCache.write(this,key,songs.toString());
                         ownedSearchIndex=null;
                         ui.post(()->{
                             if(isDestroyed()||!owner.equals(user)||!server.equals(origin))return;
@@ -3142,7 +3143,7 @@ public final class MainActivity extends Activity {
         for(int i=0;i<Math.min(65,playlists.length());i++){
             JSONObject list=playlists.optJSONObject(i);
             if(list==null)continue;
-            String raw=pref.getString(playlistSnapshotKey(list.optString("id")),"");
+            String raw=PlaylistSnapshotCache.read(this,playlistSnapshotKey(list.optString("id")),"");
             if(raw.isEmpty())continue;
             try{
                 JSONArray stored=new JSONArray(raw);
@@ -4939,7 +4940,17 @@ public final class MainActivity extends Activity {
     private boolean replacementBusy;
     private static boolean containsTrack(JSONArray tracks,String id){if(tracks==null)return false;for(int i=0;i<tracks.length();i++){JSONObject t=tracks.optJSONObject(i);if(t!=null&&id.equals(t.optString("id")))return true;}return false;}
     private String replacementOrderKey(String playlist){return origin+"|"+user+"|"+playlist;}
+    private boolean canonicalPlaylistOrder(String playlist){
+        return getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getBoolean(replacementOrderKey(playlist)+"|server-v2",false);
+    }
+    private void acceptPlaylistOrderVersion(String playlist,int version){
+        android.content.SharedPreferences.Editor edit=getSharedPreferences("nw-replacement-order",MODE_PRIVATE).edit();
+        if(version>=2)edit.putBoolean(replacementOrderKey(playlist)+"|server-v2",true).remove(replacementOrderKey(playlist));
+        else edit.remove(replacementOrderKey(playlist)+"|server-v2");
+        edit.apply();
+    }
     private JSONArray orderedPlaylistReplacement(JSONArray tracks,String playlist){
+        if(canonicalPlaylistOrder(playlist))return tracks;
         try{return ReplacementOrder.mergeTracks(tracks,new JSONArray(getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getString(replacementOrderKey(playlist),"[]")),true);}catch(Exception e){return tracks;}
     }
     private void replacementPanel(JSONObject original){
@@ -4984,10 +4995,19 @@ public final class MainActivity extends Activity {
         if(favorite&&!favoritePending.isEmpty()){note.setText("Дождись завершения изменений избранного.");return;}
         JSONArray beforeOrder=favorite?favoriteTracks.orderIds(likes):new JSONArray();
         replacementBusy=true;note.setText("Заменяем трек…");if(favorite){favoritePending.add(old);favoritePending.add(next);favoriteRevision++;}
-        io.execute(()->{JSONArray verified=null,desired=null;String error="";
+        if(!favorite)playlistMutationRevision++;
+        playlistMutationIO.execute(()->{JSONArray verified=null,desired=null;String error="";boolean canonical=false;
             String path=favorite?"api/likes":"api/playlists/"+playlist+"/tracks",key=favorite?"ids":"tracks";
             try{
-                JSONArray before=client.request(path).optJSONArray(key);if(before==null)throw new java.io.IOException("no collection");
+                JSONObject snapshot=client.request(path);
+                JSONArray before=snapshot.optJSONArray(key);if(before==null)throw new java.io.IOException("no collection");
+                canonical=!favorite&&snapshot.optInt("playlist_order_version")>=2;
+                if(canonical){
+                    JSONObject replaced=client.request("api/playlists/"+playlist+"/replace/"+old+"/"+next,"POST",null);
+                    verified=replaced.optJSONArray("tracks");
+                    if(verified==null||!containsTrack(verified,next)||containsTrack(verified,old))throw new java.io.IOException("not confirmed");
+                    desired=ReplacementOrder.ids(verified);
+                }else{
                 JSONArray ids=favorite?before:ReplacementOrder.ids(before);if(!ReplacementOrder.has(ids,old))throw new java.io.IOException("original missing");
                 JSONArray preferred=favorite?beforeOrder:new JSONArray(getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getString(server+"|"+owner+"|"+playlist,"[]"));
                 JSONArray ordered=ReplacementOrder.merge(ids,preferred,favorite);
@@ -4999,13 +5019,14 @@ public final class MainActivity extends Activity {
                 JSONArray actual=verified==null?new JSONArray():favorite?verified:ReplacementOrder.ids(verified);
                 if(!ReplacementOrder.has(actual,next)||ReplacementOrder.has(actual,old))throw new java.io.IOException("not confirmed");
                 desired=ReplacementOrder.merge(actual,ReplacementOrder.replace(ordered,old,next),favorite);
+                }
             }catch(Exception e){error="Не удалось подтвердить замену. Обнови коллекцию и повтори.";}
-            final JSONArray confirmed=verified,order=desired;final String failure=error;
+            final JSONArray confirmed=verified,order=desired;final String failure=error;final boolean authoritative=canonical;
             ui.post(()->{replacementBusy=false;if(!owner.equals(user)||!server.equals(origin)||client!=api)return;
                 if(favorite){favoritePending.remove(old);favoritePending.remove(next);favoriteRevision++;}
                 if(!failure.isEmpty()||confirmed==null||order==null){note.setText(failure);if(!owner.isEmpty())loadLibrary(owner);return;}
                 if(favorite){HashSet<String> actual=new HashSet<>();for(int i=0;i<confirmed.length();i++)actual.add(confirmed.optString(i));for(String pending:favoritePending){if(likes.contains(pending))actual.add(pending);else actual.remove(pending);}likes.clear();likes.addAll(actual);favoriteTracks.remember(candidate);favoriteTracks.applyOrder(order,likes);favoriteTracks.reconcile(likes,confirmed,null);saveFavoriteIndex();saveLibrarySnapshot();refreshFavoriteButtons();if(!TrackSoundProfile.load(this,server,owner,next).enabled)TrackSoundProfile.save(this,server,owner,next,TrackSoundProfile.load(this,server,owner,old));if(autoFavoritesEnabled())download(new JSONArray().put(candidate));if(!full&&("Избранное".equals(screen)||"Медиатека".equals(screen)))showScreen();}
-                else{JSONArray sorted=ReplacementOrder.mergeTracks(confirmed,order);getSharedPreferences("nw-replacement-order",MODE_PRIVATE).edit().putString(replacementOrderKey(playlist),order.toString()).apply();getSharedPreferences("playlist-snapshots",MODE_PRIVATE).edit().putString(playlistSnapshotKey(playlist),sorted.toString()).apply();ownedSearchIndex=null;if(playlist.equals(selectedPlaylist)){shown=sorted;updateList();}}
+                else{acceptPlaylistOrderVersion(playlist,authoritative?2:0);JSONArray sorted=authoritative?confirmed:ReplacementOrder.mergeTracks(confirmed,order,true);if(!authoritative)getSharedPreferences("nw-replacement-order",MODE_PRIVATE).edit().putString(replacementOrderKey(playlist),order.toString()).apply();PlaylistSnapshotCache.write(this,playlistSnapshotKey(playlist),sorted.toString());playlistMutationRevision++;ownedSearchIndex=null;if(playlist.equals(selectedPlaylist)){shown=sorted;updateList();}}
                 note.setText("Трек заменён. Исходная позиция сохранена.");
             });
         });
@@ -5111,31 +5132,55 @@ public final class MainActivity extends Activity {
             });
     }
     private void addPlaylistTrackAtFront(String playlist,String id){
-        if(playlist.isEmpty()||id.isEmpty())return;
+        if(playlist.isEmpty()||id.isEmpty()||playlistMutationIO.isShutdown())return;
         final String owner=user,server=origin;final NativeAPI client=api;
         final String path="api/playlists/"+Uri.encode(playlist)+"/tracks";
         final String orderKey=replacementOrderKey(playlist),snapshotKey=playlistSnapshotKey(playlist);
-        task(()->{
-            JSONArray before=client.request(path).optJSONArray("tracks");
-            if(before==null)throw new java.io.IOException("Не удалось получить плейлист");
-            JSONArray previous=new JSONArray(getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getString(orderKey,"[]"));
-            JSONArray oldOrder=ReplacementOrder.ids(ReplacementOrder.mergeTracks(before,previous,true));
-            boolean existed=containsTrack(before,id);
-            client.request(path+"/"+Uri.encode(id),"POST",null);
-            JSONArray after=client.request(path).optJSONArray("tracks");
-            if(after==null||!containsTrack(after,id))throw new java.io.IOException("Сервер не подтвердил добавление");
-            JSONArray preferred=new JSONArray();
-            if(!existed)preferred.put(id);
-            for(int j=0;j<oldOrder.length();j++)preferred.put(oldOrder.optString(j));
-            return new JSONObject().put("tracks",ReplacementOrder.mergeTracks(after,preferred,true)).put("order",preferred);
-        },result->{
-            if(!owner.equals(user)||!server.equals(origin))return;
-            JSONArray tracks=result.optJSONArray("tracks"),order=result.optJSONArray("order");
-            if(tracks==null||order==null)return;
-            getSharedPreferences("nw-replacement-order",MODE_PRIVATE).edit().putString(orderKey,order.toString()).apply();
-            if(tracks.toString().length()<750000)getSharedPreferences("playlist-snapshots",MODE_PRIVATE).edit().putString(snapshotKey,tracks.toString()).apply();
-            ownedSearchIndex=null;
-            if(playlist.equals(selectedPlaylist)){shown=tracks;updateList();}
+        playlistMutationRevision++;
+        playlistMutationIO.execute(()->{
+            try{
+                if(!owner.equals(user)||!server.equals(origin)||client!=api)return;
+                android.content.SharedPreferences preferences=getSharedPreferences("nw-replacement-order",MODE_PRIVATE);
+                boolean canonical=preferences.getBoolean(orderKey+"|server-v2",false);
+                JSONArray before=null;
+                if(!canonical){
+                    JSONObject snapshot=client.request(path);
+                    before=snapshot.optJSONArray("tracks");
+                    if(before==null)throw new java.io.IOException("Не удалось получить плейлист");
+                    canonical=snapshot.optInt("playlist_order_version")>=2;
+                }
+                JSONObject mutation=client.request(path+"/"+Uri.encode(id)+"?snapshot=1","POST",null);
+                JSONArray result=mutation.optJSONArray("tracks");
+                int version=mutation.optInt("playlist_order_version");
+                JSONArray preferred=new JSONArray();
+                if(version<2||result==null){
+                    JSONArray after=client.request(path).optJSONArray("tracks");
+                    if(after==null||!containsTrack(after,id))throw new java.io.IOException("Сервер не подтвердил добавление");
+                    if(before!=null){
+                        JSONArray previous=new JSONArray(preferences.getString(orderKey,"[]"));
+                        JSONArray oldOrder=ReplacementOrder.ids(ReplacementOrder.mergeTracks(before,previous,true));
+                        if(!containsTrack(before,id))preferred.put(id);
+                        for(int j=0;j<oldOrder.length();j++)preferred.put(oldOrder.optString(j));
+                    }
+                    result=ReplacementOrder.mergeTracks(after,preferred,true);
+                    version=0;
+                }
+                if(!containsTrack(result,id))throw new java.io.IOException("Сервер не подтвердил добавление");
+                final JSONArray tracks=result,order=preferred;final int protocol=version;
+                if(!owner.equals(user)||!server.equals(origin)||client!=api)return;
+                android.content.SharedPreferences.Editor edit=preferences.edit();
+                if(protocol>=2)edit.putBoolean(orderKey+"|server-v2",true).remove(orderKey);
+                else edit.remove(orderKey+"|server-v2").putString(orderKey,order.toString());
+                edit.apply();
+                PlaylistSnapshotCache.write(this,snapshotKey,tracks.toString());
+                ui.post(()->{
+                    if(!owner.equals(user)||!server.equals(origin)||client!=api||isDestroyed())return;
+                    playlistMutationRevision++;ownedSearchIndex=null;
+                    if(playlist.equals(selectedPlaylist)){shown=tracks;updateList();}
+                });
+            }catch(Exception failed){
+                ui.post(()->{if(!isDestroyed()&&owner.equals(user)&&server.equals(origin)&&status!=null)status.setText(friendly(failed));});
+            }
         });
     }
     private String playlistSnapshotKey(String id){return "playlist|"+origin+"|"+user+"|"+id;}
@@ -5146,18 +5191,17 @@ public final class MainActivity extends Activity {
         final String id=p.optString("id");
         screenTransitionDirection=1;screen=p.optString("name");selectedPlaylist=id;
         if(smokeMode){shown=catalog;showScreen();updateList();return;}
-        String cached=getSharedPreferences("playlist-snapshots",MODE_PRIVATE).getString(playlistSnapshotKey(id),null);
+        String cached=PlaylistSnapshotCache.read(this,playlistSnapshotKey(id),null);
         try{shown=cached==null?new JSONArray():orderedPlaylistReplacement(new JSONArray(cached),id);}catch(Exception ignored){shown=new JSONArray();}
         showScreen();updateList();
+        final long revision=playlistMutationRevision;
         task(()->api.request("api/playlists/"+id+"/tracks"),v->{
-            if(gen!=generation||!id.equals(selectedPlaylist))return;
+            if(gen!=generation||!id.equals(selectedPlaylist)||revision!=playlistMutationRevision)return;
             JSONArray tracks=v.optJSONArray("tracks");if(tracks==null)return;
+            acceptPlaylistOrderVersion(id,v.optInt("playlist_order_version"));
             shown=orderedPlaylistReplacement(tracks,id);updateList();
-            if(tracks.toString().length()<750000){
-                getSharedPreferences("playlist-snapshots",MODE_PRIVATE)
-                    .edit().putString(playlistSnapshotKey(id),shown.toString()).apply();
-                ownedSearchIndex=null;
-            }
+            PlaylistSnapshotCache.write(this,playlistSnapshotKey(id),shown.toString());
+            ownedSearchIndex=null;
         });
     }
     void nightwellOptions(String title,String[] options,java.util.function.IntConsumer selected){
