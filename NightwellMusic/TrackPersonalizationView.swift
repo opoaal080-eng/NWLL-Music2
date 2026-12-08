@@ -405,7 +405,7 @@ struct TrackPersonalizationView: View {
                             .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 9))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(candidate.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                            Text(candidate.artist + " · " + (candidate.source ?? "Каталог")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(candidate.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                         Button { store.previewReplacement(candidate) } label: {
