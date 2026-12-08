@@ -768,7 +768,7 @@ public final class MainActivity extends Activity {
             LinearLayout names=column();
             names.setGravity(Gravity.CENTER_VERTICAL);
             names.setPadding(dp(12),0,0,0);
-            TextView title=text(track.optString("title","Без названия"),14);
+            TextView title=text(catalogDisplayTitle(track, "Без названия"),14);
             title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
             title.setMaxLines(1);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -972,7 +972,7 @@ public final class MainActivity extends Activity {
                 description.setGravity(Gravity.CENTER_VERTICAL);
                 description.setPadding(dp(13),dp(9),dp(13),dp(9));
                 description.setBackgroundColor(0xff191a1e);
-                TextView title=text(track.optString("title","Без названия"),15);
+                TextView title=text(catalogDisplayTitle(track, "Без названия"),15);
                 title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
                 title.setMaxLines(1);
                 title.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2506,7 +2506,7 @@ public final class MainActivity extends Activity {
             GradientDrawable shape=new GradientDrawable();shape.setColor(0xff282830);shape.setCornerRadius(dp(10));cover.setBackground(shape);cover.setClipToOutline(true);
             LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(48),dp(48));cp.rightMargin=dp(10);preview.addView(cover,cp);
             if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));
-            LinearLayout meta=column();TextView name=text(track.optString("title"),15);name.setMaxLines(1);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
+            LinearLayout meta=column();TextView name=text(catalogDisplayTitle(track, ""),15);name.setMaxLines(1);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
             TextView artist=text(track.optString("artist"),12);artist.setTextColor(0x99ffffff);artist.setMaxLines(1);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);artist.setPadding(0,dp(4),0,0);
             meta.addView(name);meta.addView(artist);preview.addView(meta,new LinearLayout.LayoutParams(0,-2,1));
             preview.addView(action("⋯",()->trackMenu(track)),new LinearLayout.LayoutParams(dp(44),dp(44)));preview.setOnClickListener(v->play(track,favorites,false));content.addView(preview,new LinearLayout.LayoutParams(-1,-2));
@@ -3790,7 +3790,7 @@ public final class MainActivity extends Activity {
                 GradientDrawable corners=new GradientDrawable();corners.setColor(0xff17191d);corners.setCornerRadius(dp(10));cover.setBackground(corners);cover.setClipToOutline(true);
                 line.addView(cover,new LinearLayout.LayoutParams(dp(48),dp(48)));if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));
                 LinearLayout labels=column();labels.setPadding(dp(12),0,dp(6),0);
-                TextView song=text(track.optString("title"),16);song.setTypeface(null,android.graphics.Typeface.BOLD);song.setMaxLines(2);song.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                TextView song=text(catalogDisplayTitle(track, ""),16);song.setTypeface(null,android.graphics.Typeface.BOLD);song.setMaxLines(2);song.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 TextView artist=text(track.optString("artist"),13);artist.setTextColor(0x99ffffff);artist.setMaxLines(1);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 labels.addView(song);labels.addView(artist);line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
                 NativeIconButton options=artistControl("⋯","Действия с треком",21,Color.WHITE,()->trackMenu(track));
@@ -4010,7 +4010,7 @@ public final class MainActivity extends Activity {
         if(queueChanged&&!user.isEmpty()&&!smokeMode){
             if(favoriteTracks.rememberLikedAndCount(queue,likes)>0)saveFavoriteIndex();
         }
-        JSONObject t=null;if(queueChanged){for(int i=0;i<queue.length();i++){JSONObject item=queue.optJSONObject(i);if(item!=null&&next.equals(item.optString("id"))){t=item;break;}}setLabel(miniTitle,t==null?"Выбери трек":t.optString("title"));setLabel(miniArtist,t==null?"Nightwell Music":t.optString("artist"));}if(miniLike!=null)miniLike.setVisibility(next.isEmpty()?View.GONE:View.VISIBLE);if(miniProgressRing!=null){
+        JSONObject t=null;if(queueChanged){for(int i=0;i<queue.length();i++){JSONObject item=queue.optJSONObject(i);if(item!=null&&next.equals(item.optString("id"))){t=item;break;}}setLabel(miniTitle,t==null?"Выбери трек":catalogDisplayTitle(t, ""));setLabel(miniArtist,t==null?"Nightwell Music":t.optString("artist"));}if(miniLike!=null)miniLike.setVisibility(next.isEmpty()?View.GONE:View.VISIBLE);if(miniProgressRing!=null){
         boolean pending=state.optBoolean("nextPreparing");
         boolean buffering=state.optBoolean("buffering");
         miniProgressRing.setPlaybackState(
@@ -4135,7 +4135,7 @@ public final class MainActivity extends Activity {
         addPlayerArtwork(track,artworkColumn);
         LinearLayout metadata=row();metadata.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout names=column();
-        TextView title=text(track.optString("title"),20);title.setMaxLines(2);title.setLetterSpacing(-.025f);title.setLineSpacing(dp(2),1f);title.setAutoSizeTextTypeUniformWithConfiguration(17,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setPadding(0,dp(5),dp(4),dp(8));title.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.primary(this):Color.WHITE);names.addView(title);
+        TextView title=text(catalogDisplayTitle(track, ""),20);title.setMaxLines(2);title.setLetterSpacing(-.025f);title.setLineSpacing(dp(2),1f);title.setAutoSizeTextTypeUniformWithConfiguration(17,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setPadding(0,dp(5),dp(4),dp(8));title.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.primary(this):Color.WHITE);names.addView(title);
         TextView artist=text(track.optString("artist")+"  ›",12);artist.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.progress(this):NightwellMaterial.secondary(this));artist.setMaxLines(1);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);artist.setPadding(dp(10),dp(5),dp(10),dp(5));artist.setBackground(touchSurface(0x14ffffff,20));artist.setOnClickListener(v->chooseArtist(track.optString("artist")));artist.setContentDescription("Открыть исполнителя");names.addView(artist);
         metadata.addView(names,new LinearLayout.LayoutParams(0,-2,1));
         fullLike=iconButton(likes.contains(track.optString("id"))?"♥":"♡",()->toggleFavorite(current()));
@@ -4356,7 +4356,7 @@ public final class MainActivity extends Activity {
     private View swipeMiniPage(JSONObject track,boolean landscape){
         LinearLayout page=row();page.setGravity(Gravity.CENTER_VERTICAL);
         ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);cover.setBackground(fieldSurface(0x33ffffff,14));cover.setClipToOutline(true);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(landscape?34:42),dp(landscape?34:42));cp.rightMargin=dp(7);page.addView(cover,cp);if(artworkCache!=null)artworkCache.load(cover,origin,track.optString("cover_url"));
-        LinearLayout names=column();TextView title=text(track.optString("title"),14);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(title);TextView artist=text(track.optString("artist"),12);artist.setTextColor(0xa6ffffff);artist.setSingleLine(true);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(artist);page.addView(names,new LinearLayout.LayoutParams(0,-2,1));return page;
+        LinearLayout names=column();TextView title=text(catalogDisplayTitle(track, ""),14);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(title);TextView artist=text(track.optString("artist"),12);artist.setTextColor(0xa6ffffff);artist.setSingleLine(true);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);names.addView(artist);page.addView(names,new LinearLayout.LayoutParams(0,-2,1));return page;
     }
     String[] trackNames(JSONArray items){String[] names=new String[items.length()];for(int i=0;i<names.length;i++)names[i]=items.optJSONObject(i).optString("title");return names;}
     JSONObject cachedLyrics(String id)throws Exception {
@@ -4895,7 +4895,7 @@ public final class MainActivity extends Activity {
     private void trackSoundPanel(JSONObject track){
         if(track==null)return;String id=track.optString("id"),owner=user,server=origin;if(id.isEmpty())return;
         TrackSoundProfile[] draft={TrackSoundProfile.load(this,server,owner,id)};
-        LinearLayout outer=column(),summary=row();ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);GradientDrawable clip=new GradientDrawable();clip.setColor(0xff26262a);clip.setCornerRadius(dp(11));art.setBackground(clip);art.setClipToOutline(true);if(artworkCache!=null)artworkCache.load(art,server,track.optString("cover_url"));LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(dp(48),dp(48));ap.rightMargin=dp(12);summary.addView(art,ap);LinearLayout names=column();TextView title=text(track.optString("title"),15);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setMaxLines(1);names.addView(title);TextView artist=text(track.optString("artist"),12);artist.setTextColor(0x99ffffff);names.addView(artist);summary.addView(names,new LinearLayout.LayoutParams(0,-2,1));outer.addView(summary);
+        LinearLayout outer=column(),summary=row();ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);GradientDrawable clip=new GradientDrawable();clip.setColor(0xff26262a);clip.setCornerRadius(dp(11));art.setBackground(clip);art.setClipToOutline(true);if(artworkCache!=null)artworkCache.load(art,server,track.optString("cover_url"));LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(dp(48),dp(48));ap.rightMargin=dp(12);summary.addView(art,ap);LinearLayout names=column();TextView title=text(catalogDisplayTitle(track, ""),15);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setMaxLines(1);names.addView(title);TextView artist=text(track.optString("artist"),12);artist.setTextColor(0x99ffffff);names.addView(artist);summary.addView(names,new LinearLayout.LayoutParams(0,-2,1));outer.addView(summary);
         LinearLayout controls=premiumCard(outer,"");Runnable[] render={null};
         render[0]=()->{
             controls.removeAllViews();TrackSoundProfile profile=draft[0];
@@ -4995,7 +4995,7 @@ public final class MainActivity extends Activity {
             for(int i=0;i<owned.length();i++){JSONObject item=owned.optJSONObject(i);if(item==null)continue;String id=item.optString("id");if(!id.matches("[A-Za-z0-9_-]+"))continue;try{JSONArray tracks=client.request("api/playlists/"+id+"/tracks").optJSONArray("tracks");if(containsTrack(tracks,old))matches.add(item);}catch(Exception ignored){}}
             ui.post(()->{if(isDestroyed()||!window.isShowing()||!owner.equals(user)||!server.equals(origin)||client!=api)return;note.setText(found.isEmpty()?"Подходящих записей пока нет.":"Выбери подходящий вариант.");
                 for(int i=0;i<Math.min(12,found.size());i++){JSONObject candidate=found.get(i);LinearLayout card=premiumCard(results,"");LinearLayout header=row();ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setBackground(fieldSurface(0x20ffffff,9));art.setClipToOutline(true);if(artworkCache!=null)artworkCache.load(art,server,candidate.optString("cover_url"));header.addView(art,new LinearLayout.LayoutParams(dp(44),dp(44)));
-                    LinearLayout info=column();info.setPadding(dp(10),0,0,0);info.addView(text(candidate.optString("title"),15));TextView sub=text(candidate.optString("artist"),12);sub.setTextColor(0xaaffffff);info.addView(sub);header.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+                    LinearLayout info=column();info.setPadding(dp(10),0,0,0);info.addView(text(catalogDisplayTitle(candidate, ""),15));TextView sub=text(candidate.optString("artist"),12);sub.setTextColor(0xaaffffff);info.addView(sub);header.addView(info,new LinearLayout.LayoutParams(0,-2,1));
                     TextView audition=action("▶",()->{if(playback!=null&&owner.equals(user)&&server.equals(origin)){if(queue.length()==0){play(candidate,new JSONArray().put(candidate),false);return;}if(playback.previewReplacement(candidate)){queue=new JSONObjectSafe(playback.snapshot(true)).tracks();updatePlayback();}else note.setText("Не удалось открыть запись.");}});audition.setContentDescription("Послушать");header.addView(audition,new LinearLayout.LayoutParams(dp(44),dp(44)));card.addView(header);
                     TextView replace=sheetAction("Заменить",()->{
                         java.util.ArrayList<String> labels=new java.util.ArrayList<>(),targets=new java.util.ArrayList<>();
@@ -6176,7 +6176,7 @@ public final class MainActivity extends Activity {
             }
             JSONObject track=shown.optJSONObject(position);
             if(track==null)return rowView;
-            holder.title.setText(track.optString("title","Без названия"));
+            holder.title.setText(catalogDisplayTitle(track, "Без названия"));
             holder.artist.setText(track.optString("artist",""));
             boolean active=currentID.equals(track.optString("id"));
             holder.indicator.setVisibility(View.GONE);
@@ -6438,4 +6438,9 @@ public final class MainActivity extends Activity {
         });
     }
 
+
+    private static String catalogDisplayTitle(JSONObject track, String fallback) {
+        String title = track.optString("title", fallback);
+        return track.optBoolean("explicit", false) ? title + " \uD83C\uDD74" : title;
+    }
 }

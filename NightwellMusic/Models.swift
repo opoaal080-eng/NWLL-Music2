@@ -42,6 +42,8 @@ struct Track: Identifiable, Codable, Equatable {
     var title: String
     var artist: String
     var album: String?
+    var explicit: Bool?
+    var displayTitle: String { explicit == true ? title + " 🅴" : title }
     var isrc: String?
     var duration: Double?
     var cover_url: String?
@@ -65,7 +67,7 @@ struct Track: Identifiable, Codable, Equatable {
          _offline_account: String? = nil, _offline_lyrics: Lyrics? = nil,
          uploader: String? = nil, performer: String? = nil, artist_credit: String? = nil,
          metadata_artist: String? = nil,
-         _artist_checked: Bool? = nil) {
+         _artist_checked: Bool? = nil, explicit: Bool? = nil) {
         self.id = id; self.title = title; self.artist = artist
         self.album = album; self.isrc = isrc; self.duration = duration; self.cover_url = cover_url
         self.source = source; self.source_url = source_url; self.is_remote = is_remote
@@ -74,10 +76,11 @@ struct Track: Identifiable, Codable, Equatable {
         self.uploader = uploader; self.performer = performer
         self.artist_credit = artist_credit; self.metadata_artist = metadata_artist
         self._artist_checked = _artist_checked
+        self.explicit = explicit
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, artist, album, isrc, duration, cover_url, source, source_url, is_remote
+        case id, title, artist, album, isrc, duration, cover_url, source, source_url, is_remote, explicit
         case _offline, _offline_account, _offline_lyrics, uploader, performer, artist_credit, metadata_artist, _artist_checked
     }
 
@@ -114,7 +117,8 @@ struct Track: Identifiable, Codable, Equatable {
             _offline: offline, _offline_account: offlineAccount, _offline_lyrics: lyrics,
             uploader: storedUploader ?? parsed?.uploader,
             performer: performer, artist_credit: credit,
-            metadata_artist: metadataArtist, _artist_checked: true
+            metadata_artist: metadataArtist, _artist_checked: true,
+            explicit: try c.decodeIfPresent(Bool.self, forKey: .explicit)
         )
     }
 
