@@ -1912,6 +1912,8 @@ struct NightwellAccountDevicesResponse: Decodable {
                 try Task.checkCancellation()
                 searchMessage = results.isEmpty ? "Ищем полные версии…" : "Ищем ещё треки…"
                 var requests = NightwellSearch.RequestPlan(queries:NightwellSearch.queries(text))
+                var previousCandidates = pool.all
+                var previousRanks = pool.providerRanks
                 while let request = requests.next(now:ProcessInfo.processInfo.systemUptime) {
                     try Task.checkCancellation()
                     if request.delay > 0 {
@@ -1923,20 +1925,24 @@ struct NightwellAccountDevicesResponse: Decodable {
                         pool.mergeProvider(response.tracks,queryPriority:request.priority,id: { $0.id })
                         let candidates = pool.all
                         let providerRanks = pool.providerRanks
-                        let rankingTask = Task.detached(priority: .userInitiated) {
-                            NightwellSearch.ordered(candidates,query:text,priorityIDs:owned,providerRanks:providerRanks,
-                                id: { $0.id },title: { $0.title },artist: { $0.artist })
-                        }
-                        let visible = await withTaskCancellationHandler(operation: { await rankingTask.value },
-                            onCancel: { rankingTask.cancel() })
-                        guard generation == searchGeneration, !Task.isCancelled else { return }
-                        if results != visible {
-                            results = visible
-                            refreshSearchArtists(for:text,generation:generation)
+                        if candidates != previousCandidates || providerRanks != previousRanks {
+                            previousCandidates = candidates
+                            previousRanks = providerRanks
+                            let rankingTask = Task.detached(priority: .userInitiated) {
+                                NightwellSearch.ordered(candidates,query:text,priorityIDs:owned,providerRanks:providerRanks,
+                                    id: { $0.id },title: { $0.title },artist: { $0.artist })
+                            }
+                            let visible = await withTaskCancellationHandler(operation: { await rankingTask.value },
+                                onCancel: { rankingTask.cancel() })
+                            guard generation == searchGeneration, !Task.isCancelled else { return }
+                            if results != visible {
+                                results = visible
+                                refreshSearchArtists(for:text,generation:generation)
+                            }
                         }
                         let wanted = NightwellSearch.Query(text)
                         let relevant = response.tracks.contains { wanted.score(title:$0.title,artist:$0.artist) >= 9000 }
-                        requests.received(request,pending:response.search_pending == true,
+                        requests.received(request,pending:response.search_pending == true || response.search_limited == true,
                             retryAfter:response.search_retry_after,relevant:relevant,
                             now:ProcessInfo.processInfo.systemUptime)
                         searchMessage = response.search_message ?? ""
