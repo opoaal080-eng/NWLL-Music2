@@ -1832,7 +1832,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         let priorityIDs = likes.union(indexedPlaylistIDs)
         let cached = searchCache[cacheKey] ?? []
         let now = ProcessInfo.processInfo.systemUptime
-        let freshSearch = !cached.isEmpty && now - (searchCompletedAt[cacheKey] ?? -Double.infinity) < 600
+        let freshSearch = cached.contains { NightwellSearch.Query(text).score(title:$0.title,artist:$0.artist) >= 9000 } && now - (searchCompletedAt[cacheKey] ?? -Double.infinity) < 90
         let freshArtists = artistSearchCache[cacheKey] != nil &&
             now - (artistSearchCompletedAt[cacheKey] ?? -Double.infinity) < 600
         let cachedRanks = Dictionary(cached.enumerated().map { ($0.element.id,$0.offset) },
@@ -1906,16 +1906,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                         guard generation == searchGeneration, !Task.isCancelled else { return }
                         results = visible
                         refreshSearchArtists(for: text, generation: generation)
-                        if indexed.fast_index_ready == true && indexed.fast_index_sufficient == true && !indexed.tracks.isEmpty {
-                            searchCache[cacheKey] = visible
-                            searchCompletedAt[cacheKey] = ProcessInfo.processInfo.systemUptime
-                            if searchCache.count > 64, let key = searchCache.keys.first(where: { $0 != cacheKey }) {
-                                searchCache.removeValue(forKey: key)
-                                searchCompletedAt.removeValue(forKey: key)
-                            }
-                            searchMessage = ""
-                            return
-                        }
+                        // The fast index is a preview, never proof that external sources are exhausted.
                     }
                 }
                 try Task.checkCancellation()
@@ -1944,7 +1935,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                             refreshSearchArtists(for:text,generation:generation)
                         }
                         let wanted = NightwellSearch.Query(text)
-                        let relevant = response.tracks.contains { wanted.score(title:$0.title,artist:$0.artist) > 0 }
+                        let relevant = response.tracks.contains { wanted.score(title:$0.title,artist:$0.artist) >= 9000 }
                         requests.received(request,pending:response.search_pending == true,
                             retryAfter:response.search_retry_after,relevant:relevant,
                             now:ProcessInfo.processInfo.systemUptime)
