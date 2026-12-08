@@ -137,6 +137,12 @@ struct TrackResult: Codable {
     var search_message: String?
     var fast_index_ready: Bool? = nil
     var fast_index_sufficient: Bool? = nil
+    var playlist_order_version: Int? = nil
+}
+struct PlaylistMutationResult: Codable {
+    var ok: Bool
+    var tracks: [Track]?
+    var playlist_order_version: Int?
 }
 struct ArtistDirectoryItem: Identifiable, Codable, Equatable {
     let id: String
