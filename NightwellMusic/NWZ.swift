@@ -334,6 +334,21 @@ final class ProgressiveHTTPSLoader: NSObject, AVAssetResourceLoaderDelegate {
             loader.pump()
         }
     }
+    // A scheduled range is not cached audio. Read the loader's actual state.
+    static func hasPrefix(_ asset: AVURLAsset, bytes: Int = 128 * 1024) async -> Bool {
+        guard let loader = objc_getAssociatedObject(asset, &association) as? ProgressiveHTTPSLoader else { return false }
+        return await withCheckedContinuation { continuation in
+            loader.queue.async {
+                let target = min(Int64(bytes), loader.total ?? Int64(bytes))
+                var offset: Int64 = 0
+                while offset < target, let block = loader.blocks[offset], !block.isEmpty {
+                    offset += Int64(block.count)
+                }
+                continuation.resume(returning: loader.failure == nil && loader.contentType != nil && offset >= target && target > 0)
+            }
+        }
+    }
+
     static func stopWarm(_ asset: AVURLAsset?) {
         guard let asset, let loader = objc_getAssociatedObject(asset, &association) as? ProgressiveHTTPSLoader else { return }
         loader.queue.async { [weak loader] in loader?.warmCursor = nil }
