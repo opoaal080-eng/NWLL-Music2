@@ -16,6 +16,7 @@ struct NativeTrack {
     var offline: Bool = false
     var offlineAccount: String = ""
     var offlineLyrics: [String: Any]? = nil
+    var explicit: Bool? = nil
 }
 
 enum OfflineRhythmRanker {
@@ -1299,7 +1300,7 @@ final class NativePlayer {
         return NativeTrack(id: track.id, title: track.title, artist: track.artist,
             album: track.album ?? "", duration: track.duration ?? 0, cover: track.cover_url,
             source: track.source, sourceURL: track.source_url, remote: track.is_remote ?? false,
-            offline: track._offline ?? false, offlineAccount: track._offline_account ?? "", offlineLyrics: lyrics)
+            offline: track._offline ?? false, offlineAccount: track._offline_account ?? "", offlineLyrics: lyrics, explicit: track.explicit)
     }
 
     func presentationQueue() -> [Track] {
@@ -1312,7 +1313,7 @@ final class NativePlayer {
                 album: item.album, duration: item.duration, cover_url: item.cover,
                 source: item.source, source_url: item.sourceURL, is_remote: item.remote,
                 _offline: item.offline, _offline_account: item.offlineAccount,
-                _offline_lyrics: lyrics, _artist_checked: true)
+                _offline_lyrics: lyrics, _artist_checked: true, explicit: item.explicit)
         }
     }
 
@@ -1328,7 +1329,7 @@ final class NativePlayer {
             sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool ?? false,
             offline: item["_offline"] as? Bool ?? false,
             offlineAccount: item["_offline_account"] as? String ?? "",
-            offlineLyrics: item["_offline_lyrics"] as? [String: Any])
+            offlineLyrics: item["_offline_lyrics"] as? [String: Any], explicit: item["explicit"] as? Bool)
     }
 
     private func artistCredit(for item: [String: Any]) -> (title: String, artist: String) {
@@ -2566,7 +2567,7 @@ final class NativePlayer {
                     return NativeTrack(id: id, title: performer.title,
                         artist: performer.artist, album: item["album"] as? String ?? "",
                         duration: (item["duration"] as? NSNumber)?.doubleValue ?? 0, cover: item["cover_url"] as? String, source: item["source"] as? String,
-                sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool ?? false, offline: item["_offline"] as? Bool ?? false, offlineAccount: item["_offline_account"] as? String ?? "", offlineLyrics: item["_offline_lyrics"] as? [String: Any])
+                sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool ?? false, offline: item["_offline"] as? Bool ?? false, offlineAccount: item["_offline_account"] as? String ?? "", offlineLyrics: item["_offline_lyrics"] as? [String: Any], explicit: item["explicit"] as? Bool)
                 }
                 if fresh.isEmpty {
                     self.handleWaveRefillFailure(self.holidayWaveActive ? "Новые новогодние треки пока не найдены." : (json?["message"] as? String ?? "Новые треки пока не найдены."))
@@ -3155,6 +3156,7 @@ final class NativePlayer {
             "queueTracks": (includeQueue ? tracks : []).map { track -> [String: Any] in
                 var item: [String: Any] = ["id": track.id, "title": track.title, "artist": track.artist,
                     "album": track.album, "duration": track.duration, "is_remote": track.remote, "_artist_checked": true]
+                if let explicit = track.explicit { item["explicit"] = explicit }
                 if let cover = track.cover { item["cover_url"] = cover }
                 if let source = track.source { item["source"] = source }
                 if let sourceURL = track.sourceURL { item["source_url"] = sourceURL }

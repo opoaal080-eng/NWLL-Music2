@@ -392,7 +392,7 @@ struct MiniPlayer: View {
                                 .frame(width: compactHeight ? 34 : 42,
                                        height: compactHeight ? 34 : 42)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(candidate?.displayTitle ?? "Выбери трек")
+                                NightwellPlayerTitle(track: candidate, fallback: "Выбери трек", lines: 1)
                                     .font(.system(size: compact ? 12 : 14, weight: .semibold))
                                     .lineLimit(1)
                                 Text(candidate?.artist ?? "Nightwell Music")
@@ -1238,7 +1238,7 @@ struct FullPlayer: View {
                                 .transition(.opacity)
                                 .accessibilityLabel("Оффлайн подборка")
                         }
-                        Text(clock.displayCurrent?.displayTitle ?? "Выбери трек")
+                        NightwellPlayerTitle(track: clock.displayCurrent, fallback: "Выбери трек", lines: 2)
                             .font(.system(size: compact ? 17 : 20, weight: .bold))
                             .foregroundStyle(appearance == .vice
                                              ? NightwellAppearance.gold : .white)
@@ -2706,5 +2706,26 @@ private struct CatalogExplicitPreference: View {
                 value = response.exclude_explicit; ready = true
             } catch { if !Task.isCancelled { message = "Настройка недоступна на сервере" } }
         }
+    }
+}
+
+private struct NightwellPlayerTitle: View {
+    let track: Track?
+    let fallback: String
+    let lines: Int
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(track?.title ?? fallback).lineLimit(lines)
+            if track?.explicit == true {
+                Text("E")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
+                    .fixedSize()
+                    .accessibilityLabel("Explicit")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
