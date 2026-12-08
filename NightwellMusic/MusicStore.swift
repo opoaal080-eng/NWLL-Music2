@@ -805,6 +805,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     private func orderedPlaylistTracks(_ tracks: [Track], playlist id: String) -> [Track] {
+        if canonicalPlaylistOrder(id) { return tracks }
         let preferred = replacementOrder("playlist|" + id)
         guard !preferred.isEmpty else { return tracks }
         let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1762,7 +1763,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         }
     }
     private func ensureLibrarySearchIndex() {
-        let keys = playlists.prefix(45).compactMap { playlistCacheKey($0.id) }
+        let keys = playlists.prefix(65).compactMap { playlistCacheKey($0.id) }
+        let diskScope = origin.absoluteString
         let scope = (account?.id ?? "guest") + "|" + origin.absoluteString + "|" + keys.joined(separator: "|")
         guard librarySearchIndexScope != scope else { return }
         librarySearchIndexScope = scope
@@ -1774,7 +1776,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                 var seen = Set<String>(), result: [Track] = []
                 for key in keys {
                     if Task.isCancelled { break }
-                    guard let data = UserDefaults.standard.data(forKey: key),
+                    guard let data = LocalFirstCache.playlists.read(diskScope + "|" + key) ?? UserDefaults.standard.data(forKey: key),
                           let tracks = try? JSONDecoder().decode([Track].self, from: data)
                     else { continue }
                     for track in tracks.prefix(2000) {
@@ -2672,17 +2674,38 @@ struct NightwellAccountDevicesResponse: Decodable {
         return "nw-session-v1-" + (origin.host ?? "server") + "-" + owner + "-playlist-" + id
     }
 
+    private func canonicalPlaylistOrder(_ id: String) -> Bool {
+        guard let key = replacementOrderKey("playlist|" + id) else { return false }
+        return UserDefaults.standard.bool(forKey: key + "|server-v2")
+    }
+
+    private func acceptPlaylistOrderVersion(_ version: Int?, playlist id: String) {
+        guard let key = replacementOrderKey("playlist|" + id) else { return }
+        if (version ?? 0) >= 2 {
+            UserDefaults.standard.set(true, forKey: key + "|server-v2")
+            saveReplacementOrder([], collection: "playlist|" + id)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key + "|server-v2")
+        }
+    }
+
     func cachedPlaylistTracks(_ id: String) -> [Track]? {
         guard let key = playlistCacheKey(id),
-              let data = UserDefaults.standard.data(forKey: key) else { return nil }
+              let data = LocalFirstCache.playlists.read(origin.absoluteString + "|" + key)
+                  ?? UserDefaults.standard.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode([Track].self, from: data)
     }
 
-    private func persistPlaylistTracks(_ tracks: [Track], playlist id: String) {
+    private func persistPlaylistTracks(_ tracks: [Track], playlist id: String, fromServer: Bool = false, version: Int? = nil) {
+        if fromServer { acceptPlaylistOrderVersion(version, playlist: id) }
         guard let key = playlistCacheKey(id),
-              let data = try? JSONEncoder().encode(orderedPlaylistTracks(tracks, playlist: id)),
-              data.count < 3_500_000 else { return }
-        UserDefaults.standard.set(data, forKey: key)
+              let data = try? JSONEncoder().encode(orderedPlaylistTracks(tracks, playlist: id)) else { return }
+        if LocalFirstCache.playlists.write(data, key: origin.absoluteString + "|" + key) {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            NSLog("Nightwell playlist snapshot exceeded disk cache bounds or could not be saved")
+            return
+        }
         playlistVerifiedAt.removeValue(forKey: key + "|" + sessionGeneration.uuidString)
         librarySearchIndexScope = ""
         if screen == .search { ensureLibrarySearchIndex() }
@@ -2699,7 +2722,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             let value: TrackResult = try await client.request("/api/playlists/" + id + "/tracks", timeout: 10)
             guard !Task.isCancelled, generation == sessionGeneration, server == origin,
                   key == playlistCacheKey(id) else { throw CancellationError() }
-            if key != nil { persistPlaylistTracks(value.tracks, playlist: id) }
+            if key != nil { persistPlaylistTracks(value.tracks, playlist: id, fromServer: true, version: value.playlist_order_version) }
             if let verifiedKey {
                 if playlistVerifiedAt.count >= 256 { playlistVerifiedAt.removeAll(keepingCapacity: true) }
                 playlistVerifiedAt[verifiedKey] = ProcessInfo.processInfo.systemUptime
@@ -2746,13 +2769,14 @@ struct NightwellAccountDevicesResponse: Decodable {
             let path = "/api/playlists/" + created.id + "/tracks"
             expected = Set(source.tracks.map(\.id))
             var sent = Set<String>()
-            for track in source.tracks where sent.insert(track.id).inserted {
+            let copyOrder = (source.playlist_order_version ?? 0) >= 2 ? Array(source.tracks.reversed()) : source.tracks
+            for track in copyOrder where sent.insert(track.id).inserted {
                 guard current(), !Task.isCancelled else { return }
                 let _: OK = try await client.request(path + "/" + track.id, method: "POST")
             }
             let verified: TrackResult = try await client.request(path, timeout: 15)
             guard current() else { return }
-            persistPlaylistTracks(verified.tracks, playlist: created.id)
+            persistPlaylistTracks(verified.tracks, playlist: created.id, fromServer: true, version: verified.playlist_order_version)
             guard Set(verified.tracks.map(\.id)) == expected else {
                 error = "Копия создана, но сервер подтвердил не все треки. Проверь новый плейлист."
                 return
@@ -2763,7 +2787,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             if let copy {
                 let path = "/api/playlists/" + copy.id + "/tracks"
                 if let partial: TrackResult = try? await client.request(path, timeout: 10), current() {
-                    persistPlaylistTracks(partial.tracks, playlist: copy.id)
+                    persistPlaylistTracks(partial.tracks, playlist: copy.id, fromServer: true, version: partial.playlist_order_version)
                 }
                 guard current() else { return }
                 self.error = "Копия создана, но копирование могло завершиться не полностью. Исходный плейлист не изменён."
@@ -2778,7 +2802,11 @@ struct NightwellAccountDevicesResponse: Decodable {
             let _: OK = try await api.request("/api/playlists/" + id, method: "DELETE")
             playlists.removeAll { $0.id == id }
             librarySearchIndexScope = ""
-            if let key = playlistCacheKey(id) { UserDefaults.standard.removeObject(forKey: key) }
+            if let key = playlistCacheKey(id) {
+                UserDefaults.standard.removeObject(forKey: key)
+                LocalFirstCache.playlists.remove(origin.absoluteString + "|" + key)
+            }
+            acceptPlaylistOrderVersion(nil, playlist: id)
             saveReplacementOrder([], collection: "playlist|" + id)
             saveSessionSnapshot()
             await refresh(forceCatalog: false)
@@ -2789,24 +2817,31 @@ struct NightwellAccountDevicesResponse: Decodable {
         let path = "/api/playlists/" + playlist.id + "/tracks"
         do {
             var before = cachedPlaylistTracks(playlist.id)
-            if !remove {
+            if !canonicalPlaylistOrder(playlist.id) {
                 let snapshot: TrackResult = try await client.request(path, timeout: 10)
+                guard generation == sessionGeneration, server == origin else { return }
+                acceptPlaylistOrderVersion(snapshot.playlist_order_version, playlist: playlist.id)
                 before = orderedPlaylistTracks(snapshot.tracks, playlist: playlist.id)
             }
             guard generation == sessionGeneration, server == origin else { return }
-            let _: OK = try await client.request(path + "/" + track.id, method: remove ? "DELETE" : "POST")
-            guard generation == sessionGeneration, server == origin else { return }
-            if remove { forgetReplacementPosition(track.id, collection: "playlist|" + playlist.id) }
-            if var cached = before {
-                if remove {
-                    cached.removeAll { $0.id == track.id }
-                } else if !cached.contains(where: { $0.id == track.id }) {
-                    cached.insert(track, at: 0)
-                    saveReplacementOrder(cached.map(\.id), collection: "playlist|" + playlist.id)
+            let mutation: PlaylistMutationResult = try await client.request(path + "/" + track.id + "?snapshot=1",
+                method: remove ? "DELETE" : "POST", timeout: 15)
+            guard generation == sessionGeneration, server == origin, mutation.ok else { return }
+            if (mutation.playlist_order_version ?? 0) >= 2, let tracks = mutation.tracks {
+                persistPlaylistTracks(tracks, playlist: playlist.id, fromServer: true, version: mutation.playlist_order_version)
+            } else {
+                acceptPlaylistOrderVersion(nil, playlist: playlist.id)
+                if remove { forgetReplacementPosition(track.id, collection: "playlist|" + playlist.id) }
+                if var cached = before {
+                    if remove { cached.removeAll { $0.id == track.id } }
+                    else if !cached.contains(where: { $0.id == track.id }) {
+                        cached.insert(track, at: 0)
+                        saveReplacementOrder(cached.map(\.id), collection: "playlist|" + playlist.id)
+                    }
+                    persistPlaylistTracks(cached, playlist: playlist.id)
                 }
-                persistPlaylistTracks(cached, playlist: playlist.id)
             }
-            objectWillChange.send()
+            playlistReplacementRevision &+= 1
         } catch {
             if generation == sessionGeneration, server == origin { self.error = error.localizedDescription }
         }
@@ -2856,14 +2891,25 @@ struct NightwellAccountDevicesResponse: Decodable {
         do {
             let before: TrackResult = try await client.request(path, timeout: 15)
             guard current(), !Task.isCancelled else { return nil }
+            acceptPlaylistOrderVersion(before.playlist_order_version, playlist: target.id)
             var known = Set(before.tracks.map(\.id))
-            for track in tracks where known.insert(track.id).inserted {
-                guard current(), !Task.isCancelled else { return nil }
-                do {
-                    let _: OK = try await client.request(path + "/" + track.id, method: "POST")
-                } catch {
-                    // Verify any completed writes, including requests whose response was lost.
-                    break
+            let additions = tracks.filter { known.insert($0.id).inserted }
+            if (before.playlist_order_version ?? 0) >= 2 {
+                // Inserting in reverse preserves the selected batch's visual order.
+                let ids = Array(additions.reversed().map(\.id))
+                for start in stride(from: 0, to: ids.count, by: 200) {
+                    guard current(), !Task.isCancelled else { return nil }
+                    do {
+                        let _: PlaylistMutationResult = try await client.request(
+                            "/api/playlists/" + target.id + "/bulk-add", method: "POST",
+                            body: ["ids": Array(ids[start..<min(start + 200, ids.count)])], timeout: 20)
+                    } catch { break }
+                }
+            } else {
+                for track in additions {
+                    guard current(), !Task.isCancelled else { return nil }
+                    do { let _: OK = try await client.request(path + "/" + track.id, method: "POST") }
+                    catch { break }
                 }
             }
             guard current(), !Task.isCancelled else { return nil }
@@ -2874,11 +2920,11 @@ struct NightwellAccountDevicesResponse: Decodable {
             let confirmed = Set(after.tracks.map(\.id))
             var seen = Set<String>()
             let added = tracks.map(\.id).filter { !priorIDs.contains($0) && confirmed.contains($0) && seen.insert($0).inserted }
-            if !added.isEmpty {
-                saveReplacementOrder(Array(added.reversed()) + existing, collection: "playlist|" + target.id)
+            if (after.playlist_order_version ?? 0) < 2, !added.isEmpty {
+                saveReplacementOrder(added + existing, collection: "playlist|" + target.id)
             }
-            persistPlaylistTracks(after.tracks, playlist: target.id)
-            objectWillChange.send()
+            persistPlaylistTracks(after.tracks, playlist: target.id, fromServer: true, version: after.playlist_order_version)
+            playlistReplacementRevision &+= 1
             return Set(after.tracks.map(\.id)).intersection(wanted).count
         } catch {
             if current() { self.error = "Не удалось подтвердить добавление треков. Проверь плейлист и подключение." }
@@ -2898,7 +2944,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                   sessionGeneration == generation else { return [] }
             if let result: TrackResult = try? await client.request("/api/playlists/" + item.id + "/tracks", timeout: 8) {
                 guard account?.id == owner, origin == server, sessionGeneration == generation else { return [] }
-                persistPlaylistTracks(result.tracks, playlist: item.id)
+                persistPlaylistTracks(result.tracks, playlist: item.id, fromServer: true, version: result.playlist_order_version)
                 if result.tracks.contains(where: { $0.id == track.id }) { matches.append(item) }
             } else if cachedPlaylistTracks(item.id)?.contains(where: { $0.id == track.id }) == true {
                 matches.append(item)
@@ -2989,6 +3035,18 @@ struct NightwellAccountDevicesResponse: Decodable {
         do {
             let before: TrackResult = try await client.request(path, timeout: 10)
             guard current(), before.tracks.contains(where: { $0.id == original.id }) else { return false }
+            acceptPlaylistOrderVersion(before.playlist_order_version, playlist: playlist.id)
+            if (before.playlist_order_version ?? 0) >= 2 {
+                let mutation: PlaylistMutationResult = try await client.request(
+                    "/api/playlists/" + playlist.id + "/replace/" + original.id + "/" + replacement.id,
+                    method: "POST", timeout: 15)
+                guard current(), mutation.ok, let tracks = mutation.tracks,
+                      tracks.contains(where: { $0.id == replacement.id }),
+                      !tracks.contains(where: { $0.id == original.id }) else { return false }
+                persistPlaylistTracks(tracks, playlist: playlist.id, fromServer: true, version: mutation.playlist_order_version)
+                playlistReplacementRevision &+= 1
+                return true
+            }
             let originalOrder = orderedPlaylistTracks(before.tracks, playlist: playlist.id).map(\.id)
             if !before.tracks.contains(where: { $0.id == replacement.id }) {
                 let _: OK = try await client.request(path + "/" + replacement.id, method: "POST")
@@ -3005,7 +3063,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             let order = ReplacementCollectionOrder.merge(canonical: after.tracks.map(\.id),
                 preferred: desired, newAtFront: false)
             saveReplacementOrder(order, collection: "playlist|" + playlist.id)
-            persistPlaylistTracks(after.tracks, playlist: playlist.id)
+            persistPlaylistTracks(after.tracks, playlist: playlist.id, fromServer: true, version: after.playlist_order_version)
             playlistReplacementRevision &+= 1
             return true
         } catch { return false }
