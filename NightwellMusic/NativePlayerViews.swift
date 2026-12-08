@@ -392,7 +392,7 @@ struct MiniPlayer: View {
                                 .frame(width: compactHeight ? 34 : 42,
                                        height: compactHeight ? 34 : 42)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(candidate?.title ?? "Выбери трек")
+                                Text(candidate?.displayTitle ?? "Выбери трек")
                                     .font(.system(size: compact ? 12 : 14, weight: .semibold))
                                     .lineLimit(1)
                                 Text(candidate?.artist ?? "Nightwell Music")
@@ -1238,7 +1238,7 @@ struct FullPlayer: View {
                                 .transition(.opacity)
                                 .accessibilityLabel("Оффлайн подборка")
                         }
-                        Text(clock.displayCurrent?.title ?? "Выбери трек")
+                        Text(clock.displayCurrent?.displayTitle ?? "Выбери трек")
                             .font(.system(size: compact ? 17 : 20, weight: .bold))
                             .foregroundStyle(appearance == .vice
                                              ? NightwellAppearance.gold : .white)
@@ -1592,7 +1592,7 @@ private struct LyricSearchSheet: View {
                 if let track {
                     NightwellFeatureSection {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(track.title).font(.headline)
+                            Text(track.displayTitle).font(.headline)
                             Text(track.artist).font(.caption).foregroundStyle(.secondary)
                         }
                     }

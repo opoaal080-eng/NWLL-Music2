@@ -2296,7 +2296,7 @@ private struct CollectionTrackSearch: View {
                                     .frame(width: 44, height: 44)
                                     .clipShape(RoundedRectangle(cornerRadius: 9))
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(track.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                    Text(track.displayTitle).font(.subheadline.weight(.medium)).lineLimit(1)
                                     Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
@@ -2589,7 +2589,7 @@ struct NativeTrackRow: View {
                         .frame(width: coverSize, height: coverSize)
                         .clipShape(RoundedRectangle(cornerRadius: coverRadius, style: .continuous))
                     VStack(alignment: .leading, spacing: quiet ? 3 : 5) {
-                        Text(track.title).font(titleFont)
+                        Text(track.displayTitle).font(titleFont)
                             .lineLimit(titleLines)
                         Text(track.artist).font(libraryPreview ? .subheadline : .caption).foregroundStyle(.secondary)
                             .lineLimit(libraryPreview ? 1 : 2)
@@ -2710,7 +2710,7 @@ struct NativeTrackRow: View {
 
     private var cardTitle: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(track.title)
+            Text(track.displayTitle)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
             HStack(spacing: 5) {
