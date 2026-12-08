@@ -1,0 +1,23 @@
+name: NightwellCatalog
+options:
+  deploymentTarget:
+    iOS: '17.0'
+targets:
+  NightwellCatalog:
+    type: application
+    platform: iOS
+    sources: [Catalog]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fun.nightwell.catalog
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Nightwell Catalog
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        MARKETING_VERSION: '2.0'
+        CURRENT_PROJECT_VERSION: '1'
+        SWIFT_VERSION: '5.0'
+schemes:
+  NightwellCatalog:
+    build:
+      targets:
+        NightwellCatalog: all
