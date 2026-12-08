@@ -150,7 +150,7 @@ public final class PlaybackService extends MediaSessionService {
             if(preloadListener!=null){nextPreloader.removeListener(preloadListener);preloadListener=null;}
             if(pendingNextItem!=null){nextPreloader.remove(pendingNextItem);pendingNextItem=null;nextPreloader.invalidate();}
         }
-        if(player!=null&&handedOffItem==null)player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
+        if(player!=null&&handedOffItem==null)refreshAutomaticPreload();
     }
     void requestPrevious(boolean restart){
         cancelQueueBuild();
@@ -227,7 +227,7 @@ public final class PlaybackService extends MediaSessionService {
         nextPreparing=true;pendingNextIndex=destination;pendingNextId=candidate.mediaId;error="";
         int ticket=++pendingNextGeneration;
         try{
-            player.setPreloadConfiguration(ExoPlayer.PreloadConfiguration.DEFAULT);
+            player.setPreloadConfiguration(ExoPlayer.PreloadConfiguration.DEFAULT);configuredAutoPreloadUs=Long.MIN_VALUE;
             MediaSource source=mediaSource(candidate);pendingNextItem=source.getMediaItem();
             final MediaItem requested=pendingNextItem;
             preloadListener=new androidx.media3.exoplayer.source.preload.PreloadManagerListener(){
@@ -256,7 +256,7 @@ public final class PlaybackService extends MediaSessionService {
     }
     private void releaseHandedOff(){
         if(handedOffItem!=null&&nextPreloader!=null){nextPreloader.remove(handedOffItem);handedOffItem=null;nextPreloader.invalidate();}
-        if(player!=null&&pendingNextItem==null)player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
+        if(player!=null&&pendingNextItem==null)refreshAutomaticPreload();
     }
     private void commitPreparedNext(int ticket){
         if(!nextPreparing||ticket!=pendingNextGeneration||pendingNextItem==null)return;
@@ -365,7 +365,17 @@ public final class PlaybackService extends MediaSessionService {
         Uri uri=item.localConfiguration.uri;
         return "https".equals(uri.getScheme())&&ServerAddress.sameOrigin(origin,uri.toString())&&uri.getPath()!=null&&uri.getPath().startsWith("/api/stream/");
     }
+    private long configuredAutoPreloadUs=Long.MIN_VALUE;
+    private void refreshAutomaticPreload(){
+        if(player==null||pendingNextItem!=null||handedOffItem!=null)return;
+        int next=player.getNextMediaItemIndex();
+        long us=next==C.INDEX_UNSET||filePrefetchable(player.getMediaItemAt(next))?0:preferredPreloadUs();
+        if(configuredAutoPreloadUs==us)return;
+        player.setPreloadConfiguration(us==0?ExoPlayer.PreloadConfiguration.DEFAULT:new ExoPlayer.PreloadConfiguration(us));
+        configuredAutoPreloadUs=us;
+    }
     private void scheduleNextFilePrefetch() {
+        refreshAutomaticPreload();
         if(player==null||nextPreparing||cachedSources==null||audioCache==null||
             player.getCurrentMediaItem()==null||!HolidayWave.online(this))return;
         boolean paused=pausedBufferRequested&&!player.getPlayWhenReady();
@@ -589,7 +599,7 @@ public final class PlaybackService extends MediaSessionService {
                 .setMediaSourceFactory(fileSources).setLoadControl(buffering).setRenderersFactory(renderers);
         nextPreloader=preloadBuilder.build();
         player=preloadBuilder.buildExoPlayer();
-        player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
+        refreshAutomaticPreload();
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true);
         player.setHandleAudioBecomingNoisy(true);
@@ -637,7 +647,7 @@ public final class PlaybackService extends MediaSessionService {
                     // Refresh the native preload budget on resume or after a network stall.
                     // Do not interfere with an explicit prepared-source handoff.
                     if(pendingNextItem==null&&handedOffItem==null)
-                        player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preferredPreloadUs()));
+                        refreshAutomaticPreload();
                     scheduleNextFilePrefetch();
                 }
                 waveHandler.removeCallbacks(fadeTick);if(playing)waveHandler.post(fadeTick);
