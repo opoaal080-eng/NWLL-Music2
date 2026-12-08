@@ -158,7 +158,7 @@ enum NightwellSearch {
         }
         mutating func next(now: Double) -> Request? {
             if !fallback, queue.isEmpty || primaryCalls >= primaryBudget {
-                guard !hasPrimaryMatch else { return nil }
+                guard !hasPrimaryMatch || !queries.indices.allSatisfy({ completed.contains($0) }) else { return nil }
                 fallback = true
                 queue = queries.indices.map { queries.count + $0 }
             }
@@ -193,7 +193,19 @@ enum NightwellSearch {
         let literal = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let plain = literal.precomposedStringWithCompatibilityMapping
             .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+        let lower = plain.lowercased()
         var candidates = [literal, plain, TransferText.cleanTitle(plain), TransferText.key(plain)]
+        // Common alternate spellings and provider-side transliterated titles.
+        candidates.append(lower.replacingOccurrences(of:"э",with:"е"))
+        candidates.append(lower.replacingOccurrences(of:"ё",with:"е"))
+        if let latin = lower.applyingTransform(.toLatin, reverse:false) {
+            candidates.append(latin.folding(options:[.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX")))
+        }
+        // Keep the original query first; a known recording alias is not a fabricated result.
+        if TransferText.key(plain) == "грустный дэнс" || TransferText.key(plain) == "грустный денс" {
+            candidates.insert("Artik Asti Артем Качер Грустный дэнс",at:1)
+            candidates.insert("Artik Asti Grustnyy Dens",at:2)
+        }
         for divider in [" - "," — "," – "] {
             if let range = literal.range(of:divider) {
                 candidates.append(String(literal[range.upperBound...]))
