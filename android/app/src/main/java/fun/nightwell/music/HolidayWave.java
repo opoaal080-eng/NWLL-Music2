@@ -10,15 +10,15 @@ import java.util.function.BooleanSupplier;
 
 /** Same conservative title/artist rules as iOS HolidayWave. Never falls back to general radio. */
 final class HolidayWave {
-    private static final String[] QUERIES={"новогодние песни","christmas songs","happy new year","last christmas","jingle bells","в лесу родилась елочка"};
+    private static final String[] QUERIES={"новогодние песни","christmas songs","новый год","jingle bells","happy new year","рождественские песни","last christmas","all i want for christmas is you","в лесу родилась елочка","новогодняя дискотека","let it snow","winter wonderland"};
     private static final String[] WORDS={"christmas","xmas","christmastime","noel","navidad","weihnachten"};
-    private static final String[] PHRASES={"новый год","новым годом","нового года","новому году","new year","new years","jingle bells","jingle bell rock","let it snow","winter wonderland","santa claus","santa baby","silent night","holy night","deck the halls","sleigh ride","little drummer boy","carol of the bells","auld lang syne","снегурочка","дед мороз","деда мороза","в лесу родилась елочка","маленькой елочке холодно зимой","елочка гори","елки шарики хлопушки","кабы не было зимы","три белых коня","снежинка песенка"};
+    private static final String[] PHRASES={"новый год","новым годом","нового года","новому году","new year","new years","jingle bells","jingle bell rock","let it snow","winter wonderland","santa claus","santa baby","silent night","holy night","deck the halls","sleigh ride","little drummer boy","carol of the bells","auld lang syne","снегурочка","дед мороз","деда мороза","в лесу родилась елочка","маленькой елочке холодно зимой","елочка гори","елки шарики хлопушки","кабы не было зимы","три белых коня","снежинка песенка","have yourself a merry little christmas","we wish you a merry christmas","rockin around the christmas tree","do they know its christmas","feliz navidad","rudolph the red nosed reindeer","frosty the snowman","santa tell me","звенит январская вьюга","новый год к нам мчится","расскажи снегурочка"};
     static String normalized(String value){return Normalizer.normalize(value.toLowerCase(Locale.ROOT),Normalizer.Form.NFD).replaceAll("\\p{M}","").replace('ё','е').replaceAll("[^\\p{L}\\p{N}]+"," ").trim();}
     static boolean matches(String title,String artist){
         String name=normalized(title),performer=normalized(artist),padded=" "+name+" ";
         for(String word:name.split(" "))if(word.startsWith("новогод")||word.startsWith("рождеств")||Arrays.asList(WORDS).contains(word))return true;
-        for(String phrase:PHRASES)if(padded.contains(" "+phrase+" "))return true;
-        return name.startsWith("пять минут")&&performer.contains("гурченко")||name.startsWith("расскажи снегурочка");
+        for(String phrase:PHRASES)if(padded.contains(" "+normalized(phrase)+" "))return true;
+        return name.startsWith(normalized("пять минут"))&&performer.contains(normalized("гурченко"))||name.startsWith(normalized("расскажи снегурочка"));
     }
     static boolean matches(JSONObject item){return item!=null&&matches(item.optString("title"),item.optString("artist"));}
     static boolean online(Context c){ConnectivityManager m=(ConnectivityManager)c.getSystemService(Context.CONNECTIVITY_SERVICE);if(m==null)return false;NetworkCapabilities cap=m.getNetworkCapabilities(m.getActiveNetwork());return cap!=null&&cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);}
