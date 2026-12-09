@@ -89,10 +89,10 @@ struct DailyPublicPlaylistsView: View {
                                                  ? NightwellAppearance.cyan : .white)
                                 .frame(width: 32)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(playlist.name)
+                                NightwellMarquee(playlist.name)
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(.white)
-                                    .lineLimit(2)
+                                    .lineLimit(1)
                                 Text("\(playlist.count) треков")
                                     .font(.caption)
                                     .foregroundStyle(.white.opacity(0.65))

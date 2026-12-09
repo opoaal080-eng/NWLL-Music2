@@ -393,11 +393,11 @@ struct MiniPlayer: View {
                                 .frame(width: compactHeight ? 34 : 42,
                                        height: compactHeight ? 34 : 42)
                             VStack(alignment: .leading, spacing: 4) {
-                                NightwellPlayerTitle(track: candidate, fallback: "Выбери трек", lines: 1)
+                                NightwellPlayerTitle(track: candidate, fallback: "Выбери трек", active: active && candidate?.id == clock.displayID)
                                     .font(.system(size: compact ? 12 : 14, weight: .semibold, design: appearance == .terminal ? .monospaced : .default))
                                     .foregroundStyle(appearance == .terminal ? terminalPalette.accent : Color.white)
                                     .lineLimit(1)
-                                Text(candidate?.artist ?? "Nightwell Music")
+                                NightwellMarquee(candidate?.artist ?? "Nightwell Music", active: active && candidate?.id == clock.displayID)
                                     .font(.system(size: compact ? 10 : 12))
                                     .foregroundStyle(.white.opacity(0.65))
                                     .lineLimit(1)
@@ -413,11 +413,23 @@ struct MiniPlayer: View {
                 .accessibilityLabel("Миниплеер, открыть или пролистать треки")
                 HStack(spacing: compact ? 2 : 5) {
                     if let track = clock.displayCurrent {
-                        Button { Task { await store.like(track) } } label: { Image(systemName: store.likes.contains(track.id) ? "heart.fill" : "heart").font(.system(size: 19)).foregroundStyle(Color.white).frame(width: compact ? 26 : 29, height: 44) }.accessibilityLabel("Избранное")
+                        Button { Task { await store.like(track) } } label: {
+                            Image(systemName: store.likes.contains(track.id) ? "heart.fill" : "heart")
+                                .font(.system(size: 19))
+                                .foregroundStyle(Color.white)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(store.likes.contains(track.id) ? "Убрать из избранного" : "В избранное")
                     }
                     MiniPlayerProgressButton(clock: clock, compactHeight: compactHeight, active: active)
                 }.buttonStyle(.plain)
             }.foregroundStyle(.white) .padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .background {
+                Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+            }
             .background {
                 if appearance == .terminal { TerminalSurface() }
                 else { RoundedRectangle(cornerRadius:32,style:.continuous).fill(.ultraThinMaterial).opacity(0.23) }
@@ -427,7 +439,7 @@ struct MiniPlayer: View {
                     ? [NightwellAppearance.pink.opacity(0.75), NightwellAppearance.cyan.opacity(0.42),
                        NightwellAppearance.pink.opacity(0.16)]
                     : [.white.opacity(0.34), Color.white.opacity(0.34), .white.opacity(0.14)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.1))
+                    startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.1).allowsHitTesting(false))
             .clipShape(RoundedRectangle(cornerRadius: appearance == .terminal ? 3 : 34, style: .continuous))
             .shadow(color: Color.white.opacity(glow ? 0.4 : 0), radius: 18)
         }.frame(height: compactHeight ? 54 : 68)
@@ -1242,23 +1254,24 @@ struct FullPlayer: View {
                                 .transition(.opacity)
                                 .accessibilityLabel("Оффлайн подборка")
                         }
-                        NightwellPlayerTitle(track: clock.displayCurrent, fallback: "Выбери трек", lines: 2)
+                        NightwellPlayerTitle(track: clock.displayCurrent, fallback: "Выбери трек", active: !showQueue)
                             .font(.system(size: compact ? 17 : 20, weight: .bold, design: appearance == .terminal ? .monospaced : .default))
                             .foregroundStyle(appearance == .terminal ? terminalPalette.accent : appearance == .vice ? NightwellAppearance.gold : .white)
-                            .lineLimit(2)
+                            .lineLimit(1)
                         Button {
                             let artists = ArtistNames.split(clock.displayCurrent?.artist ?? "")
                             if artists.count > 1 { showArtistChoices = true }
                             else if let name = artists.first { selectedArtist = ArtistSelection(name: name) }
                         } label: {
                             HStack(spacing: 5) {
-                                Text(clock.displayCurrent?.artist ?? "").lineLimit(1)
+                                NightwellMarquee(clock.displayCurrent?.artist ?? "", active: !showQueue)
                                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                             }
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(appearance == .terminal ? terminalPalette.accent.opacity(0.76) : appearance == .vice ? NightwellAppearance.cyan.opacity(0.88) : Color.white.opacity(0.76))
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background { if appearance == .terminal { TerminalSurface() } else { Capsule().fill(appearance == .vice ? NightwellAppearance.pink.opacity(0.09) : Color.white.opacity(0.08)) } }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Открыть исполнителя")
@@ -1598,8 +1611,8 @@ private struct LyricSearchSheet: View {
                 if let track {
                     NightwellFeatureSection {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(track.displayTitle).font(.headline)
-                            Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                            NightwellMarquee(track.displayTitle).font(.headline)
+                            NightwellMarquee(track.artist).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -2713,10 +2726,10 @@ private struct CatalogExplicitPreference: View {
 private struct NightwellPlayerTitle: View {
     let track: Track?
     let fallback: String
-    let lines: Int
+    var active = true
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(track?.title ?? fallback).lineLimit(lines)
+        HStack(alignment: .center, spacing: 5) {
+            NightwellMarquee(track?.title ?? fallback, active: active)
             if track?.explicit == true {
                 Text("E")
                     .font(.system(size: 9, weight: .bold, design: .rounded))
@@ -2730,3 +2743,75 @@ private struct NightwellPlayerTitle: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+// A single-line, intrinsically sized marquee. Only overflowing, visible
+// labels animate; the viewport never changes layout or intercepts touches.
+struct NightwellMarquee: View {
+    private let value: String
+    private let rendered: Text?
+    var active: Bool
+    var speed: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var naturalWidth: CGFloat = 0
+    @State private var started = Date()
+
+    init(_ value: String, active: Bool = true, speed: Double = 32, rendered: Text? = nil) {
+        self.value = value.components(separatedBy: .newlines).joined(separator: " ")
+        self.active = active
+        self.speed = speed
+        self.rendered = rendered
+    }
+
+    private var label: Text { rendered ?? Text(verbatim: value) }
+    private var motionAllowed: Bool { active && !reduceMotion && scenePhase == .active }
+
+    var body: some View {
+        label.lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
+            .hidden()
+            .overlay {
+                GeometryReader { viewport in
+                    let width = max(0, viewport.size.width)
+                    ZStack(alignment: .leading) {
+                        label.lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: true)
+                            .hidden()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measured in
+                                guard abs(naturalWidth - measured) > 0.5 else { return }
+                                naturalWidth = measured
+                                started = Date()
+                            }
+                        if naturalWidth > width + 1, width > 1, motionAllowed {
+                            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                                let distance = Double(naturalWidth + 32)
+                                let travel = distance / max(1, speed)
+                                let elapsed = max(0, context.date.timeIntervalSince(started))
+                                let phase = elapsed.truncatingRemainder(dividingBy: 1.1 + travel)
+                                let shift = min(distance, max(0, phase - 1.1) * speed)
+                                HStack(spacing: 32) {
+                                    label.lineLimit(1).fixedSize(horizontal: true, vertical: true)
+                                    label.lineLimit(1).fixedSize(horizontal: true, vertical: true)
+                                }
+                                .fixedSize(horizontal: true, vertical: true)
+                                .offset(x: -CGFloat(shift))
+                                .transaction { $0.animation = nil }
+                            }
+                        } else {
+                            label.lineLimit(1)
+                                .frame(width: width, alignment: .leading)
+                        }
+                    }
+                    .frame(width: width, height: viewport.size.height, alignment: .leading)
+                    .clipped()
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(value)
+            .onChange(of: value) { _, _ in started = Date() }
+            .onChange(of: motionAllowed) { _, _ in started = Date() }
+    }
+}
+

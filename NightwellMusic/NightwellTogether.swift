@@ -430,8 +430,8 @@ struct NightwellTogetherSheet: View {
                         if let track = session.room?.track {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("Сейчас звучит").font(.caption).foregroundStyle(.secondary)
-                                Text(track.title).font(.headline)
-                                Text(track.artist).font(.subheadline).foregroundStyle(.secondary)
+                                NightwellMarquee(track.title).font(.headline)
+                                NightwellMarquee(track.artist).font(.subheadline).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(16)
@@ -478,8 +478,8 @@ struct NightwellTogetherSheet: View {
                                         HStack {
                                             Image(systemName: tasteSelected.contains(track.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(tasteSelected.contains(track.id) ? appearance.accent : Color.white.opacity(0.45))
                                             VStack(alignment: .leading, spacing: 3) {
-                                                Text(track.title).lineLimit(1)
-                                                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                                NightwellMarquee(track.title)
+                                                NightwellMarquee(track.artist).font(.caption).foregroundStyle(.secondary)
                                             }
                                             Spacer()
                                         }.padding(.vertical, 4)
@@ -515,8 +515,8 @@ struct NightwellTogetherSheet: View {
                                     HStack(spacing: 10) {
                                         Image(systemName: "music.note")
                                         VStack(alignment: .leading, spacing: 3) {
-                                            Text(track.title).lineLimit(1)
-                                            Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            NightwellMarquee(track.title)
+                                            NightwellMarquee(track.artist).font(.caption).foregroundStyle(.secondary)
                                         }
                                         Spacer(minLength: 0)
                                     }

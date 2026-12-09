@@ -480,8 +480,8 @@ private struct ListeningLibraryView: View {
 
     private func unavailableTitle(_ item: MusicIdentityEntry) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
-            Text(item.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            NightwellMarquee(item.title).font(.subheadline.weight(.medium))
+            NightwellMarquee(item.artist).font(.caption).foregroundStyle(.secondary)
             Text(detail(for: item)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
         }
         .foregroundStyle(.white.opacity(0.65))

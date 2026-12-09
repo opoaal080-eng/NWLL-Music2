@@ -158,7 +158,7 @@ struct NightwellSearchScreen: View {
                                         HStack(spacing: 8) {
                                             ArtistPortrait(name: artist.name, imageURL: artist.image_url, size: 30)
                                             VStack(alignment: .leading, spacing: 2) {
-                                                Text(artist.name).font(.system(size: 13, weight: .medium))
+                                                NightwellMarquee(artist.name).font(.system(size: 13, weight: .medium))
                                                 if let count = artist.track_count {
                                                     Text("\(count) треков").font(.system(size: 10)).foregroundStyle(.secondary)
                                                 }

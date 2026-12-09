@@ -29,10 +29,10 @@ struct NightwellPlaylistTrackSheet: View {
                     .frame(width: 55, height: 55)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(track.title)
+                    NightwellMarquee(track.title)
                         .font(.system(size: 16, weight: .semibold))
                         .lineLimit(1)
-                    Text(track.artist)
+                    NightwellMarquee(track.artist)
                         .font(.system(size: 13))
                         .foregroundStyle(.white.opacity(0.68))
                         .lineLimit(1)
