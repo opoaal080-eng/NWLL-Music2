@@ -20,10 +20,24 @@ enum NightwellSearch {
             hasCyrillic = NightwellSearch.cyrillic(raw)
             correctedLayout = raw.count >= 4 ? TransferText.compact(TransferText.key(NightwellSearch.layoutVariant(raw))) : ""
         }
+        private static func completeWords(_ query: [String], in fields: [String]) -> Bool {
+            guard let last = query.last, !fields.isEmpty else { return false }
+            let available = Set(fields)
+            if query.allSatisfy(available.contains) { return true }
+            return last.count >= 2 && query.dropLast().allSatisfy(available.contains)
+                && fields.contains { $0.hasPrefix(last) }
+        }
         func score(title rawTitle: String, artist rawArtist: String) -> Int {
             guard !compact.isEmpty else { return 0 }
             let name = TransferText.key(rawTitle), artist = TransferText.key(rawArtist)
             let n = TransferText.compact(name), a = TransferText.compact(artist)
+            let fields = (name + " " + artist).split(separator:" ").map(String.init)
+            let literalCoverage = Self.completeWords(tokens, in:fields)
+            let phoneticCoverage = literalCoverage || Self.completeWords(tokens.map(TransferText.phonetic), in:fields.map(TransferText.phonetic))
+            let layoutMatch = !correctedLayout.isEmpty && (correctedLayout == n || correctedLayout == a || correctedLayout == n+a || correctedLayout == a+n)
+            // A whole-field typo/layout match is acceptable only if it actually
+            // identifies the requested title/artist, never an artist-only fallback.
+            guard phoneticCoverage || layoutMatch else { return 0 }
             if compact == n || compact == a + n || compact == n + a { return 10_000 }
             // Treat common Cyrillic spelling variants as near-exact, but keep the literal title first.
             let relaxed = compact.replacingOccurrences(of:"э",with:"е").replacingOccurrences(of:"ё",with:"е")
@@ -60,19 +74,9 @@ enum NightwellSearch {
                     return 9400 - versionPenalty
                 }
             }
-            // Cheap trigrams reject unrelated catalogue entries before edit distance.
-            // Very short queries deliberately do not use fuzzy matching.
-            guard compact.count >= 5 else { return 0 }
-            var forms = [(name,n),(artist,a)]
-            if tokens.count >= 2, !n.isEmpty, !a.isEmpty {
-                forms.append((artist + " " + name,a + n))
-                forms.append((name + " " + artist,n + a))
-            }
-            let dice = forms.map { TransferText.dice(text,$0.0) }.max() ?? 0
-            guard dice >= 0.32 else { return 0 }
-            let similarity = forms.map { TransferText.similarity(compact,$0.1) }.max() ?? 0
-            if similarity >= 0.74 { return 3000 + Int(similarity * 1000) - versionPenalty }
-            return 0
+            // No approximate similarity against a single field: every word
+            // must match. Allow only the unfinished last word as a prefix.
+            return max(1, 6200 - versionPenalty)
         }
     }
 
@@ -253,14 +257,7 @@ enum NightwellSearch {
             candidates.append(latin.folding(options:[.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX")))
         }
         if lower.count >= 4 { candidates.append(layoutVariant(literal)) }
-        for divider in [" - "," — "," – "] {
-            if let range = literal.range(of:divider) {
-                candidates.append(String(literal[range.upperBound...]))
-                break
-            }
-        }
-        let words = plain.split(separator:" ").map(String.init).filter { $0.count >= 4 }
-        if words.count >= 2 { candidates.append(words.last!) }
+        candidates.append(plain)
         var seen = Set<String>()
         return candidates.map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter {
             $0.count >= 2 && seen.insert($0.lowercased()).inserted
