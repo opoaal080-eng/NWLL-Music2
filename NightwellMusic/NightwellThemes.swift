@@ -419,7 +419,7 @@ struct NightwellWinterSnow: View {
 struct TerminalPalette: Equatable {
     static let accentKey="nw-terminal-accent",codeKey="nw-terminal-code",binaryKey="nw-terminal-binary"
     static let defaultAccent="65FFB1",defaultCode="42D99A",defaultBinary="35CBFF"
-    var accentHex=Self.defaultAccent,codeHex=Self.defaultCode,binaryHex=Self.defaultBinary
+    var accentHex=TerminalPalette.defaultAccent,codeHex=TerminalPalette.defaultCode,binaryHex=TerminalPalette.defaultBinary
     static var persisted:Self {
         Self(accentHex:UserDefaults.standard.string(forKey:accentKey) ?? defaultAccent,
              codeHex:UserDefaults.standard.string(forKey:codeKey) ?? defaultCode,
@@ -455,8 +455,8 @@ extension EnvironmentValues {
 }
 private struct TerminalTypography:ViewModifier {
     let enabled:Bool
-    @ViewBuilder func body(content:Content)->some View {
-        if enabled { content.fontDesign(.monospaced) } else { content }
+    func body(content:Content)->some View {
+        content.fontDesign(enabled ? .monospaced : nil)
     }
 }
 struct TerminalShape:Shape {

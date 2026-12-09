@@ -687,14 +687,17 @@ struct NativeRoot: View {
         .background {
             // Apply native backdrop blur at full strength, without a separate
             // translucent surface. Keep the controls in the sharp foreground layer.
-            NativeBackdropBlur(intensity: 1, style: .regular)
+            if appearance == .terminal {
+                LinearGradient(colors:[.clear,terminalPalette.panel.opacity(0.92),terminalPalette.panel],startPoint:.top,endPoint:.bottom)
+                    .padding(.top,-22).ignoresSafeArea(.container,edges:.bottom).allowsHitTesting(false)
+            } else { NativeBackdropBlur(intensity: 1, style: .regular)
                 .mask {
                     LinearGradient(gradient: NavigationDockAppearance.blurFade,
                                    startPoint: .top, endPoint: .bottom)
                 }
                 .padding(.top, -32)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .allowsHitTesting(false)
+                .allowsHitTesting(false) }
         }
     }
 
@@ -1504,6 +1507,7 @@ struct NativeRoot: View {
                 .animation(reducedMotion ? nil : .easeOut(duration: 0.2), value: selected)
                 .offset(y: landscape ? 2 : 4)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+                .background { if appearance == .terminal && selected { TerminalSurface(selected:true) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

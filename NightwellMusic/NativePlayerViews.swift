@@ -462,7 +462,7 @@ private struct MiniPlayerProgressButton: View {
                         .frame(width: 44, height: 44)
                     Circle()
                         .trim(from: 0, to: CGFloat(clock.preparing ? buffered : fraction))
-                        .stroke(appearance == .vice ? appearance.progressTint : Color.white.opacity(0.96),
+                        .stroke(appearance == .vice || appearance == .terminal ? appearance.progressTint : Color.white.opacity(0.96),
                                 style: StrokeStyle(lineWidth: 2.7, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: 44, height: 44)
@@ -471,7 +471,7 @@ private struct MiniPlayerProgressButton: View {
                             .truncatingRemainder(dividingBy: 1.4) / 1.4
                         Circle().trim(from: 0, to: 0.22)
                             .stroke(appearance == .vice
-                                    ? appearance.progressTint.opacity(0.92) : Color.white.opacity(0.92),
+                                    ? appearance.progressTint.opacity(0.92) : appearance == .terminal ? appearance.progressTint : Color.white.opacity(0.92),
                                     style: StrokeStyle(lineWidth: 2.7, lineCap: .round))
                             .rotationEffect(.degrees(phase * 360 - 90))
                             .frame(width: 44, height: 44)
@@ -1358,7 +1358,7 @@ struct FullPlayer: View {
         Button { clock.toggle() } label: {
             Image(systemName: clock.playing ? "pause" : "play.fill")
                 .font(.system(size: compact ? 21 : 25))
-                .foregroundStyle(appearance.progressTint)
+                .foregroundStyle(appearance == .terminal ? terminalPalette.accent : appearance.progressTint)
                 .frame(width: compact ? 54 : 68, height: compact ? 54 : 68)
                 .frostedGlass(compact ? 27 : 34, bordered: false, intensity: 0.20)
                 .overlay {
