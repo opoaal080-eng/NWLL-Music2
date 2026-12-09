@@ -14,8 +14,6 @@ struct NightwellKineticLyricLine: View, Equatable {
     let timedWords: [Lyrics.Line.Word]?
     // Home and full lyrics share timing but use different typography.
     var fontSize: CGFloat = 28
-    var singleLine = false
-    var marqueeActive = true
 
     private var exactWords: [Lyrics.Line.Word]? {
         guard let words = timedWords, !words.isEmpty,
@@ -75,8 +73,7 @@ struct NightwellKineticLyricLine: View, Equatable {
         lhs.text == rhs.text && lhs.start == rhs.start && lhs.end == rhs.end &&
         lhs.active == rhs.active && lhs.enabled == rhs.enabled &&
         lhs.chorus == rhs.chorus && lhs.timedWords == rhs.timedWords &&
-        lhs.fontSize == rhs.fontSize && lhs.singleLine == rhs.singleLine &&
-        lhs.marqueeActive == rhs.marqueeActive &&
+        lhs.fontSize == rhs.fontSize &&
         lhs.highlightedWord == rhs.highlightedWord
     }
 
@@ -89,14 +86,8 @@ struct NightwellKineticLyricLine: View, Equatable {
         }
     }
 
-    @ViewBuilder private var presentedLine: some View {
-        if singleLine {
-            NightwellMarquee(text, active: marqueeActive, speed: 65, rendered: lineText)
-        } else { lineText }
-    }
-
     var body: some View {
-        presentedLine
+        lineText
             .font(.system(size: fontSize, weight: .bold, design: .rounded))
             .multilineTextAlignment(.center)
             .lineSpacing(4)
