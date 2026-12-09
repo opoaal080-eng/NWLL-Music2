@@ -22,10 +22,20 @@ private struct Track {
         precondition(rank("Звезда по имени Солнце Live").first?.id == "owned")
         let typo = NightwellSearch.Query("Звезда по имени Солнц")
         precondition(typo.score(title:exact.title,artist:exact.artist)>0)
-        precondition(NightwellSearch.Query("Blnding Lights").score(title:"Blinding Lights",artist:"Performer")>0)
-        precondition(NightwellSearch.Query("The Weeknd Blnding Lights").score(title:"Blinding Lights",artist:"The Weeknd")>0,
-                     "A typo in an artist-and-title query must retain the intended track")
-        precondition(NightwellSearch.Query("Blnding Lights The Weeknd").score(title:"Blinding Lights",artist:"The Weeknd")>0)
+        precondition(NightwellSearch.Query("Blnding Lights").score(title:"Blinding Lights",artist:"Performer")==0)
+        precondition(NightwellSearch.Query("The Weeknd Blnding Lights").score(title:"Blinding Lights",artist:"The Weeknd")==0)
+        precondition(NightwellSearch.Query("Blnding Lights The Weeknd").score(title:"Blinding Lights",artist:"The Weeknd")==0)
+        let strictTracks = [
+            Track(id:"otherSong",title:"Cadillac",artist:"MORGENSHTERN"),
+            Track(id:"otherArtist",title:"LOCATION",artist:"Other"),
+            Track(id:"wanted",title:"LOCATION",artist:"MORGENSHTERN")
+        ]
+        for query in ["LOCATION MORGENSHTERN","MORGENSHTERN LOCATION","LOCATION MORGEN"] {
+            let hits = NightwellSearch.ordered(strictTracks,query:query,priorityIDs:["otherSong"],id:{$0.id},title:{$0.title},artist:{$0.artist})
+            precondition(hits.map(\.id)==["wanted"],"Artist-only and title-only matches must be removed")
+        }
+        precondition(NightwellSearch.Query("Unknown MORGENSHTERN").score(title:"Cadillac",artist:"MORGENSHTERN")==0)
+        precondition(NightwellSearch.Query("MORGENSHTERN").score(title:"Cadillac",artist:"MORGENSHTERN")>0)
         precondition(NightwellSearch.Query("Live Forever").score(title:"Live Forever",artist:"Group")==10000)
         precondition(NightwellSearch.Query("Song").score(title:"Song (Official Audio)",artist:"Singer")>=9500)
         let versions = [Track(id:"studio",title:"Song",artist:"Singer"),
@@ -112,7 +122,7 @@ private struct Track {
         }
         precondition(Array(pendingQueries.prefix(primaryTargets.count)) == primaryTargets,
                      "One pending query consumed retries before other primary variants got their first request")
-        precondition(pendingQueries.count == 18 && !pendingPlan.isComplete,
+        precondition(pendingQueries.count <= 12 && !pendingPlan.isComplete,
                      "Pending search must remain incomplete and bounded")
         precondition(pendingQueries.suffix(backupTargets.count).elementsEqual(backupTargets),
                      "Primary retries must leave a bounded opportunity for the backup source")
@@ -131,7 +141,7 @@ private struct Track {
             timedOutPrimary.received(request,pending:request.provider == "soundcloud",retryAfter:1,
                 relevant:request.provider == "audius",now:0)
         }
-        precondition(timeoutOrder.last == "audius" && timeoutOrder.count <= 18 && timedOutPrimary.isComplete,
+        precondition(timeoutOrder.last == "audius" && timeoutOrder.count <= 12 && timedOutPrimary.isComplete,
                      "A permanently pending primary must not prevent a completed fallback")
         var failedPlan = NightwellSearch.RequestPlan(queries:screenshotVariants)
         var failedCalls = 0
@@ -139,7 +149,7 @@ private struct Track {
             failedCalls += 1
             failedPlan.failed(request,now:0)
         }
-        precondition(failedCalls == min(18,(primaryTargets.count + backupTargets.count) * 2) && !failedPlan.isComplete,
+        precondition(failedCalls == min(12,(primaryTargets.count + backupTargets.count) * 2) && !failedPlan.isComplete,
                      "Each failed query should get one bounded retry, with Audius available after primary failure")
         print("Search: screenshot recall, featured credits, primary SoundCloud, Audius fallback, snapshots, pending limits and retries passed")
     }

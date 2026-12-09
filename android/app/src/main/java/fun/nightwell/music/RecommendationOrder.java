@@ -48,9 +48,7 @@ final class RecommendationOrder {
         variants.add(plain.replace('э','е'));
         if(cyrillic(plain))variants.add(latinText(plain));
         if(query.length()>=4)variants.add(layout(query));
-        int split=query.indexOf(" - ");if(split<0)split=query.indexOf(" — ");if(split<0)split=query.indexOf(" – ");
-        if(split>=0)variants.add(query.substring(split+3).trim());
-        String[] words=plain.split(" ");if(words.length>=2&&words[words.length-1].length()>=4)variants.add(words[words.length-1]);
+        variants.add(plain);
         ArrayList<String> result=new ArrayList<>();HashSet<String> seen=new HashSet<>();
         for(String v:variants)if(v.length()>=2&&seen.add(v.toLowerCase(Locale.ROOT))&&result.size()<4)result.add(v);
         return result;
@@ -62,9 +60,28 @@ final class RecommendationOrder {
         for(int i=1;i<=a.length();i++){int last=row[0];row[0]=i;for(int j=1;j<=b.length();j++){int prev=row[j];row[j]=Math.min(Math.min(row[j]+1,row[j-1]+1),last+(a.charAt(i-1)==b.charAt(j-1)?0:1));last=prev;}}
         return 1-row[b.length()]/(double)Math.max(a.length(),b.length());
     }
+    private static boolean completeWords(String query, String title, String artist) {
+        String[] wanted=searchText(query).split(" ");
+        if(wanted.length==0 || wanted[0].isEmpty())return false;
+        Set<String> fields=new HashSet<>(Arrays.asList((searchText(title)+" "+searchText(artist)).trim().split(" ")));
+        boolean complete=true;
+        for(int i=0;i<wanted.length;i++){
+            if(fields.contains(wanted[i]))continue;
+            if(i==wanted.length-1 && wanted[i].length()>=2){
+                boolean prefix=false;
+                for(String field:fields)if(field.startsWith(wanted[i])){prefix=true;break;}
+                if(prefix)continue;
+            }
+            complete=false;break;
+        }
+        return complete;
+    }
     static int searchScore(String query, String title, String artist) {
         String wanted=searchKey(query),name=searchKey(title),performer=searchKey(artist);
         if(wanted.isEmpty())return 0;
+        String corrected=searchKey(layout(query));
+        boolean layoutExact=wanted.length()>=4&&(corrected.equals(name)||corrected.equals(performer)||corrected.equals(name+performer)||corrected.equals(performer+name));
+        if(!completeWords(query,title,artist)&&!completeWords(latinText(query),latinText(title),latinText(artist))&&!layoutExact)return 0;
         if(wanted.equals(name)||wanted.equals(performer+name)||wanted.equals(name+performer))return 10000;
         int penalty=0;
         String queryWords=" "+searchText(query)+" ",titleWords=" "+searchText(title)+" ";
@@ -85,13 +102,11 @@ final class RecommendationOrder {
         if(all)return Math.max(0,7500-penalty);
         if(name.startsWith(wanted))return Math.max(0,6800-penalty);
         if(name.contains(wanted)||performer.contains(wanted))return Math.max(0,6000-penalty);
-        if(wanted.length()<5)return 0;
-        double sim=Math.max(similarity(wanted,name),similarity(wanted,performer));
-        if(queryWords.trim().contains(" "))sim=Math.max(sim,Math.max(similarity(wanted,performer+name),similarity(wanted,name+performer)));
-        return sim>=.74?Math.max(0,3000+(int)(sim*1000)-penalty):0;
+        return Math.max(1,6200-penalty);
     }
     static <T> List<T> rankSearch(List<T> input, String query, Function<T,String> title, Function<T,String> artist) {
         List<T> ranked = new ArrayList<>(input);
+        ranked.removeIf(item->searchScore(query,title.apply(item),artist.apply(item))<=0);
         Map<T,Integer> indexes = new IdentityHashMap<>();
         for (int i = 0; i < input.size(); i++) indexes.put(input.get(i), i);
         ranked.sort((a,b) -> {

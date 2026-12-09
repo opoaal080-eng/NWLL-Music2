@@ -47,4 +47,17 @@ public class RecommendationOrderTest {
         assertTrue(RecommendationOrder.searchQueries("Грустный дэнс").stream().anyMatch(s->s.equals("grustny dens")));
         assertEquals(0,RecommendationOrder.searchScore("грустный дэнс","completely unrelated","Other"));
     }
+    @Test public void searchRequiresAllWordsInOriginalQuery(){
+        List<Song> rows=Arrays.asList(
+            new Song("otherSong","Cadillac","MORGENSHTERN"),
+            new Song("otherArtist","LOCATION","Other"),
+            new Song("wanted","LOCATION","MORGENSHTERN"));
+        for(String q:Arrays.asList("LOCATION MORGENSHTERN","MORGENSHTERN LOCATION","LOCATION MORGEN")){
+            List<Song> found=RecommendationOrder.rankSearch(rows,q,v->v.title,v->v.artist);
+            assertEquals(1,found.size());assertEquals("wanted",found.get(0).id);
+        }
+        assertEquals(0,RecommendationOrder.searchScore("UNKNOWN MORGENSHTERN","Cadillac","MORGENSHTERN"));
+        assertTrue(RecommendationOrder.searchScore("MORGENSHTERN","Cadillac","MORGENSHTERN")>0);
+        assertEquals(0,RecommendationOrder.searchScore("cat music","Cathedral","Music"));
+    }
 }
