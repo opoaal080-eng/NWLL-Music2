@@ -98,18 +98,19 @@ struct HomeLyricLine: View {
                             enabled: true,
                             chorus: false,
                             timedWords: current.line.words,
-                            fontSize: fontSize
+                            fontSize: fontSize,
+                            singleLine: true,
+                            marqueeActive: active && clock.playing
                         )
                         .equatable()
                     } else {
-                        Text(current.line.text)
+                        NightwellMarquee(current.line.text, active: active && clock.playing, speed: 65)
                             .font(.system(size: fontSize, weight: .bold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.92))
                             .multilineTextAlignment(.center)
                     }
                 }
-                .lineLimit(2)
-                .minimumScaleFactor(0.72)
+                .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
             }

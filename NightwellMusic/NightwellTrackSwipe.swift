@@ -47,6 +47,7 @@ struct NightwellTrackSwipeCarousel<Content: View>: View {
                         .offset(x: dragOffset - width - gap)
                         .opacity(dragOffset > 0 ? enteringCoverOpacity(width: width) : 0)
                         .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                 }
                 page(clock.displayCurrent, width: width)
                     .offset(x: dragOffset)
@@ -55,6 +56,7 @@ struct NightwellTrackSwipeCarousel<Content: View>: View {
                         .offset(x: dragOffset + width + gap)
                         .opacity(dragOffset < 0 ? enteringCoverOpacity(width: width) : 0)
                         .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                 }
             }
             .frame(width: viewport.size.width, height: viewport.size.height)
