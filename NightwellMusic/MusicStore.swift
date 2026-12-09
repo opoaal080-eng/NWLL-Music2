@@ -562,6 +562,38 @@ struct NightwellAccountDevicesResponse: Decodable {
     private func restoreRecent() {
         mixRecentIDs = Array((UserDefaults.standard.stringArray(forKey: mixRecentKey) ?? []).suffix(120))
     }
+    private struct CatalogVisibility: Decodable {
+        let revision: Int
+        let hidden_search: [String]
+        let hidden_recommendations: [String]
+    }
+    private var catalogVisibilityScope: String { origin.absoluteString + "|" + (account?.id ?? "device") }
+    private func catalogHidden(_ kind: String) -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "nw-catalog-visibility|" + catalogVisibilityScope + "|" + kind) ?? [])
+    }
+    private var visibilityCheckedAt: [String: TimeInterval] = [:]
+    @discardableResult private func refreshCatalogVisibility(force: Bool = false) async -> Bool {
+        guard account != nil, hasNetworkPath, !deviceLimitReached else { return false }
+        let scope = catalogVisibilityScope, generation = sessionGeneration
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force && now - (visibilityCheckedAt[scope] ?? -.infinity) < 4 { return false }
+        do {
+            let policy: CatalogVisibility = try await api.request("/api/catalog-cms/visibility", timeout: 3, retry: false)
+            guard !Task.isCancelled, generation == sessionGeneration, catalogVisibilityScope == scope else { return false }
+            let search = Set(policy.hidden_search), recommendations = Set(policy.hidden_recommendations)
+            let changed = search != catalogHidden("search") || recommendations != catalogHidden("recommendations")
+            UserDefaults.standard.set(Array(search), forKey: "nw-catalog-visibility|" + scope + "|search")
+            UserDefaults.standard.set(Array(recommendations), forKey: "nw-catalog-visibility|" + scope + "|recommendations")
+            visibilityCheckedAt[scope] = now
+            if changed {
+                searchCache.removeAll()
+                searchCompletedAt.removeAll()
+                results.removeAll { search.contains($0.id) }
+                cancelWavePreparation()
+            }
+            return changed
+        } catch { return false } // retain last confirmed policy offline or on an older server
+    }
     private var hiddenRecommendationsKey: String {
         "nw-hidden-recommendations|" + origin.absoluteString + "|" + (account?.id ?? "device")
     }
@@ -1832,7 +1864,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         }
         let cacheKey = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         let priorityIDs = likes.union(indexedPlaylistIDs)
-        let cached = searchCache[cacheKey] ?? []
+        let initialHiddenSearch = catalogHidden("search")
+        let cached = (searchCache[cacheKey] ?? []).filter { !initialHiddenSearch.contains($0.id) }
         let now = ProcessInfo.processInfo.systemUptime
         let freshSearch = cached.contains { NightwellSearch.Query(text).score(title:$0.title,artist:$0.artist) >= 9000 } && now - (searchCompletedAt[cacheKey] ?? -Double.infinity) < 90
         let freshArtists = artistSearchCache[cacheKey] != nil &&
@@ -1867,8 +1900,11 @@ struct NightwellAccountDevicesResponse: Decodable {
             do {
                 try await Task.sleep(nanoseconds: 30_000_000)
                 try Task.checkCancellation()
-                let local = catalog + indexedPlaylistTracks
-                    + favoriteTrackDetails.filter { likes.contains($0.id) }
+                let visibilityChanged = await refreshCatalogVisibility()
+                guard generation == searchGeneration, !Task.isCancelled else { return }
+                let hiddenSearch = catalogHidden("search")
+                let local = (catalog + indexedPlaylistTracks
+                    + favoriteTrackDetails.filter { likes.contains($0.id) }).filter { !hiddenSearch.contains($0.id) }
                 let owned = priorityIDs
                 let localTask = Task.detached(priority: .userInitiated) {
                     NightwellSearch.ordered(local,query:text,priorityIDs:owned,limit:140,localOnly:true,
@@ -1879,11 +1915,11 @@ struct NightwellAccountDevicesResponse: Decodable {
                 guard generation == searchGeneration, !Task.isCancelled else { return }
                 var pool = NightwellSearch.Pool<Track>()
                 pool.merge(found,id: { $0.id })
-                pool.mergeProvider(cached,queryPriority:Int.max,id: { $0.id })
+                pool.mergeProvider(cached.filter { !hiddenSearch.contains($0.id) },queryPriority:Int.max,id: { $0.id })
                 results = NightwellSearch.ordered(pool.all,query:text,priorityIDs:owned,providerRanks:pool.providerRanks,
                     id: { $0.id },title: { $0.title },artist: { $0.artist })
                 refreshSearchArtists(for:text,generation:generation)
-                if freshSearch || !hasNetworkPath {
+                if (freshSearch && !visibilityChanged) || !hasNetworkPath {
                     searchMessage = results.isEmpty ? "Нет сохранённых совпадений" : ""
                     return
                 }
@@ -1896,7 +1932,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     if let indexed: TrackResult = try? await api.request(
                         "/api/search/fast?q=" + encoded, timeout: 1.8, retry: false) {
                         guard generation == searchGeneration, !Task.isCancelled else { return }
-                        pool.mergeProvider(indexed.tracks, queryPriority: Int.max - 1, id: { $0.id })
+                        pool.mergeProvider(indexed.tracks.filter { !hiddenSearch.contains($0.id) }, queryPriority: Int.max - 1, id: { $0.id })
                         let candidates = pool.all
                         let ranks = pool.providerRanks
                         let ranking = Task.detached(priority: .userInitiated) {
@@ -1924,7 +1960,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     do {
                         let response: TrackResult = try await api.request(request.path,timeout:12)
                         guard generation == searchGeneration, !Task.isCancelled else { return }
-                        pool.mergeProvider(response.tracks,queryPriority:request.priority,id: { $0.id })
+                        pool.mergeProvider(response.tracks.filter { !hiddenSearch.contains($0.id) },queryPriority:request.priority,id: { $0.id })
                         let candidates = pool.all
                         let providerRanks = pool.providerRanks
                         if candidates != previousCandidates || providerRanks != previousRanks {
@@ -2143,7 +2179,9 @@ struct NightwellAccountDevicesResponse: Decodable {
         defer { loading = false }
         let owner = account?.id
         let blocked = blockedArtists
-        let hidden = hiddenRecommendationIDs
+        await refreshCatalogVisibility(force: true)
+        guard owner == account?.id else { return }
+        let hidden = hiddenRecommendationIDs.union(catalogHidden("recommendations"))
         var songs = catalog
         songs.append(contentsOf: results)
         songs.append(contentsOf: offline)
@@ -2277,7 +2315,7 @@ struct NightwellAccountDevicesResponse: Decodable {
 
     private func usableWave(_ value: PreparedWave, scope: WaveScope) -> [Track] {
         guard value.scope == scope, Date().timeIntervalSince(value.created) < 180 else { return [] }
-        let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
+        let hidden = hiddenRecommendationIDs.union(catalogHidden("recommendations")).union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
         let candidates = scope.settings.holidayEnabled ? value.tracks.filter(HolidayWave.matches) : value.tracks
         return WavePreparationPolicy.candidates(candidates, current: clock.id,
             previousStarter: waveStarterHistory.last, hidden: hidden, blockedArtists: blockedArtists)
@@ -2298,7 +2336,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         let ticket = wavePreparationID
         let client = api
         let currentID = clock.id
-        let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
+        let hidden = hiddenRecommendationIDs.union(catalogHidden("recommendations")).union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
         let artists = blockedArtists
         let recent = Set(mixRecentIDs.suffix(20))
         let starters = Array(waveStarterHistory.suffix(16))
@@ -2468,6 +2506,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         guard let scope = waveScope else { authPresented = true; return }
         loading = true
         defer { loading = false }
+        await refreshCatalogVisibility(force: true)
+        guard !Task.isCancelled, waveScope == scope else { return }
         var ready = preparedWave
         if ready.map({ usableWave($0, scope: scope).isEmpty }) ?? true {
             prepareNextWaveIfNeeded(force: true)
@@ -2478,7 +2518,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         guard !Task.isCancelled, waveScope == scope else { return }
         var tracks = ready.map { usableWave($0, scope: scope) } ?? []
         if tracks.isEmpty {
-            let hidden = hiddenRecommendationIDs.union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
+            let hidden = hiddenRecommendationIDs.union(catalogHidden("recommendations")).union(SkipFeedback.recentIDs(origin: origin, account: scope.owner))
             // Preserve existing cached-wave fallback, but never replay the
             // immediately previous starter or the currently playing track.
             let cached = hasNetworkPath ? lastWave : offline
