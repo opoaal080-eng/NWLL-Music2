@@ -56,6 +56,8 @@ public final class PlaybackService extends MediaSessionService {
     private long queueRevision;
     long queueRevision(){return queueRevision;}
     private long cachedQueueRevision=-1;
+    private JSONObject catalogDisplayMetadata=new JSONObject();
+    void applyCatalogMetadata(JSONObject records){catalogDisplayMetadata=records==null?new JSONObject():records;queueRevision++;}
     private JSONArray cachedQueueTracks=new JSONArray(),cachedQueueIds=new JSONArray();
     private int bufferChoiceSeconds = 0; // 0: automatic time/size-based buffering
     private boolean unmeteredConnection() {
@@ -1316,7 +1318,7 @@ public final class PlaybackService extends MediaSessionService {
                 JSONArray tracks=new JSONArray(),ids=new JSONArray();
                 for(int i=0;i<player.getMediaItemCount();i++){
                     MediaItem entry=player.getMediaItemAt(i);Bundle extras=entry.mediaMetadata.extras;
-                    if(extras!=null)tracks.put(new JSONObject(extras.getString("track","{}")));
+                    if(extras!=null)tracks.put(CatalogSyncCache.merge(new JSONObject(extras.getString("track","{}")),catalogDisplayMetadata));
                     ids.put(entry.mediaId);
                 }
                 cachedQueueTracks=tracks;cachedQueueIds=ids;cachedQueueRevision=queueRevision;

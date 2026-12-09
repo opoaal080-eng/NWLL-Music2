@@ -83,7 +83,7 @@ public final class MainActivity extends Activity {
             if (smokeMode) { setNightwellStatus("Онлайн"); return; }
             if (!visible || isDestroyed()) return;
             io.execute(() -> {
-                String result;
+                String result; long catalogRevision=-1;
                 if (!hasNetwork()) result = "Оффлайн";
                 else {
                     java.net.HttpURLConnection connection = null;
@@ -94,16 +94,18 @@ public final class MainActivity extends Activity {
                         connection.setUseCaches(false);
                         connection.setRequestProperty("Accept", "application/json");
                         int code = connection.getResponseCode();
+                        try { catalogRevision=Long.parseLong(connection.getHeaderField("X-NW-Catalog-Revision")); }catch(Exception ignored){}
                         String type = connection.getContentType();
                         boolean valid = type != null && type.toLowerCase(java.util.Locale.ROOT).contains("json");
                         result = valid && ((code >= 200 && code < 300) || code == 401) ? "Онлайн" : "Ограничен";
                     } catch (Exception ex) { result = hasNetwork() ? "Ограничен" : "Оффлайн"; }
                     finally { if (connection != null) connection.disconnect(); }
                 }
-                final String next = result;
+                final String next = result; final long announcedRevision=catalogRevision;
                 ui.post(() -> {
                     if (isDestroyed() || !visible) return;
                     setNightwellStatus(next);
+                    if(next.equals("Онлайн"))syncPublishedCatalog(announcedRevision);
                     ui.removeCallbacks(nightwellProbe);
                     ui.postDelayed(nightwellProbe, 12000);
                 });
@@ -3007,7 +3009,7 @@ public final class MainActivity extends Activity {
                 JSONObject value=client.request("api/tracks");
                 JSONArray tracks=value.optJSONArray("tracks");
                 ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)&&tracks!=null){
-                    catalog=tracks;lastCatalogRefreshScope=scope;lastCatalogRefreshAt=SystemClock.elapsedRealtime();
+                    catalog=CatalogSyncCache.merge(tracks,currentCatalogRecords());lastCatalogRefreshScope=scope;lastCatalogRefreshAt=SystemClock.elapsedRealtime();
                     favoriteTracks.rememberLiked(tracks,likes);saveFavoriteIndex();saveLibrarySnapshot();checkAutoFavoriteDownloads();if(!full&&!screen.equals("Поиск"))showScreen();
                 }});
             }catch(Exception ex){ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)){
@@ -3167,7 +3169,7 @@ public final class MainActivity extends Activity {
         return result;
     }
     private JSONArray rankOwnedSearch(JSONArray input,String query,JSONArray library){
-        input=filterCatalogSearch(input);
+        input=filterCatalogSearch(CatalogSyncCache.merge(input,currentCatalogRecords()));
         Set<String> own=new HashSet<>(likes);
         if(library!=null)for(int i=0;i<library.length();i++){
             JSONObject track=library.optJSONObject(i);
@@ -3202,6 +3204,87 @@ public final class MainActivity extends Activity {
     private JSONArray matchingOwnTracks(String query,JSONArray playlistTracks){
         // Use the same scoring for saved and external tracks, including phonetic matches.
         return rankOwnedSearch(concatTracks(playlistTracks,catalog),query,playlistTracks);
+    }
+    private boolean catalogSyncBusy=false;
+    private String catalogSyncScope="";
+    private volatile JSONObject catalogSyncSnapshot=new JSONObject();
+    private synchronized JSONObject currentCatalogRecords(){
+        String scope=CatalogSyncCache.scope(origin,user);
+        if(!scope.equals(catalogSyncScope)){
+            catalogSyncSnapshot=CatalogSyncCache.load(this,scope);catalogSyncScope=scope;
+        }
+        return catalogSyncSnapshot.optJSONObject("records");
+    }
+    private void syncPublishedCatalog(long announced){
+        if(announced<0||user.isEmpty()||!sessionReady||deviceLimitReached||catalogSyncBusy||isDestroyed())return;
+        final String base=origin,owner=user,scope=CatalogSyncCache.scope(base,owner);
+        currentCatalogRecords();
+        final JSONObject previous=catalogSyncSnapshot;
+        if(previous.optLong("cursor",0)==announced)return;
+        final NativeAPI client=api;
+        catalogSyncBusy=true;
+        io.execute(()->{
+            try{
+                JSONObject snapshot=new JSONObject(previous.toString());
+                JSONObject records=snapshot.optJSONObject("records");if(records==null)records=new JSONObject();
+                long cursor=snapshot.optLong("cursor",0),aliasRevision=snapshot.optLong("alias_revision",0);
+                boolean aliasChanged=false,changed=false;
+                Set<String> lyricsChanged=new HashSet<>();
+                JSONArray hiddenSearch=null,hiddenRecommendations=null;
+                for(int pageNumber=0;pageNumber<12;pageNumber++){
+                    JSONObject page=client.seasonalSearch("api/catalog-cms/sync?after="+cursor,10000);
+                    JSONArray entries=page.optJSONArray("changes");
+                    if(entries==null)throw new java.io.IOException("Invalid catalog sync response");
+                    if(page.optBoolean("reset")){records=new JSONObject();aliasChanged=true;}
+                    if(page.optLong("alias_revision")!=aliasRevision){aliasRevision=page.optLong("alias_revision");aliasChanged=true;}
+                    for(int i=0;i<entries.length();i++){
+                        JSONObject entry=entries.getJSONObject(i);String id=entry.optString("id");if(id.isEmpty())continue;
+                        JSONObject row=entry.optJSONObject("track");
+                        if(row==null)records.remove(id);else {row.put("catalog_revision",entry.optLong("revision"));records.put(id,row);}
+                        long lyricRevision=entry.optLong("lyrics_revision");
+                        if(lyricRevision>CatalogSyncCache.lyricRevision(this,base,id)){
+                            CatalogSyncCache.markLyrics(this,base,id,lyricRevision);lyricsChanged.add(id);
+                        }
+                    }
+                    changed|=entries.length()>0;
+                    hiddenSearch=page.optJSONArray("hidden_search");hiddenRecommendations=page.optJSONArray("hidden_recommendations");
+                    cursor=page.getLong("cursor");
+                    snapshot.put("cursor",cursor).put("alias_revision",aliasRevision).put("records",records);
+                    if(!page.optBoolean("has_more"))break;
+                }
+                final JSONObject delivered=snapshot,updated=records;
+                final boolean aliases=aliasChanged,edited=changed;
+                final JSONArray deniedSearch=hiddenSearch,deniedRecommendations=hiddenRecommendations;
+                ui.post(()->{
+                    catalogSyncBusy=false;
+                    if(isDestroyed()||client!=api||!base.equals(origin)||!owner.equals(user))return;
+                    catalogSyncSnapshot=delivered;catalogSyncScope=scope;
+                    Set<String> a=new HashSet<>(),b=new HashSet<>();
+                    if(deniedSearch!=null)for(int i=0;i<deniedSearch.length();i++)a.add(deniedSearch.optString(i));
+                    if(deniedRecommendations!=null)for(int i=0;i<deniedRecommendations.length();i++)b.add(deniedRecommendations.optString(i));
+                    boolean visibilityChanged=!a.equals(catalogHidden("search"))||!b.equals(catalogHidden("recommendations"));
+                    getSharedPreferences("catalog-visibility",MODE_PRIVATE).edit().putStringSet(scope+"|search",a).putStringSet(scope+"|recommendations",b).apply();
+                    if(edited||aliases||visibilityChanged){
+                        catalog=CatalogSyncCache.merge(catalog,updated);
+                        shown=CatalogSyncCache.merge(shown,updated);
+                        if(ownedSearchIndex!=null)ownedSearchIndex=CatalogSyncCache.merge(ownedSearchIndex,updated);
+                        java.util.Iterator<String> ids=updated.keys();
+                        while(ids.hasNext()){String id=ids.next();JSONObject row=updated.optJSONObject(id);if(row!=null&&likes.contains(id))favoriteTracks.remember(row);}
+                        searchCache.clear();searchCompletedAt.clear();
+                        if(playback!=null){playback.applyCatalogMetadata(updated);updatePlayback();}
+                        saveFavoriteIndex();saveLibrarySnapshot();
+                        if(full&&updated.has(currentID))openPlayer();
+                        else if(!full){if("Поиск".equals(screen)){shown=filterCatalogSearch(shown);updateList();}else updateList();}
+                    }
+                    if(lyricsChanged.contains(currentID)){
+                        final String id=currentID;
+                        prefetch.execute(()->{try{JSONObject value=cachedLyrics(id);ui.post(()->{if(base.equals(origin)&&owner.equals(user)&&currentID.equals(id))acceptLyrics(id,value);});}catch(Exception ignored){}});
+                    }
+                    io.execute(()->CatalogSyncCache.save(this,scope,delivered));
+                    if(aliases)loadLibrary(owner,true);
+                });
+            }catch(Exception failure){ui.post(()->catalogSyncBusy=false);}
+        });
     }
     private final java.util.concurrent.ConcurrentHashMap<String,Long> catalogVisibilityChecked = new java.util.concurrent.ConcurrentHashMap<>();
     private Set<String> catalogHidden(String kind) {
@@ -4400,6 +4483,8 @@ public final class MainActivity extends Activity {
     }
     String[] trackNames(JSONArray items){String[] names=new String[items.length()];for(int i=0;i<names.length;i++)names[i]=items.optJSONObject(i).optString("title");return names;}
     JSONObject cachedLyrics(String id)throws Exception {
+        final long required=CatalogSyncCache.lyricRevision(this,origin,id);
+        JSONObject fallback=null;
         // Application files survive automatic cache eviction. The name is
         // scoped by server and hashed so provider IDs cannot escape the folder.
         java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
@@ -4413,8 +4498,10 @@ public final class MainActivity extends Activity {
             try{
                 JSONObject saved=new JSONObject(new String(java.nio.file.Files.readAllBytes(
                     file.toPath()),java.nio.charset.StandardCharsets.UTF_8));
-                if("found".equals(saved.optString("status"))||"instrumental".equals(saved.optString("status")))
-                    return saved;
+                if("found".equals(saved.optString("status"))||"instrumental".equals(saved.optString("status"))){
+                    if(saved.optLong("catalog_lyrics_revision",0)>=required)return saved;
+                    fallback=saved;
+                }
             }catch(Exception ignored){}
         }
         // Migrate the former purgeable 30-day cache without requiring network.
@@ -4425,20 +4512,24 @@ public final class MainActivity extends Activity {
                     legacy.toPath()),java.nio.charset.StandardCharsets.UTF_8));
                 if("found".equals(saved.optString("status"))||"instrumental".equals(saved.optString("status"))){
                     java.nio.file.Files.write(file.toPath(),saved.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    return saved;
+                    if(saved.optLong("catalog_lyrics_revision",0)>=required)return saved;
+                    if(fallback==null)fallback=saved;
                 }
             }catch(Exception ignored){}
         }
-        JSONObject value=api.request("api/lyrics/"+id);
+        JSONObject value;
+        try{value=api.request("api/lyrics/"+id);}catch(Exception failure){if(fallback!=null)return fallback;throw failure;}
+        if(value.optLong("catalog_lyrics_revision",0)<required&&fallback!=null)return fallback;
         if("found".equals(value.optString("status"))||"instrumental".equals(value.optString("status"))){
             // Keep the entire JSON, including line/word timestamps and plain
             // lyric text. Do not replace a richer saved version with less data.
             if(file.isFile())try{
                 JSONObject previous=new JSONObject(new String(java.nio.file.Files.readAllBytes(
                     file.toPath()),java.nio.charset.StandardCharsets.UTF_8));
-                if(value.optJSONArray("lines")==null&&previous.optJSONArray("lines")!=null)
+                boolean authoritative=value.optLong("catalog_lyrics_revision",0)>previous.optLong("catalog_lyrics_revision",0);
+                if(!authoritative&&value.optJSONArray("lines")==null&&previous.optJSONArray("lines")!=null)
                     value.put("lines",previous.getJSONArray("lines")).put("synced",true);
-                if(value.optString("plain").isEmpty()&&!previous.optString("plain").isEmpty())
+                if(!authoritative&&value.optString("plain").isEmpty()&&!previous.optString("plain").isEmpty())
                     value.put("plain",previous.optString("plain"));
             }catch(Exception ignored){}
             byte[] bytes=value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -4479,7 +4570,10 @@ public final class MainActivity extends Activity {
     }
     private String lyricsPollID="";private int lyricsRound;
     void acceptLyrics(String id,JSONObject value){
-        if(!currentID.equals(id)||isDestroyed())return;activeLyrics=value;
+        if(!currentID.equals(id)||isDestroyed())return;
+        long incomingVersion=value.optLong("catalog_lyrics_revision",0);
+        if(activeLyrics!=null&&activeLyrics.optLong("catalog_lyrics_revision",0)>incomingVersion)return;
+        activeLyrics=value;
         if(homeLyric!=null&&playback!=null)
             syncHomeLyrics(playback.player.getCurrentPosition()/1000.0);
         if(playback!=null)syncPlayerInlineLyric(playback.player.getCurrentPosition()/1000.0,playback.player.isPlaying());
@@ -5260,14 +5354,14 @@ public final class MainActivity extends Activity {
         screenTransitionDirection=1;screen=p.optString("name");selectedPlaylist=id;
         if(smokeMode){shown=catalog;showScreen();updateList();return;}
         String cached=PlaylistSnapshotCache.read(this,playlistSnapshotKey(id),null);
-        try{shown=cached==null?new JSONArray():orderedPlaylistReplacement(new JSONArray(cached),id);}catch(Exception ignored){shown=new JSONArray();}
+        try{shown=cached==null?new JSONArray():CatalogSyncCache.merge(orderedPlaylistReplacement(new JSONArray(cached),id),currentCatalogRecords());}catch(Exception ignored){shown=new JSONArray();}
         showScreen();updateList();
         final long revision=playlistMutationRevision;
         task(()->api.request("api/playlists/"+id+"/tracks"),v->{
             if(gen!=generation||!id.equals(selectedPlaylist)||revision!=playlistMutationRevision)return;
             JSONArray tracks=v.optJSONArray("tracks");if(tracks==null)return;
             acceptPlaylistOrderVersion(id,v.optInt("playlist_order_version"));
-            shown=orderedPlaylistReplacement(tracks,id);updateList();
+            shown=CatalogSyncCache.merge(orderedPlaylistReplacement(tracks,id),currentCatalogRecords());updateList();
             PlaylistSnapshotCache.write(this,playlistSnapshotKey(id),shown.toString());
             ownedSearchIndex=null;
         });
