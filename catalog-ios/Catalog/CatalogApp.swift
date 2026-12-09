@@ -449,6 +449,7 @@ struct Editor: View {
     @State private var preview = ""
     @State private var publishedMessage = ""
     @State private var initialized = false
+    @State private var showTimedLyrics = false
     @State private var pending: [String: Any] = [:]
     @State private var confirm = false
     @State private var busy = false
@@ -471,17 +472,74 @@ struct Editor: View {
                 CatalogGroup(title:"Оригинал · \(card.original["source"] as? String ?? "local")") { Text(card.original["title"] as? String ?? ""); Text(card.original["artist"] as? String ?? "").foregroundStyle(.secondary); Text(card.id).font(.caption).textSelection(.enabled) }
                 CatalogGroup(title: "Метаданные") { input("Название", "title"); input("Исполнитель", "artist"); input("Альбом", "album"); input("Жанр", "genre"); input("Год", "year").keyboardType(.numberPad); flag("Explicit", "explicit") }
                 CatalogGroup(title: "Изображения") { PhotosPicker("Загрузить обложку", selection: $photo, matching: .images); if !(fields["cover_url"] ?? "").isEmpty { Text(fields["cover_url"] ?? "").font(.caption); Button("Сбросить обложку") { fields["cover_url"] = "" } }; PhotosPicker("Фото исполнителя", selection: $artistPhoto, matching: .images); if !(fields["artist_image_url"] ?? "").isEmpty { Button("Сбросить фото") { fields["artist_image_url"] = "" } } }
-                CatalogGroup(title: "Текст песни") { TextEditor(text: binding("plain")).scrollContentBackground(.hidden).frame(minHeight: 100).padding(5).background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10)); Text("Синхронизация: 12.50|Строка текста").font(.caption).foregroundStyle(.secondary); TextEditor(text: binding("synced")).scrollContentBackground(.hidden).frame(minHeight: 100).padding(5).background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10)) }
+                lyricsEditor
                 CatalogGroup(title: "Видимость и дубликаты") { flag("Скрыть из поиска", "hidden_search"); flag("Скрыть из рекомендаций", "hidden_recommendations"); input("ID основной версии", "duplicate_of").textInputAutocapitalization(.never); Button("Найти основную запись") { candidateQuery = card.artist + " " + card.title; targetPicker = "duplicate_of" }; if card.overrides["duplicate_of"] is String { Button("Объединить избранное и плейлисты") { Task { await previewMerge() } }.disabled(busy) }; Text("После публикации связи можно перенести ссылки из избранного и плейлистов. Исходная запись и аудиофайл сохраняются.").font(.caption).foregroundStyle(.secondary) }
                 CatalogGroup(title: "Аудиоисточник") { input("ID записи с нужным аудио", "audio_track_id").textInputAutocapitalization(.never); Button("Выбрать запись") { candidateQuery = card.artist + " " + card.title; targetPicker = "audio_track_id" }; Text("Выбирай ту же композицию из опубликованного каталога. Пустое поле возвращает исходное аудио. Ранее скачанные копии нужно обновить.").font(.caption).foregroundStyle(.secondary) }
                 CatalogGroup(title: "Управление") { Button("Предложить исправления") { Task { await suggest() } }; Button("История изменений") { Task { await loadHistory() } }; Button("Сбросить все правки") { for k in keys + ["plain", "synced"] { fields[k] = "" }; for k in ["explicit", "hidden_search", "hidden_recommendations"] { flags[k] = 0 } }; }
               }.padding(18)
-            }.background(catalogBackground.ignoresSafeArea()).navigationTitle("Редактирование").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button(busy ? "Сохраняем…" : "Опубликовать") { Task { await prepare() } }.disabled(busy) } }
+            }.scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge:.bottom, spacing:0) { publicationBar }
+                .overlay { if confirm { confirmationPanel } }
+                .background(catalogBackground.ignoresSafeArea()).navigationTitle("Редактирование").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() }.disabled(busy || confirm) }; ToolbarItem(placement: .confirmationAction) { Button("Проверить") { beginReview() }.disabled(busy || confirm) } }
                 .onAppear { if !initialized { reset(); initialized = true } }.onChange(of: photo) { _, item in if let item { Task { await upload(item,"cover_url") } } }.onChange(of: artistPhoto) { _, item in if let item { Task { await upload(item,"artist_image_url") } } }
-                .alert("Опубликовать изменения?", isPresented: $confirm) { Button("Отмена", role: .cancel) {}; Button("Опубликовать") { Task { await publish() } } } message: { Text(preview) }
                 .confirmationDialog("Объединение записей", isPresented: $mergeConfirm, titleVisibility: .visible) { Button("Перенести ссылки", role: .destructive) { Task { await mergeRecords() } }; Button("Отмена", role: .cancel) {} } message: { Text(mergeMessage) }
                 .sheet(isPresented: Binding(get: { targetPicker != nil }, set: { if !$0 { targetPicker = nil } })) { candidateSheet }
                 .sheet(isPresented: $history) { historySheet }
+        }
+    }
+    private var lyricsEditor: some View {
+        CatalogGroup(title:"Текст песни") {
+            Text("Обычный текст").font(.subheadline.weight(.semibold))
+            Text("Вставь текст песни без таймкодов.").font(.caption).foregroundStyle(.secondary)
+            TextEditor(text:binding("plain")).scrollContentBackground(.hidden).frame(minHeight:190).padding(5)
+                .background(.black.opacity(0.22),in:RoundedRectangle(cornerRadius:12))
+            HStack {
+                Text("\((fields["plain"] ?? "").count) символов").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer()
+                Button("Вставить") {
+                    if let copied=UIPasteboard.general.string { fields["plain"]=copied; error=""; publishedMessage="" }
+                }.font(.subheadline.weight(.medium))
+            }
+            Button { showTimedLyrics.toggle() } label:{
+                HStack { Text("Синхронизация текста (необязательно)"); Spacer(); Image(systemName:showTimedLyrics ? "chevron.up":"chevron.down") }.font(.subheadline.weight(.medium))
+            }.buttonStyle(.plain)
+            if showTimedLyrics {
+                Text("Формат 12.50|Строка текста или LRC [00:12.50]Строка текста.").font(.caption).foregroundStyle(.secondary)
+                TextEditor(text:binding("synced")).scrollContentBackground(.hidden).frame(minHeight:140).padding(5)
+                    .background(.black.opacity(0.22),in:RoundedRectangle(cornerRadius:12))
+            }
+        }
+    }
+    private func beginReview() {
+        guard !busy,!confirm else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
+        Task { await prepare() }
+    }
+    private var publicationBar: some View {
+        VStack(alignment:.leading,spacing:9) {
+            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true) }
+            if !publishedMessage.isEmpty { Text(publishedMessage).font(.caption).foregroundStyle(.green).fixedSize(horizontal:false,vertical:true) }
+            CatalogAction(title:busy ? "Обработка…" : "Проверить изменения",icon:"checkmark.circle",prominent:true) { beginReview() }.disabled(busy || confirm)
+        }.padding(.horizontal,18).padding(.vertical,12).frame(maxWidth:.infinity,alignment:.leading).background(catalogBackground)
+    }
+    private var confirmationPanel: some View {
+        ZStack {
+            Color.black.opacity(0.7).ignoresSafeArea()
+            VStack(alignment:.leading,spacing:14) {
+                Text("Опубликовать изменения?").font(.title2.bold())
+                Text(card.title + " · " + card.artist).font(.subheadline).foregroundStyle(.secondary)
+                ScrollView {
+                    Text(preview).font(.subheadline).frame(maxWidth:.infinity,alignment:.leading)
+                }.frame(maxHeight:230)
+                CatalogAction(title:"Опубликовать",icon:"checkmark",prominent:true) {
+                    confirm=false
+                    Task { await publish() }
+                }.disabled(busy)
+                CatalogAction(title:"Вернуться к редактированию",icon:"arrow.uturn.backward") { confirm=false }.disabled(busy)
+            }.padding(20).background(catalogBackground,in:RoundedRectangle(cornerRadius:24))
+                .overlay(RoundedRectangle(cornerRadius:24).stroke(Color.white.opacity(0.14),lineWidth:1))
+                .padding(22)
         }
     }
     private var candidateSheet: some View {
@@ -529,17 +587,58 @@ struct Editor: View {
     func input(_ title: String, _ key: String) -> some View { VStack(alignment:.leading,spacing:6) { Text(title).font(.caption).foregroundStyle(.secondary); TextField(card.track[key] as? String ?? title,text:binding(key)).padding(11).background(.black.opacity(0.22),in:RoundedRectangle(cornerRadius:10)) } }
     func flag(_ title: String, _ key: String) -> some View { HStack { Text(title); Spacer(); Menu(["Как в источнике","Да","Нет"][flags[key] ?? 0]) { Button("Как в источнике") { flags[key]=0 }; Button("Да") { flags[key]=1 }; Button("Нет") { flags[key]=2 } } }.padding(10).background(.black.opacity(0.2),in:RoundedRectangle(cornerRadius:10)) }
     func reset() { for k in keys { let v = card.overrides[k]; fields[k] = v as? String ?? (v as? Int).map(String.init) ?? "" }; let l = card.overrides["lyrics"] as? [String: Any]; fields["plain"] = l?["plain"] as? String ?? ""; fields["synced"] = (l?["lines"] as? [[String: Any]] ?? []).map { "\($0["time"] ?? 0)|\($0["text"] ?? "")" }.joined(separator: "\n"); for k in ["explicit", "hidden_search", "hidden_recommendations"] { flags[k] = (card.overrides[k] as? Bool).map { $0 ? 1 : 2 } ?? 0 }; initial = fields; initialFlags = flags }
-    func patch() throws -> [String: Any] { var p: [String: Any] = [:]; for k in keys where fields[k] != initial[k] { let v = fields[k] ?? ""; if v.isEmpty { p[k] = NSNull() } else if k == "year" { guard let n = Int(v) else { throw CatalogError(message: "Неверный год") }; p[k] = n } else { p[k] = v } }; for (k,v) in flags where v != initialFlags[k] { p[k] = v == 0 ? NSNull() as Any : (v == 1) as Any }; if fields["plain"] != initial["plain"] || fields["synced"] != initial["synced"] { let plain = fields["plain"] ?? "", sync = fields["synced"] ?? ""; var lines: [[String: Any]] = []; for line in sync.split(separator: "\n") { let parts = line.split(separator: "|", maxSplits: 1); guard parts.count == 2, let time = Double(parts[0]), time.isFinite else { throw CatalogError(message: "Синхронизация: секунды|текст") }; lines.append(["time": time,"text": String(parts[1])]) }; p["lyrics"] = plain.isEmpty && lines.isEmpty ? NSNull() as Any : ["plain": plain,"lines": lines] as Any }; return p }
+    func patch() throws -> [String: Any] {
+        var p: [String: Any] = [:]
+        for k in keys where fields[k] != initial[k] {
+            let v=fields[k] ?? ""
+            if v.isEmpty { p[k]=NSNull() }
+            else if k=="year" {
+                guard let n=Int(v) else { throw CatalogError(message:"Неверный год") }
+                p[k]=n
+            } else { p[k]=v }
+        }
+        for (k,v) in flags where v != initialFlags[k] { p[k] = v==0 ? NSNull() as Any : (v==1) as Any }
+        if fields["plain"] != initial["plain"] || fields["synced"] != initial["synced"] {
+            p["lyrics"] = try CatalogLyricsInput.payload(plain:fields["plain"] ?? "",timed:fields["synced"] ?? "")
+        }
+        return p
+    }
     func entry(_ p: [String: Any]) -> [String: Any] { ["id": card.id,"revision":card.revision,"patch":p] }
-    func prepare() async { publishedMessage = ""; busy = true; defer { busy = false }; do { pending = try patch(); guard !pending.isEmpty else { throw CatalogError(message: "Нет изменений") }; _ = try await api.request(api.prefix + "/preview", method: "POST", body: entry(pending)); preview = pending.keys.sorted().map { key in let value = pending[key]; return "\(key): \(value is NSNull ? "сброс" : key == "lyrics" ? "текст изменён" : String(describing: value ?? ""))" }.joined(separator: "\n"); confirm = true; error = "" } catch { self.error = error.localizedDescription } }
+    func prepare() async {
+        guard !busy,!confirm else { return }
+        busy=true; error=""; publishedMessage=""; pending=[:]
+        defer { busy=false }
+        do {
+            let changes=try patch()
+            guard !changes.isEmpty else { throw CatalogError(message:"Нет изменений. Вставь или отредактируй текст.") }
+            let response=try await api.request(api.prefix+"/preview",method:"POST",body:entry(changes))
+            guard response["proposed_override"] is [String:Any] else { throw CatalogError(message:"Сервер не подтвердил проверку правок.") }
+            pending=changes
+            preview=changes.keys.sorted().map { key in
+                let value=changes[key]
+                if key=="lyrics" {
+                    if let lyrics=value as? [String:Any] {
+                        let plain=lyrics["plain"] as? String ?? ""
+                        let lines=lyrics["lines"] as? [[String:Any]] ?? []
+                        return "Текст песни: \(plain.count) символов, \(lines.count) строк с временем\n\n"+String(plain.prefix(1200))
+                    }
+                    return "Текст песни: вернуть исходный"
+                }
+                let names=["title":"Название","artist":"Исполнитель","album":"Альбом","genre":"Жанр","year":"Год","explicit":"Explicit","hidden_search":"Скрытие из поиска","hidden_recommendations":"Скрытие из рекомендаций","cover_url":"Обложка","artist_image_url":"Фото исполнителя","duplicate_of":"Дубликат","audio_track_id":"Аудиоисточник"]
+                return "\(names[key] ?? key): \(value is NSNull ? "сброс" : String(describing:value ?? ""))"
+            }.joined(separator:"\n\n")
+            confirm=true
+        } catch { self.error="Проверка не пройдена: "+error.localizedDescription }
+    }
     func publish() async {
         guard !busy else { return }
         busy = true; publishedMessage = ""; error = ""
         defer { busy = false }
         let id = card.id, previousRevision = card.revision
+        let requestedLyrics = pending["lyrics"]
         do {
             let response = Card(try await api.request(api.prefix + "/publish", method: "POST", body: entry(pending)))
-            guard response.id == id, response.revision > previousRevision else {
+            guard response.id == id, response.revision >= previousRevision else {
                 throw CatalogError(message: "Сервер не подтвердил новую версию. Обнови карточку и проверь историю.")
             }
             card = response
@@ -550,6 +649,23 @@ struct Editor: View {
                     throw CatalogError(message: "Версия записи изменилась после публикации.")
                 }
                 card = saved; reset()
+                if let requestedLyrics {
+                    if requestedLyrics is NSNull {
+                        guard saved.overrides["lyrics"] == nil else { throw CatalogError(message:"Сброс текста не подтверждён") }
+                    } else if let submitted=requestedLyrics as? [String:Any] {
+                        let lyrics=try await api.request("/api/lyrics/"+id)
+                        let actual=lyrics["plain"] as? String ?? ""
+                        let expected=submitted["plain"] as? String ?? ""
+                        let lines=submitted["lines"] as? [[String:Any]] ?? []
+                        let expectedText=expected.isEmpty ? lines.compactMap{$0["text"] as? String}.joined(separator:"\n") : expected
+                        guard actual==expectedText, (lyrics["lines"] as? [[String:Any]] ?? []).count==lines.count else {
+                            publishedMessage="Текст сохранён в каталоге, но музыкальный API вернул другой текст."
+                            return
+                        }
+                    }
+                    publishedMessage="Текст опубликован · версия \(saved.revision)."
+                    return
+                }
                 publishedMessage = "Правки сохранены · версия \(saved.revision). Проверяем выдачу музыки…"
                 let result = try await api.request("/api/shared-track/" + id)
                 let tracks = result["tracks"] as? [[String:Any]] ?? []
