@@ -601,9 +601,9 @@ struct TerminalSettings:View {
 
 // Shared adaptive fills for older profile, settings, and feature panels.
 // The default path preserves their original color and corner radius.
-private struct TerminalPanelFill: ViewModifier {
+private struct TerminalPanelFill<Fill: ShapeStyle>: ViewModifier {
     @Environment(\.nightwellAppearance) private var appearance
-    let fill: Color
+    let fill: Fill
     let radius: CGFloat
     var selected: Bool = false
     func body(content: Content) -> some View {
@@ -630,6 +630,10 @@ private struct TerminalPanelHeaderStyle: ViewModifier {
 extension View {
     func terminalPanel(_ fill:Color = .white.opacity(0.045),radius:CGFloat = 18,selected:Bool = false)->some View {
         modifier(TerminalPanelFill(fill:fill,radius:radius,selected:selected))
+    }
+    // Preserve gradient backgrounds outside Terminal mode.
+    func terminalPanel(_ fill: LinearGradient, radius: CGFloat = 18, selected: Bool = false) -> some View {
+        modifier(TerminalPanelFill(fill: fill, radius: radius, selected: selected))
     }
     func terminalPanelHeader()->some View { modifier(TerminalPanelHeaderStyle()) }
 }
