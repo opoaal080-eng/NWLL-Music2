@@ -663,12 +663,14 @@ struct NightwellAccountDevicesResponse: Decodable {
                     cursor=page.cursor
                     if !page.has_more { break }
                 }
+                guard !Task.isCancelled,self.sessionGeneration==generation,self.catalogVisibilityScope==scope else { return }
                 if didChange || aliasesChanged {
                     self.searchCache.removeAll(); self.searchCompletedAt.removeAll()
                     self.artistSearchCache.removeAll(); self.artistSearchCompletedAt.removeAll()
                     self.playlistVerifiedAt.removeAll(); self.librarySearchIndexScope=""
                     self.cancelWavePreparation()
-                    self.results.removeAll{ self.catalogHidden("search").contains($0.id) }
+                    let hidden = self.catalogHidden("search")
+                    self.results.removeAll{ hidden.contains($0.id) }
                     if self.screen == .search { self.search() }
                 }
                 // Artist-wide aliases can affect records never individually edited.
@@ -919,7 +921,7 @@ struct NightwellAccountDevicesResponse: Decodable {
 
     private func rememberFavoriteTrack(_ track: Track) {
         favoriteTrackDetails.removeAll { $0.id == track.id }
-        favoriteTrackDetails.insert(track, at: 0)
+        favoriteTrackDetails.insert(catalogUpdated([track]).first ?? track, at: 0)
         persistFavoriteTrackDetails()
     }
 
@@ -1490,8 +1492,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         guard clock.current == nil, let memory = PlaybackMemory.read(origin, account?.id ?? "device") else { return }
         let localOnly = offlineOnly || deviceLimitReached
         let local = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let items = memory.tracks.compactMap { track -> Track? in
-            if localOnly { return local[track.id] }; return catalogUpdated([track]).first
+        let items = catalogUpdated(memory.tracks).compactMap { track -> Track? in
+            if localOnly { return local[track.id] }; return track
         }
         let eligible = memory.holidayWave == true ? items.filter(HolidayWave.matches) : items
         guard let selected = eligible.first(where: { $0.id == memory.id }) ?? (localOnly ? eligible.first : nil) else { return }
@@ -2252,7 +2254,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
             return remote
         }
-        NativePlayer.shared.prepare(["id": selected.id, "account": account?.id ?? "device", "wave": wave, "holiday_wave": holidayWave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [], typedQueue: localQueue, waveAudio: waveAudio)
+        NativePlayer.shared.prepare(["id": selected.id, "account": account?.id ?? "device", "wave": wave, "holiday_wave": holidayWave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [], typedQueue: catalogUpdated(localQueue), waveAudio: waveAudio)
         NativePlayer.shared.play()
         Task { await publishLiveSync(takeover: true) }
     }
@@ -2728,7 +2730,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         if desired {
             likes.insert(track.id)
             favoriteTrackDetails.removeAll { $0.id == track.id }
-            favoriteTrackDetails.insert(track, at: 0)
+            favoriteTrackDetails.insert(catalogUpdated([track]).first ?? track, at: 0)
             favoriteOrder.removeAll { $0 == track.id }
             favoriteOrder.insert(track.id, at: min(oldPosition ?? 0, favoriteOrder.count))
         } else {
@@ -3284,13 +3286,14 @@ struct NightwellAccountDevicesResponse: Decodable {
             guard let raw = try? OfflineStore.operation(["op": "listAll"], origin: server) else { return nil }
             func decode(_ key: String) -> [Track]? {
                 guard let data = try? JSONSerialization.data(withJSONObject: raw[key] ?? []) else { return nil }
-                return (try? JSONDecoder().decode([Track].self, from: data)).map { catalogUpdated($0) }
+                return try? JSONDecoder().decode([Track].self, from: data)
             }
             return (decode("tracks"), decode("damaged"))
         }.value
         guard origin == server, sessionGeneration == generation, let value else { return }
-        let changed = value.tracks.map { $0 != offline } ?? false
-        if let tracks = value.tracks, changed { offline = tracks }
+        let updatedTracks = value.tracks.map { catalogUpdated($0) }
+        let changed = updatedTracks.map { $0 != offline } ?? false
+        if let tracks = updatedTracks, changed { offline = tracks }
         if let broken = value.damaged, broken != damagedOffline { damagedOffline = broken }
         syncPlaybackConnectivity()
         if changed && hasNetworkPath && connectionStatus == "Онлайн" && !offline.isEmpty {
