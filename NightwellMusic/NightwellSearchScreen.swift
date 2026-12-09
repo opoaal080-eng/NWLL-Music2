@@ -81,7 +81,7 @@ struct NightwellSearchScreen: View {
                     }
                     .overlay {
                         RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            .stroke(appearance == .vice ? NightwellAppearance.pink.opacity(0.45) : Color.white.opacity(0.22), lineWidth: 1)
+                            .stroke(appearance == .terminal ? appearance.accent.opacity(0.65) : appearance == .vice ? NightwellAppearance.pink.opacity(0.45) : Color.white.opacity(0.22), lineWidth: 1)
                     }
                     .overlay {
                         NightwellSearchEdgeSweep(active: !collapsed)
