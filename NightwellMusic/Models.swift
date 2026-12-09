@@ -324,7 +324,7 @@ actor MusicAPI: LyricsService {
         request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
         request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         if !deviceToken.isEmpty { request.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
-        if method == "GET", (url.path == "/api/likes" || url.path == "/api/me" || url.path.hasPrefix("/api/catalog-cms/") || url.path.hasPrefix("/api/lyrics/") || (url.path == "/api/tracks" && url.query != nil)) {
+        if method == "GET", (url.path == "/api/likes" || url.path == "/api/me" || url.path == "/api/search/fast" || url.path.hasPrefix("/api/catalog-cms/") || url.path.hasPrefix("/api/lyrics/") || (url.path == "/api/tracks" && url.query != nil)) {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
             request.setValue("no-cache", forHTTPHeaderField: "Pragma")

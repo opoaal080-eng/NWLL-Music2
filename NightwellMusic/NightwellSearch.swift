@@ -11,6 +11,9 @@ enum NightwellSearch {
         let phonetic: String
         let hasCyrillic: Bool
         let correctedLayout: String
+        private let phoneticTokens: [String]
+        private let relaxed: String
+        private let wantedCore: String
         init(_ raw: String) {
             text = TransferText.key(raw)
             compact = TransferText.compact(text)
@@ -19,6 +22,9 @@ enum NightwellSearch {
             phonetic = NightwellSearch.latinKey(raw)
             hasCyrillic = NightwellSearch.cyrillic(raw)
             correctedLayout = raw.count >= 4 ? TransferText.compact(TransferText.key(NightwellSearch.layoutVariant(raw))) : ""
+            phoneticTokens = tokens.map(TransferText.phonetic)
+            relaxed = compact.replacingOccurrences(of:"э",with:"е").replacingOccurrences(of:"ё",with:"е")
+            wantedCore = TransferText.compact(title.core)
         }
         private static func completeWords(_ query: [String], in fields: [String]) -> Bool {
             guard let last = query.last, !fields.isEmpty else { return false }
@@ -33,19 +39,18 @@ enum NightwellSearch {
             let n = TransferText.compact(name), a = TransferText.compact(artist)
             let fields = (name + " " + artist).split(separator:" ").map(String.init)
             let literalCoverage = Self.completeWords(tokens, in:fields)
-            let phoneticCoverage = literalCoverage || Self.completeWords(tokens.map(TransferText.phonetic), in:fields.map(TransferText.phonetic))
+            let phoneticCoverage = literalCoverage || Self.completeWords(phoneticTokens, in:fields.map(TransferText.phonetic))
             let layoutMatch = !correctedLayout.isEmpty && (correctedLayout == n || correctedLayout == a || correctedLayout == n+a || correctedLayout == a+n)
             // A whole-field typo/layout match is acceptable only if it actually
             // identifies the requested title/artist, never an artist-only fallback.
             guard phoneticCoverage || layoutMatch else { return 0 }
             if compact == n || compact == a + n || compact == n + a { return 10_000 }
             // Treat common Cyrillic spelling variants as near-exact, but keep the literal title first.
-            let relaxed = compact.replacingOccurrences(of:"э",with:"е").replacingOccurrences(of:"ё",with:"е")
             let relaxedName = n.replacingOccurrences(of:"э",with:"е").replacingOccurrences(of:"ё",with:"е")
             if relaxed == relaxedName { return 9600 }
             let cleaned = TransferText.title(rawTitle)
             let core = TransferText.compact(cleaned.core)
-            let wanted = TransferText.compact(title.core)
+            let wanted = wantedCore
             // A requested live/remix version must also outrank a studio recording.
             // Only penalizing extra tags lets an owned studio track win this tie.
             let versionMismatch = cleaned.versions.symmetricDifference(title.versions).subtracting(["remaster"])
@@ -118,6 +123,15 @@ enum NightwellSearch {
             for value in incoming {
                 let key = id(value)
                 if values[key] == nil { ids.append(key) }
+                values[key] = value
+            }
+        }
+        // A late local scan may add matches but must never replace fresher remote metadata.
+        mutating func mergeLocal(_ incoming: [T], id: (T) -> String) {
+            for value in incoming {
+                let key = id(value)
+                guard values[key] == nil else { continue }
+                ids.append(key)
                 values[key] = value
             }
         }
