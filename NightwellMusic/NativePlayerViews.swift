@@ -223,8 +223,8 @@ struct NativeHome: View {
     }
 
     private func homeTitle(_ compact: Bool) -> some View {
-        Text("Твой ритм")
-            .font(.system(size: compact ? 29 : 44, weight: .bold))
+        Text(appearance == .terminal ? "> Твой ритм" : "Твой ритм")
+            .font(.system(size: compact ? 29 : 44, weight: .bold, design: appearance == .terminal ? .monospaced : .default))
             .tracking(-1.2)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
@@ -361,6 +361,7 @@ struct NativeHome: View {
 
 struct MiniPlayer: View {
     @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.terminalPalette) private var terminalPalette
     @EnvironmentObject var store: MusicStore
     let clock: PlaybackClock
     @ObservedObject private var presentation: PlaybackPresentation
@@ -388,12 +389,13 @@ struct MiniPlayer: View {
                         NightwellSwipePlayback.playAdjacent(step, clock: clock)
                     }) { candidate in
                         HStack(spacing: 7) {
-                            Cover(track: candidate, origin: store.origin, cornerRadius: 14)
+                            Cover(track: candidate, origin: store.origin, cornerRadius: appearance == .terminal ? 3 : 14)
                                 .frame(width: compactHeight ? 34 : 42,
                                        height: compactHeight ? 34 : 42)
                             VStack(alignment: .leading, spacing: 4) {
                                 NightwellPlayerTitle(track: candidate, fallback: "Выбери трек", lines: 1)
-                                    .font(.system(size: compact ? 12 : 14, weight: .semibold))
+                                    .font(.system(size: compact ? 12 : 14, weight: .semibold, design: appearance == .terminal ? .monospaced : .default))
+                                    .foregroundStyle(appearance == .terminal ? terminalPalette.accent : Color.white)
                                     .lineLimit(1)
                                 Text(candidate?.artist ?? "Nightwell Music")
                                     .font(.system(size: compact ? 10 : 12))
@@ -417,17 +419,16 @@ struct MiniPlayer: View {
                 }.buttonStyle(.plain)
             }.foregroundStyle(.white) .padding(.horizontal, 14).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                RoundedRectangle(cornerRadius: 32, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .opacity(0.23)
+                if appearance == .terminal { TerminalSurface() }
+                else { RoundedRectangle(cornerRadius:32,style:.continuous).fill(.ultraThinMaterial).opacity(0.23) }
             }
-            .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).stroke(
-                LinearGradient(colors: appearance == .vice
+            .overlay(RoundedRectangle(cornerRadius: appearance == .terminal ? 3 : 34, style: .continuous).stroke(
+                LinearGradient(colors: appearance == .terminal ? [terminalPalette.accent.opacity(0.2), .clear] : appearance == .vice
                     ? [NightwellAppearance.pink.opacity(0.75), NightwellAppearance.cyan.opacity(0.42),
                        NightwellAppearance.pink.opacity(0.16)]
                     : [.white.opacity(0.34), Color.white.opacity(0.34), .white.opacity(0.14)],
                     startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.1))
-            .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: appearance == .terminal ? 3 : 34, style: .continuous))
             .shadow(color: Color.white.opacity(glow ? 0.4 : 0), radius: 18)
         }.frame(height: compactHeight ? 54 : 68)
         .animation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: clock.id)
@@ -461,7 +462,7 @@ private struct MiniPlayerProgressButton: View {
                         .frame(width: 44, height: 44)
                     Circle()
                         .trim(from: 0, to: CGFloat(clock.preparing ? buffered : fraction))
-                        .stroke(appearance == .vice ? appearance.progressTint : Color.white.opacity(0.96),
+                        .stroke(appearance == .vice || appearance == .terminal ? appearance.progressTint : Color.white.opacity(0.96),
                                 style: StrokeStyle(lineWidth: 2.7, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: 44, height: 44)
@@ -470,7 +471,7 @@ private struct MiniPlayerProgressButton: View {
                             .truncatingRemainder(dividingBy: 1.4) / 1.4
                         Circle().trim(from: 0, to: 0.22)
                             .stroke(appearance == .vice
-                                    ? appearance.progressTint.opacity(0.92) : Color.white.opacity(0.92),
+                                    ? appearance.progressTint.opacity(0.92) : appearance == .terminal ? appearance.progressTint : Color.white.opacity(0.92),
                                     style: StrokeStyle(lineWidth: 2.7, lineCap: .round))
                             .rotationEffect(.degrees(phase * 360 - 90))
                             .frame(width: 44, height: 44)
@@ -832,6 +833,7 @@ private struct FullPlayerProgress: View {
 
 struct FullPlayer: View {
     @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.terminalPalette) private var terminalPalette
     @EnvironmentObject private var togetherSession: NightwellTogetherSession
     @State private var artworkTextColors: [Color] = [.white, .white]
     @EnvironmentObject var store: MusicStore
@@ -1045,10 +1047,12 @@ struct FullPlayer: View {
                 NightwellViceBackdrop().ignoresSafeArea()
             } else if appearance == .winter {
                 NightwellWinterBackdrop().ignoresSafeArea()
+            } else if appearance == .terminal {
+                TerminalBackdrop(animated:!showQueue).ignoresSafeArea()
             } else {
                 Color.black.ignoresSafeArea()
             }
-            if !showLyrics {
+            if !showLyrics && appearance != .terminal {
                 ArtworkColorBackground(
                     url: clock.displayCurrent?.cover_url.flatMap {
                         URL(string: $0, relativeTo: store.origin)
@@ -1094,7 +1098,7 @@ struct FullPlayer: View {
                         .allowsHitTesting(false)
                 }
             }
-            if clock.displayCurrent != nil || clock.current != nil {
+            if appearance != .terminal && (clock.displayCurrent != nil || clock.current != nil) {
                 NightwellArtworkEdgeGlow(clock: clock)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
@@ -1176,7 +1180,7 @@ struct FullPlayer: View {
                         let inlineVisible = inlineLyricVisible
                         VStack(spacing: inlineVisible ? 6 : 0) {
                             Group {
-                                if coverStyle == "classic" ||
+                                if appearance == .terminal || coverStyle == "classic" ||
                                     (box.size.width > box.size.height && box.size.height < 500) {
                                     let availableHeight = max(0, box.size.height - (inlineVisible ? 62 : 0))
                                     let side = min(box.size.width, availableHeight)
@@ -1185,7 +1189,7 @@ struct FullPlayer: View {
                                         NightwellSwipePlayback.playAdjacent(step, clock: clock)
                                     }) { candidate in
                                         Cover(track: candidate, origin: store.origin, pixelWidth: 1024,
-                                              cornerRadius: 24)
+                                              cornerRadius: appearance == .terminal ? 4 : 24)
                                             .frame(width: side, height: side)
                                             // The GeometryReader is rectangular. Applying a
                                             // shadow to it produced dark square corner patches
@@ -1194,7 +1198,7 @@ struct FullPlayer: View {
                                             // container. The ambient player backdrop supplies
                                             // depth without extra opaque corner pixels.
                                             .clipShape(RoundedRectangle(
-                                                cornerRadius: 24, style: .continuous))
+                                                cornerRadius: appearance == .terminal ? 4 : 24, style: .continuous))
                                     }
                                     .frame(width: side, height: side)
                                 } else {
@@ -1206,10 +1210,10 @@ struct FullPlayer: View {
                                         NightwellSwipePlayback.playAdjacent(step, clock: clock)
                                     }) { candidate in
                                         Cover(track: candidate, origin: store.origin, pixelWidth: 1024,
-                                              cornerRadius: 24)
+                                              cornerRadius: appearance == .terminal ? 4 : 24)
                                             .frame(width: side, height: side)
                                             .clipShape(RoundedRectangle(
-                                                cornerRadius: 24, style: .continuous))
+                                                cornerRadius: appearance == .terminal ? 4 : 24, style: .continuous))
                                     }
                                     .frame(width: side, height: side)
                                 }
@@ -1239,9 +1243,8 @@ struct FullPlayer: View {
                                 .accessibilityLabel("Оффлайн подборка")
                         }
                         NightwellPlayerTitle(track: clock.displayCurrent, fallback: "Выбери трек", lines: 2)
-                            .font(.system(size: compact ? 17 : 20, weight: .bold))
-                            .foregroundStyle(appearance == .vice
-                                             ? NightwellAppearance.gold : .white)
+                            .font(.system(size: compact ? 17 : 20, weight: .bold, design: appearance == .terminal ? .monospaced : .default))
+                            .foregroundStyle(appearance == .terminal ? terminalPalette.accent : appearance == .vice ? NightwellAppearance.gold : .white)
                             .lineLimit(2)
                         Button {
                             let artists = ArtistNames.split(clock.displayCurrent?.artist ?? "")
@@ -1253,13 +1256,9 @@ struct FullPlayer: View {
                                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                             }
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(appearance == .vice
-                                             ? NightwellAppearance.cyan.opacity(0.88)
-                                             : Color.white.opacity(0.76))
+                            .foregroundStyle(appearance == .terminal ? terminalPalette.accent.opacity(0.76) : appearance == .vice ? NightwellAppearance.cyan.opacity(0.88) : Color.white.opacity(0.76))
                             .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(appearance == .vice
-                                        ? NightwellAppearance.pink.opacity(0.09)
-                                        : Color.white.opacity(0.08), in: Capsule())
+                            .background { if appearance == .terminal { TerminalSurface() } else { Capsule().fill(appearance == .vice ? NightwellAppearance.pink.opacity(0.09) : Color.white.opacity(0.08)) } }
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Открыть исполнителя")
@@ -1359,7 +1358,7 @@ struct FullPlayer: View {
         Button { clock.toggle() } label: {
             Image(systemName: clock.playing ? "pause" : "play.fill")
                 .font(.system(size: compact ? 21 : 25))
-                .foregroundStyle(appearance.progressTint)
+                .foregroundStyle(appearance == .terminal ? terminalPalette.accent : appearance.progressTint)
                 .frame(width: compact ? 54 : 68, height: compact ? 54 : 68)
                 .frostedGlass(compact ? 27 : 34, bordered: false, intensity: 0.20)
                 .overlay {
@@ -2259,6 +2258,7 @@ struct AuthSheet: View {
                 Color.black
                 if appearance == .vice { NightwellViceBackdrop() }
                 else if appearance == .winter { NightwellWinterBackdrop() }
+                else if appearance == .terminal { TerminalBackdrop() }
                 else {
                     RadialGradient(colors: [.white.opacity(0.10), .clear],
                                    center: .top, startRadius: 0, endRadius: 380)
@@ -2310,7 +2310,7 @@ struct NativeSettings: View {
         }
         var subtitle: String {
             switch self {
-            case .themes: return "Стандартная, Vice Nights и Winter Edition"
+            case .themes: return "Стандартная, Vice Nights, Winter Edition и Terminal"
             case .customization: return "Вкладки, обложки, очередь и текст"
             case .playback: return "Звук, буфер, громкость и офлайн"
             case .about: return "Версия и сведения о сборке"
@@ -2384,7 +2384,8 @@ struct NativeSettings: View {
                         .accessibilityAddTraits(themeID == option.rawValue ? .isSelected : [])
                     }
                 }
-                Text("Winter Edition — фирменное сезонное оформление Nightwell Music.")
+                if themeID == NightwellAppearance.terminal.rawValue { TerminalSettings() }
+                Text("Выбранная тема не влияет на качество звука.")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.55))
             }
@@ -2553,8 +2554,8 @@ struct NativeSettings: View {
 
     private func sectionHeading(_ title: String, icon: String) -> some View {
         Label(title, systemImage: icon)
-            .font(.headline)
-            .foregroundStyle(.white)
+            .font(appearance == .terminal ? .system(.headline,design:.monospaced) : .headline)
+            .foregroundStyle(appearance == .terminal ? appearance.accent : Color.white)
             .padding(.top, 10)
             .accessibilityAddTraits(.isHeader)
     }
@@ -2610,7 +2611,7 @@ struct NativeSettings: View {
         }
         .foregroundStyle(.white)
         .background(Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius:appearance == .terminal ? 4 : 32, style: .continuous))
         .tint(appearance.accent)
         .sheet(isPresented: $generalEqualizerPresented) {
             PremiumFeatureView(kind: .sound)

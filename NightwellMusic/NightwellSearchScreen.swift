@@ -4,6 +4,7 @@ import UIKit
 /// One scroll container owns the search controls, suggestions, artists and lazy track rows.
 struct NightwellSearchScreen: View {
     @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.terminalPalette) private var terminalPalette
     @EnvironmentObject private var store: MusicStore
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -20,13 +21,13 @@ struct NightwellSearchScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text("Поиск").font(.largeTitle.bold())
+                        Text(appearance == .terminal ? "> Поиск" : "Поиск").font(appearance == .terminal ? .system(.largeTitle,design:.monospaced).bold() : .largeTitle.bold()).foregroundStyle(appearance == .terminal ? terminalPalette.accent : Color.white)
                         Spacer()
                     }.id("nightwell-search-top")
                     HStack(spacing: 12) {
-                        Image(systemName: "magnifyingglass")
+                        Image(systemName: appearance == .terminal ? "chevron.right" : "magnifyingglass")
                             .font(.system(size: 20))
-                            .foregroundStyle(.white.opacity(0.86))
+                            .foregroundStyle(appearance == .terminal ? terminalPalette.accent : Color.white.opacity(0.86))
 
                         NightwellSearchCaretField(
                             text: $store.query,
@@ -62,7 +63,8 @@ struct NightwellSearchScreen: View {
                     .padding(.horizontal, 18)
                     .coordinateSpace(name: "nightwellSearchPill")
                     .background {
-                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        if appearance == .terminal { TerminalSurface(selected:searchFocused) }
+                        else { RoundedRectangle(cornerRadius: 28, style: .continuous)
                             .fill(.ultraThinMaterial)
                             .opacity(0.48)
                             .overlay {
@@ -72,7 +74,7 @@ struct NightwellSearchScreen: View {
                                 )
                                 .animation(.easeOut(duration: 0.10), value: searchCaretX)
                                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                            }
+                            } }
                     }
                     .onPreferenceChange(NightwellSearchFieldOriginPreference.self) { origin in
                         if abs(searchFieldOriginX - origin) > 0.5 {
@@ -80,14 +82,14 @@ struct NightwellSearchScreen: View {
                         }
                     }
                     .overlay {
-                        RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            .stroke(appearance == .vice ? NightwellAppearance.pink.opacity(0.45) : Color.white.opacity(0.22), lineWidth: 1)
+                        if appearance != .terminal {
+                            RoundedRectangle(cornerRadius:28,style:.continuous).stroke(appearance == .vice ? NightwellAppearance.pink.opacity(0.45) : Color.white.opacity(0.22),lineWidth:1)
+                        }
                     }
                     .overlay {
-                        NightwellSearchEdgeSweep(active: !collapsed)
-                            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        if appearance != .terminal { NightwellSearchEdgeSweep(active:!collapsed).clipShape(RoundedRectangle(cornerRadius:28,style:.continuous)) }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius:appearance == .terminal ? 3 : 28,style:.continuous))
                     .background {
                         GeometryReader { geometry in
                             Color.clear.preference(key: SearchBarBottomPreference.self,

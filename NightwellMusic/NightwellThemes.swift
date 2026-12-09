@@ -1,9 +1,10 @@
 import SwiftUI
+import UIKit
 
 // An original neon-coast design inspired by the Miami night-life atmosphere.
 // It contains no official Rockstar/GTA artwork, logos, or game resources.
 enum NightwellAppearance: String, CaseIterable, Identifiable {
-    case standard, vice, winter
+    case standard, vice, winter, terminal
     static let storageKey = "nw-appearance-theme"
     var id: String { rawValue }
     var title: String {
@@ -11,6 +12,7 @@ enum NightwellAppearance: String, CaseIterable, Identifiable {
         case .standard: "Стандартная"
         case .vice: "Vice Nights"
         case .winter: "Winter Edition"
+        case .terminal: "Terminal"
         }
     }
     var subtitle: String {
@@ -18,6 +20,7 @@ enum NightwellAppearance: String, CaseIterable, Identifiable {
         case .standard: "Чёрно-белый Nightwell"
         case .vice: "Неон и закат в стиле GTA VI"
         case .winter: "Зимняя ночь и шампанское золото"
+        case .terminal: "Код, двоичные потоки и настраиваемый неон"
         }
     }
     var accent: Color {
@@ -25,6 +28,7 @@ enum NightwellAppearance: String, CaseIterable, Identifiable {
         case .standard: return .white
         case .vice: return Self.pink
         case .winter: return Self.champagne
+        case .terminal: return TerminalPalette.persisted.accent
         }
     }
     var progressTint: Color { self == .vice ? Self.cyan : accent }
@@ -146,6 +150,7 @@ struct NightwellThemedBackground<Standard: View>: View {
         Group {
             if appearance == .vice { NightwellViceBackdrop() }
             else if appearance == .winter { NightwellWinterBackdrop() }
+            else if appearance == .terminal { TerminalBackdrop(animated:false) }
             else { standard() }
         }
         .allowsHitTesting(false)
@@ -166,6 +171,8 @@ private struct NightwellThemeChrome: ViewModifier {
                         lineWidth: 0.8)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+            } else if appearance == .terminal {
+                TerminalOutline().allowsHitTesting(false)
             } else if appearance == .winter {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(LinearGradient(colors: [
@@ -193,19 +200,21 @@ struct NightwellThemePreview: View {
             } else if appearance == .winter {
                 NightwellWinterBackdrop()
                 NightwellWinterSnow(animated: false)
+            } else if appearance == .terminal {
+                TerminalBackdrop(animated:false)
             } else {
                 LinearGradient(colors: [Color(white: 0.18), Color(white: 0.04), .black],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("N").font(.system(size: 28, weight: .black, design: .rounded))
+                    Text(appearance == .terminal ? ">_" : "N").font(.system(size: 28, weight: .black, design: appearance == .terminal ? .monospaced : .rounded))
                     Spacer()
                     Image(systemName: "waveform").foregroundStyle(
                         appearance == .vice ? NightwellAppearance.cyan : .white)
                 }
                 Spacer()
-                Text(appearance == .winter ? "WINTER EDITION" : appearance == .vice ? "VICE NIGHTS" : "NIGHTWELL")
+                Text(appearance == .terminal ? "SYS // ONLINE" : appearance == .winter ? "WINTER EDITION" : appearance == .vice ? "VICE NIGHTS" : "NIGHTWELL")
                     .font(.system(size: 11, weight: .black, design: .rounded))
                     .tracking(1.5)
                 Capsule().fill(appearance.accent).frame(width: 44, height: 3)
@@ -223,10 +232,17 @@ struct NightwellThemePreview: View {
 // to an already open window without replacing its identity or local state.
 private struct NightwellLiveFeatureTheme: ViewModifier {
     @AppStorage(NightwellAppearance.storageKey) private var themeID = NightwellAppearance.standard.rawValue
+    @AppStorage(TerminalPalette.accentKey) private var accent = TerminalPalette.defaultAccent
+    @AppStorage(TerminalPalette.codeKey) private var code = TerminalPalette.defaultCode
+    @AppStorage(TerminalPalette.binaryKey) private var binary = TerminalPalette.defaultBinary
     func body(content: Content) -> some View {
         let appearance = NightwellAppearance(rawValue: themeID) ?? .standard
+        let palette=TerminalPalette(accentHex:accent,codeHex:code,binaryHex:binary)
         content.environment(\.nightwellAppearance, appearance)
-            .tint(appearance.accent).preferredColorScheme(.dark)
+            .environment(\.terminalPalette,palette)
+            .tint(appearance == .terminal ? palette.accent : appearance.accent)
+            .modifier(TerminalTypography(enabled:appearance == .terminal))
+            .preferredColorScheme(.dark)
     }
 }
 private struct NightwellFeatureBackdrop: ViewModifier {
@@ -246,10 +262,10 @@ private struct NightwellFeatureCard: ViewModifier {
     let selected: Bool
     func body(content: Content) -> some View {
         content.background {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(selected ? appearance.accent.opacity(0.13) : Color.white.opacity(0.055))
+            if appearance == .terminal { TerminalSurface(selected:selected) }
+            else { RoundedRectangle(cornerRadius:radius,style:.continuous).fill(selected ? appearance.accent.opacity(0.13) : Color.white.opacity(0.055)) }
         }.overlay {
-            if selected {
+            if selected && appearance != .terminal {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(appearance.accent.opacity(0.58), lineWidth: 0.8)
                     .allowsHitTesting(false)
@@ -262,11 +278,15 @@ struct NightwellFeatureButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     var primary = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.subheadline.weight(.semibold))
+        configuration.label.font(appearance == .terminal ? .system(.subheadline,design:.monospaced).weight(.semibold) : .subheadline.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 12)
-            .foregroundStyle(primary ? Color.black : Color.white)
-            .background { Capsule().fill(primary ? appearance.accent : Color.white.opacity(0.08)) }
+            .foregroundStyle(primary ? Color.black : (appearance == .terminal ? appearance.accent : Color.white))
+            .background {
+                if appearance == .terminal {
+                    if primary { TerminalShape().fill(appearance.accent) } else { TerminalSurface() }
+                } else { Capsule().fill(primary ? appearance.accent : Color.white.opacity(0.08)) }
+            }
             .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.40)
     }
 }
@@ -392,4 +412,224 @@ struct NightwellWinterSnow: View {
     }
 
     private func fraction(_ value: Double) -> Double { value - floor(value) }
+}
+
+
+// MARK: Terminal
+struct TerminalPalette: Equatable {
+    static let accentKey="nw-terminal-accent",codeKey="nw-terminal-code",binaryKey="nw-terminal-binary"
+    static let defaultAccent="65FFB1",defaultCode="42D99A",defaultBinary="35CBFF"
+    var accentHex=TerminalPalette.defaultAccent,codeHex=TerminalPalette.defaultCode,binaryHex=TerminalPalette.defaultBinary
+    static var persisted:Self {
+        Self(accentHex:UserDefaults.standard.string(forKey:accentKey) ?? defaultAccent,
+             codeHex:UserDefaults.standard.string(forKey:codeKey) ?? defaultCode,
+             binaryHex:UserDefaults.standard.string(forKey:binaryKey) ?? defaultBinary)
+    }
+    static func color(_ hex:String,readable:Bool=false)->Color {
+        let v=UInt32(hex,radix:16) ?? 0x65FFB1
+        var r=Double((v>>16)&255)/255,g=Double((v>>8)&255)/255,b=Double(v&255)/255
+        if readable {
+            let l=r*0.2126+g*0.7152+b*0.0722
+            let a=max(0,(0.53-l)/max(0.001,1-l))
+            r+=(1-r)*a;g+=(1-g)*a;b+=(1-b)*a
+        }
+        return Color(red:r,green:g,blue:b)
+    }
+    static func hex(_ color:Color)->String {
+        var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=0
+        guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else { return defaultAccent }
+        func byte(_ v:CGFloat)->Int { Int((min(1,max(0,v))*255).rounded()) }
+        return String(format:"%02X%02X%02X",byte(r),byte(g),byte(b))
+    }
+    var accent:Color { Self.color(accentHex,readable:true) }
+    var code:Color { Self.color(codeHex) }
+    var binary:Color { Self.color(binaryHex) }
+    var panel:Color { Color(red:0.018,green:0.033,blue:0.040) }
+}
+private struct TerminalPaletteKey:EnvironmentKey { static let defaultValue=TerminalPalette() }
+extension EnvironmentValues {
+    var terminalPalette:TerminalPalette {
+        get { self[TerminalPaletteKey.self] }
+        set { self[TerminalPaletteKey.self]=newValue }
+    }
+}
+private struct TerminalTypography:ViewModifier {
+    let enabled:Bool
+    func body(content:Content)->some View {
+        content.fontDesign(enabled ? .monospaced : nil)
+    }
+}
+struct TerminalShape:Shape {
+    func path(in r:CGRect)->Path {
+        let d=max(0,min(9,min(r.width,r.height)*0.25))
+        var p=Path()
+        p.move(to:CGPoint(x:r.minX+d,y:r.minY))
+        p.addLine(to:CGPoint(x:r.maxX-d,y:r.minY))
+        p.addLine(to:CGPoint(x:r.maxX,y:r.minY+d))
+        p.addLine(to:CGPoint(x:r.maxX,y:r.maxY-d))
+        p.addLine(to:CGPoint(x:r.maxX-d,y:r.maxY))
+        p.addLine(to:CGPoint(x:r.minX+d,y:r.maxY))
+        p.addLine(to:CGPoint(x:r.minX,y:r.maxY-d))
+        p.addLine(to:CGPoint(x:r.minX,y:r.minY+d))
+        p.closeSubpath();return p
+    }
+}
+struct TerminalOutline:View {
+    @Environment(\.terminalPalette) private var palette
+    var strength=0.65
+    var body:some View {
+        GeometryReader { g in
+            let w=g.size.width,h=g.size.height,d=min(9,max(0,min(w,h)*0.25))
+            ZStack {
+                TerminalShape().stroke(palette.accent.opacity(strength*0.55),lineWidth:1)
+                Path { p in
+                    let l=min(20,max(0,w*0.25))
+                    p.move(to:CGPoint(x:d,y:1));p.addLine(to:CGPoint(x:d+l,y:1))
+                    p.move(to:CGPoint(x:w-d-l,y:h-1));p.addLine(to:CGPoint(x:w-d,y:h-1))
+                }.stroke(palette.accent.opacity(strength),lineWidth:1.6)
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+struct TerminalSurface:View {
+    @Environment(\.terminalPalette) private var palette
+    var selected=false
+    var body:some View {
+        TerminalShape().fill(palette.panel.opacity(0.94))
+            .overlay { TerminalShape().fill(palette.accent.opacity(selected ? 0.13 : 0.025)) }
+            .overlay { TerminalOutline(strength:selected ? 1 : 0.6) }
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+struct TerminalBackdrop:View {
+    @Environment(\.terminalPalette) private var palette
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("nw-terminal-motion") private var motion=true
+    @AppStorage("nw-terminal-speed") private var speed=0.8
+    @AppStorage("nw-terminal-density") private var density=0.7
+    var animated=true
+    private var running:Bool { animated && motion && !reduceMotion && scene == .active && !ProcessInfo.processInfo.isLowPowerModeEnabled }
+    private static let code=["import Nightwell.Audio","let stream = audio.buffer()","await catalog.sync()","if signal.ready { play() }","func decode(frame: PCM) {","  output.enqueue(frame)","  guard clock.isValid else { return }","  return spectrum.map(normalize)","}","struct Track { let id: UUID }","let rate = 48000","queue.next()?.prepare()","cache[track.id] = metadata","while connected { await receive() }","render.pipeline.commit()","let phase = clock.position","signal.filter(.adaptive)","session.state = .active","0x4E 0x57 0x4C 0x4C"]
+    private func wrap(_ n:Double,_ m:Double)->Double { m>0 ? n-floor(n/m)*m : 0 }
+    var body:some View {
+        ZStack {
+            LinearGradient(colors:[Color(red:0.014,green:0.024,blue:0.030),.black,palette.panel],startPoint:.topLeading,endPoint:.bottomTrailing)
+            TimelineView(.animation(minimumInterval:1.0/20.0,paused:!running)) { tick in
+                let t=running ? tick.date.timeIntervalSinceReferenceDate : 0
+                Canvas { ctx,size in
+                    guard size.width>0,size.height>0 else { return }
+                    let w=Double(size.width),h=Double(size.height)
+                    let v=min(2,max(0.15,speed)),d=min(1,max(0.2,density))
+                    var grid=Path()
+                    for x in stride(from:0.0,through:w,by:34) { grid.move(to:CGPoint(x:x,y:0));grid.addLine(to:CGPoint(x:x,y:h)) }
+                    for y in stride(from:0.0,through:h,by:34) { grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y)) }
+                    ctx.stroke(grid,with:.color(palette.accent.opacity(0.055)),lineWidth:0.5)
+                    let rowHeight=19.0
+                    let rows=min(50,Int(h/rowHeight)+3)
+                    let offset=wrap(t*12*v,rowHeight)
+                    let start=Int(wrap(floor(t*12*v/rowHeight),Double(Self.code.count)))
+                    for i in 0..<rows {
+                        let j=(start+i)%Self.code.count
+                        let line=Text(String(format:"%03d",j+1)+"  "+Self.code[j])
+                            .font(.system(size:10,weight:.medium,design:.monospaced))
+                            .foregroundStyle(palette.code.opacity((i%5==0 ? 0.28 : 0.14)*d))
+                        ctx.draw(line,at:CGPoint(x:12,y:Double(i)*rowHeight-offset),anchor:.topLeading)
+                    }
+                    let columns=min(18,max(3,Int(w/23*d)))
+                    for c in 0..<columns {
+                        let seed=Double(c+1),x=(seed-0.5)*w/Double(columns)
+                        let head=wrap(seed*117+t*(22+Double(c%5)*7)*v,h+135)-40
+                        for j in 0..<8 {
+                            let y=head-Double(j)*15
+                            if y<0 || y>h { continue }
+                            let bit=Int(wrap(floor(t*2*v)+seed*13+Double(j*7),2))==0 ? "0":"1"
+                            let a=(j==0 ? 0.48 : 0.2*(1-Double(j)/8))*d
+                            ctx.draw(Text(bit).font(.system(size:11,weight:.medium,design:.monospaced)).foregroundStyle(palette.binary.opacity(a)),at:CGPoint(x:x,y:y))
+                        }
+                    }
+                    ctx.fill(Path(CGRect(x:0,y:wrap(t*28*v,h+60)-30,width:w,height:1)),with:.color(palette.accent.opacity(0.09)))
+                }
+            }
+            RadialGradient(colors:[.black.opacity(0.28),.clear],center:.center,startRadius:20,endRadius:310)
+        }.clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+struct TerminalSettings:View {
+    @AppStorage(TerminalPalette.accentKey) private var accent=TerminalPalette.defaultAccent
+    @AppStorage(TerminalPalette.codeKey) private var code=TerminalPalette.defaultCode
+    @AppStorage(TerminalPalette.binaryKey) private var binary=TerminalPalette.defaultBinary
+    @AppStorage("nw-terminal-motion") private var motion=true
+    @AppStorage("nw-terminal-speed") private var speed=0.8
+    @AppStorage("nw-terminal-density") private var density=0.7
+    private var palette:TerminalPalette { .init(accentHex:accent,codeHex:code,binaryHex:binary) }
+    private func color(_ hex:Binding<String>)->Binding<Color> {
+        Binding(get:{TerminalPalette.color(hex.wrappedValue)},set:{hex.wrappedValue=TerminalPalette.hex($0)})
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("> CONFIG / TERMINAL").font(.system(.caption,design:.monospaced).weight(.bold)).foregroundStyle(palette.accent)
+            TerminalBackdrop().environment(\.terminalPalette,palette).frame(height:105).clipShape(TerminalShape())
+                .overlay { TerminalOutline().environment(\.terminalPalette,palette) }
+            HStack(spacing:4) {
+                ForEach(["65FFB1","35CBFF","B586FF","FFB74D","FF527E","E4E9EF"],id:\.self) { value in
+                    Button { accent=value;code=value;binary=value } label:{
+                        Circle().fill(TerminalPalette.color(value)).frame(width:26,height:26)
+                            .overlay { if value==accent { Circle().strokeBorder(.white,lineWidth:2).padding(-3) } }
+                            .frame(minWidth:36,minHeight:44)
+                    }.buttonStyle(.plain).accessibilityLabel("Цвет #"+value)
+                }
+            }.frame(maxWidth:.infinity)
+            ColorPicker("Интерфейс",selection:color($accent),supportsOpacity:false)
+            ColorPicker("Строки кода",selection:color($code),supportsOpacity:false)
+            ColorPicker("Единицы и нули",selection:color($binary),supportsOpacity:false)
+            Toggle("Анимация",isOn:$motion).tint(palette.accent)
+            VStack(alignment:.leading,spacing:5) {
+                HStack { Text("Скорость"); Spacer(); Text(String(format:"%.1f×",speed)).monospacedDigit() }
+                Slider(value:$speed,in:0.25...2,step:0.05).tint(palette.accent)
+                HStack { Text("Плотность"); Spacer(); Text("\(Int(density*100))%").monospacedDigit() }
+                Slider(value:$density,in:0.2...1,step:0.05).tint(palette.accent)
+            }.font(.subheadline)
+            Button("Сбросить цвета и эффекты") {
+                accent=TerminalPalette.defaultAccent;code=TerminalPalette.defaultCode;binary=TerminalPalette.defaultBinary
+                motion=true;speed=0.8;density=0.7
+            }.buttonStyle(NightwellFeatureButtonStyle())
+        }.padding(14).background { TerminalSurface().environment(\.terminalPalette,palette) }
+    }
+}
+
+
+// Shared adaptive fills for older profile, settings, and feature panels.
+// The default path preserves their original color and corner radius.
+private struct TerminalPanelFill: ViewModifier {
+    @Environment(\.nightwellAppearance) private var appearance
+    let fill: Color
+    let radius: CGFloat
+    var selected: Bool = false
+    func body(content: Content) -> some View {
+        content.background {
+            if appearance == .terminal { TerminalSurface(selected:selected) }
+            else { RoundedRectangle(cornerRadius:radius,style:.continuous).fill(fill) }
+        }
+    }
+}
+private struct TerminalPanelHeaderStyle: ViewModifier {
+    @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.terminalPalette) private var palette
+    func body(content:Content)->some View {
+        content.background {
+            if appearance == .terminal {
+                palette.panel.opacity(0.94)
+                    .overlay(alignment:.bottom) {
+                        Rectangle().fill(palette.accent.opacity(0.45)).frame(height:1)
+                    }
+            } else { Color.black.opacity(0.16) }
+        }
+    }
+}
+extension View {
+    func terminalPanel(_ fill:Color = .white.opacity(0.045),radius:CGFloat = 18,selected:Bool = false)->some View {
+        modifier(TerminalPanelFill(fill:fill,radius:radius,selected:selected))
+    }
+    func terminalPanelHeader()->some View { modifier(TerminalPanelHeaderStyle()) }
 }

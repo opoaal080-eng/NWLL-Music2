@@ -35,8 +35,7 @@ import UniformTypeIdentifiers
                 }
             }
             .environmentObject(store)
-            .environment(\.nightwellAppearance, NightwellAppearance(rawValue: themeID) ?? .standard)
-            .preferredColorScheme(.dark)
+            .nightwellLiveFeatureTheme()
             .modifier(NightwellStudioIntro())
         }
     }
@@ -66,6 +65,9 @@ let nightwellViolet = Color(red: 0.075, green: 0.075, blue: 0.085)
 let nightwellText = Color.white
 extension View {
     func glass(_ radius: CGFloat = 30) -> some View {
+        modifier(AdaptiveTerminalSurface(kind:.glass,radius:radius,bordered:true,intensity:1))
+    }
+    fileprivate func legacyGlass(_ radius: CGFloat) -> some View {
         self
             .padding(.horizontal, 0)
             .background {
@@ -93,16 +95,19 @@ extension View {
 
 // iOS 26+ system Liquid Glass, with a translucent fallback on older versions.
 extension View {
-    @ViewBuilder func nightwellLiquidGlass(_ radius: CGFloat = 30) -> some View {
+    func nightwellLiquidGlass(_ radius: CGFloat = 30) -> some View {
+        modifier(AdaptiveTerminalSurface(kind:.liquid,radius:radius,bordered:true,intensity:1))
+    }
+    @ViewBuilder fileprivate func legacyLiquidGlass(_ radius: CGFloat) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             self.glassEffect(.regular, in: .rect(cornerRadius: radius))
                 .nightwellThemeChrome(radius)
         } else {
-            self.glass(radius)
+            self.legacyGlass(radius)
         }
         #else
-        self.glass(radius)
+        self.legacyGlass(radius)
         #endif
     }
 }
@@ -169,6 +174,9 @@ struct FrostedSurface: View {
 
 extension View {
     func frostedGlass(_ radius: CGFloat = 30, bordered: Bool = true, intensity: CGFloat = 1) -> some View {
+        modifier(AdaptiveTerminalSurface(kind:.frosted,radius:radius,bordered:bordered,intensity:intensity))
+    }
+    fileprivate func legacyFrostedGlass(_ radius: CGFloat, bordered: Bool, intensity: CGFloat) -> some View {
         self
             .background { FrostedSurface(radius: radius, intensity: intensity) }
             .overlay {
@@ -181,6 +189,27 @@ extension View {
             }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .nightwellThemeChrome(radius)
+    }
+}
+
+private struct AdaptiveTerminalSurface: ViewModifier {
+    enum Kind { case glass, liquid, frosted }
+    @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.terminalPalette) private var palette
+    let kind:Kind
+    let radius:CGFloat
+    let bordered:Bool
+    let intensity:CGFloat
+    @ViewBuilder func body(content:Content)->some View {
+        if appearance == .terminal {
+            content.background { TerminalSurface() }.clipShape(TerminalShape()).foregroundStyle(palette.accent)
+        } else {
+            switch kind {
+            case .glass: content.legacyGlass(radius)
+            case .liquid: content.legacyLiquidGlass(radius)
+            case .frosted: content.legacyFrostedGlass(radius,bordered:bordered,intensity:intensity)
+            }
+        }
     }
 }
 
@@ -221,11 +250,13 @@ struct NightwellPopup<Content: View>: View {
                     .background {
                         if appearance == .vice { NightwellViceBackdrop() }
                         else if appearance == .winter { NightwellWinterBackdrop() }
+                        else if appearance == .terminal { TerminalBackdrop(animated:false) }
                     }
                     .frostedGlass(32, bordered: !transparentSettings, intensity: transparentSettings ? 0.28 : 1)
-                    .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: appearance == .terminal ? 4 : 32, style: .continuous))
                     .overlay {
-                        if !transparentSettings {
+                        if appearance == .terminal { TerminalOutline() }
+                        else if !transparentSettings {
                             RoundedRectangle(cornerRadius: 32, style: .continuous)
                                 .stroke(.white.opacity(0.16), lineWidth: 1)
                         }
@@ -401,6 +432,7 @@ private struct NightwellLibraryScrollTracker: ViewModifier {
 
 // Anchors are supplied by NativeHome itself; no fixed screen coordinates.
 struct NativeRoot: View {
+    @Environment(\.terminalPalette) private var terminalPalette
     @AppStorage("nw-collection-track-cards") private var collectionCardsEnabled = false
     @State private var registrationSetupPresented = false
     @Environment(\.nightwellAppearance) private var appearance
@@ -483,6 +515,8 @@ struct NativeRoot: View {
                 }
             } else if appearance == .winter {
                 NightwellWinterBackdrop().ignoresSafeArea()
+            } else if appearance == .terminal {
+                TerminalBackdrop(animated:!fullPlayer && !settings).ignoresSafeArea()
             } else {
                 LinearGradient(
                     colors: [Color(red: 0.055, green: 0.062, blue: 0.074), Color(white: 0.025), .black],
@@ -491,7 +525,7 @@ struct NativeRoot: View {
                 )
                 .ignoresSafeArea()
             }
-            if !backgroundOnly && store.clock.current != nil {
+            if appearance != .terminal && !backgroundOnly && store.clock.current != nil {
                 artworkEdgeGlow
             }
             if appearance == .winter && !backgroundOnly {
@@ -654,14 +688,17 @@ struct NativeRoot: View {
         .background {
             // Apply native backdrop blur at full strength, without a separate
             // translucent surface. Keep the controls in the sharp foreground layer.
-            NativeBackdropBlur(intensity: 1, style: .regular)
+            if appearance == .terminal {
+                LinearGradient(colors:[.clear,terminalPalette.panel.opacity(0.92),terminalPalette.panel],startPoint:.top,endPoint:.bottom)
+                    .padding(.top,-22).ignoresSafeArea(.container,edges:.bottom).allowsHitTesting(false)
+            } else { NativeBackdropBlur(intensity: 1, style: .regular)
                 .mask {
                     LinearGradient(gradient: NavigationDockAppearance.blurFade,
                                    startPoint: .top, endPoint: .bottom)
                 }
                 .padding(.top, -32)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .allowsHitTesting(false)
+                .allowsHitTesting(false) }
         }
     }
 
@@ -901,9 +938,9 @@ struct NativeRoot: View {
                 // toolbar controls on narrow iPhones and iOS 27.
                 .safeAreaInset(edge: .top, spacing: 0) {
                     ZStack {
-                        Text("Профиль")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.white)
+                        Text(appearance == .terminal ? "> Профиль" : "Профиль")
+                            .font(.system(size:18,weight:.semibold,design:appearance == .terminal ? .monospaced : .default))
+                            .foregroundStyle(appearance == .terminal ? appearance.accent : Color.white)
                         HStack {
                             Spacer(minLength: 0)
                             Button { profilePresented = false } label: {
@@ -920,12 +957,12 @@ struct NativeRoot: View {
                     .frame(height:54)
                     .padding(.horizontal,18)
                     .padding(.vertical,7)
-                    .background(.black.opacity(0.16))
+                    .terminalPanelHeader()
                 }
                 .background { NightwellMonochromeGlassBackground() }
                 .toolbar(.hidden, for: .navigationBar)
             }
-            .preferredColorScheme(.dark)
+            .nightwellLiveFeatureTheme()
             .nightwellEdgeBack { profilePresented = false }
             .sheet(isPresented: $profilePremiumPresented, onDismiss: {
                 Task { await favoritePremium.refresh(store) }
@@ -1439,7 +1476,10 @@ struct NativeRoot: View {
                                landscape: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Group {
-                if icon == "nightwell.library" {
+                if appearance == .terminal {
+                    Text(icon == "house" ? "[RUN]" : icon == "magnifyingglass" ? "[FIND]" : icon == "nightwell.library" ? "[LIB]" : "[PRO]")
+                        .font(.system(size:landscape ? 10 : 12,weight:.bold,design:.monospaced)).lineLimit(1).minimumScaleFactor(0.75)
+                } else if icon == "nightwell.library" {
                     Path { path in
                         // Two upright volumes and a third leaning to the right.
                         path.addRoundedRect(in: CGRect(x: 2.0, y: 2.4, width: 3.8, height: 19.2),
@@ -1463,11 +1503,12 @@ struct NativeRoot: View {
                 }
             }
                 .font(.system(size: landscape ? 20 : 23, weight: selected ? .semibold : .regular))
-                .foregroundStyle(.white.opacity(selected ? 1 : 0.46))
+                .foregroundStyle(appearance == .terminal ? terminalPalette.accent.opacity(selected ? 1 : 0.56) : Color.white.opacity(selected ? 1 : 0.46))
                 .scaleEffect(selected && !reducedMotion ? 1.055 : 1)
                 .animation(reducedMotion ? nil : .easeOut(duration: 0.2), value: selected)
                 .offset(y: landscape ? 2 : 4)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+                .background { if appearance == .terminal && selected { TerminalSurface(selected:true) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1576,12 +1617,12 @@ struct NativeRoot: View {
                 navigate(to: .home)
             } label: {
                 HStack(spacing: 9) {
-                    Text("N")
-                        .font(.system(size: 29, weight: .black, design: .rounded))
+                    Text(appearance == .terminal ? ">_" : "N")
+                        .font(.system(size: appearance == .terminal ? 20 : 29, weight: .black, design: appearance == .terminal ? .monospaced : .rounded))
                         .foregroundStyle(.white)
                         .frame(width: 42, height: 42)
-                        .background(Color(white: 0.07), in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.20), lineWidth: 0.8))
+                        .background { if appearance == .terminal { TerminalSurface() } else { RoundedRectangle(cornerRadius:12).fill(Color(white:0.07)) } }
+                        .overlay { if appearance != .terminal { RoundedRectangle(cornerRadius:12).strokeBorder(.white.opacity(0.20),lineWidth:0.8) } }
                     // Keep only the N icon when scrolling Favorites, Playlists or Offline.
                     if compactCollectionTitle == nil {
                         if landscape {
@@ -1592,7 +1633,7 @@ struct NativeRoot: View {
                         } else {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(connectionBrandName).font(.system(size: 25, weight: .bold))
-                                Text("M U S I C").font(.caption).foregroundStyle(.secondary)
+                                Text(appearance == .terminal ? "AUDIO // ENGINE" : "M U S I C").font(.caption).foregroundStyle(appearance == .terminal ? terminalPalette.accent : Color.white.opacity(0.65))
                             }
                         }
                     }
@@ -2537,6 +2578,7 @@ struct TrackList: View {
 }
 struct NativeTrackRow: View {
     @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.terminalPalette) private var terminalPalette
     @EnvironmentObject var store: MusicStore
     @EnvironmentObject private var togetherSession: NightwellTogetherSession
     let track: Track
@@ -2557,11 +2599,12 @@ struct NativeTrackRow: View {
     @State private var showPlaylistTrackActions = false
     @State private var trackTool: TrackTool?
     private var titleFont: Font {
+        if appearance == .terminal { return .system(.subheadline,design:.monospaced).weight(.semibold) }
         if libraryPreview { return .body.weight(.medium) }
         return .subheadline.weight(quiet ? .medium : .semibold)
     }
     private var coverSize: CGFloat { libraryPreview ? 56 : 46 }
-    private var coverRadius: CGFloat { libraryPreview || quiet ? 8 : 12 }
+    private var coverRadius: CGFloat { appearance == .terminal ? 3 : (libraryPreview || quiet ? 8 : 12) }
     private var titleLines: Int { libraryPreview || quiet ? 1 : 2 }
     private var verticalInset: CGFloat { quiet ? 5 : (libraryPreview ? 8 : 9) }
     private var leadingInset: CGFloat { quiet ? 8 : (libraryPreview ? 0 : 12) }
@@ -2806,11 +2849,12 @@ struct NativeTrackRow: View {
             }
         }
         .padding(.horizontal, libraryPreview ? 8 : 0)
-        .background(rowFill, in: RoundedRectangle(cornerRadius: 18))
         .background {
-            if !quiet { Color.clear.nightwellThemeChrome(18) }
+            if appearance == .terminal { TerminalSurface(selected:status.id == track.id) }
+            else { RoundedRectangle(cornerRadius:18).fill(rowFill) }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background { if !quiet && appearance != .terminal { Color.clear.nightwellThemeChrome(18) } }
+        .clipShape(RoundedRectangle(cornerRadius: appearance == .terminal ? 3 : 18, style: .continuous))
         .overlay {
             if status.id == track.id {
                 PlayingTrackOutline(playing: status.playing, tint: appearance.progressTint,

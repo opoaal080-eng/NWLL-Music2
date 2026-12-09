@@ -126,16 +126,15 @@ struct DailyPublicPlaylistsView: View {
                         : "Сохранить подборку в плейлисты")
                 }
                 .frame(maxWidth: .infinity, minHeight: 74)
-                .background(selectionFill,
-                            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .terminalPanel(selectionFill,radius:20,selected:playlist.saved == true)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    if appearance != .terminal { RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .strokeBorder(
                             appearance == .vice
                                 ? NightwellAppearance.pink.opacity(0.42)
                                 : Color.white.opacity(0.16),
                             lineWidth: 0.8)
-                        .allowsHitTesting(false)
+                        .allowsHitTesting(false) }
                 }
                 .nightwellThemeChrome(20)
             }

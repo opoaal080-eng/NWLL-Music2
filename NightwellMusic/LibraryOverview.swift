@@ -4,6 +4,7 @@ import SwiftUI
 /// A preview changes only what is displayed, never the playback queue.
 struct LibraryOverview: View {
     @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.terminalPalette) private var terminalPalette
     @EnvironmentObject private var store: MusicStore
     @ObservedObject private var premium = PremiumFeatureState.shared
     @Environment(\.nightwellBottomContentInset) private var bottomContentInset
@@ -48,8 +49,9 @@ struct LibraryOverview: View {
                         .id("library-track-" + track.id)
                 }
 
-                Text("Ещё в медиатеке")
-                    .font(.title3.bold())
+                Text(appearance == .terminal ? "// Медиатека" : "Ещё в медиатеке")
+                    .font(appearance == .terminal ? .system(.title3,design:.monospaced).bold() : .title3.bold())
+                    .foregroundStyle(appearance == .terminal ? terminalPalette.accent : Color.white)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.top, compact ? 10 : 24)
                     .id("library-sections")
@@ -133,7 +135,9 @@ struct LibraryOverview: View {
                         .accessibilityHidden(true)
                 }
             }
+            .padding(.horizontal,appearance == .terminal ? 12 : 0)
             .frame(maxWidth: .infinity, minHeight: compact ? 96 : 112, alignment: .leading)
+            .background { if appearance == .terminal { TerminalSurface() } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -149,9 +153,9 @@ struct LibraryOverview: View {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(appearance == .terminal ? terminalPalette.accent : Color.white.opacity(0.9))
                     .frame(width: compact ? 44 : 48, height: compact ? 44 : 48)
-                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+                    .background { if appearance == .terminal { TerminalSurface() } else { RoundedRectangle(cornerRadius:12).fill(Color.white.opacity(0.045)) } }
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
@@ -166,7 +170,9 @@ struct LibraryOverview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.vertical, compact ? 5 : 8)
+            .padding(.horizontal,appearance == .terminal ? 5 : 0)
             .frame(maxWidth: .infinity, minHeight: compact ? 64 : 72, alignment: .leading)
+            .background { if appearance == .terminal { TerminalSurface() } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -196,7 +202,7 @@ struct NightwellFavoriteHeartArtwork: View {
             .resizable()
             .scaledToFit()
             .foregroundStyle(LinearGradient(
-                colors: appearance == .vice
+                colors: appearance == .terminal ? [appearance.accent,appearance.accent.opacity(0.42)] : appearance == .vice
                     ? [NightwellAppearance.gold, NightwellAppearance.pink,
                        Color(red: 0.42, green: 0.24, blue: 0.72)]
                     : [Color(red: 0.92, green: 0.79, blue: 1),
@@ -430,7 +436,7 @@ private struct ListeningLibraryView: View {
         .padding(.leading, 12)
         .padding(.trailing, 2)
         .frame(minHeight: 44)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .terminalPanel(.white.opacity(0.055),radius:12)
         .onAppear { searchFocused = true }
     }
 
@@ -462,7 +468,7 @@ private struct ListeningLibraryView: View {
                     .font(.system(size: 18))
                     .foregroundStyle(.secondary)
                     .frame(width: 46, height: 46)
-                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                    .terminalPanel(.white.opacity(0.035),radius:8)
                 unavailableTitle(item)
                 Spacer(minLength: 0)
             }

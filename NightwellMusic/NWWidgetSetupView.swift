@@ -36,7 +36,7 @@ struct NWWidgetSetupView: View {
                             .textInputAutocapitalization(.characters)
                             .autocorrectionDisabled()
                             .padding(13)
-                            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+                            .terminalPanel(.white.opacity(0.07),radius:14)
                         Button {
                             Task { await connectWidget() }
                         } label: {
@@ -55,7 +55,7 @@ struct NWWidgetSetupView: View {
                             .font(.caption).foregroundStyle(.white.opacity(0.62))
                     }
                     .padding(17)
-                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 21))
+                    .terminalPanel(.white.opacity(0.045),radius:21)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Диагностика").font(.headline)
                         Text(status).font(.subheadline)
@@ -68,7 +68,7 @@ struct NWWidgetSetupView: View {
                             .font(.caption).foregroundStyle(.white.opacity(0.65))
                     }
                     .padding(17)
-                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 21))
+                    .terminalPanel(.white.opacity(0.045),radius:21)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Управление доступом").font(.headline)
                         Text("Виджет получает только название трека, исполнителя, состояние воспроизведения и обложку.")
@@ -81,7 +81,7 @@ struct NWWidgetSetupView: View {
                         .disabled(busy || store.account == nil)
                     }
                     .padding(17)
-                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 21))
+                    .terminalPanel(.white.opacity(0.045),radius:21)
                     if !notice.isEmpty {
                         Text(notice).font(.subheadline).foregroundStyle(.white.opacity(0.85))
                     }

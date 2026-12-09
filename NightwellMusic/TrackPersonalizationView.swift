@@ -340,10 +340,10 @@ struct TrackPersonalizationView: View {
                     Spacer()
                     Text(formatTime(max(0, end - start))).monospacedDigit()
                 }.font(.caption)
-            }.padding(14).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18))
+            }.padding(14).terminalPanel(.white.opacity(0.05),radius:18)
             TextField("Название момента (необязательно)", text: $name)
                 .font(.subheadline).padding(12)
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .terminalPanel(.white.opacity(0.06),radius:12)
             Toggle("Зацикливать", isOn: $loop).font(.subheadline)
             primary("Сохранить момент") {
                 let value = TrackMoment(name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Момент " + formatTime(start) : name, start: start, end: end)
@@ -876,6 +876,7 @@ private struct MusicIdentityStories: View {
                     .frame(width: 360, height: 640)
                     .background(Color.black)
                     .environment(\.nightwellAppearance, appearance)
+                    .environment(\.terminalPalette, TerminalPalette.persisted)
                     .environment(\.colorScheme, .dark)
                     .environment(\.dynamicTypeSize, .large)
                 let renderer = ImageRenderer(content: card)
@@ -902,7 +903,7 @@ private struct MusicIdentityStories: View {
             Image(systemName: item.icon).font(.system(size: 82, weight: .light))
                 .scaleEffect(animated && animate && !reduceMotion ? 1.08 : 1)
             Text(item.title).font(.headline).foregroundStyle(.white.opacity(0.75))
-            Text(item.value).font(.system(size: 42, weight: .bold, design: .rounded))
+            Text(item.value).font(.system(size:42,weight:.bold,design:appearance == .terminal ? .monospaced : .rounded))
                 .multilineTextAlignment(.center).minimumScaleFactor(0.45).lineLimit(4)
             Spacer()
             Text("NIGHTWELL MUSIC").font(.caption.weight(.bold)).tracking(3).padding(.bottom, 26)
@@ -916,6 +917,8 @@ private struct MusicIdentityStories: View {
             } else if appearance == .winter {
                 NightwellWinterBackdrop()
                     .overlay { NightwellWinterSnow(animated: false) }
+            } else if appearance == .terminal {
+                TerminalBackdrop(animated: animated)
             } else {
                 LinearGradient(colors: [Color(white: 0.22), Color(white: 0.065), .black],
                                startPoint: .topLeading, endPoint: .bottomTrailing)

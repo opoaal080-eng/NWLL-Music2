@@ -204,7 +204,9 @@ struct NightwellMonochromeGlassBackground: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                if appearance == .vice {
+                if appearance == .terminal {
+                    TerminalBackdrop()
+                } else if appearance == .vice {
                     NightwellViceBackdrop()
                 } else {
                 LinearGradient(
@@ -241,7 +243,10 @@ private struct NightwellMonochromeGlassModifier: ViewModifier {
     @Environment(\.nightwellAppearance) private var appearance
     let radius: CGFloat
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
+        if appearance == .terminal {
+            content.background { TerminalSurface() }.clipShape(TerminalShape())
+        } else {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .background {
@@ -271,6 +276,7 @@ private struct NightwellMonochromeGlassModifier: ViewModifier {
                 ), lineWidth: 0.85)
             }
             .shadow(color: .black.opacity(0.19), radius: 16, y: 8)
+        }
     }
 }
 
@@ -294,8 +300,9 @@ struct ProfileSettingsView: View {
                 Image(systemName: "person.crop.circle")
                     .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(.white.opacity(0.84))
-                Text("Профиль")
-                    .font(.system(size: 18, weight: .semibold))
+                Text(appearance == .terminal ? "> USER / Профиль" : "Профиль")
+                    .font(.system(size:18,weight:.semibold,design:appearance == .terminal ? .monospaced : .default))
+                    .foregroundStyle(appearance == .terminal ? appearance.accent : Color.white)
             }
             HStack(spacing: 12) {
                 Group {
@@ -308,8 +315,11 @@ struct ProfileSettingsView: View {
                     }
                 }
                 .frame(width: 58, height: 58)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.32), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius:appearance == .terminal ? 4 : 29))
+                .overlay {
+                    if appearance == .terminal { TerminalOutline() }
+                    else { Circle().strokeBorder(.white.opacity(0.32),lineWidth:1) }
+                }
                 .shadow(color: .black.opacity(0.20), radius: 9, y: 4)
                 PhotosPicker(selection: $selectedPhoto, matching: .images) {
                     HStack(spacing: 8) {
@@ -351,7 +361,7 @@ struct ProfileSettingsView: View {
                 }
             }
             .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.95))
+            .foregroundStyle(appearance == .terminal ? appearance.accent : Color.white.opacity(0.95))
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .nightwellMonochromeGlass(radius: 15)
