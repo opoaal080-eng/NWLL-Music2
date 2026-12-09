@@ -550,7 +550,21 @@ struct Editor: View {
                     throw CatalogError(message: "Версия записи изменилась после публикации.")
                 }
                 card = saved; reset()
-                publishedMessage = "Опубликовано · версия \(saved.revision). Сервер подтвердил сохранение."
+                publishedMessage = "Правки сохранены · версия \(saved.revision). Проверяем выдачу музыки…"
+                let result = try await api.request("/api/shared-track/" + id)
+                let tracks = result["tracks"] as? [[String:Any]] ?? []
+                guard let track = tracks.first(where: { $0["id"] as? String == id }),
+                      (track["catalog_revision"] as? Int ?? 0) >= saved.revision else {
+                    publishedMessage = "Правки сохранены, но музыкальный API возвращает старую версию."
+                    return
+                }
+                let keys = ["title","artist","album","explicit","cover_url"]
+                let equal = keys.allSatisfy { key in
+                    NSDictionary(dictionary:["v":track[key] ?? NSNull()]).isEqual(NSDictionary(dictionary:["v":saved.track[key] ?? NSNull()]))
+                }
+                publishedMessage = equal
+                    ? "Опубликовано · версия \(saved.revision). Музыкальный API подтвердил изменения."
+                    : "Правки сохранены, но музыкальный API возвращает другие метаданные."
             } catch {
                 publishedMessage = "Сервер принял изменения · версия \(response.revision)."
                 self.error = "Повторная проверка не удалась: " + error.localizedDescription
