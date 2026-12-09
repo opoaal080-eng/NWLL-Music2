@@ -505,7 +505,7 @@ struct Editor: View {
                 HStack { Text("Синхронизация текста (необязательно)"); Spacer(); Image(systemName:showTimedLyrics ? "chevron.up":"chevron.down") }.font(.subheadline.weight(.medium))
             }.buttonStyle(.plain)
             if showTimedLyrics {
-                Text("Формат 12.50|Строка текста или LRC [00:12.50]Строка текста.").font(.caption).foregroundStyle(.secondary)
+                Text("Обычный LRC или Enhanced LRC: [00:12.50]<00:12.50>Первое <00:13.10>слово. Таймкоды слов сохраняются отдельно.").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text:binding("synced")).scrollContentBackground(.hidden).frame(minHeight:140).padding(5)
                     .background(.black.opacity(0.22),in:RoundedRectangle(cornerRadius:12))
             }
@@ -586,7 +586,7 @@ struct Editor: View {
     func binding(_ key: String) -> Binding<String> { Binding(get: { fields[key] ?? "" }, set: { fields[key] = $0 }) }
     func input(_ title: String, _ key: String) -> some View { VStack(alignment:.leading,spacing:6) { Text(title).font(.caption).foregroundStyle(.secondary); TextField(card.track[key] as? String ?? title,text:binding(key)).padding(11).background(.black.opacity(0.22),in:RoundedRectangle(cornerRadius:10)) } }
     func flag(_ title: String, _ key: String) -> some View { HStack { Text(title); Spacer(); Menu(["Как в источнике","Да","Нет"][flags[key] ?? 0]) { Button("Как в источнике") { flags[key]=0 }; Button("Да") { flags[key]=1 }; Button("Нет") { flags[key]=2 } } }.padding(10).background(.black.opacity(0.2),in:RoundedRectangle(cornerRadius:10)) }
-    func reset() { for k in keys { let v = card.overrides[k]; fields[k] = v as? String ?? (v as? Int).map(String.init) ?? "" }; let l = card.overrides["lyrics"] as? [String: Any]; fields["plain"] = l?["plain"] as? String ?? ""; fields["synced"] = (l?["lines"] as? [[String: Any]] ?? []).map { "\($0["time"] ?? 0)|\($0["text"] ?? "")" }.joined(separator: "\n"); for k in ["explicit", "hidden_search", "hidden_recommendations"] { flags[k] = (card.overrides[k] as? Bool).map { $0 ? 1 : 2 } ?? 0 }; initial = fields; initialFlags = flags }
+    func reset() { for k in keys { let v = card.overrides[k]; fields[k] = v as? String ?? (v as? Int).map(String.init) ?? "" }; let l = card.overrides["lyrics"] as? [String: Any]; fields["plain"] = l?["plain"] as? String ?? ""; fields["synced"] = CatalogLyricsInput.editorText(l?["lines"] as? [[String: Any]] ?? []); for k in ["explicit", "hidden_search", "hidden_recommendations"] { flags[k] = (card.overrides[k] as? Bool).map { $0 ? 1 : 2 } ?? 0 }; initial = fields; initialFlags = flags }
     func patch() throws -> [String: Any] {
         var p: [String: Any] = [:]
         for k in keys where fields[k] != initial[k] {
@@ -620,7 +620,9 @@ struct Editor: View {
                     if let lyrics=value as? [String:Any] {
                         let plain=lyrics["plain"] as? String ?? ""
                         let lines=lyrics["lines"] as? [[String:Any]] ?? []
-                        return "Текст песни: \(plain.count) символов, \(lines.count) строк с временем\n\n"+String(plain.prefix(1200))
+                        let words=lines.reduce(0){$0+(($1["words"] as? [[String:Any]])?.count ?? 0)}
+                        let previewText=plain.isEmpty ? lines.compactMap{$0["text"] as? String}.joined(separator:"\n") : plain
+                        return "Текст песни: \(previewText.count) символов, \(lines.count) строк с временем, \(words) слов с отдельными таймкодами\n\n"+String(previewText.prefix(1200))
                     }
                     return "Текст песни: вернуть исходный"
                 }
@@ -658,7 +660,7 @@ struct Editor: View {
                         let expected=submitted["plain"] as? String ?? ""
                         let lines=submitted["lines"] as? [[String:Any]] ?? []
                         let expectedText=expected.isEmpty ? lines.compactMap{$0["text"] as? String}.joined(separator:"\n") : expected
-                        guard actual==expectedText, (lyrics["lines"] as? [[String:Any]] ?? []).count==lines.count else {
+                        guard actual==expectedText, CatalogLyricsInput.matchesPublished(lines,lyrics["lines"] as? [[String:Any]] ?? []) else {
                             publishedMessage="Текст сохранён в каталоге, но музыкальный API вернул другой текст."
                             return
                         }
