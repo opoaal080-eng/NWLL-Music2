@@ -3167,6 +3167,7 @@ public final class MainActivity extends Activity {
         return result;
     }
     private JSONArray rankOwnedSearch(JSONArray input,String query,JSONArray library){
+        input=filterCatalogSearch(input);
         Set<String> own=new HashSet<>(likes);
         if(library!=null)for(int i=0;i<library.length();i++){
             JSONObject track=library.optJSONObject(i);
@@ -3201,6 +3202,40 @@ public final class MainActivity extends Activity {
     private JSONArray matchingOwnTracks(String query,JSONArray playlistTracks){
         // Use the same scoring for saved and external tracks, including phonetic matches.
         return rankOwnedSearch(concatTracks(playlistTracks,catalog),query,playlistTracks);
+    }
+    private final java.util.concurrent.ConcurrentHashMap<String,Long> catalogVisibilityChecked = new java.util.concurrent.ConcurrentHashMap<>();
+    private Set<String> catalogHidden(String kind) {
+        return new HashSet<>(getSharedPreferences("catalog-visibility",MODE_PRIVATE)
+            .getStringSet(hiddenRecommendationKey()+"|"+kind,java.util.Collections.emptySet()));
+    }
+    private JSONArray filterCatalogSearch(JSONArray rows) {
+        JSONArray out=new JSONArray();
+        Set<String> hidden=catalogHidden("search");
+        if(rows!=null)for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);
+            if(row!=null&&!hidden.contains(row.optString("id")))out.put(row);
+        }
+        return out;
+    }
+    private boolean refreshCatalogVisibility(NativeAPI client,boolean force) {
+        if(user.isEmpty())return false;
+        String scope=hiddenRecommendationKey();
+        long now=SystemClock.elapsedRealtime();
+        Long checked=catalogVisibilityChecked.get(scope);
+        if(!force&&checked!=null&&now-checked<4000)return false;
+        try{
+            JSONObject response=client.request("api/catalog-cms/visibility");
+            JSONArray search=response.optJSONArray("hidden_search"),recs=response.optJSONArray("hidden_recommendations");
+            if(search==null||recs==null||!scope.equals(hiddenRecommendationKey()))return false;
+            Set<String> a=new HashSet<>(),b=new HashSet<>();
+            for(int i=0;i<search.length();i++)a.add(search.optString(i));
+            for(int i=0;i<recs.length();i++)b.add(recs.optString(i));
+            boolean changed=!a.equals(catalogHidden("search"))||!b.equals(catalogHidden("recommendations"));
+            getSharedPreferences("catalog-visibility",MODE_PRIVATE).edit().putStringSet(scope+"|search",a).putStringSet(scope+"|recommendations",b).apply();
+            catalogVisibilityChecked.put(scope,now);
+            if(changed)ui.post(()->{if(scope.equals(hiddenRecommendationKey())){searchCache.clear();searchCompletedAt.clear();if(screen.equals("Поиск")){shown=filterCatalogSearch(shown);updateList();}}});
+            return changed;
+        }catch(Exception ignored){return false;}
     }
     private String hiddenRecommendationKey() { return origin + "|" + (user.isEmpty() ? "device" : user); }
     private String recentKey() { return origin + "|" + (user.isEmpty() ? "device" : user); }
@@ -3328,15 +3363,17 @@ public final class MainActivity extends Activity {
         final boolean fresh=hasStrongSearchMatch(cached,text)&&completed!=null&&
             SystemClock.elapsedRealtime()-completed<90000L;
         if(attempt==0) {
-            shown=cached==null?new JSONArray():cached;
+            shown=filterCatalogSearch(cached);
             updateList();
         }
         pendingSearch=()->{
             status.setText("Ищем полные версии…");
             searchIO.getQueue().clear();searchIO.execute(()->{
                 if(gen!=generation)return;
+                boolean visibilityChanged=refreshCatalogVisibility(api,false);
+                if(gen!=generation)return;
                 final JSONArray library=cachedOwnedTracks();
-                final JSONArray own=matchingOwnTracks(text,library);
+                final JSONArray own=filterCatalogSearch(matchingOwnTracks(text,library));
                 if(attempt==0) {
                     JSONArray quick=rankOwnedSearch(concatTracks(own,cached),text,library);
                     final JSONArray localArtists=localArtistSuggestions(text,quick);
@@ -3344,11 +3381,11 @@ public final class MainActivity extends Activity {
                         if(gen==generation&&screen.equals("Поиск")) {
                             shown=quick;updateList();
                             showArtistStrip(localArtists);
-                            if(fresh)status.setText("");
+                            if(fresh&&!visibilityChanged)status.setText("");
                         }
                     });
                 }
-                if(fresh)return;
+                if(fresh&&!visibilityChanged)return;
                 try {
                     if(gen!=generation)return;
                     if(attempt==0&&!user.isEmpty()) {
@@ -3967,6 +4004,9 @@ public final class MainActivity extends Activity {
         waveIO.execute(()->{
             try{
                 if(!waveRequest.pending(ticket))return;
+                refreshCatalogVisibility(client,true);
+                if(!waveRequest.pending(ticket)||!account.equals(user))return;
+                hidden.addAll(catalogHidden("recommendations"));
                 JSONArray raw;
                 if(settings.holiday){
                     Set<String> banned=new HashSet<>(hidden);banned.add(playingID);
@@ -4744,6 +4784,9 @@ public final class MainActivity extends Activity {
         io.execute(()->{
             try{
                 if(!waveRequest.pending(ticket))return;
+                refreshCatalogVisibility(client,true);
+                if(!waveRequest.pending(ticket)||!owner.equals(user))return;
+                hidden.addAll(catalogHidden("recommendations"));
                 JSONArray local=SeededRhythm.rank(
                     concatTracks(catalog,playlistCopies,queue),seeds,hidden,blocked);
                 JSONArray fresh=local;
