@@ -17,6 +17,7 @@ struct NativeTrack {
     var offlineAccount: String = ""
     var offlineLyrics: [String: Any]? = nil
     var explicit: Bool? = nil
+    var catalogRevision: Int? = nil
 }
 
 enum OfflineRhythmRanker {
@@ -1300,7 +1301,31 @@ final class NativePlayer {
         return NativeTrack(id: track.id, title: track.title, artist: track.artist,
             album: track.album ?? "", duration: track.duration ?? 0, cover: track.cover_url,
             source: track.source, sourceURL: track.source_url, remote: track.is_remote ?? false,
-            offline: track._offline ?? false, offlineAccount: track._offline_account ?? "", offlineLyrics: lyrics, explicit: track.explicit)
+            offline: track._offline ?? false, offlineAccount: track._offline_account ?? "", offlineLyrics: lyrics, explicit: track.explicit, catalogRevision: track.catalog_revision)
+    }
+
+    // Called on the main thread. Update the display queue without preparing
+    // audio again, seeking, or changing the user's playback order.
+    func applyCatalogMetadata(_ updates: [String:Track]) {
+        guard !updates.isEmpty else { return }
+        var changed = false
+        func updated(_ item: NativeTrack) -> NativeTrack {
+            guard let fresh = updates[item.id], (item.catalogRevision ?? 0) <= (fresh.catalog_revision ?? 0) else { return item }
+            let revision = fresh.catalog_revision
+            if item.title == fresh.title, item.artist == fresh.artist, item.album == (fresh.album ?? ""),
+               item.cover == fresh.cover_url, item.explicit == fresh.explicit, item.catalogRevision == revision { return item }
+            changed = true
+            return NativeTrack(id:item.id,title:fresh.title,artist:fresh.artist,album:fresh.album ?? "",
+                duration:item.duration,cover:fresh.cover_url,source:item.source,sourceURL:item.sourceURL,remote:item.remote,
+                offline:item.offline,offlineAccount:item.offlineAccount,offlineLyrics:item.offlineLyrics,
+                explicit:fresh.explicit,catalogRevision:revision)
+        }
+        tracks = tracks.map(updated)
+        offlineCandidates = offlineCandidates.map(updated)
+        if let saved = onlineQueueBeforeOutage {
+            onlineQueueBeforeOutage = OnlineQueueBeforeOutage(tracks:saved.tracks.map(updated),index:saved.index,queuedIDs:saved.queuedIDs,waveActive:saved.waveActive)
+        }
+        if changed { queueRevision += 1; publish() }
     }
 
     func presentationQueue() -> [Track] {
@@ -1309,11 +1334,13 @@ final class NativePlayer {
             if let raw = item.offlineLyrics, let data = try? JSONSerialization.data(withJSONObject: raw) {
                 lyrics = try? JSONDecoder().decode(Lyrics.self, from: data)
             }
-            return Track(id: item.id, title: item.title, artist: item.artist,
+            var track = Track(id: item.id, title: item.title, artist: item.artist,
                 album: item.album, duration: item.duration, cover_url: item.cover,
                 source: item.source, source_url: item.sourceURL, is_remote: item.remote,
                 _offline: item.offline, _offline_account: item.offlineAccount,
                 _offline_lyrics: lyrics, _artist_checked: true, explicit: item.explicit)
+            track.catalog_revision = item.catalogRevision
+            return track
         }
     }
 
@@ -1329,7 +1356,7 @@ final class NativePlayer {
             sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool ?? false,
             offline: item["_offline"] as? Bool ?? false,
             offlineAccount: item["_offline_account"] as? String ?? "",
-            offlineLyrics: item["_offline_lyrics"] as? [String: Any], explicit: item["explicit"] as? Bool)
+            offlineLyrics: item["_offline_lyrics"] as? [String: Any], explicit: item["explicit"] as? Bool, catalogRevision: (item["catalog_revision"] as? NSNumber)?.intValue)
     }
 
     private func artistCredit(for item: [String: Any]) -> (title: String, artist: String) {
@@ -2567,7 +2594,7 @@ final class NativePlayer {
                     return NativeTrack(id: id, title: performer.title,
                         artist: performer.artist, album: item["album"] as? String ?? "",
                         duration: (item["duration"] as? NSNumber)?.doubleValue ?? 0, cover: item["cover_url"] as? String, source: item["source"] as? String,
-                sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool ?? false, offline: item["_offline"] as? Bool ?? false, offlineAccount: item["_offline_account"] as? String ?? "", offlineLyrics: item["_offline_lyrics"] as? [String: Any], explicit: item["explicit"] as? Bool)
+                sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool ?? false, offline: item["_offline"] as? Bool ?? false, offlineAccount: item["_offline_account"] as? String ?? "", offlineLyrics: item["_offline_lyrics"] as? [String: Any], explicit: item["explicit"] as? Bool, catalogRevision: (item["catalog_revision"] as? NSNumber)?.intValue)
                 }
                 if fresh.isEmpty {
                     self.handleWaveRefillFailure(self.holidayWaveActive ? "Новые новогодние треки пока не найдены." : (json?["message"] as? String ?? "Новые треки пока не найдены."))
@@ -3157,6 +3184,7 @@ final class NativePlayer {
                 var item: [String: Any] = ["id": track.id, "title": track.title, "artist": track.artist,
                     "album": track.album, "duration": track.duration, "is_remote": track.remote, "_artist_checked": true]
                 if let explicit = track.explicit { item["explicit"] = explicit }
+                if let revision = track.catalogRevision { item["catalog_revision"] = revision }
                 if let cover = track.cover { item["cover_url"] = cover }
                 if let source = track.source { item["source"] = source }
                 if let sourceURL = track.sourceURL { item["source_url"] = sourceURL }

@@ -43,6 +43,7 @@ struct Track: Identifiable, Codable, Equatable {
     var artist: String
     var album: String?
     var explicit: Bool?
+    var catalog_revision: Int? = nil
     var displayTitle: String { explicit == true ? title + " 🅴" : title }
     var isrc: String?
     var duration: Double?
@@ -80,7 +81,7 @@ struct Track: Identifiable, Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, artist, album, isrc, duration, cover_url, source, source_url, is_remote, explicit
+        case id, title, artist, album, isrc, duration, cover_url, source, source_url, is_remote, explicit, catalog_revision
         case _offline, _offline_account, _offline_lyrics, uploader, performer, artist_credit, metadata_artist, _artist_checked
     }
 
@@ -120,6 +121,7 @@ struct Track: Identifiable, Codable, Equatable {
             metadata_artist: metadataArtist, _artist_checked: true,
             explicit: try c.decodeIfPresent(Bool.self, forKey: .explicit)
         )
+        catalog_revision = try c.decodeIfPresent(Int.self, forKey: .catalog_revision)
     }
 
     var dictionary: [String: Any] {
@@ -131,7 +133,7 @@ struct Track: Identifiable, Codable, Equatable {
 }
 struct Playlist: Identifiable, Codable { let id: String; let name: String }
 struct Account: Codable { let id: String; let email: String; let is_admin: Bool? }
-struct Identity: Codable { let user: Account?; let csrf: String? }
+struct Identity: Codable { let user: Account?; let csrf: String?; var catalog_revision: Int? = nil }
 struct TrackResult: Codable {
     var tracks: [Track]
     var message: String?
@@ -236,6 +238,7 @@ struct Lyrics: Codable, Equatable {
     var retry_after: Double?
     var message: String?
     var lookup_complete: Bool?
+    var catalog_lyrics_revision: Int? = nil
     var searching: Bool { status == "loading" || status == "pending" }
 }
 struct ShareResult: Codable { let path: String }
@@ -321,7 +324,7 @@ actor MusicAPI: LyricsService {
         request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
         request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         if !deviceToken.isEmpty { request.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
-        if method == "GET", (url.path == "/api/likes" || (url.path == "/api/tracks" && url.query != nil)) {
+        if method == "GET", (url.path == "/api/likes" || url.path == "/api/me" || url.path.hasPrefix("/api/catalog-cms/") || url.path.hasPrefix("/api/lyrics/") || (url.path == "/api/tracks" && url.query != nil)) {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
             request.setValue("no-cache", forHTTPHeaderField: "Pragma")
@@ -472,3 +475,17 @@ struct EmailAuthResponse: Decodable {
 }
 
 
+
+// Apply published display metadata without changing a downloaded file or queue identity.
+extension Track {
+    func catalogUpdated(_ fresh: Track) -> Track {
+        guard id == fresh.id, (catalog_revision ?? 0) <= (fresh.catalog_revision ?? 0) else { return self }
+        var result = self
+        result.title = fresh.title; result.artist = fresh.artist; result.album = fresh.album
+        result.cover_url = fresh.cover_url; result.explicit = fresh.explicit
+        result.metadata_artist = fresh.metadata_artist; result.artist_credit = fresh.artist_credit
+        result.performer = fresh.performer; result._artist_checked = fresh._artist_checked
+        result.catalog_revision = fresh.catalog_revision
+        return result
+    }
+}
