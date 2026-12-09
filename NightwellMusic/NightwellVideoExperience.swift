@@ -243,7 +243,7 @@ struct NightwellClipScreen: View {
                         .background(.black)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                 }
-                Text(title).font(.headline).lineLimit(2)
+                NightwellMarquee(title).font(.headline)
                 Text("Видео воспроизводится во встроенном плеере YouTube с оригинальным звуком.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Link("Открыть в YouTube", destination: clipURL)

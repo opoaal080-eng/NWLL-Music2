@@ -1271,6 +1271,7 @@ struct FullPlayer: View {
                             .foregroundStyle(appearance == .terminal ? terminalPalette.accent.opacity(0.76) : appearance == .vice ? NightwellAppearance.cyan.opacity(0.88) : Color.white.opacity(0.76))
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background { if appearance == .terminal { TerminalSurface() } else { Capsule().fill(appearance == .vice ? NightwellAppearance.pink.opacity(0.09) : Color.white.opacity(0.08)) } }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Открыть исполнителя")

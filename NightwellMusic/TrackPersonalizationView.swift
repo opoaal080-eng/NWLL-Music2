@@ -171,8 +171,8 @@ struct TrackPersonalizationView: View {
                         Cover(track: track, origin: store.origin, pixelWidth: 200)
                             .frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 11))
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            NightwellMarquee(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            NightwellMarquee(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
@@ -404,8 +404,8 @@ struct TrackPersonalizationView: View {
                         Cover(track: candidate, origin: store.origin, pixelWidth: 120)
                             .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 9))
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(candidate.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                            Text(candidate.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            NightwellMarquee(candidate.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                            NightwellMarquee(candidate.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                         Button { store.previewReplacement(candidate) } label: {
@@ -580,8 +580,8 @@ struct MusicIdentityView: View {
                             return item
                         }.sorted { $0.seconds > $1.seconds }.prefix(10))) { entry in
                         VStack(alignment: .leading) {
-                            Text(entry.title)
-                            Text(entry.artist + " · " + String(Int(entry.seconds / 60)) + " мин")
+                            NightwellMarquee(entry.title)
+                            NightwellMarquee(entry.artist + " · " + String(Int(entry.seconds / 60)) + " мин")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
