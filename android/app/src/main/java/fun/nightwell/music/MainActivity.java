@@ -782,10 +782,9 @@ public final class MainActivity extends Activity {
             title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
             
             
-            TextView artist=text(track.optString("artist","Nightwell Music"),12);
+            TextView artist=marqueeText(track.optString("artist","Nightwell Music"),12);
             artist.setTextColor(playing?0xffccd0d9:0xff989ca6);
-            artist.setMaxLines(1);
-            artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+
             artist.setPadding(0,dp(4),0,0);
             names.addView(title);
             names.addView(artist);
@@ -987,10 +986,9 @@ public final class MainActivity extends Activity {
                 
                 
                 description.addView(title);
-                TextView artist=text(track.optString("artist","Nightwell Music"),12);
+                TextView artist=marqueeText(track.optString("artist","Nightwell Music"),12);
                 artist.setTextColor(0xffaaadb7);
-                artist.setMaxLines(1);
-                artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+
                 artist.setPadding(0,dp(4),0,0);
                 description.addView(artist);
                 card.addView(description,new FrameLayout.LayoutParams(
@@ -1274,7 +1272,7 @@ public final class MainActivity extends Activity {
             root.addView(navigation,navigationParams);
         }
         fullSwipe=null;
-        showScreen();updatePlayback();loadMiniCover(current());updateCoverBackdrop();TerminalAppearance.typography(root);
+        showScreen();updatePlayback();JSONObject initialTrack=current();setLabel(miniTitle,initialTrack==null?"Выбери трек":initialTrack.optString("title"));setLabel(miniArtist,initialTrack==null?"Nightwell Music":initialTrack.optString("artist"));if(miniExplicit!=null)miniExplicit.setVisibility(initialTrack!=null&&initialTrack.optBoolean("explicit")?View.VISIBLE:View.GONE);refreshFavoriteButtons();loadMiniCover(initialTrack);updateCoverBackdrop();TerminalAppearance.typography(root);
     }
     private TextView addBottomNavigationTab(LinearLayout container,String icon,String label,Runnable click){
         TextView tab=new NightwellTabGlyph(this,icon);
@@ -2005,7 +2003,7 @@ public final class MainActivity extends Activity {
         // The UI responds immediately, even when the server takes seconds.
         if(wanted){
             likes.add(id);
-            favoriteTracks.remember(track);
+            favoriteTracks.remember(CatalogSyncCache.merge(track,currentCatalogRecords()));
             favoriteTracks.promote(id);
             
         }else{
@@ -2060,11 +2058,11 @@ public final class MainActivity extends Activity {
                             wanted&&confirmed?id:null);
                     }
                     if(!likes.contains(id))favoriteTracks.remove(id);
-                    else if(wanted)favoriteTracks.remember(track);
+                    else if(wanted)favoriteTracks.remember(CatalogSyncCache.merge(track,currentCatalogRecords()));
                 }else if(!accepted){
                     // Neither POST/DELETE nor confirmation succeeded.
                     if(wanted){likes.remove(id);favoriteTracks.remove(id);}
-                    else{likes.add(id);favoriteTracks.remember(track);favoriteTracks.promote(id);}
+                    else{likes.add(id);favoriteTracks.remember(CatalogSyncCache.merge(track,currentCatalogRecords()));favoriteTracks.promote(id);}
                 }
                 saveFavoriteIndex();
                 saveLibrarySnapshot();
@@ -2388,7 +2386,7 @@ public final class MainActivity extends Activity {
             final String offlineOwner=user.isEmpty()?"device":user;final String offlineOrigin=origin;
             task(()->new JSONObject(OfflineStore.operation(this,offlineOrigin,new JSONObject().put("op","listAll").put("account",offlineOwner).toString())),v->{
                 if(!screen.equals("Офлайн")||!offlineOrigin.equals(origin)||!offlineOwner.equals(user.isEmpty()?"device":user))return;
-                shown=v.optJSONArray("tracks");if(shown==null)shown=new JSONArray();
+                shown=CatalogSyncCache.merge(v.optJSONArray("tracks"),currentCatalogRecords());
                 if(favoriteTracks.rememberLikedAndCount(shown,likes)>0)saveFavoriteIndex();
                 JSONArray damaged=v.optJSONArray("damaged"),retryable=new JSONArray();
                 if(damaged!=null&&damaged.length()>0){
@@ -2689,7 +2687,7 @@ public final class MainActivity extends Activity {
             if(track==null||!likes.contains(track.optString("id")))continue;
             NativeAPI.normalizeTrack(track);
             if(!favoriteTracks.hasMetadata(track.optString("id")))restored++;
-            favoriteTracks.remember(track);
+            favoriteTracks.remember(CatalogSyncCache.merge(track,currentCatalogRecords()));
         }
         if(restored==0)return;
         saveFavoriteIndex();
@@ -2854,7 +2852,7 @@ public final class MainActivity extends Activity {
             JSONArray tracks=snapshot.optJSONArray("tracks");
             if(tracks!=null){
                 for(int i=0;i<tracks.length();i++)NativeAPI.normalizeTrack(tracks.optJSONObject(i));
-                catalog=tracks;
+                catalog=CatalogSyncCache.merge(tracks,currentCatalogRecords());
             }
             JSONArray savedPlaylists=snapshot.optJSONArray("playlists");
             if(savedPlaylists!=null)playlists=savedPlaylists;
@@ -3278,8 +3276,8 @@ public final class MainActivity extends Activity {
                         if(ownedSearchIndex!=null)ownedSearchIndex=CatalogSyncCache.merge(ownedSearchIndex,updated);
                         java.util.Iterator<String> ids=updated.keys();
                         while(ids.hasNext()){String id=ids.next();JSONObject row=updated.optJSONObject(id);if(row!=null&&likes.contains(id))favoriteTracks.remember(row);}
-                        searchCache.clear();searchCompletedAt.clear();
-                        if(playback!=null){playback.applyCatalogMetadata(updated);updatePlayback();}
+                        searchCache.clear();searchCompletedAt.clear();cancelMix();
+                        if(playback!=null){playback.applyCatalogMetadata(base,owner,updated);updatePlayback();}
                         saveFavoriteIndex();saveLibrarySnapshot();
                         if(full&&updated.has(currentID))openPlayer();
                         else if(!full){if("Поиск".equals(screen)){shown=filterCatalogSearch(shown);updateList();}else updateList();}
@@ -3671,8 +3669,7 @@ public final class MainActivity extends Activity {
                 chip.addView(avatar,new LinearLayout.LayoutParams(dp(30),dp(30)));
                 artworkCache.loadArtistByName(image,name,url);
             }
-            TextView label=text(name,13);label.setSingleLine(true);label.setMaxWidth(dp(145));
-            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView label=marqueeText(name,13);label.setMaxWidth(dp(145));
             LinearLayout labels=column();labels.setPadding(dp(8),0,0,0);labels.addView(label);if(item.has("track_count")&&!item.isNull("track_count")){TextView count=text(item.optInt("track_count")+" треков",10);count.setTextColor(0x99ffffff);labels.addView(count);}chip.addView(labels);
             chip.setOnClickListener(v->openArtistProfile(name));
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,dp(42));
@@ -3731,7 +3728,7 @@ public final class MainActivity extends Activity {
                 ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 imageFrame.addView(image,new FrameLayout.LayoutParams(-1,-1));
                 card.addView(imageFrame,new LinearLayout.LayoutParams(-1,-2));
-                TextView label=text(name,16);label.setTypeface(null,android.graphics.Typeface.BOLD);label.setMaxLines(2);label.setPadding(0,dp(10),0,0);
+                TextView label=marqueeText(name,16);label.setTypeface(null,android.graphics.Typeface.BOLD);label.setPadding(0,dp(10),0,0);
                 card.addView(label,new LinearLayout.LayoutParams(-1,-2));
                 LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(0,0,j==i?dp(16):0,dp(24));pair.addView(card,p);
                 card.setOnClickListener(v->openArtistProfile(name));
@@ -3809,9 +3806,7 @@ public final class MainActivity extends Activity {
             new int[]{0x08000000,0x08000000,0x18000000,0x99000000,bg}));
         hero.addView(shade,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout meta=column();meta.setPadding(dp(20),0,dp(20),dp(18));
-        TextView title=text(artistName,32);title.setTypeface(null,android.graphics.Typeface.BOLD);
-        title.setMaxLines(3);title.setAutoSizeTextTypeUniformWithConfiguration(23,32,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        TextView title=marqueeText(artistName,32);title.setTypeface(null,android.graphics.Typeface.BOLD);
         meta.addView(title,new LinearLayout.LayoutParams(-1,dp(88)));
         title.setGravity(Gravity.BOTTOM);
         TextView info=text("Обновляем каталог…",14);info.setTextColor(0xbbffffff);
@@ -4017,7 +4012,7 @@ public final class MainActivity extends Activity {
     }
     void play(JSONObject track,JSONArray tracks,boolean wave,JSONArray seedArtists){play(track,tracks,wave,seedArtists,false);}
     void play(JSONObject track,JSONArray tracks,boolean wave,JSONArray seedArtists,boolean holiday){if(track==null)return;if(!ChildPlaybackPolicy.read(this).allows(origin,user,track.optString("id"))){status.setText("Трек не одобрен в детском режиме.");return;}if(user.isEmpty()&&!track.optBoolean("_offline")){auth();return;}if(playback==null){status.setText("Аудиоплеер запускается. Повтори через секунду.");return;}try{cancelMix();final String owner=user,server=origin;final PlaybackService service=playback;final String loading="Подготавливаем очередь…";
-            String request=new JSONObject().put("id",track.getString("id")).put("queue",tracks).put("origin",origin).put("account",user.isEmpty()?"device":user).put("wave",wave).put("holiday_wave",holiday).put("wave_seed_artists",seedArtists).put("wave_preferences",WaveSettings.read(this,origin,user).json()).toString();
+            String request=new JSONObject().put("id",track.getString("id")).put("queue",CatalogSyncCache.merge(tracks,currentCatalogRecords())).put("origin",origin).put("account",user.isEmpty()?"device":user).put("wave",wave).put("holiday_wave",holiday).put("wave_seed_artists",seedArtists).put("wave_preferences",WaveSettings.read(this,origin,user).json()).toString();
             service.prepareAsync(request,result->{if(isDestroyed()||service!=playback||!owner.equals(user)||!server.equals(origin))return;if(result==null){if(loading.contentEquals(status.getText()))status.setText("");return;}if(!result.isEmpty()){status.setText(result);return;}status.setText("");updatePlayback();publishLive(true);});
             status.setText(loading);
         }catch(Exception ex){status.setText(friendly(ex));}}
@@ -4269,7 +4264,7 @@ public final class MainActivity extends Activity {
         LinearLayout metadata=row();metadata.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout names=column();
         TextView title=marqueeText(track.optString("title"),compactPlayer?17:20);title.setLetterSpacing(-.025f);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);title.setPadding(0,dp(5),dp(4),dp(8));title.setTextColor(("vice".equals(appearanceTheme())||TerminalAppearance.enabled(this))?NightwellMaterial.primary(this):Color.WHITE);LinearLayout fullTitleRow=row();fullTitleRow.setGravity(Gravity.CENTER_VERTICAL);fullTitleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView fullExplicit=playerExplicitBadge();fullExplicit.setVisibility(track.optBoolean("explicit",false)?View.VISIBLE:View.GONE);fullTitleRow.addView(fullExplicit);names.addView(fullTitleRow);
-        TextView artist=marqueeText(track.optString("artist"),12);artist.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.progress(this):NightwellMaterial.secondary(this));artist.setPadding(dp(10),dp(5),dp(10),dp(5));artist.setBackground(touchSurface(0x14ffffff,20));artist.setOnClickListener(v->chooseArtist(track.optString("artist")));artist.setContentDescription("Открыть исполнителя");LinearLayout artistPill=row();artistPill.addView(artist,new LinearLayout.LayoutParams(0,-2,1));TextView artistArrow=text("›",15);artistArrow.setPadding(dp(3),0,dp(6),0);artistArrow.setOnClickListener(v->chooseArtist(track.optString("artist")));artistPill.addView(artistArrow);names.addView(artistPill);
+        TextView artist=marqueeText(track.optString("artist"),12);artist.setTextColor("vice".equals(appearanceTheme())?NightwellMaterial.progress(this):NightwellMaterial.secondary(this));LinearLayout artistPill=row();artistPill.setPadding(dp(10),dp(5),dp(10),dp(5));artistPill.setBackground(touchSurface(0x14ffffff,20));artistPill.setOnClickListener(v->chooseArtist(track.optString("artist")));artistPill.setContentDescription("Открыть исполнителя: "+track.optString("artist"));artistPill.addView(artist,new LinearLayout.LayoutParams(0,-2,1));TextView artistArrow=text("›",15);artistArrow.setPadding(dp(5),0,0,0);artistPill.addView(artistArrow);names.addView(artistPill);
         metadata.addView(names,new LinearLayout.LayoutParams(0,-2,1));
         fullLike=iconButton(likes.contains(track.optString("id"))?"♥":"♡",()->toggleFavorite(current()));
         fullLike.setContentDescription(likes.contains(track.optString("id"))?"Убрать из избранного":"Добавить в избранное");
@@ -5755,7 +5750,7 @@ public final class MainActivity extends Activity {
     private void refreshAppearance(){
         boolean wasFull=full,wasLyrics=lyricsOpen;
         build();
-        if(wasFull&&current()!=null){openPlayer();if(wasLyrics){/* Keep playback intact; lyrics can be reopened. */}}
+        if(wasFull&&current()!=null){openPlayer();if(wasLyrics)togglePlayerLyrics();}
         applyPremium();
     }
     private void terminalSettings(LinearLayout outer){
@@ -5769,7 +5764,7 @@ public final class MainActivity extends Activity {
         EditText[] fields=new EditText[3];
         LinearLayout presets=row();String[] colors={"65FFB1","35CBFF","B586FF","FFB74D","FF527E","E4E9EF"};
         for(String color:colors){
-            TextView swatch=text("●",24);swatch.setGravity(Gravity.CENTER);swatch.setTextColor(TerminalAppearance.color(color,defaults[0]));swatch.setContentDescription("Цвет #"+color);swatch.setOnClickListener(v->{android.content.SharedPreferences.Editor e=prefs.edit();for(int i=0;i<3;i++){fields[i].setText(color);e.putString(keys[i],color);}e.apply();preview.refreshTerminal();if(themeBackdrop!=null)themeBackdrop.refreshTerminal();});
+            TextView swatch=text("●",24);swatch.setGravity(Gravity.CENTER);swatch.setTextColor(TerminalAppearance.color(color,defaults[0]));swatch.setContentDescription("Цвет #"+color);swatch.setOnClickListener(v->{android.content.SharedPreferences.Editor e=prefs.edit();for(int i=0;i<3;i++){fields[i].setText(color);e.putString(keys[i],color);}e.apply();refreshAppearance();themesPanel();});
             presets.addView(swatch,new LinearLayout.LayoutParams(0,dp(44),1));
         }
         card.addView(presets);

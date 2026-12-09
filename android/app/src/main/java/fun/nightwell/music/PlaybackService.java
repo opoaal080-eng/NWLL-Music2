@@ -56,8 +56,18 @@ public final class PlaybackService extends MediaSessionService {
     private long queueRevision;
     long queueRevision(){return queueRevision;}
     private long cachedQueueRevision=-1;
-    private JSONObject catalogDisplayMetadata=new JSONObject();
-    void applyCatalogMetadata(JSONObject records){catalogDisplayMetadata=records==null?new JSONObject():records;queueRevision++;}
+    private volatile JSONObject catalogDisplayMetadata=new JSONObject();
+    private volatile String catalogMetadataScope="";
+    void applyCatalogMetadata(String base,String owner,JSONObject records){
+        catalogMetadataScope=CatalogSyncCache.scope(base,owner);
+        catalogDisplayMetadata=records==null?new JSONObject():records;queueRevision++;
+    }
+    private JSONObject catalogMetadataFor(String base,String owner){
+        String scope=CatalogSyncCache.scope(base,owner);
+        if(scope.equals(catalogMetadataScope))return catalogDisplayMetadata;
+        JSONObject records=CatalogSyncCache.load(this,scope).optJSONObject("records");
+        return records==null?new JSONObject():records;
+    }
     private JSONArray cachedQueueTracks=new JSONArray(),cachedQueueIds=new JSONArray();
     private int bufferChoiceSeconds = 0; // 0: automatic time/size-based buffering
     private boolean unmeteredConnection() {
@@ -863,7 +873,7 @@ public final class PlaybackService extends MediaSessionService {
         String nextAccount=data.optString("account","device");
         ChildPlaybackPolicy policy=ChildPlaybackPolicy.read(this);
         boolean holiday=data.optBoolean("wave",false)&&data.optBoolean("holiday_wave",data.optBoolean("holidayWave",false));
-        JSONArray tracks=data.getJSONArray("queue");String id=data.getString("id");
+        JSONArray tracks=CatalogSyncCache.merge(data.getJSONArray("queue"),catalogMetadataFor(nextOrigin,nextAccount));String id=data.getString("id");
         ArrayList<MediaItem> items=new ArrayList<>();ArrayList<String> artists=new ArrayList<>();int selected=-1;
         for(int i=0;i<tracks.length();i++){
             if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException();
@@ -914,6 +924,7 @@ public final class PlaybackService extends MediaSessionService {
             waveActive=false;cancelWaveRequest();
             pausedBufferRequested=false;player.stop();player.setPlayWhenReady(false);
             offlineAccount=nextAccount;
+            applyCatalogMetadata(nextOrigin,nextAccount,catalogMetadataFor(nextOrigin,nextAccount));
             String account=data.optString("account","");
             if(!account.matches("[A-Za-z0-9_-]{1,80}"))account=String.valueOf(NativeAPI.cookie(this,nextOrigin));
             byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest((nextOrigin+"|"+account).getBytes(java.nio.charset.StandardCharsets.UTF_8));
