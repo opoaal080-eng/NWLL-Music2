@@ -82,6 +82,12 @@ private struct Track {
         let relevanceFirst = NightwellSearch.ordered(screenshotPool.all,query:screenshotQuery,
             providerRanks:screenshotPool.providerRanks,id:{$0.id},title:{$0.title},artist:{$0.artist})
         precondition(relevanceFirst.first?.id != "unrelated", "Provider order must not overrule query relevance")
+        var lateLocal = NightwellSearch.Pool<Track>()
+        lateLocal.mergeProvider([original],queryPriority:0,id:{$0.id})
+        let staleOriginal = Track(id:original.id,title:"Старое название",artist:original.artist)
+        lateLocal.mergeLocal([staleOriginal,localTitles[0]],id:{$0.id})
+        precondition(lateLocal.all.first == original && lateLocal.all.count == 2,
+                     "Late library preview must preserve fresh provider metadata and add new identities")
         var snapshots = NightwellSearch.Pool<Track>()
         snapshots.merge(localTitles,id:{$0.id})
         snapshots.mergeProvider([localTitles[0]],queryPriority:0,id:{$0.id})

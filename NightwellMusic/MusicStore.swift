@@ -385,6 +385,11 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var searchDebounceTask: Task<Void, Never>?
     private var artistSearchTask: Task<Void, Never>?
     private var searchArtistSuggestionTask: Task<Void, Never>?
+    private var searchIndexMergeTask: Task<Void, Never>?
+    private var searchIndexRefreshPending = false
+    private enum SearchPreview {
+        case local([Track]), fast(TrackResult?), primary(TrackResult?), visibility(Bool)
+    }
     private var qualityNoticeTask: Task<Void, Never>?
     private var queueNoticeTask: Task<Void, Never>?
     private var artistSearchCache: [String: [ArtistDirectoryItem]] = [:]
@@ -655,6 +660,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     didChange = didChange || !page.changes.isEmpty || search != self.catalogHidden("search") || recs != self.catalogHidden("recommendations")
                     UserDefaults.standard.set(Array(search),forKey:"nw-catalog-visibility|"+scope+"|search")
                     UserDefaults.standard.set(Array(recs),forKey:"nw-catalog-visibility|"+scope+"|recommendations")
+                    self.visibilityCheckedAt[scope] = ProcessInfo.processInfo.systemUptime
                     snapshot.cursor=page.cursor
                     self.catalogSyncState=snapshot
                     self.applyCatalogUpdates(updates)
@@ -1938,16 +1944,44 @@ struct NightwellAccountDevicesResponse: Decodable {
             indexedPlaylistIDs = Set(loaded.map(\.id))
             indexedPlaylistTracks = catalogUpdated(loaded)
             if screen == .search && query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
-                search()
+                // A disk index finishing must not cancel an in-flight provider request.
+                if searchTask != nil { searchIndexRefreshPending = true }
+                else if searchDebounceTask == nil { mergeIndexedSearchResults(for: query, generation: searchGeneration) }
             }
+        }
+    }
+
+    private func mergeIndexedSearchResults(for raw: String, generation: UUID) {
+        searchIndexMergeTask?.cancel()
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 2, screen == .search else { return }
+        let hidden = catalogHidden("search")
+        let previous = results
+        let owned = likes.union(indexedPlaylistIDs)
+        let candidates = previous + indexedPlaylistTracks
+        let ranks = Dictionary(previous.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first,_ in first })
+        searchIndexMergeTask = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                NightwellSearch.ordered(candidates.filter { !hidden.contains($0.id) }, query: text,
+                    priorityIDs: owned, providerRanks: ranks, id: { $0.id }, title: { $0.title }, artist: { $0.artist })
+            }
+            let matches = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard !Task.isCancelled, generation == searchGeneration, screen == .search else { return }
+            let currentHidden = catalogHidden("search")
+            let visible = matches.filter { !currentHidden.contains($0.id) }
+            if results != visible { results = visible; refreshSearchArtists(for: text, generation: generation) }
+            let key = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            if searchCompletedAt[key] != nil { searchCache[key] = visible }
+            if !visible.isEmpty && searchMessage.contains("Совпадений пока нет") { searchMessage = "" }
         }
     }
 
     func scheduleSearch() {
         // A separate debounce means typing never scans the catalogue or forces
         // 100+ image rows to refresh for each individual keyboard event.
-        searchDebounceTask?.cancel()
-        searchTask?.cancel()
+        searchDebounceTask?.cancel(); searchDebounceTask = nil
+        searchTask?.cancel(); searchTask = nil
+        searchIndexMergeTask?.cancel(); searchIndexRefreshPending = false
         artistSearchTask?.cancel()
         searchArtistSuggestionTask?.cancel()
         searchGeneration = UUID()
@@ -1957,7 +1991,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             return
         }
         searchDebounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 140_000_000)
+            try? await Task.sleep(nanoseconds: 100_000_000)
             guard !Task.isCancelled, let self, self.query == expected,
                   self.screen == .search else { return }
             self.search()
@@ -1966,7 +2000,9 @@ struct NightwellAccountDevicesResponse: Decodable {
     func search() {
         guard !deviceLimitReached else { return }
         ensureLibrarySearchIndex()
-        searchTask?.cancel(); artistSearchTask?.cancel(); searchArtistSuggestionTask?.cancel()
+        searchDebounceTask?.cancel(); searchDebounceTask = nil
+        searchTask?.cancel(); searchTask = nil; artistSearchTask?.cancel(); searchArtistSuggestionTask?.cancel()
+        searchIndexMergeTask?.cancel(); searchIndexRefreshPending = false
         searchGeneration = UUID()
         let generation = searchGeneration, text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
@@ -1984,7 +2020,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         let initialHiddenSearch = catalogHidden("search")
         let cached = (searchCache[cacheKey] ?? []).filter { !initialHiddenSearch.contains($0.id) }
         let now = ProcessInfo.processInfo.systemUptime
-        let freshSearch = cached.contains { NightwellSearch.Query(text).score(title:$0.title,artist:$0.artist) >= 9000 } && now - (searchCompletedAt[cacheKey] ?? -Double.infinity) < 90
+        let wanted = NightwellSearch.Query(text)
+        let freshSearch = cached.contains { wanted.score(title:$0.title,artist:$0.artist) >= 9000 } && now - (searchCompletedAt[cacheKey] ?? -Double.infinity) < 90
         let freshArtists = artistSearchCache[cacheKey] != nil &&
             now - (artistSearchCompletedAt[cacheKey] ?? -Double.infinity) < 600
         let cachedRanks = Dictionary(cached.enumerated().map { ($0.element.id,$0.offset) },
@@ -1999,7 +2036,6 @@ struct NightwellAccountDevicesResponse: Decodable {
                 withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? ""
             artistSearchTask = Task {
                 do {
-                    try await Task.sleep(nanoseconds: 40_000_000)
                     let found: ArtistDirectoryResults = try await api.request(
                         "/api/artists?q=" + encodedArtist + "&limit=16", timeout: 9)
                     guard !Task.isCancelled, generation == searchGeneration else { return }
@@ -2014,59 +2050,111 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
         }
         searchTask = Task {
+            defer {
+                if generation == searchGeneration {
+                    searchTask = nil
+                    if searchIndexRefreshPending {
+                        searchIndexRefreshPending = false
+                        mergeIndexedSearchResults(for: text, generation: generation)
+                    }
+                }
+            }
             do {
-                try await Task.sleep(nanoseconds: 30_000_000)
                 try Task.checkCancellation()
-                let visibilityChanged = await refreshCatalogVisibility()
-                guard generation == searchGeneration, !Task.isCancelled else { return }
-                let hiddenSearch = catalogHidden("search")
-                let local = (catalog + indexedPlaylistTracks
-                    + favoriteTrackDetails.filter { likes.contains($0.id) }).filter { !hiddenSearch.contains($0.id) }
+                let client = api
+                let online = hasNetworkPath
+                let canUseFast = online && account != nil && !freshSearch
                 let owned = priorityIDs
-                let localTask = Task.detached(priority: .userInitiated) {
-                    NightwellSearch.ordered(local,query:text,priorityIDs:owned,limit:140,localOnly:true,
-                        id: { $0.id },title: { $0.title },artist: { $0.artist })
-                }
-                let found = await withTaskCancellationHandler(operation: { await localTask.value },
-                    onCancel: { localTask.cancel() })
-                guard generation == searchGeneration, !Task.isCancelled else { return }
+                let localCatalog = catalog, localPlaylists = indexedPlaylistTracks
+                let localFavorites = favoriteTrackDetails, favoriteIDs = likes
+                let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
+                let encoded = text.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
                 var pool = NightwellSearch.Pool<Track>()
-                pool.merge(found,id: { $0.id })
-                pool.mergeProvider(cached.filter { !hiddenSearch.contains($0.id) },queryPriority:Int.max,id: { $0.id })
-                results = NightwellSearch.ordered(pool.all,query:text,priorityIDs:owned,providerRanks:pool.providerRanks,
-                    id: { $0.id },title: { $0.title },artist: { $0.artist })
-                refreshSearchArtists(for:text,generation:generation)
-                if (freshSearch && !visibilityChanged) || !hasNetworkPath {
-                    searchMessage = results.isEmpty ? "Нет сохранённых совпадений" : ""
-                    return
-                }
-                // A local server index can return existing playable tracks
-                // without waiting for any external provider. Older servers
-                // simply fall through to the existing complete search.
-                if account != nil {
-                    let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
-                    let encoded = text.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-                    if let indexed: TrackResult = try? await api.request(
-                        "/api/search/fast?q=" + encoded, timeout: 1.8, retry: false) {
-                        guard generation == searchGeneration, !Task.isCancelled else { return }
-                        pool.mergeProvider(indexed.tracks.filter { !hiddenSearch.contains($0.id) }, queryPriority: Int.max - 1, id: { $0.id })
-                        let candidates = pool.all
-                        let ranks = pool.providerRanks
-                        let ranking = Task.detached(priority: .userInitiated) {
-                            NightwellSearch.ordered(candidates, query: text, priorityIDs: owned,
-                                providerRanks: ranks, id: { $0.id }, title: { $0.title }, artist: { $0.artist })
+                pool.mergeProvider(cached, queryPriority: Int.max, id: { $0.id })
+                var requests = NightwellSearch.RequestPlan(queries: NightwellSearch.queries(text))
+                let firstRequest = online && !freshSearch ? requests.next(now: ProcessInfo.processInfo.systemUptime) : nil
+                var visibilityChanged = false
+                var primaryIDs = Set<String>()
+
+                // Do not serialize local ranking, catalog policy, server index and
+                // the first literal provider call. Publish each completed preview.
+                await withTaskGroup(of: SearchPreview.self) { group in
+                    group.addTask(priority: .userInitiated) {
+                        let local = (localCatalog + localPlaylists + localFavorites.filter { favoriteIDs.contains($0.id) })
+                            .filter { !initialHiddenSearch.contains($0.id) }
+                        return .local(NightwellSearch.ordered(local, query: text, priorityIDs: owned, limit: 140,
+                            localOnly: true, id: { $0.id }, title: { $0.title }, artist: { $0.artist }))
+                    }
+                    if online {
+                        group.addTask { [weak self] in
+                            .visibility(await self?.refreshCatalogVisibility() ?? false)
                         }
-                        let visible = await withTaskCancellationHandler(operation: { await ranking.value },
-                            onCancel: { ranking.cancel() })
-                        guard generation == searchGeneration, !Task.isCancelled else { return }
-                        results = visible
-                        refreshSearchArtists(for: text, generation: generation)
-                        // The fast index is a preview, never proof that external sources are exhausted.
+                    }
+                    if canUseFast {
+                        group.addTask {
+                            let indexed: TrackResult? = try? await client.request(
+                                "/api/search/fast?q=" + encoded, timeout: 1.8, retry: false)
+                            return .fast(indexed)
+                        }
+                    }
+                    if let firstRequest {
+                        group.addTask {
+                            let response: TrackResult? = try? await client.request(firstRequest.path, timeout: 12, retry: false)
+                            return .primary(response)
+                        }
+                    }
+                    for await preview in group {
+                        guard !Task.isCancelled, generation == searchGeneration else { group.cancelAll(); return }
+                        let hidden = catalogHidden("search")
+                        switch preview {
+                        case .local(let local):
+                            pool.mergeLocal(local.filter { !hidden.contains($0.id) }, id: { $0.id })
+                        case .fast(let indexed):
+                            guard let indexed else { continue }
+                            // The slower local/fast preview must not overwrite
+                            // the newer literal provider's metadata.
+                            pool.mergeProvider(indexed.tracks.filter { !hidden.contains($0.id) && !primaryIDs.contains($0.id) },
+                                queryPriority: Int.max - 1, id: { $0.id })
+                        case .primary(let response):
+                            guard let firstRequest else { continue }
+                            guard let response else {
+                                requests.failed(firstRequest, now: ProcessInfo.processInfo.systemUptime)
+                                continue
+                            }
+                            let incoming = response.tracks.filter { !hidden.contains($0.id) }
+                            primaryIDs = Set(incoming.map(\.id))
+                            pool.mergeProvider(incoming, queryPriority: firstRequest.priority, id: { $0.id })
+                            requests.received(firstRequest, pending: response.search_pending == true || response.search_limited == true,
+                                retryAfter: response.search_retry_after,
+                                relevant: incoming.contains { wanted.score(title: $0.title, artist: $0.artist) >= 9000 },
+                                now: ProcessInfo.processInfo.systemUptime)
+                        case .visibility(let changed):
+                            visibilityChanged = changed
+                            if !changed { continue }
+                        }
+                        let candidates = pool.all.filter { !hidden.contains($0.id) }, ranks = pool.providerRanks
+                        let worker = Task.detached(priority: .userInitiated) {
+                            NightwellSearch.ordered(candidates, query: text, priorityIDs: owned, providerRanks: ranks,
+                                id: { $0.id }, title: { $0.title }, artist: { $0.artist })
+                        }
+                        let ranked = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+                        guard !Task.isCancelled, generation == searchGeneration else { group.cancelAll(); return }
+                        let currentHidden = catalogHidden("search")
+                        let visible = ranked.filter { !currentHidden.contains($0.id) }
+                        if results != visible {
+                            results = visible
+                            refreshSearchArtists(for: text, generation: generation)
+                        }
+                        if !visible.isEmpty { searchMessage = "" }
                     }
                 }
                 try Task.checkCancellation()
+                guard generation == searchGeneration else { return }
+                if (freshSearch && !visibilityChanged) || !online {
+                    searchMessage = results.isEmpty ? "Нет сохранённых совпадений" : ""
+                    return
+                }
                 searchMessage = results.isEmpty ? "Ищем полные версии…" : "Ищем ещё треки…"
-                var requests = NightwellSearch.RequestPlan(queries:NightwellSearch.queries(text))
                 var previousCandidates = pool.all
                 var previousRanks = pool.providerRanks
                 while let request = requests.next(now:ProcessInfo.processInfo.systemUptime) {
@@ -2075,10 +2163,12 @@ struct NightwellAccountDevicesResponse: Decodable {
                         try await Task.sleep(nanoseconds:UInt64(request.delay * 1_000_000_000))
                     }
                     do {
-                        let response: TrackResult = try await api.request(request.path,timeout:12)
+                        let response: TrackResult = try await client.request(request.path,timeout:12,retry:false)
                         guard generation == searchGeneration, !Task.isCancelled else { return }
-                        pool.mergeProvider(response.tracks.filter { !hiddenSearch.contains($0.id) },queryPriority:request.priority,id: { $0.id })
-                        let candidates = pool.all
+                        let hiddenSearch = catalogHidden("search")
+                        let incoming = response.tracks.filter { !hiddenSearch.contains($0.id) }
+                        pool.mergeProvider(incoming,queryPriority:request.priority,id: { $0.id })
+                        let candidates = pool.all.filter { !hiddenSearch.contains($0.id) }
                         let providerRanks = pool.providerRanks
                         if candidates != previousCandidates || providerRanks != previousRanks {
                             previousCandidates = candidates
@@ -2090,13 +2180,14 @@ struct NightwellAccountDevicesResponse: Decodable {
                             let visible = await withTaskCancellationHandler(operation: { await rankingTask.value },
                                 onCancel: { rankingTask.cancel() })
                             guard generation == searchGeneration, !Task.isCancelled else { return }
-                            if results != visible {
-                                results = visible
+                            let currentHidden = catalogHidden("search")
+                            let filtered = visible.filter { !currentHidden.contains($0.id) }
+                            if results != filtered {
+                                results = filtered
                                 refreshSearchArtists(for:text,generation:generation)
                             }
                         }
-                        let wanted = NightwellSearch.Query(text)
-                        let relevant = response.tracks.contains { wanted.score(title:$0.title,artist:$0.artist) >= 9000 }
+                        let relevant = incoming.contains { wanted.score(title:$0.title,artist:$0.artist) >= 9000 }
                         requests.received(request,pending:response.search_pending == true || response.search_limited == true,
                             retryAfter:response.search_retry_after,relevant:relevant,
                             now:ProcessInfo.processInfo.systemUptime)
@@ -2126,8 +2217,9 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     func leaveSearch() {
-        searchDebounceTask?.cancel()
-        searchTask?.cancel(); artistSearchTask?.cancel()
+        searchDebounceTask?.cancel(); searchDebounceTask = nil
+        searchTask?.cancel(); searchTask = nil; artistSearchTask?.cancel()
+        searchIndexMergeTask?.cancel(); searchIndexRefreshPending = false
         searchArtistSuggestionTask?.cancel()
         searchGeneration = UUID()
         if !searchArtistSuggestions.isEmpty { searchArtistSuggestions = [] }
