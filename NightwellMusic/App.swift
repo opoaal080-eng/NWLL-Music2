@@ -253,9 +253,10 @@ struct NightwellPopup<Content: View>: View {
                         else if appearance == .terminal { TerminalBackdrop(animated:false) }
                     }
                     .frostedGlass(32, bordered: !transparentSettings, intensity: transparentSettings ? 0.28 : 1)
-                    .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: appearance == .terminal ? 4 : 32, style: .continuous))
                     .overlay {
-                        if !transparentSettings {
+                        if appearance == .terminal { TerminalOutline() }
+                        else if !transparentSettings {
                             RoundedRectangle(cornerRadius: 32, style: .continuous)
                                 .stroke(.white.opacity(0.16), lineWidth: 1)
                         }
@@ -937,9 +938,9 @@ struct NativeRoot: View {
                 // toolbar controls on narrow iPhones and iOS 27.
                 .safeAreaInset(edge: .top, spacing: 0) {
                     ZStack {
-                        Text("Профиль")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.white)
+                        Text(appearance == .terminal ? "> Профиль" : "Профиль")
+                            .font(.system(size:18,weight:.semibold,design:appearance == .terminal ? .monospaced : .default))
+                            .foregroundStyle(appearance == .terminal ? appearance.accent : Color.white)
                         HStack {
                             Spacer(minLength: 0)
                             Button { profilePresented = false } label: {
@@ -956,12 +957,12 @@ struct NativeRoot: View {
                     .frame(height:54)
                     .padding(.horizontal,18)
                     .padding(.vertical,7)
-                    .background(.black.opacity(0.16))
+                    .terminalPanelHeader()
                 }
                 .background { NightwellMonochromeGlassBackground() }
                 .toolbar(.hidden, for: .navigationBar)
             }
-            .preferredColorScheme(.dark)
+            .nightwellLiveFeatureTheme()
             .nightwellEdgeBack { profilePresented = false }
             .sheet(isPresented: $profilePremiumPresented, onDismiss: {
                 Task { await favoritePremium.refresh(store) }

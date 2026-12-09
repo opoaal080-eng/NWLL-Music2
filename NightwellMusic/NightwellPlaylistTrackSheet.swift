@@ -185,8 +185,7 @@ struct NightwellPlaylistTrackSheet: View {
 
     private func actionGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(spacing: 0, content: content)
-            .background(.white.opacity(0.09),
-                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .terminalPanel(.white.opacity(0.09),radius:20)
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(.white.opacity(0.08), lineWidth: 0.7))
     }

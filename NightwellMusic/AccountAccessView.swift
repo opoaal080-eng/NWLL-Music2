@@ -158,9 +158,9 @@ struct AccountAccessView: View {
             // custom glass buttons inside NavigationStack toolbar slots.
             .safeAreaInset(edge: .top, spacing: 0) {
                 ZStack {
-                    Text("Устройства и семья")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
+                    Text(appearance == .terminal ? "> Устройства и семья" : "Устройства и семья")
+                        .font(.system(size:18,weight:.semibold,design:appearance == .terminal ? .monospaced : .default))
+                        .foregroundStyle(appearance == .terminal ? appearance.accent : Color.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .padding(.horizontal, 58)
@@ -191,7 +191,7 @@ struct AccountAccessView: View {
                 .frame(height:54)
                 .padding(.horizontal,18)
                 .padding(.vertical,7)
-                .background(.black.opacity(0.16))
+                .terminalPanelHeader()
             }
             .background { NightwellMonochromeGlassBackground() }
             .toolbar(.hidden, for: .navigationBar)
@@ -349,7 +349,7 @@ struct AccountAccessView: View {
             }
         }
         .padding(12)
-        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .terminalPanel(.white.opacity(0.045),radius:18)
     }
 
     private var familySection: some View {
@@ -433,8 +433,7 @@ struct AccountAccessView: View {
                 }
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(11)
-                .background(.white.opacity(0.045),
-                            in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .terminalPanel(.white.opacity(0.045),radius:17)
             }
         }
     }
@@ -472,8 +471,7 @@ struct AccountAccessView: View {
                 }
                 .foregroundStyle(.white.opacity(0.82))
                 .padding(10)
-                .background(.white.opacity(0.045),
-                            in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .terminalPanel(.white.opacity(0.045),radius:17)
             }
             action("Распустить семью", icon: "person.2.slash",
                    disabled: loading, destructive: true) {

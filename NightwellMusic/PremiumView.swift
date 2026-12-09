@@ -143,7 +143,7 @@ struct PremiumView: View {
                             .padding(.horizontal, 18)
                     }
                     .buttonStyle(.plain)
-                    .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .terminalPanel(.white.opacity(0.05),radius:24)
                     .nightwellLiquidGlass(24)
 
                     if showFeatures {

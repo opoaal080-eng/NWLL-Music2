@@ -179,7 +179,7 @@ struct NightwellPlayerActionsOverlay: View {
                 .frame(maxHeight: min(proxy.size.height * 0.82, 630))
                 .background {
                     NightwellThemedBackground { Color(white: 0.10) }
-                        .clipShape(RoundedRectangle(cornerRadius: 26))
+                        .clipShape(RoundedRectangle(cornerRadius: appearance == .terminal ? 4 : 26))
                 }
                 .nightwellThemeChrome(26)
                 .padding(.horizontal, 8)

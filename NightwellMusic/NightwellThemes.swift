@@ -278,10 +278,10 @@ struct NightwellFeatureButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     var primary = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.subheadline.weight(.semibold))
+        configuration.label.font(appearance == .terminal ? .system(.subheadline,design:.monospaced).weight(.semibold) : .subheadline.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 12)
-            .foregroundStyle(primary ? Color.black : Color.white)
+            .foregroundStyle(primary ? Color.black : (appearance == .terminal ? appearance.accent : Color.white))
             .background {
                 if appearance == .terminal {
                     if primary { TerminalShape().fill(appearance.accent) } else { TerminalSurface() }
@@ -596,4 +596,40 @@ struct TerminalSettings:View {
             }.buttonStyle(NightwellFeatureButtonStyle())
         }.padding(14).background { TerminalSurface().environment(\.terminalPalette,palette) }
     }
+}
+
+
+// Shared adaptive fills for older profile, settings, and feature panels.
+// The default path preserves their original color and corner radius.
+private struct TerminalPanelFill: ViewModifier {
+    @Environment(\.nightwellAppearance) private var appearance
+    let fill: Color
+    let radius: CGFloat
+    var selected: Bool = false
+    func body(content: Content) -> some View {
+        content.background {
+            if appearance == .terminal { TerminalSurface(selected:selected) }
+            else { RoundedRectangle(cornerRadius:radius,style:.continuous).fill(fill) }
+        }
+    }
+}
+private struct TerminalPanelHeaderStyle: ViewModifier {
+    @Environment(\.nightwellAppearance) private var appearance
+    @Environment(\.terminalPalette) private var palette
+    func body(content:Content)->some View {
+        content.background {
+            if appearance == .terminal {
+                palette.panel.opacity(0.94)
+                    .overlay(alignment:.bottom) {
+                        Rectangle().fill(palette.accent.opacity(0.45)).frame(height:1)
+                    }
+            } else { Color.black.opacity(0.16) }
+        }
+    }
+}
+extension View {
+    func terminalPanel(_ fill:Color = .white.opacity(0.045),radius:CGFloat = 18,selected:Bool = false)->some View {
+        modifier(TerminalPanelFill(fill:fill,radius:radius,selected:selected))
+    }
+    func terminalPanelHeader()->some View { modifier(TerminalPanelHeaderStyle()) }
 }

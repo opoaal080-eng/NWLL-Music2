@@ -436,7 +436,7 @@ private struct ListeningLibraryView: View {
         .padding(.leading, 12)
         .padding(.trailing, 2)
         .frame(minHeight: 44)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .terminalPanel(.white.opacity(0.055),radius:12)
         .onAppear { searchFocused = true }
     }
 
@@ -468,7 +468,7 @@ private struct ListeningLibraryView: View {
                     .font(.system(size: 18))
                     .foregroundStyle(.secondary)
                     .frame(width: 46, height: 46)
-                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                    .terminalPanel(.white.opacity(0.035),radius:8)
                 unavailableTitle(item)
                 Spacer(minLength: 0)
             }

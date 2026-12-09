@@ -548,6 +548,7 @@ struct NativeSupportView: View {
 
  // Shared presentation primitives keep support and settings visually identical.
 struct NightwellPanelHeader: View {
+    @Environment(\.nightwellAppearance) private var appearance
     let title: String
     let showsBack: Bool
     let backLabel: String
@@ -569,8 +570,9 @@ struct NightwellPanelHeader: View {
                 .disabled(backDisabled)
                 .accessibilityLabel(backLabel)
             }
-            Text(title)
-                .font(.system(size: 21, weight: .bold))
+            Text(appearance == .terminal ? "> " + title : title)
+                .font(.system(size:21,weight:.bold,design:appearance == .terminal ? .monospaced : .default))
+                .foregroundStyle(appearance == .terminal ? appearance.accent : Color.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .accessibilityAddTraits(.isHeader)
@@ -592,6 +594,7 @@ struct NightwellPanelHeader: View {
 }
 
 struct NightwellPanelIntro: View {
+    @Environment(\.nightwellAppearance) private var appearance
     let icon: String
     let title: String
     let subtitle: String
@@ -605,7 +608,7 @@ struct NightwellPanelIntro: View {
                 .frame(width: 64, height: 70)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.title2.bold())
+                Text(title).font(appearance == .terminal ? .system(.title2,design:.monospaced).bold() : .title2.bold())
                 Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -614,6 +617,7 @@ struct NightwellPanelIntro: View {
 }
 
 struct NightwellPanelRow: View {
+    @Environment(\.nightwellAppearance) private var appearance
     let icon: String
     let title: String
     let subtitle: String
@@ -628,7 +632,7 @@ struct NightwellPanelRow: View {
                 .frame(width: 44, height: 44)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(title).font(appearance == .terminal ? .system(.subheadline,design:.monospaced).weight(.semibold) : .subheadline.weight(.semibold))
                     .lineLimit(2)
                 if let subtitleTint {
                     Text(subtitle).font(.caption).foregroundStyle(subtitleTint)
@@ -645,6 +649,7 @@ struct NightwellPanelRow: View {
         .padding(.vertical, 8)
         .padding(.trailing, 4)
         .frame(minHeight: 60)
+        .background { if appearance == .terminal { TerminalSurface() } }
         .contentShape(Rectangle())
     }
 }

@@ -2554,8 +2554,8 @@ struct NativeSettings: View {
 
     private func sectionHeading(_ title: String, icon: String) -> some View {
         Label(title, systemImage: icon)
-            .font(.headline)
-            .foregroundStyle(.white)
+            .font(appearance == .terminal ? .system(.headline,design:.monospaced) : .headline)
+            .foregroundStyle(appearance == .terminal ? appearance.accent : Color.white)
             .padding(.top, 10)
             .accessibilityAddTraits(.isHeader)
     }
@@ -2611,7 +2611,7 @@ struct NativeSettings: View {
         }
         .foregroundStyle(.white)
         .background(Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius:appearance == .terminal ? 4 : 32, style: .continuous))
         .tint(appearance.accent)
         .sheet(isPresented: $generalEqualizerPresented) {
             PremiumFeatureView(kind: .sound)
