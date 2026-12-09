@@ -562,6 +562,120 @@ struct NightwellAccountDevicesResponse: Decodable {
     private func restoreRecent() {
         mixRecentIDs = Array((UserDefaults.standard.stringArray(forKey: mixRecentKey) ?? []).suffix(120))
     }
+    private struct CatalogSyncEntry: Decodable {
+        let id: String
+        let revision: Int
+        let lyrics_revision: Int
+        let track: Track?
+    }
+    private struct CatalogSyncPage: Decodable {
+        let revision: Int
+        let cursor: Int
+        let has_more: Bool
+        let reset: Bool
+        let alias_revision: Int
+        let changes: [CatalogSyncEntry]
+        let hidden_search: [String]
+        let hidden_recommendations: [String]
+    }
+    private struct CatalogSyncState: Codable {
+        var cursor = 0
+        var aliasRevision = 0
+        var tracks: [String:Track] = [:]
+    }
+    private var catalogSyncScope = ""
+    private var catalogSyncState = CatalogSyncState()
+    private var catalogSyncTask: Task<Void,Never>?
+    private var catalogSyncTaskScope = ""
+    private func catalogSyncSnapshot() -> CatalogSyncState {
+        let scope = catalogVisibilityScope
+        if catalogSyncScope != scope {
+            catalogSyncScope = scope
+            catalogSyncState = LocalFirstCache.shared.read("catalog-sync|" + scope)
+                .flatMap { try? JSONDecoder().decode(CatalogSyncState.self,from:$0) } ?? CatalogSyncState()
+        }
+        return catalogSyncState
+    }
+    private func catalogUpdated(_ tracks:[Track]) -> [Track] {
+        let updates = catalogSyncSnapshot().tracks
+        guard !updates.isEmpty else { return tracks }
+        return tracks.map { track in updates[track.id].map { track.catalogUpdated($0) } ?? track }
+    }
+    private func applyCatalogUpdates(_ updates:[String:Track]) {
+        guard !updates.isEmpty else { return }
+        func map(_ items:[Track])->[Track] {
+            items.map { item in updates[item.id].map { item.catalogUpdated($0) } ?? item }
+        }
+        let a=map(catalog), b=map(results), c=map(favoriteTrackDetails), d=map(offline)
+        if a != catalog { catalog=a }
+        if b != results { results=b }
+        if c != favoriteTrackDetails { favoriteTrackDetails=c; persistFavoriteTrackDetails() }
+        if d != offline { offline=d }
+        indexedPlaylistTracks=map(indexedPlaylistTracks)
+        lastWave=map(lastWave)
+        NativePlayer.shared.applyCatalogMetadata(updates)
+        saveSessionSnapshot()
+    }
+    private func syncPublishedCatalog(_ revision:Int?) {
+        guard let revision, revision >= 0, account != nil, hasNetworkPath, !deviceLimitReached else { return }
+        let scope=catalogVisibilityScope, generation=sessionGeneration
+        let state=catalogSyncSnapshot()
+        guard revision != state.cursor else { return }
+        if catalogSyncTaskScope == scope && catalogSyncTask != nil { return }
+        catalogSyncTask?.cancel()
+        catalogSyncTaskScope=scope
+        catalogSyncTask=Task { [weak self] in
+            guard let self else { return }
+            defer { if self.catalogSyncTaskScope == scope { self.catalogSyncTask=nil } }
+            var cursor=state.cursor
+            var snapshot=state
+            var didChange=false, aliasesChanged=false
+            do {
+                for _ in 0..<12 {
+                    let page:CatalogSyncPage=try await self.api.request("/api/catalog-cms/sync?after="+String(cursor),timeout:10,retry:false)
+                    guard !Task.isCancelled,self.sessionGeneration==generation,self.catalogVisibilityScope==scope else { return }
+                    if page.reset { snapshot=CatalogSyncState(); aliasesChanged=true }
+                    if page.alias_revision != snapshot.aliasRevision { aliasesChanged=true; snapshot.aliasRevision=page.alias_revision }
+                    var updates:[String:Track]=[:]
+                    var refreshLyrics=false
+                    for entry in page.changes {
+                        if var track=entry.track {
+                            track.catalog_revision=entry.revision
+                            snapshot.tracks[entry.id]=track
+                            updates[entry.id]=track
+                        } else { snapshot.tracks.removeValue(forKey:entry.id) }
+                        if entry.lyrics_revision > 0 {
+                            let old=await LyricsDisk.shared.requiredRevision(self.origin,entry.id)
+                            await LyricsDisk.shared.markRevision(entry.lyrics_revision,self.origin,entry.id)
+                            if entry.id == self.clock.id && entry.lyrics_revision > old { refreshLyrics=true }
+                        }
+                    }
+                    guard !Task.isCancelled,self.sessionGeneration==generation,self.catalogVisibilityScope==scope else { return }
+                    let search=Set(page.hidden_search), recs=Set(page.hidden_recommendations)
+                    didChange = didChange || !page.changes.isEmpty || search != self.catalogHidden("search") || recs != self.catalogHidden("recommendations")
+                    UserDefaults.standard.set(Array(search),forKey:"nw-catalog-visibility|"+scope+"|search")
+                    UserDefaults.standard.set(Array(recs),forKey:"nw-catalog-visibility|"+scope+"|recommendations")
+                    snapshot.cursor=page.cursor
+                    self.catalogSyncState=snapshot
+                    self.applyCatalogUpdates(updates)
+                    if refreshLyrics { self.lyrics.select(self.clock.current,api:self.api,origin:self.origin,online:true) }
+                    if let data=try? JSONEncoder().encode(snapshot) { _ = LocalFirstCache.shared.write(data,key:"catalog-sync|"+scope) }
+                    cursor=page.cursor
+                    if !page.has_more { break }
+                }
+                if didChange || aliasesChanged {
+                    self.searchCache.removeAll(); self.searchCompletedAt.removeAll()
+                    self.artistSearchCache.removeAll(); self.artistSearchCompletedAt.removeAll()
+                    self.playlistVerifiedAt.removeAll(); self.librarySearchIndexScope=""
+                    self.cancelWavePreparation()
+                    self.results.removeAll{ self.catalogHidden("search").contains($0.id) }
+                    if self.screen == .search { self.search() }
+                }
+                // Artist-wide aliases can affect records never individually edited.
+                if aliasesChanged { await self.refresh(forceCatalog:true) }
+            } catch { /* Retry from the last successful page on the next existing connection probe. */ }
+        }
+    }
     private struct CatalogVisibility: Decodable {
         let revision: Int
         let hidden_search: [String]
@@ -793,7 +907,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             favoriteTrackDetails = []
             return
         }
-        favoriteTrackDetails = Array(decoded.prefix(1200))
+        favoriteTrackDetails = catalogUpdated(Array(decoded.prefix(1200)))
     }
 
     private func persistFavoriteTrackDetails() {
@@ -908,7 +1022,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         if legacy != nil, LocalFirstCache.shared.write(data, key: key) {
             UserDefaults.standard.removeObject(forKey: legacyKey)
         }
-        catalog = cache.tracks
+        catalog = catalogUpdated(cache.tracks)
         likes = Set(cache.likes)
         if account?.id == owner {
             // Session snapshots already preserve the displayed newest-first order.
@@ -927,7 +1041,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
         }
         playlists = cache.playlists
-        lastWave = cache.wave
+        lastWave = catalogUpdated(cache.wave)
     }
     private var snapshotSaveTask: Task<Void, Never>?
     private func saveSessionSnapshot() {
@@ -1080,6 +1194,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     }
                 }
                 self.markServerReachable()
+                self.syncPublishedCatalog(identity.catalog_revision)
                 self.prepareNextWaveIfNeeded()
                 if (wasOffline || changedAccount) && self.account != nil &&
                     Date().timeIntervalSince(self.lastConnectionRefresh) > 30 {
@@ -1376,7 +1491,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         let localOnly = offlineOnly || deviceLimitReached
         let local = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let items = memory.tracks.compactMap { track -> Track? in
-            if localOnly { return local[track.id] }; return track
+            if localOnly { return local[track.id] }; return catalogUpdated([track]).first
         }
         let eligible = memory.holidayWave == true ? items.filter(HolidayWave.matches) : items
         guard let selected = eligible.first(where: { $0.id == memory.id }) ?? (localOnly ? eligible.first : nil) else { return }
@@ -1587,7 +1702,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     let value: TrackResult = try await client.request("/api/tracks", timeout: 15)
                     guard current() else { return }
                     let previous = self.favoriteDisplayTracks
-                    self.catalog = value.tracks
+                    self.catalog = self.catalogUpdated(value.tracks)
                     self.lastCatalogRefreshScope = scope
                     self.lastCatalogRefreshUptime = ProcessInfo.processInfo.systemUptime
                     // Keep liked tracks that temporarily disappear from the catalog.
@@ -1819,7 +1934,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             }.value
             guard !Task.isCancelled, librarySearchIndexScope == scope else { return }
             indexedPlaylistIDs = Set(loaded.map(\.id))
-            indexedPlaylistTracks = loaded
+            indexedPlaylistTracks = catalogUpdated(loaded)
             if screen == .search && query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
                 search()
             }
@@ -2733,7 +2848,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         guard let key = playlistCacheKey(id),
               let data = LocalFirstCache.playlists.read(origin.absoluteString + "|" + key)
                   ?? UserDefaults.standard.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode([Track].self, from: data)
+        return (try? JSONDecoder().decode([Track].self, from: data)).map { catalogUpdated($0) }
     }
 
     private func persistPlaylistTracks(_ tracks: [Track], playlist id: String, fromServer: Bool = false, version: Int? = nil) {
@@ -3169,7 +3284,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             guard let raw = try? OfflineStore.operation(["op": "listAll"], origin: server) else { return nil }
             func decode(_ key: String) -> [Track]? {
                 guard let data = try? JSONSerialization.data(withJSONObject: raw[key] ?? []) else { return nil }
-                return try? JSONDecoder().decode([Track].self, from: data)
+                return (try? JSONDecoder().decode([Track].self, from: data)).map { catalogUpdated($0) }
             }
             return (decode("tracks"), decode("damaged"))
         }.value

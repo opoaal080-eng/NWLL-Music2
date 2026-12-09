@@ -122,6 +122,16 @@ actor LyricsDisk {
         return nil
     }
 
+    // Persist the announced edit revision; keep the old text only as an offline fallback.
+    func markRevision(_ revision: Int, _ origin: URL, _ id: String) {
+        let marker = "nw-lyric-revision|" + key(origin,id)
+        if revision > UserDefaults.standard.integer(forKey: marker) {
+            UserDefaults.standard.set(revision, forKey: marker)
+        }
+    }
+    func requiredRevision(_ origin: URL, _ id: String) -> Int {
+        UserDefaults.standard.integer(forKey: "nw-lyric-revision|" + key(origin,id))
+    }
     // Plain lyrics can be shown immediately while a richer, timed version
     // is fetched in the background. Throttle unsuccessful upgrades per track.
     func shouldRefreshTiming(_ origin: URL, _ id: String) -> Bool {
@@ -137,17 +147,21 @@ actor LyricsDisk {
     func set(_ lyrics: Lyrics, _ origin: URL, _ id: String) {
         guard lyrics.status == "found" || lyrics.status == "instrumental" else { return }
         var archived = lyrics
+        let required = requiredRevision(origin,id)
+        guard (lyrics.catalog_lyrics_revision ?? 0) >= required else { return }
+        let oldVersion = recent[key(origin,id)] ?? (try? file(origin,id,directory:.applicationSupportDirectory)).flatMap(read)
+        let authoritative = (lyrics.catalog_lyrics_revision ?? 0) > (oldVersion?.catalog_lyrics_revision ?? 0)
         if archived.status == "found" {
             // Keep both plain and synced representations when a server update
             // includes only one of them. Timed rows supply a plain fallback.
             let old = recent[key(origin, id)] ??
                 (try? file(origin, id, directory: .applicationSupportDirectory)).flatMap(read)
-            if archived.plain?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            if !authoritative && (archived.plain?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
                 archived.plain = old?.plain
             }
             // Never downgrade line timestamps or word-level timings when
             // the server later returns only plain or less precise lyrics.
-            if let oldLines = old?.lines, !oldLines.isEmpty {
+            if !authoritative, let oldLines = old?.lines, !oldLines.isEmpty {
                 let oldWords = oldLines.reduce(0) { $0 + ($1.words?.count ?? 0) }
                 let newWords = archived.lines?.reduce(0) {
                     $0 + ($1.words?.count ?? 0)
@@ -202,9 +216,11 @@ actor LyricsDisk {
             // The complete Lyrics Codable payload includes line timecodes and
             // the optional per-word start/end timestamps.
             var cached = cacheEnabled ? await LyricsDisk.shared.get(origin, track.id) : nil
+            let required = cacheEnabled ? await LyricsDisk.shared.requiredRevision(origin,track.id) : 0
             guard !Task.isCancelled, trackID == track.id else { return }
             if let embedded = track._offline_lyrics,
-               embedded.status == "found" || embedded.status == "instrumental" {
+               (embedded.status == "found" || embedded.status == "instrumental"),
+               (embedded.catalog_lyrics_revision ?? 0) >= required {
                 if cacheEnabled {
                     await LyricsDisk.shared.set(embedded, origin, track.id)
                     cached = await LyricsDisk.shared.get(origin, track.id) ?? embedded
@@ -215,14 +231,15 @@ actor LyricsDisk {
             guard !Task.isCancelled, trackID == track.id else { return }
             if let cached { value = cached }
             let hasTiming = !(cached?.lines?.isEmpty ?? true)
-            if hasTiming || cached?.status == "instrumental" { return }
+            let stale = required > (cached?.catalog_lyrics_revision ?? 0)
+            if !stale && (hasTiming || cached?.status == "instrumental") { return }
             guard online, !track.id.hasPrefix("local_") else {
                 if cached == nil {
                     value = Lyrics(status: "not_found", message: "Текст не сохранён на устройстве")
                 }
                 return
             }
-            if cached != nil && cacheEnabled {
+            if !stale && cached != nil && cacheEnabled {
                 let shouldRefresh = await LyricsDisk.shared.shouldRefreshTiming(origin, track.id)
                 if !shouldRefresh { return }
             }
@@ -230,7 +247,7 @@ actor LyricsDisk {
                 for _ in 0..<20 {
                     let result = try await api.fetchLyrics(track.id)
                     guard !Task.isCancelled, trackID == track.id else { return }
-                    if result.searching || result.status == "unavailable" {
+                    if result.searching || result.status == "unavailable" || (result.catalog_lyrics_revision ?? 0) < required {
                         if cached == nil { value = result }
                         try await sleep(max(2, min(60, result.retry_after ?? 3)))
                         continue
@@ -244,7 +261,7 @@ actor LyricsDisk {
                         } else {
                             value = result
                         }
-                    } else if cached == nil {
+                    } else if cached == nil || stale {
                         value = result
                     }
                     return
@@ -260,10 +277,12 @@ actor LyricsDisk {
     func preload(_ tracks: [Track], api: MusicAPI, origin: URL) async {
         for track in tracks.prefix(3) where !track.id.hasPrefix("local_") {
             let cached = await LyricsDisk.shared.get(origin, track.id)
-            if cached?.status == "instrumental" || !(cached?.lines?.isEmpty ?? true) {
+            let required = await LyricsDisk.shared.requiredRevision(origin,track.id)
+            let stale = required > (cached?.catalog_lyrics_revision ?? 0)
+            if !stale && (cached?.status == "instrumental" || !(cached?.lines?.isEmpty ?? true)) {
                 continue
             }
-            if cached != nil {
+            if !stale && cached != nil {
                 let shouldRefresh = await LyricsDisk.shared.shouldRefreshTiming(origin, track.id)
                 if !shouldRefresh { continue }
             }
