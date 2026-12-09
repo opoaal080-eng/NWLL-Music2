@@ -48,7 +48,7 @@ final class NightwellDialog extends Dialog {
         shell=new BoundedColumn(getContext());shell.setOrientation(LinearLayout.VERTICAL);shell.setPadding(dp(20),dp(12),dp(20),dp(16));shell.setClipToPadding(false);
         if(artistStyle){
             int[] colors;
-            switch(NightwellMaterial.theme(getContext())){case "vice":colors=new int[]{0xff241238,0xff10091c,0xff000000};break;case "winter":colors=new int[]{0xff10241d,0xff091511,0xff000000};break;default:colors=new int[]{0xff090b10,0xff000000,0xff000000};}
+            switch(NightwellMaterial.theme(getContext())){case "vice":colors=new int[]{0xff241238,0xff10091c,0xff000000};break;case "winter":colors=new int[]{0xff10241d,0xff091511,0xff000000};break;case "terminal":colors=NightwellMaterial.sheetColors(getContext());break;default:colors=new int[]{0xff090b10,0xff000000,0xff000000};}
             shell.setBackground(NightwellMaterial.shape(getContext(),colors,30));
         }else shell.setBackground(NightwellMaterial.sheet(getContext(),40));
         View handle=new View(getContext());handle.setBackground(shape(0xff56575c,3));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);shell.addView(handle,hp);
@@ -74,11 +74,12 @@ final class NightwellDialog extends Dialog {
             LinearLayout actions=column();actions.setPadding(0,dp(10),0,0);
             for(int which:new int[]{BUTTON_POSITIVE,BUTTON_NEUTRAL,BUTTON_NEGATIVE}){
                 Action action=spec.actions.get(which);if(action==null)continue;Button button=new Button(getContext());button.setAllCaps(false);button.setText(action.label);button.setTextSize(15);button.setTypeface(Typeface.DEFAULT,Typeface.BOLD);button.setIncludeFontPadding(false);button.setGravity(Gravity.CENTER);button.setPadding(dp(12),dp(8),dp(12),dp(8));button.setMinHeight(dp(46));button.setMinimumHeight(dp(46));button.setElevation(0);button.setStateListAnimator(null);
-                int accent=NightwellThemeView.accent(getContext().getSharedPreferences("appearance",Context.MODE_PRIVATE).getString("nw-appearance-theme","standard"));
+                int accent=NightwellMaterial.accent(getContext());
                 button.setTextColor(which==BUTTON_POSITIVE?Color.BLACK:0xffe5e5ea);button.setBackground(touch(which==BUTTON_POSITIVE?accent:0x18ffffff,23));
                 button.setOnClickListener(v->{dismiss();if(action.listener!=null)action.listener.onClick(this,which);});buttons.put(which,button);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);if(actions.getChildCount()>0)lp.topMargin=dp(8);actions.addView(button,lp);
             }shell.addView(actions,new LinearLayout.LayoutParams(-1,-2));
         }
+        TerminalAppearance.typography(shell);
         setContentView(shell);
         Window window=getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.40f);window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);window.setNavigationBarColor(0xff111216);if(!artistStyle)NightwellGlass.install(window,shell,40);}
     }

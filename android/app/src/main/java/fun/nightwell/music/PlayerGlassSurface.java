@@ -9,7 +9,8 @@ final class PlayerGlassSurface extends StateListDrawable{
     private static GradientDrawable shape(Context c,int r,boolean pressed){
         String theme=NightwellMaterial.theme(c);
         int[] colors;
-        if("vice".equals(theme))colors=pressed?new int[]{0x99483368,0x77312049}:new int[]{0x55483368,0x33231a38};
+        if("terminal".equals(theme))colors=NightwellMaterial.controlColors(c,pressed);
+        else if("vice".equals(theme))colors=pressed?new int[]{0x99483368,0x77312049}:new int[]{0x55483368,0x33231a38};
         else if("winter".equals(theme))colors=pressed?new int[]{0x99505f52,0x77314038}:new int[]{0x55485c4b,0x33314038};
         else colors=pressed?new int[]{0x70ffffff,0x33ffffff}:new int[]{0x30ffffff,0x12ffffff};
         GradientDrawable d=NightwellMaterial.shape(c,colors,r);
