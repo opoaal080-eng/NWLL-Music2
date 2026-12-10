@@ -4112,6 +4112,20 @@ struct NightwellNativeTransfer: View {
     @State private var transferCommitName: String?
     @State private var transferCommitIDs: [String]?
     @State private var alreadySavedIDs: Set<String> = []
+    @State private var manualSelection: TransferMissingSelection?
+    @State private var transferCatalogData: Data?
+    @State private var remoteAttempted: Set<Int> = []
+    @State private var transferScope: String?
+    @State private var manualApplying = false
+    private struct Draft: Codable {
+        let job: ImportJob
+        let rows: Data
+        let playlistID: String?
+        let commitName: String?
+        let commitIDs: [String]?
+        let savedIDs: [String]
+        let attempted: [Int]
+    }
     private let activeStates: Set<String> = ["reading", "matching", "saving"]
     struct ImportJob: Codable {
         struct MatchedItem: Codable {
@@ -4194,23 +4208,14 @@ struct NightwellNativeTransfer: View {
                             if !missing.isEmpty {
                                 DisclosureGroup("Не найдено: \(missing.count)") {
                                     VStack(alignment: .leading, spacing: 8) {
-                                        ForEach(Array(missing.enumerated()), id: \.offset) { _, entry in
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(entry.artist + " — " + entry.title)
-                                                    .font(.subheadline)
-                                                if let reason = entry.reason, !reason.isEmpty {
-                                                    Text(reason).font(.caption2).foregroundStyle(.secondary)
-                                                }
-                                            }
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        }
+                                        missingRows(job)
                                         if !activeStates.contains(job.state), job.id == matchingJobID, transferCommitIDs == nil {
                                             Button {
                                                 transferTask?.cancel()
                                                 transferTask = Task { await start(retryMissing:true) }
                                             } label: {
                                                 Label("Поиск в источниках (до 10 треков)", systemImage:"arrow.clockwise")
-                                            }.disabled(busy || saving)
+                                            }.disabled(busy || saving || manualApplying)
                                         }
                                         ShareLink(item: missing.map { $0.artist + " — " + $0.title }.joined(separator: "\n")) {
                                             Label("Поделиться списком ненайденных", systemImage: "square.and.arrow.up")
@@ -4219,7 +4224,7 @@ struct NightwellNativeTransfer: View {
                                     }.padding(.top, 8)
                                 }.tint(.white)
                             }
-                            if (job.state == "ready" || job.state == "error") && job.matched > 0 && job.id == matchingJobID {
+                            if (job.state == "ready" || job.state == "error" || job.state == "cancelled") && job.matched > 0 && job.id == matchingJobID {
                                 Button(saving ? "Добавляем…" : "Добавить") {
                                     transferTask = Task { await commit() }
                                 }.buttonStyle(.borderedProminent).tint(Color(white: 0.24)).foregroundStyle(.white).disabled(busy || saving)
@@ -4284,6 +4289,12 @@ struct NightwellNativeTransfer: View {
             .navigationTitle("Перенос")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Закрыть") { dismiss() } }; ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Скрыть клавиатуру") { nameFieldFocused = false } } }
+            .sheet(item: $manualSelection) { item in
+                TransferManualSearchSheet(selection: item, cachedCatalog: transferCatalogData,
+                    choose: { track in try await chooseMissing(item, track: track) },
+                    skip: { skipMissing(item) })
+                    .environmentObject(store)
+            }
             .sheet(isPresented: $showingFile) {
                 NightwellImportFilePicker { result in
                     switch result {
@@ -4306,6 +4317,100 @@ struct NightwellNativeTransfer: View {
                 .ignoresSafeArea()
             }
         }.preferredColorScheme(.dark)
+    }
+    private var draftKey: String { historyKey + "|draft" }
+    private func canEdit(_ entry: ImportJob) -> Bool {
+        entry.id == matchingJobID && transferScope == historyKey && !busy && !saving && !manualApplying &&
+            !activeStates.contains(entry.state) && (transferCommitIDs == nil || draftPlaylistID != nil)
+    }
+    @ViewBuilder private func missingRows(_ entry: ImportJob) -> some View {
+        ForEach(Array((entry.items ?? []).enumerated()), id: \.offset) { index, item in
+            if item.track_id == nil {
+                if canEdit(entry) && matchedItems.indices.contains(index) {
+                    Button {
+                        manualSelection = TransferMissingSelection(index: index, jobID: entry.id,
+                            title: item.title, artist: item.artist,
+                            duration: (matchedItems[index]["duration"] as? NSNumber)?.doubleValue)
+                    } label: {
+                        HStack(spacing: 12) {
+                            missingLabel(item)
+                            Spacer()
+                            Image(systemName: "magnifyingglass").font(.subheadline.weight(.semibold))
+                        }.padding(10).nightwellLiquidGlass(14)
+                    }.buttonStyle(.plain)
+                } else { missingLabel(item) }
+            }
+        }
+    }
+    private func missingLabel(_ item: ImportJob.MatchedItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(item.title).font(.subheadline.weight(.semibold))
+            Text(item.artist).font(.caption).foregroundStyle(.secondary)
+            if let reason = item.reason, !reason.isEmpty { Text(reason).font(.caption2).foregroundStyle(.secondary) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func persistDraft(_ entry: ImportJob) {
+        guard entry.id == matchingJobID, transferScope == historyKey, !matchedItems.isEmpty,
+              let rows = try? JSONSerialization.data(withJSONObject: matchedItems) else { return }
+        let snapshot = Draft(job: entry, rows: rows, playlistID: draftPlaylistID,
+            commitName: transferCommitName, commitIDs: transferCommitIDs,
+            savedIDs: Array(alreadySavedIDs), attempted: Array(remoteAttempted))
+        if let data = try? JSONEncoder().encode(snapshot) { UserDefaults.standard.set(data, forKey: draftKey) }
+    }
+    private func restoreDraft() {
+        guard job == nil, let data = UserDefaults.standard.data(forKey: draftKey),
+              let snapshot = try? JSONDecoder().decode(Draft.self, from: data),
+              let rows = try? JSONSerialization.jsonObject(with: snapshot.rows) as? [[String: Any]],
+              !rows.isEmpty else { return }
+        transferScope = historyKey
+        matchingJobID = snapshot.job.id; job = snapshot.job; matchedItems = rows
+        draftPlaylistID = snapshot.playlistID; transferCommitName = snapshot.commitName
+        transferCommitIDs = snapshot.commitIDs; alreadySavedIDs = Set(snapshot.savedIDs)
+        remoteAttempted = Set(snapshot.attempted); name = snapshot.job.name ?? name
+        if activeStates.contains(snapshot.job.state) {
+            refreshManualSummary(message: "Перенос восстановлен. Можно продолжить.")
+        }
+    }
+    private func refreshManualSummary(message: String? = nil) {
+        let items = matchedItems.map { row in ImportJob.MatchedItem(title: row["title"] as? String ?? "",
+            artist: row["artist"] as? String ?? "", track_id: row["track_id"] as? String, reason: row["reason"] as? String) }
+        let count = items.filter { $0.track_id != nil }.count
+        let state = draftPlaylistID != nil ? "done" : transferCommitIDs != nil ? "error" : "ready"
+        job = currentJob(state: state, progress: items.count, total: items.count, matched: count,
+            saved: alreadySavedIDs.count, message: message ?? "Найдено \(count) из \(items.count)", items: items)
+        if let job { remember(job) }
+    }
+    private func chooseMissing(_ selection: TransferMissingSelection, track: Track) async throws {
+        guard let job, job.id == selection.jobID, canEdit(job),
+              matchedItems.indices.contains(selection.index),
+              matchedItems[selection.index]["track_id"] as? String == nil else {
+            throw APIError(message: "Этот перенос уже изменился.")
+        }
+        manualApplying = true
+        defer { manualApplying = false }
+        let scope = historyKey
+        if let playlistID = draftPlaylistID {
+            let target = Playlist(id: playlistID, name: transferCommitName ?? name)
+            guard await store.addCollectionTracks([track], to: target) == 1 else {
+                throw APIError(message: "Не удалось добавить трек. Проверь подключение и повтори.")
+            }
+            guard scope == historyKey, matchingJobID == selection.jobID else { throw CancellationError() }
+            alreadySavedIDs.insert(track.id)
+        }
+        matchedItems[selection.index]["track_id"] = track.id
+        matchedItems[selection.index]["found_title"] = track.title
+        matchedItems[selection.index]["found_artist"] = track.artist
+        matchedItems[selection.index]["match_method"] = "manual"
+        matchedItems[selection.index].removeValue(forKey: "match_ambiguous")
+        matchedItems[selection.index].removeValue(forKey: "manual_skipped")
+        matchedItems[selection.index].removeValue(forKey: "reason")
+        refreshManualSummary(message: draftPlaylistID == nil ? "Трек выбран. Нажми «Добавить», чтобы сохранить плейлист." : "Трек добавлен в сохранённый плейлист.")
+    }
+    private func skipMissing(_ selection: TransferMissingSelection) {
+        guard let job, job.id == selection.jobID, canEdit(job), matchedItems.indices.contains(selection.index) else { return }
+        matchedItems[selection.index]["manual_skipped"] = true
+        matchedItems[selection.index]["reason"] = "Пропущено вручную. Можно выбрать трек позже."
+        refreshManualSummary()
     }
     private func updateETA(_ job: ImportJob) {
         let progress = job.state == "saving" ? job.saved : job.progress
@@ -4335,12 +4440,14 @@ struct NightwellNativeTransfer: View {
     private func refreshHistory() async {
         guard let data = UserDefaults.standard.data(forKey: historyKey),
               let saved = try? JSONDecoder().decode([ImportJob].self, from: data) else {
-            history = []; historyError = ""; return
+            history = []; historyError = ""; restoreDraft(); return
         }
         history = saved
         historyError = ""
+        restoreDraft()
     }
     private func remember(_ entry: ImportJob) {
+        persistDraft(entry)
         let summary = ImportJob(id: entry.id, state: entry.state, total: entry.total,
                                 progress: entry.progress, matched: entry.matched, saved: entry.saved,
                                 message: entry.message, name: entry.name, items: nil)
@@ -4357,14 +4464,16 @@ struct NightwellNativeTransfer: View {
                   matched: matched, saved: saved, message: message, name: name, items: items ?? job?.items)
     }
     private func start(retryMissing: Bool = false) async {
-        guard !busy, !saving else { return }
+        guard !busy, !saving, !manualApplying else { return }
         if retryMissing {
-            guard job?.id == matchingJobID, !matchedItems.isEmpty else { return }
+            guard job?.id == matchingJobID, !matchedItems.isEmpty, transferCommitIDs == nil, transferScope == historyKey else { return }
         }
         busy = true
         defer { busy = false }
         errorText = ""
         if !retryMissing {
+            UserDefaults.standard.removeObject(forKey: draftKey)
+            transferScope = historyKey; remoteAttempted = []; transferCatalogData = nil
             job = nil; matchingJobID = nil; matchedItems = []; draftPlaylistID = nil; alreadySavedIDs = []; transferCommitName = nil; transferCommitIDs = nil
         }
         do {
@@ -4386,6 +4495,7 @@ struct NightwellNativeTransfer: View {
                 let client = store.api
                 let origin = store.origin
                 let localCatalog = try await client.transferCatalogV2(owner: owner)
+                transferCatalogData = localCatalog
                 guard store.account?.id == owner, store.origin == origin else { throw CancellationError() }
                 try Task.checkCancellation()
                 job = currentJob(state:"matching",progress:0,total:originals.count,matched:0,
@@ -4405,11 +4515,13 @@ struct NightwellNativeTransfer: View {
             matchedItems = matching
             let numberFound = matching.filter { $0["track_id"] as? String != nil }.count
             let unresolvedAll: [(Int,String)] = try matching.enumerated().compactMap { index,row in
-                guard row["track_id"] as? String == nil, row["match_ambiguous"] as? Bool != true else { return nil }
+                guard row["track_id"] as? String == nil, row["match_ambiguous"] as? Bool != true, row["manual_skipped"] as? Bool != true else { return nil }
                 let data = try JSONSerialization.data(withJSONObject:[row])
                 return (index,String(decoding:data,as:UTF8.self))
             }
-            let unresolved = retryMissing ? Array(unresolvedAll.prefix(10)) : []
+            var remaining = unresolvedAll.filter { !remoteAttempted.contains($0.0) }
+            if remaining.isEmpty && !unresolvedAll.isEmpty { remoteAttempted.removeAll(); remaining = unresolvedAll }
+            let unresolved = retryMissing ? Array(remaining.prefix(10)) : []
             job = currentJob(state:"matching",progress:numberFound,total:matching.count,matched:numberFound,
                              message:"Ищем недостающие треки в источниках")
             let client = store.api
@@ -4436,6 +4548,7 @@ struct NightwellNativeTransfer: View {
                     for try await (index,data) in group {
                         if let result = try JSONSerialization.jsonObject(with:data) as? [String:Any] { matching[index] = result }
                         matchedItems = matching
+                        remoteAttempted.insert(index)
                     }
                 }
                 let count = matching.filter { $0["track_id"] as? String != nil }.count
@@ -4472,7 +4585,7 @@ struct NightwellNativeTransfer: View {
         }
     }
     private func commit() async {
-        guard let current = job, current.id == matchingJobID, !busy, !saving,
+        guard let current = job, current.id == matchingJobID, transferScope == historyKey, !busy, !saving, !manualApplying, draftPlaylistID == nil,
               current.matched > 0, !matchedItems.isEmpty else { return }
         saving = true
         defer { saving = false }
@@ -4492,26 +4605,205 @@ struct NightwellNativeTransfer: View {
             }
             transferCommitIDs = ids
             transferCommitName = title
+            if let job { persistDraft(job) }
             let result: TransferCommitV2 = try await client.request("/api/v2/transfer/commit", method: "POST",
                 body: ["name": title, "request_id": current.id, "track_ids": ids], timeout: 45, retry: false)
             guard store.account?.id == owner, store.origin == origin else { throw CancellationError() }
             draftPlaylistID = result.id
             alreadySavedIDs = Set(result.track_ids)
-            job = currentJob(state: "done", progress: current.total, total: current.total,
-                matched: current.matched, saved: result.saved,
-                message: "Плейлист готов. Добавлено \(result.saved). Недоступно: \(result.rejected.count).")
-            if let job { remember(job) }
+            let rejected = Set(result.rejected)
+            for i in matchedItems.indices {
+                if let id = matchedItems[i]["track_id"] as? String, rejected.contains(id) {
+                    matchedItems[i]["track_id"] = NSNull()
+                    matchedItems[i]["reason"] = "Запись больше недоступна. Выбери замену."
+                }
+            }
+            refreshManualSummary(message: "Плейлист готов. Добавлено \(result.saved). Недоступно: \(result.rejected.count).")
             await store.refresh(forceCatalog: false)
         } catch {
             errorText = error.localizedDescription
             job = currentJob(state: "error", progress: current.total, total: current.total,
                              matched: current.matched, saved: alreadySavedIDs.count,
                              message: "Сохранение прервано. Можно повторить.")
+            if let job { remember(job) }
         }
     }
     private func cancel() {
         transferTask?.cancel()
         errorText = "Перенос остановлен"
+    }
+}
+
+
+private struct TransferMissingSelection: Identifiable {
+    let index: Int
+    let jobID: String
+    let title: String
+    let artist: String
+    let duration: Double?
+    var id: String { jobID + "|" + String(index) }
+}
+
+private struct TransferManualSearchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: MusicStore
+    @Environment(\.nightwellAppearance) private var appearance
+    let selection: TransferMissingSelection
+    let cachedCatalog: Data?
+    let choose: (Track) async throws -> Void
+    let skip: () -> Void
+    @State private var query: String
+    @State private var catalogData: Data?
+    @State private var tracks: [Track] = []
+    @State private var working = false
+    @State private var saving = false
+    @State private var note = ""
+    @State private var searchTask: Task<Void, Never>?
+    init(selection: TransferMissingSelection, cachedCatalog: Data?,
+         choose: @escaping (Track) async throws -> Void, skip: @escaping () -> Void) {
+        self.selection = selection; self.cachedCatalog = cachedCatalog
+        self.choose = choose; self.skip = skip
+        _query = State(initialValue: selection.artist + " " + selection.title)
+        _catalogData = State(initialValue: cachedCatalog)
+    }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 15) {
+                    Text("Исходный трек").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(selection.title).font(.title2.bold())
+                        Text(selection.artist).foregroundStyle(.secondary)
+                        if let duration = selection.duration, duration > 0 {
+                            Text(Self.durationText(duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    TextField("Название или исполнитель", text: $query)
+                        .padding(13).nightwellLiquidGlass(16)
+                        .submitLabel(.search).onSubmit { launch(remote: false) }
+                        .disabled(saving)
+                    HStack(spacing: 8) {
+                        Button { launch(remote: false) } label: {
+                            Label("В каталоге", systemImage: "magnifyingglass").frame(maxWidth: .infinity).padding(10)
+                        }.nightwellLiquidGlass(16)
+                        Button { launch(remote: true) } label: {
+                            Label("В источниках", systemImage: "globe").frame(maxWidth: .infinity).padding(10)
+                        }.nightwellLiquidGlass(16)
+                    }.buttonStyle(.plain).disabled(saving || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if working || saving { ProgressView(saving ? "Добавляем трек…" : "Ищем…").tint(.white) }
+                    if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
+                    ForEach(tracks) { track in
+                        Button {
+                            guard !saving else { return }
+                            searchTask?.cancel()
+                            working = false
+                            saving = true
+                            Task {
+                                defer { saving = false }
+                                do { try await choose(track); dismiss() }
+                                catch { note = error.localizedDescription }
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                    Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                    if let duration = track.duration, duration > 0 {
+                                        Text(Self.durationText(duration)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: "plus.circle").font(.title3)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                             .nightwellLiquidGlass(16)
+                        }.buttonStyle(.plain).disabled(saving || working)
+                    }
+                    Button("Пропустить этот трек") { skip(); dismiss() }
+                        .font(.subheadline).foregroundStyle(.secondary).disabled(saving)
+                }.padding(20)
+            }
+            .background { NightwellThemedBackground { Color(red: 0.045, green: 0.045, blue: 0.052) }.ignoresSafeArea() }
+            .navigationTitle("Найти вручную").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Закрыть") { dismiss() }.disabled(saving) } }
+            .task { launch(remote: false) }
+            .onDisappear { searchTask?.cancel() }
+        }.preferredColorScheme(.dark).tint(appearance.accent)
+    }
+    private static func durationText(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0, seconds < 86400 else { return "" }
+        let value = Int(seconds)
+        return String(format: "%d:%02d", value / 60, value % 60)
+    }
+    private func launch(remote: Bool) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, q.count <= 600, !saving else { return }
+        searchTask?.cancel()
+        let owner = store.account?.id, origin = store.origin, client = store.api
+        let ticket = UUID()
+        searchID = ticket
+        working = true; note = ""; tracks = []
+        searchTask = Task {
+            defer { if searchID == ticket { working = false } }
+            do {
+                guard let owner else { throw APIError(message: "Войди в аккаунт.") }
+                if remote {
+                    let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
+                    let encoded = q.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+                    var found: [Track] = []
+                    var seen = Set<String>()
+                    var pending = false
+                    for attempt in 0..<3 {
+                        try Task.checkCancellation()
+                        let response: TrackResult = try await client.request("/api/tracks?q=" + encoded, timeout: 12, retry: false)
+                        for track in response.tracks where seen.insert(track.id).inserted { found.append(track) }
+                        pending = response.search_pending == true
+                        if !pending { break }
+                        if attempt < 2 { try await Task.sleep(nanoseconds: 2_000_000_000) }
+                    }
+                    try Task.checkCancellation()
+                    guard searchID == ticket, store.account?.id == owner, store.origin == origin else { return }
+                    tracks = Array(found.prefix(60))
+                    note = pending ? "Источники ещё ищут. Можно повторить запрос." : (tracks.isEmpty ? "Не найдено. Измени запрос." : "Выбери нужную запись.")
+                } else {
+                    let data: Data
+                    if let catalogData { data = catalogData }
+                    else { data = try await client.transferCatalogV2(owner: owner) }
+                    try Task.checkCancellation()
+                    guard searchID == ticket, store.account?.id == owner, store.origin == origin else { return }
+                    catalogData = data
+                    let worker = Task.detached(priority: .userInitiated) { try Self.localResults(data, query: q) }
+                    let found = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                    try Task.checkCancellation()
+                    guard searchID == ticket, store.account?.id == owner, store.origin == origin else { return }
+                    tracks = found
+                    note = tracks.isEmpty ? "В локальном каталоге нет совпадений. Попробуй изменить запрос или поискать в источниках." : "Выбери нужную запись."
+                }
+            } catch is CancellationError {} catch {
+                if searchID == ticket { note = error.localizedDescription }
+            }
+        }
+    }
+    @State private var searchID = UUID()
+    private nonisolated static func localResults(_ data: Data, query: String) throws -> [Track] {
+        let q = TransferText.key(query)
+        let words = q.split(separator: " ").map(String.init)
+        guard !words.isEmpty else { return [] }
+        let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
+        var ranked: [(Int, Int)] = []
+        for (i, row) in rows.enumerated() {
+            if i.isMultiple(of: 128) { try Task.checkCancellation() }
+            let title = TransferText.key(row["title"] as? String ?? "")
+            let artist = TransferText.key(row["artist"] as? String ?? "")
+            let other = TransferText.key(row["metadata_artist"] as? String ?? "")
+            let text = artist + " " + title + " " + other
+            let hit = words.filter { text.contains($0) }.count
+            guard hit == words.count else { continue }
+            let score = title == q ? 120 : artist + " " + title == q || title + " " + artist == q ? 140 : text.contains(q) ? 100 : 70
+            ranked.append((score, i))
+        }
+        ranked.sort { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 > $1.0 }
+        let result = ranked.prefix(60).map { rows[$0.1] }
+        return try JSONDecoder().decode([Track].self, from: JSONSerialization.data(withJSONObject: result))
     }
 }
 
