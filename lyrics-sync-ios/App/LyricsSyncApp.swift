@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 import WhisperKit
 import UIKit
 
-private let accent = Color(red:0.72,green:0.63,blue:1)
-private let surface = Color(red:0.105,green:0.105,blue:0.15)
+private let accent = Color(red:0.70,green:0.54,blue:0.98)
+private let surface = Color.white.opacity(0.055)
 
 @main struct LyricsSyncApp: App {
     var body: some Scene { WindowGroup { MainView().preferredColorScheme(.dark) } }
@@ -27,6 +27,13 @@ struct SavedProject: Codable {
     @Published var vocalName: String?
     @Published var status = "Импортируй трек и вставь текст."
     @Published var busy = false
+    @Published var modelPhase: String? = nil
+    @Published var modelFraction = 0.0
+    @Published var modelFiles = 0
+    @Published var modelFileTotal = 0
+    @Published var modelBytes: Int64 = 0
+    @Published var readyModels: Set<String> = []
+    private var downloadID = UUID()
     @Published var importingAudio = false
     @Published var importError: String?
     @Published var playing = false
@@ -54,6 +61,84 @@ struct SavedProject: Codable {
             }
         }
         restore()
+        refreshReadyModels()
+    }
+    private var modelRoot: URL { folder.appendingPathComponent("Models", isDirectory: true) }
+    private func cacheMarker(_ variant: String) -> URL {
+        modelRoot.appendingPathComponent(variant + ".path")
+    }
+    private func cachedModel(_ variant: String) -> URL? {
+        guard let path = try? String(contentsOf: cacheMarker(variant), encoding: .utf8), !path.isEmpty else { return nil }
+        let url = modelRoot.appendingPathComponent(path, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+    private func refreshReadyModels() {
+        readyModels = Set(["large-v3-v20240930_626MB", "medium", "small"].filter { cachedModel($0) != nil })
+    }
+    private func loadModel(_ variant: String) async throws -> WhisperKit {
+        let root = modelRoot
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let token = UUID()
+        downloadID = token
+        modelFraction = 0; modelFiles = 0; modelFileTotal = 0; modelBytes = 0
+        let path: URL
+        if let local = cachedModel(variant) {
+            path = local
+            modelFraction = 1
+        } else {
+            modelPhase = "Загрузка модели"
+            status = "Скачивание нейросети на устройство"
+            let variantRoot = root.appendingPathComponent(variant, isDirectory: true)
+            try FileManager.default.createDirectory(at: variantRoot, withIntermediateDirectories: true)
+            path = try await WhisperKit.download(variant: variant, downloadBase: variantRoot) { progress in
+                let fraction = progress.fractionCompleted
+                let count = progress.completedUnitCount
+                let total = progress.totalUnitCount
+                Task { @MainActor [weak self] in
+                    guard let self, self.downloadID == token, self.modelPhase == "Загрузка модели" else { return }
+                    self.modelFraction = max(self.modelFraction, min(1, max(0, fraction)))
+                    self.modelFiles = Int(max(0, count))
+                    self.modelFileTotal = Int(max(0, total))
+                }
+            }
+            try Task<Never, Never>.checkCancellation()
+        }
+        modelFraction = 1
+        modelPhase = "Подготовка Core ML"
+        status = "Компиляция и загрузка модели. Может потребоваться токенизатор."
+        modelBytes = await Task.detached(priority: .utility) { ModelStorage.bytes(at: path) }.value
+        let tokenizer = root.appendingPathComponent("Tokenizers", isDirectory: true)
+        try FileManager.default.createDirectory(at: tokenizer, withIntermediateDirectories: true)
+        let config = WhisperKitConfig(model: variant, modelFolder: path.path, tokenizerFolder: tokenizer, verbose: false, load: true, download: false)
+        let pipe = try await WhisperKit(config)
+        try Task<Never, Never>.checkCancellation()
+        let prefix = root.standardizedFileURL.path + "/"
+        let resolved = path.standardizedFileURL.path
+        if resolved.hasPrefix(prefix) {
+            let relative = String(resolved.dropFirst(prefix.count))
+            try relative.write(to: cacheMarker(variant), atomically: true, encoding: .utf8)
+        }
+        refreshReadyModels()
+        modelPhase = nil
+        return pipe
+    }
+    func prepareModel() {
+        guard !busy, !importingAudio else { return }
+        busy = true
+        let variant = model
+        operation = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            defer { self.busy = false; self.operation = nil; self.modelPhase = nil }
+            do {
+                _ = try await self.loadModel(variant)
+                self.status = "Модель готова к работе."
+            } catch is CancellationError {
+                self.status = "Загрузка отменена."
+            } catch {
+                self.status = "Ошибка модели: \(error.localizedDescription)"
+            }
+        }
     }
     func save() {
         do {
@@ -146,10 +231,9 @@ struct SavedProject: Codable {
     }
 
     private func runSync(file: URL, source: [TimedWord], lang: String, chosen: String) async {
-        defer { busy = false; operation = nil }
+        defer { busy = false; operation = nil; modelPhase = nil }
         do {
-            let config = WhisperKitConfig(model: chosen, verbose: false)
-            let pipe = try await WhisperKit(config)
+            let pipe = try await loadModel(chosen)
             try Task<Never, Never>.checkCancellation()
             status = "Распознавание вокала на устройстве…"
             let options = DecodingOptions(language: lang, wordTimestamps: true, concurrentWorkerCount: 1)
@@ -241,11 +325,11 @@ struct MainView: View {
         VStack(spacing:0) {
             HStack {
                 VStack(alignment:.leading,spacing:4) {
-                    Text("NIGHTWELL STUDIO").font(.system(size:10,weight:.heavy,design:.monospaced)).tracking(3).foregroundStyle(accent)
-                    Text("Lyrics Sync").font(.system(size:30,weight:.bold,design:.rounded))
+                    HStack(spacing: 7) { Image("BrandLogo").resizable().scaledToFit().frame(width: 23, height: 17); Text("NIGHTWELL STUDIO").font(.system(size:10,weight:.semibold)).tracking(2.4) }.foregroundStyle(accent)
+                    Text("Lyrics Sync").font(.system(size:34,weight:.bold,design:.default)).tracking(-1.5)
                 }
                 Spacer()
-                Text("0.2").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text("0.3").font(.caption.monospaced()).foregroundStyle(.secondary).padding(10).background(surface, in: Capsule())
             }.padding(20)
             HStack(spacing:8) { tab("Проект",0,"waveform"); tab("Тайминги",1,"list.bullet"); tab("Просмотр",2,"music.note") }.padding(.horizontal,16)
             ScrollView {
@@ -256,7 +340,7 @@ struct MainView: View {
                 }.padding(16)
             }
             transport.padding(16)
-        }.background(Color(red:0.045,green:0.045,blue:0.075).ignoresSafeArea())
+        }.background(StudioBackdrop().ignoresSafeArea())
         .sheet(isPresented: $importing) {
             AudioDocumentPicker { url in
                 let isVocal = vocals
@@ -301,11 +385,43 @@ struct MainView: View {
         Button { selectedTab=index } label: {
             VStack(spacing:5) { Image(systemName:icon); Text(label).font(.caption.bold()) }.frame(maxWidth:.infinity).padding(.vertical,12)
                 .foregroundStyle(selectedTab==index ? accent : Color.secondary)
-                .background(selectedTab==index ? surface : Color.clear,in:RoundedRectangle(cornerRadius:14))
+                .background(selectedTab==index ? accent.opacity(0.12) : Color.clear,in:RoundedRectangle(cornerRadius:18))
+                .overlay(RoundedRectangle(cornerRadius:18).strokeBorder(selectedTab == index ? accent.opacity(0.20) : .clear, lineWidth: 0.7))
         }.buttonStyle(.plain)
     }
     func action(_ label:String,_ icon:String,disabled:Bool=false,_ run:@escaping ()->Void)->some View {
-        Button(action:run) { Label(label,systemImage:icon).font(.subheadline.bold()).frame(maxWidth:.infinity,alignment:.leading).padding(14).foregroundStyle(accent).background(surface,in:RoundedRectangle(cornerRadius:14)) }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.4 : 1)
+        Button(action:run) { Label(label,systemImage:icon).font(.subheadline.bold()).frame(maxWidth:.infinity,alignment:.leading).padding(16).foregroundStyle(.white).background(surface,in:RoundedRectangle(cornerRadius:20)).overlay(RoundedRectangle(cornerRadius:20).strokeBorder(Color.white.opacity(0.07),lineWidth:0.7)) }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.4 : 1)
+    }
+    func choice(_ label: String, selected: Bool, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Text(label).font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity).padding(13)
+                .foregroundStyle(selected ? accent : .secondary)
+                .background(selected ? accent.opacity(0.13) : surface, in: RoundedRectangle(cornerRadius: 16))
+        }.buttonStyle(.plain)
+    }
+    func modelChoice(_ title: String, _ id: String, _ detail: String) -> some View {
+        Button {
+            s.model = id
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: s.model == id ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(s.model == id ? accent : .secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if s.readyModels.contains(id) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(accent)
+                    Text("Готова").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
+                }
+            }.padding(14)
+             .background(surface, in: RoundedRectangle(cornerRadius: 18))
+             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(s.model == id ? accent.opacity(0.42) : .white.opacity(0.06), lineWidth: 1))
+        }.buttonStyle(.plain).disabled(s.busy || s.importingAudio)
     }
     var setup: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -316,8 +432,15 @@ struct MainView: View {
             Text("02  /  ТЕКСТ").font(.caption.bold()).foregroundStyle(accent)
             TextEditor(text:$s.lyrics).font(.body).scrollContentBackground(.hidden).frame(minHeight:200).padding(8).background(surface,in:RoundedRectangle(cornerRadius:14)).disabled(s.busy)
             Text("Можно оставить поле пустым для распознавания. Готовый текст повышает управляемость результата.").font(.caption).foregroundStyle(.secondary)
-            Picker("Язык",selection:$s.language){ Text("Русский").tag("ru");Text("English").tag("en") }.pickerStyle(.segmented).disabled(s.busy)
-            Picker("Модель",selection:$s.model){ Text("Large v3 Turbo").tag("large-v3-v20240930_626MB");Text("Medium").tag("medium");Text("Small").tag("small") }.tint(accent).disabled(s.busy)
+            Text("03  /  НЕЙРОСЕТЬ").font(.caption.bold()).foregroundStyle(accent)
+            HStack(spacing: 8) {
+                choice("Русский", selected: s.language == "ru") { s.language = "ru" }
+                choice("English", selected: s.language == "en") { s.language = "en" }
+            }.disabled(s.busy)
+            modelChoice("Large v3 Turbo", "large-v3-v20240930_626MB", "Максимальное качество")
+            modelChoice("Medium", "medium", "Баланс качества и скорости")
+            modelChoice("Small", "small", "Быстрая обработка")
+            action(s.readyModels.contains(s.model) ? "Проверить модель" : "Скачать модель", "arrow.down.circle", disabled: s.busy || s.importingAudio) { s.prepareModel() }
             action("Синхронизировать","sparkles",disabled:s.busy || s.importingAudio || s.duration<=0){s.synchronize();selectedTab=1}
             action("Ручная разметка","pencil",disabled:s.busy || s.lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){s.createManual();selectedTab=1}
             action("Сохранить проект","square.and.arrow.down"){s.save()}
@@ -360,7 +483,9 @@ struct MainView: View {
     var transport: some View {
         VStack(alignment:.leading,spacing:8) {
             if s.importingAudio { HStack { ProgressView().tint(accent); Text("Импорт аудио").font(.caption) } }
-            if s.busy { HStack{ProgressView().tint(accent);Spacer();Button("Отменить"){s.cancel()}.tint(accent)} }
+            if let phase = s.modelPhase {
+                ModelDownloadPanel(phase: phase, fraction: s.modelFraction, files: s.modelFiles, total: s.modelFileTotal, bytes: s.modelBytes, cancel: s.cancel)
+            } else if s.busy { HStack{ProgressView().tint(accent);Spacer();Button("Отменить"){s.cancel()}.tint(accent)} }
             Text(s.status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             Slider(value:Binding(get:{s.position},set:{s.seek($0)}),in:0...max(0.01,s.duration)).tint(accent).disabled(s.duration<=0)
             HStack {
@@ -370,6 +495,6 @@ struct MainView: View {
                 Spacer()
                 Text(String(format:"%.2f",s.duration)).font(.caption.monospacedDigit())
             }
-        }.padding(14).background(surface,in:RoundedRectangle(cornerRadius:18))
+        }.padding(16).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:26)).overlay(RoundedRectangle(cornerRadius:26).strokeBorder(.white.opacity(0.08),lineWidth:0.7))
     }
 }
