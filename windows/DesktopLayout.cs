@@ -596,6 +596,7 @@ public partial class MainWindow
             TextWrapping = TextWrapping.Wrap, Foreground = SecondaryText, FontSize = 12 });
         var eq=RailButton("☷","Эквалайзер");eq.Click+=(_,_)=>OpenEqualizer();playback.Children.Add(eq);
         AddCatalogExplicitPreference(playback);
+        var qualityButton=RailButton("☷","Качество аудио");qualityButton.Click+=(_,_)=>QualityMenu(qualityButton);playback.Children.Add(qualityButton);
         content.Children.Add(SettingsCard(playback));
         content.Children.Add(SectionLabel("МЕДИАТЕКА"));
         var library = new StackPanel();

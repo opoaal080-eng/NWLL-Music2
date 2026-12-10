@@ -21,6 +21,20 @@ public partial class MainWindow
     readonly List<(double Time, List<(double Time,Run Word)> Words, List<Run> Runs)> karaokeRows=new();
     string DesktopLyricsPreferences => Path.Combine(NativeAPI.Storage,"desktop-lyrics.json");
 
+    System.Threading.Tasks.Task DesktopQueueTrack(Track track,bool next)
+    {
+        if(roomCode.Length>0){Status.Text="Изменение локальной очереди недоступно при совместном прослушивании";return System.Threading.Tasks.Task.CompletedTask;}
+        if(Current==null){queue=new List<Track>{track};index=0;wave=false;PlayCurrent();return System.Threading.Tasks.Task.CompletedTask;}
+        if(Current.id==track.id){Status.Text="Этот трек уже играет";return System.Threading.Tasks.Task.CompletedTask;}
+        if(nextPreparing){Status.Text="Дождись переключения трека";return System.Threading.Tasks.Task.CompletedTask;}
+        // Keep the current index stable; only remove duplicates from the future queue.
+        for(int j=queue.Count-1;j>index;j--)if(queue[j].id==track.id)queue.RemoveAt(j);
+        if(next){queue.Insert(index+1,track);shuffle=false;}
+        else queue.Add(track);
+        RefreshQueuePresentation();QueueSavePlayback();UpdatePlaybackChrome();
+        Status.Text=next?"Трек будет следующим":"Трек добавлен в очередь";
+        return System.Threading.Tasks.Task.CompletedTask;
+    }
     void SetupDesktopRefresh()
     {
         try {

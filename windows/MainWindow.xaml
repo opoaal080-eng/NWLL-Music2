@@ -223,12 +223,13 @@
      <Button x:Name="MiniPlay" Width="48" Height="48" FontSize="24" Margin="4,0" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу"/>
      <Button x:Name="MiniNext" Click="NextClick" Style="{StaticResource TransportButton}" Margin="0" ToolTip="Следующий трек"/>
     </StackPanel>
-    <Grid Grid.Column="2" Margin="12,0,0,0" Width="188" HorizontalAlignment="Right" VerticalAlignment="Center">
-     <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="38"/></Grid.ColumnDefinitions>
+    <Grid Grid.Column="2" Margin="8,0,0,0" Width="218" HorizontalAlignment="Right" VerticalAlignment="Center">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="36"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="38"/></Grid.ColumnDefinitions>
      <Button x:Name="MiniQueueButton" Click="MiniQueueClick" Style="{StaticResource IconButton}" ToolTip="Очередь воспроизведения" AutomationProperties.Name="Открыть очередь"/>
-     <Path Grid.Column="1" Data="M4,9 H8 L13,5 V19 L8,15 H4 Z M16,9 Q20,12 16,15 M19,6 Q25,12 19,18" Stroke="#A0A0A0" StrokeThickness="1.8" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"/>
-     <Slider x:Name="VolumeSlider" Grid.Column="2" Minimum="0" Maximum="100" Value="100" ValueChanged="VolumeChanged" AutoToolTipPlacement="TopLeft" AutoToolTipPrecision="0" AutomationProperties.Name="Громкость миниплеера"/>
-     <TextBlock x:Name="MiniVolumeValue" Grid.Column="2" Text="100%" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" TextAlignment="Right" VerticalAlignment="Center"/>
+     <Button Grid.Column="1" Click="KaraokeClick" Style="{StaticResource IconButton}" ToolTip="Караоке" AutomationProperties.Name="Открыть караоке"><Path Data="M9,5 A3,3 0 0 1 15,5 V11 A3,3 0 0 1 9,11 Z M5,10 V11 A7,7 0 0 0 19,11 V10 M12,18 V22 M8,22 H16" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" Width="16" Height="18" Stretch="Uniform"/></Button>
+     <Path Grid.Column="2" Data="M4,9 H8 L13,5 V19 L8,15 H4 Z M16,9 Q20,12 16,15 M19,6 Q25,12 19,18" Stroke="#A0A0A0" StrokeThickness="1.8" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"/>
+     <Slider x:Name="VolumeSlider" Grid.Column="3" Minimum="0" Maximum="100" Value="100" ValueChanged="VolumeChanged" AutoToolTipPlacement="TopLeft" AutoToolTipPrecision="0" AutomationProperties.Name="Громкость миниплеера"/>
+     <TextBlock x:Name="MiniVolumeValue" Grid.Column="4" Text="100%" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" TextAlignment="Right" VerticalAlignment="Center"/>
     </Grid>
     <Grid Grid.Row="1" Grid.ColumnSpan="3" Margin="0,1,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions><TextBlock x:Name="DesktopElapsed" Text="0:00" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}"/><Slider x:Name="DesktopSeek" Grid.Column="1" Minimum="0" Maximum="1" IsMoveToPointEnabled="True" AutomationProperties.Name="Позиция миниплеера" Margin="4,0"/><TextBlock x:Name="DesktopDuration" Grid.Column="2" Text="0:00" TextAlignment="Right" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}"/></Grid>
     <Border x:Name="MiniProgress" Visibility="Collapsed" Background="#939393" HorizontalAlignment="Left" Width="0" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-4" Grid.ColumnSpan="3" IsHitTestVisible="False" CornerRadius="1"/>

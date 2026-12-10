@@ -87,7 +87,7 @@ internal static class NightwellIcons
         "⌂" => "home", "⌕" => "search", "♡" => "heart", "♫" => "playlist",
         "↓" => "download", "♬" => "together", "◷" => "continue", "☷" => "sliders",
         "✧" => "sparkle", "⇩" => "upload", "◇" => "premium",
-        "⚙" => "settings", "◉" => "user", "library" => "library", "identity" => "identity", "history" => "history", "devices" => "devices", "↗" => "logout", "‹" => "back",
+        "⚙" => "settings", "◉" => "user", "library" => "library", "identity" => "identity", "history" => "history", "devices" => "devices", "lyrics" => "lyrics", "↗" => "logout", "‹" => "back",
         _ => "music"
     };
 }
