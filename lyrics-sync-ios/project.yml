@@ -12,14 +12,26 @@ targets:
     type: application
     platform: iOS
     sources: [App]
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Nightwell Lyrics Sync
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Audio
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.audio, public.mp3, public.mpeg-4-audio, com.microsoft.waveform-audio, org.xiph.flac]
+        LSSupportsOpeningDocumentsInPlace: false
+        UISupportsDocumentBrowser: false
+        UILaunchScreen: {}
     dependencies:
       - package: WhisperKit
         product: WhisperKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fun.nightwell.lyricssync
-        MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Nightwell Lyrics Sync

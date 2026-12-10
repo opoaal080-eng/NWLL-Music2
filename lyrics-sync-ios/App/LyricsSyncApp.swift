@@ -27,6 +27,8 @@ struct SavedProject: Codable {
     @Published var vocalName: String?
     @Published var status = "Импортируй трек и вставь текст."
     @Published var busy = false
+    @Published var importingAudio = false
+    @Published var importError: String?
     @Published var playing = false
     @Published var position = 0.0
     @Published var duration = 0.0
@@ -73,35 +75,50 @@ struct SavedProject: Codable {
         audioURL = url; audioName = url.lastPathComponent; duration = newPlayer.duration; position = 0; playing = false
     }
     func importAudio(_ source: URL, vocals: Bool) {
-        let access = source.startAccessingSecurityScopedResource()
-        defer { if access { source.stopAccessingSecurityScopedResource() } }
-        do {
-            let dir = folder.appendingPathComponent(UUID().uuidString,isDirectory:true)
-            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-            // Files are copied into a uniquely named file in the application folder for restoration.
-            let name = (vocals ? "vocals-" : "audio-")+UUID().uuidString+"-"+source.lastPathComponent
-            let destination = folder.appendingPathComponent(name)
-            try FileManager.default.copyItem(at:source,to:destination)
-            try? FileManager.default.removeItem(at:dir)
-            if vocals {
-                let check = try AVAudioPlayer(contentsOf:destination)
-                guard duration > 0, abs(check.duration-duration) <= 1 else {
-                    try? FileManager.default.removeItem(at:destination)
-                    throw SyncError.message("Вокальная дорожка должна иметь ту же длительность и начало, что и трек.")
+        guard !busy, !importingAudio else { return }
+        importingAudio = true
+        importError = nil
+        status = "Импорт аудио… Если файл в облаке, сначала он будет скачан."
+        let destinationFolder = folder
+        Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            defer { self.importingAudio = false }
+            var imported: URL?
+            do {
+                let worker = Task.detached(priority: .userInitiated) {
+                    try AudioImport.copyAndPrepare(source, to: destinationFolder)
                 }
-                if let old = vocalURL { try? FileManager.default.removeItem(at:old) }
-                vocalURL = destination; vocalName = source.lastPathComponent
-                status = "Вокальная дорожка подключена."
-            } else {
-                let old = audioURL
-                try loadPlayer(destination)
-                if let old { try? FileManager.default.removeItem(at:old) }
-                if let v = vocalURL { try? FileManager.default.removeItem(at:v) }
-                vocalURL = nil; vocalName = nil; words = []; audioName = source.lastPathComponent
-                status = "Трек загружен."
+                let destination = try await worker.value
+                imported = destination
+                if vocals {
+                    let check = try AVAudioPlayer(contentsOf: destination)
+                    guard self.duration > 0, abs(check.duration - self.duration) <= 1 else {
+                        throw SyncError.message("Вокальная дорожка должна иметь ту же длительность и начало, что и трек.")
+                    }
+                    if let old = self.vocalURL { try? FileManager.default.removeItem(at: old) }
+                    self.vocalURL = destination
+                    self.vocalName = source.lastPathComponent
+                    self.status = "Вокальная дорожка подключена."
+                } else {
+                    let old = self.audioURL
+                    try self.loadPlayer(destination)
+                    if let old { try? FileManager.default.removeItem(at: old) }
+                    if let v = self.vocalURL { try? FileManager.default.removeItem(at: v) }
+                    self.vocalURL = nil
+                    self.vocalName = nil
+                    self.words = []
+                    self.audioName = source.lastPathComponent
+                    self.status = "Трек загружен: \(source.lastPathComponent)"
+                }
+                self.exported = nil
+                self.save()
+            } catch {
+                if let imported { try? FileManager.default.removeItem(at: imported) }
+                let message = "\(source.lastPathComponent)\n\(error.localizedDescription)"
+                self.status = "Ошибка импорта: \(error.localizedDescription)"
+                self.importError = message
             }
-            exported = nil; save()
-        } catch { status = error.localizedDescription }
+        }
     }
     func toggle() {
         guard let player else { return }
@@ -116,7 +133,7 @@ struct SavedProject: Codable {
         status = "Выбери слово и нажми «Начало = позиция»."; save()
     }
     func synchronize() {
-        guard !busy,let file = vocalURL ?? audioURL else { return }
+        guard !busy, !importingAudio, let file = vocalURL ?? audioURL else { return }
         let source = LyricsEngine.tokens(lyrics)
         guard source.count <= 3000 else { status = "Текст слишком длинный."; return }
         player?.pause(); playing = false; busy = true; exported = nil
@@ -228,7 +245,7 @@ struct MainView: View {
                     Text("Lyrics Sync").font(.system(size:30,weight:.bold,design:.rounded))
                 }
                 Spacer()
-                Text("0.1").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text("0.2").font(.caption.monospaced()).foregroundStyle(.secondary)
             }.padding(20)
             HStack(spacing:8) { tab("Проект",0,"waveform"); tab("Тайминги",1,"list.bullet"); tab("Просмотр",2,"music.note") }.padding(.horizontal,16)
             ScrollView {
@@ -240,9 +257,27 @@ struct MainView: View {
             }
             transport.padding(16)
         }.background(Color(red:0.045,green:0.045,blue:0.075).ignoresSafeArea())
-        .fileImporter(isPresented:$importing,allowedContentTypes:[.audio],allowsMultipleSelection:false) { result in
-            if case let .success(urls)=result, let u=urls.first { s.importAudio(u,vocals:vocals) }
-            else if case let .failure(e)=result { s.status=e.localizedDescription }
+        .sheet(isPresented: $importing) {
+            AudioDocumentPicker { url in
+                let isVocal = vocals
+                importing = false
+                if let url { s.importAudio(url, vocals: isVocal) }
+            }
+            .ignoresSafeArea()
+        }
+        .onOpenURL { url in
+            if url.isFileURL {
+                selectedTab = 0
+                s.importAudio(url, vocals: false)
+            }
+        }
+        .alert("Не удалось импортировать", isPresented: Binding(
+            get: { s.importError != nil },
+            set: { if !$0 { s.importError = nil } }
+        )) {
+            Button("OK", role: .cancel) { s.importError = nil }
+        } message: {
+            Text(s.importError ?? "")
         }
         .onChange(of:phase) { _, value in if value != .active { s.save() } }
         .sheet(item:$editWord) { w in
@@ -275,15 +310,15 @@ struct MainView: View {
     var setup: some View {
         VStack(alignment:.leading,spacing:12) {
             Text("01  /  АУДИО").font(.caption.bold()).foregroundStyle(accent)
-            action(s.audioName.isEmpty ? "Выбрать аудиофайл" : s.audioName,"music.note",disabled:s.busy){ vocals=false;importing=true }
-            action(s.vocalName == nil ? "Добавить отдельный вокал (необязательно)" : "Вокал: "+(s.vocalName ?? ""),"waveform",disabled:s.busy || s.duration<=0){ vocals=true;importing=true }
+            action(s.audioName.isEmpty ? "Выбрать аудиофайл" : s.audioName,"music.note",disabled:s.busy || s.importingAudio){ vocals=false;importing=true }
+            action(s.vocalName == nil ? "Добавить отдельный вокал (необязательно)" : "Вокал: "+(s.vocalName ?? ""),"waveform",disabled:s.busy || s.importingAudio || s.duration<=0){ vocals=true;importing=true }
             Text("Вокал должен быть синхронен с оригиналом. Автоматическое разделение дорожек пока не включено.").font(.caption).foregroundStyle(.secondary)
             Text("02  /  ТЕКСТ").font(.caption.bold()).foregroundStyle(accent)
             TextEditor(text:$s.lyrics).font(.body).scrollContentBackground(.hidden).frame(minHeight:200).padding(8).background(surface,in:RoundedRectangle(cornerRadius:14)).disabled(s.busy)
             Text("Можно оставить поле пустым для распознавания. Готовый текст повышает управляемость результата.").font(.caption).foregroundStyle(.secondary)
             Picker("Язык",selection:$s.language){ Text("Русский").tag("ru");Text("English").tag("en") }.pickerStyle(.segmented).disabled(s.busy)
             Picker("Модель",selection:$s.model){ Text("Large v3 Turbo").tag("large-v3-v20240930_626MB");Text("Medium").tag("medium");Text("Small").tag("small") }.tint(accent).disabled(s.busy)
-            action("Синхронизировать","sparkles",disabled:s.busy || s.duration<=0){s.synchronize();selectedTab=1}
+            action("Синхронизировать","sparkles",disabled:s.busy || s.importingAudio || s.duration<=0){s.synchronize();selectedTab=1}
             action("Ручная разметка","pencil",disabled:s.busy || s.lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty){s.createManual();selectedTab=1}
             action("Сохранить проект","square.and.arrow.down"){s.save()}
         }
@@ -324,6 +359,7 @@ struct MainView: View {
     }
     var transport: some View {
         VStack(alignment:.leading,spacing:8) {
+            if s.importingAudio { HStack { ProgressView().tint(accent); Text("Импорт аудио").font(.caption) } }
             if s.busy { HStack{ProgressView().tint(accent);Spacer();Button("Отменить"){s.cancel()}.tint(accent)} }
             Text(s.status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             Slider(value:Binding(get:{s.position},set:{s.seek($0)}),in:0...max(0.01,s.duration)).tint(accent).disabled(s.duration<=0)
