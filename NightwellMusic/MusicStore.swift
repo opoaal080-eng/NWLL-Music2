@@ -605,6 +605,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
     private var attributionIndex = ArtistAttribution.ReferenceIndex()
     private var attributionScope = ""
+    private var attributionRevision = 0
     private var attributionMemo: [String: (input: Track, output: Track)] = [:]
     private func rebuildAttributionIndex(_ tracks: [Track]) -> [Track] {
         let scope = catalogVisibilityScope
@@ -612,6 +613,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         let merged = tracks.map { track in updates[track.id].map { track.catalogUpdated($0) } ?? track }
         let references = (merged + Array(updates.values)).compactMap(\.attributionReference)
         attributionIndex = ArtistAttribution.ReferenceIndex(references)
+        attributionRevision &+= 1
         attributionMemo.removeAll(keepingCapacity: true)
         attributionScope = scope
         NativePlayer.shared.setAttributionIndex(attributionIndex, origin: origin, account: account?.id ?? "")
@@ -623,6 +625,30 @@ struct NightwellAccountDevicesResponse: Decodable {
         guard attributionScope == catalogVisibilityScope else { return merged }
         return reconcileMetadata(merged)
     }
+    private func catalogUpdatedOffMain(_ tracks: [Track]) async -> [Track] {
+        guard tracks.count > 160 else { return catalogUpdated(tracks) }
+        let scope = catalogVisibilityScope
+        let generation = sessionGeneration
+        let revision = attributionRevision
+        let updates = catalogSyncSnapshot().tracks
+        let index = attributionScope == scope ? attributionIndex : nil
+        let work = Task.detached(priority: .userInitiated) { () -> [Track] in
+            var result: [Track] = []
+            result.reserveCapacity(tracks.count)
+            for (offset, track) in tracks.enumerated() {
+                if offset.isMultiple(of: 128), Task.isCancelled { return [] }
+                let fresh = updates[track.id].map { track.catalogUpdated($0) } ?? track
+                result.append(index.map { fresh.reconciled(using: $0) } ?? fresh)
+            }
+            return result
+        }
+        let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+        guard !Task.isCancelled, sessionGeneration == generation, catalogVisibilityScope == scope else { return [] }
+        // A catalog edit during the worker invalidates the old evidence.
+        if attributionRevision != revision { return catalogUpdated(tracks) }
+        return result
+    }
+
     private func reconcileMetadata(_ tracks: [Track]) -> [Track] {
         tracks.map { track in
             if let cached = attributionMemo[track.id], cached.input == track { return cached.output }
@@ -3038,8 +3064,14 @@ struct NightwellAccountDevicesResponse: Decodable {
             return playlistMemory[diskKey].map { catalogUpdated($0) }
         }
         if let decoded {
-            rememberPlaylist(decoded, key: diskKey)
-            return catalogUpdated(decoded)
+            let corrected = await catalogUpdatedOffMain(decoded)
+            guard !Task.isCancelled, generation == sessionGeneration,
+                  playlistCacheKey(id) == key else { return nil }
+            if playlistDiskRevision[diskKey] != revision {
+                return playlistMemory[diskKey].map { catalogUpdated($0) }
+            }
+            rememberPlaylist(corrected, key: diskKey)
+            return corrected
         }
         return nil
     }
@@ -3092,7 +3124,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             let value: TrackResult = try await client.request("/api/playlists/" + id + "/tracks", timeout: 10)
             guard !Task.isCancelled, generation == sessionGeneration, server == origin,
                   key == playlistCacheKey(id) else { throw CancellationError() }
-            let corrected = catalogUpdated(value.tracks)
+            let corrected = await catalogUpdatedOffMain(value.tracks)
+            guard !Task.isCancelled, generation == sessionGeneration, server == origin, key == playlistCacheKey(id) else { throw CancellationError() }
             if key != nil { persistPlaylistTracks(corrected, playlist: id, fromServer: true, version: value.playlist_order_version) }
             if let verifiedKey {
                 if playlistVerifiedAt.count >= 256 { playlistVerifiedAt.removeAll(keepingCapacity: true) }
