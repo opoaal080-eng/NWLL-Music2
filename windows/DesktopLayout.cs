@@ -149,17 +149,6 @@ public partial class MainWindow
         AddSection(list, "♡", "Избранное");
         AddSection(list, "♫", "Плейлисты");
         AddSection(list, "↓", "Офлайн");
-        AddSeparator(list);
-        AddSectionTitle(list, "ЕЩЁ");
-        
-        AddAction(list, "♬", "Слушать вместе", TogetherWindow);
-        AddAction(list, "◷", "Продолжить здесь", () => _ = Guard(ContinueHere));
-        AddAction(list, "☷", "Настроить подборку", () => _ = Guard(TasteSettings));
-        
-        AddAction(list, "✧", "Подборки дня", () => _ = Guard(() => BrowsePlaylists(true)));
-        AddAction(list, "⇩", "Перенести музыку", NativeTransfer);
-        AddAction(list, "◇", "Nightwell Premium", OpenPremiumPane);
-
         var scrolling = new ScrollViewer
         {
             Content = list,
@@ -430,8 +419,8 @@ public partial class MainWindow
         LibraryCount.Visibility = next is "Плейлисты" or "Медиатека" ? Visibility.Collapsed : Visibility.Visible;
         if (next == "Плейлисты")
         {
-            CollectionActions.Content = NightwellIcons.Draw("upload", 20);
-            CollectionActions.ToolTip = "Создать плейлист";
+            CollectionActions.Content = NightwellIcons.Draw("more", 20);
+            CollectionActions.ToolTip = "Действия с плейлистами";
         }
         else
         {
@@ -626,12 +615,7 @@ public partial class MainWindow
         var taste = RailButton("☷", "Настроить подборку");
         taste.Click += (_, _) => _ = Guard(TasteSettings);
         content.Children.Add(taste);
-        content.Children.Add(SectionLabel("МУЗЫКА И АККАУНТ"));
-        AddAction(content, "history", "История прослушивания", OpenHistory);
-        AddAction(content, "identity", "Music Identity", OpenMusicIdentity);
-        AddAction(content, "devices", "Устройства и семья", OpenFamilyPane);
-        AddAction(content, "⇩", "Перенос музыки", NativeTransfer);
-        AddAction(content, "◇", "Nightwell Premium", OpenPremiumPane);
+
     }
 
     TextBlock SectionLabel(string title) => new() { Text = title, FontSize = 11,
@@ -687,8 +671,9 @@ public partial class MainWindow
         actions.Children.Add(ProfileAction("devices","Устройства и семья","Управление подключениями",OpenFamilyPane));
         actions.Children.Add(ProfileAction("identity","Music Identity","Твоя музыкальная статистика",OpenMusicIdentity));
         actions.Children.Add(ProfileAction("history","История","Недавно прослушанное",OpenHistory));
-        actions.Children.Add(ProfileAction("continue","Продолжить здесь","Перенести воспроизведение",()=>_=Guard(ContinueHere)));
+        actions.Children.Add(ProfileAction("upload","Перенос музыки","Импорт из других сервисов",NativeTransfer));
         actions.Children.Add(ProfileAction("premium","Nightwell Premium","Подписка и возможности",OpenPremiumPane));
+        actions.Children.Add(ProfileAction("together","Слушать вместе","Совместное воспроизведение",TogetherWindow));
         content.Children.Add(signOutButton);
     }
 

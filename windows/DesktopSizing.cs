@@ -23,11 +23,8 @@ public partial class MainWindow
         void Add(string title,string icon,Action action){var item=new MenuItem{Header=title,Icon=NightwellIcons.Draw(icon,18)};item.Click+=(_,_)=>action();menu.Items.Add(item);}
         Add("Настройки","settings",OpenSettingsPane);
         Add("Профиль","user",OpenProfilePane);
-        Add("Слушать вместе","together",TogetherWindow);
-        Add("Продолжить здесь","continue",()=>_=Guard(ContinueHere));
-        Add("Настроить подборку","sliders",()=>_=Guard(TasteSettings));
-        Add("Nightwell Premium","premium",OpenPremiumPane);
-        menu.IsOpen=true;
+
+        OpenDesktopMenu(menu,NavigationMenu);
     }
     void ApplyWorkspaceGeometry(){
         double w=desktopWorkspace?.ActualWidth??Width; if(w<=0)w=Width;
@@ -37,8 +34,9 @@ public partial class MainWindow
         MiniVolumeLabelColumn.Width=new GridLength(narrow?0:38);
         PlayerLayout.Margin=new Thickness(w<900?20:36,8,w<900?20:36,20);
         PlayerLayout.ColumnDefinitions[1].Width=new GridLength(w<900?24:48);
-        LyricsSmallCover.Width=LyricsSmallCover.Height=w<900?144:176;
-        LyricsSmallCover.Clip=new RectangleGeometry(new Rect(0,0,LyricsSmallCover.Width,LyricsSmallCover.Height),12,12);
+        double coverSize=w<900?228:w<1200?270:320;
+        LyricsSmallCover.Width=LyricsSmallCover.Height=coverSize;
+        LyricsSmallCover.Clip=new RectangleGeometry(new Rect(0,0,coverSize,coverSize),18,18);
         ApplyQueueSpace();
     }
     void ApplyDesktopSizing()

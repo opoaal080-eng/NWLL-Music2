@@ -49,8 +49,6 @@ public partial class MainWindow
         Tile("Плейлисты","Твои коллекции","playlist",()=>Show("Плейлисты"));
         Tile("Исполнители","Избранные артисты","profile",()=>_ = Guard(OpenDesktopArtists));
         Tile("Офлайн","Скачанная музыка","download",()=>Show("Офлайн"));
-        Tile("Подборки дня","Новые открытия","sparkle",()=>_ = Guard(()=>BrowsePlaylists(true)));
-        Tile("Перенос музыки","Из других сервисов","upload",NativeTransfer);
         Tile("История","Недавние прослушивания","history",OpenHistory);
         Tile("Music Identity","Твоя музыкальная статистика","identity",OpenMusicIdentity);
         panel.Children.Add(tiles);

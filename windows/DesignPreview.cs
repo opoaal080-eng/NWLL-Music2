@@ -68,6 +68,7 @@ public partial class MainWindow {
   if(desktopAccent.R<=desktopAccent.B)throw new InvalidOperationException("Artwork gradient ignored saturated album colors");
   if(desktopShell?.Background is not LinearGradientBrush||desktopSidebar?.Background!=Brushes.Transparent||glassScene?.Parent!=desktopShell)throw new InvalidOperationException("Desktop gradient must be continuous");
   if(desktopSidebar.BorderThickness!=new Thickness(0)||Dock.BorderThickness!=new Thickness(0)||DesktopHomeScroll.OpacityMask is not LinearGradientBrush)throw new InvalidOperationException("Desktop seams must fade without hard borders");
+  if(LyricsSmallCover.Width<228)throw new InvalidOperationException("Lyrics artwork is too small");
   SetKaraoke(true);
   using(var karaokeDemo=JsonDocument.Parse("[{\"time\":1,\"text\":\"Тихий город\",\"words\":[{\"start\":1,\"text\":\"Тихий \"},{\"start\":2,\"text\":\"город\"}]},{\"time\":4,\"text\":\"Музыка рядом\"}]")){
    RenderDesktopKaraoke(karaokeDemo.RootElement,1.5);

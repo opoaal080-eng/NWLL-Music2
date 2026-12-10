@@ -74,7 +74,7 @@
       <StackPanel x:Name="HomeControls" Grid.Column="1" Grid.RowSpan="2" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18,0,0,0">
        <Button x:Name="HomePlay" Width="64" Height="64" Style="{StaticResource PlayButton}" Click="ToggleClick" ToolTip="Воспроизвести или поставить на паузу" AutomationProperties.Name="Воспроизведение подборки"/>
        <Button x:Name="HomeWaveButton" Visibility="Collapsed" Content="Новая подборка" Width="210" Height="40" Margin="0,12,0,0" Click="WaveClick" Style="{StaticResource PrimaryButton}" ToolTip="Создать персональную подборку"/>
-       <Button x:Name="HomeTasteButton" Click="TasteClick" Style="{StaticResource QuietButton}" Height="36" Margin="0,10,0,0" ToolTip="Настроить подборку" AutomationProperties.Name="Настроить подборку"/>
+       <Button x:Name="HomeTasteButton" Click="HomeMoreClick" Style="{StaticResource IconButton}" Height="36" Margin="0,10,0,0" ToolTip="Действия с подборкой" AutomationProperties.Name="Действия с подборкой"/>
        <TextBlock x:Name="HomeWaveNote" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="320" Margin="0,8,0,0" Visibility="Collapsed"/>
       </StackPanel>
       <Border x:Name="PlaybackBadge" Grid.Row="1" HorizontalAlignment="Left" Margin="0,12,0,0" Background="Transparent" BorderThickness="0" Padding="8,4">
@@ -90,6 +90,7 @@
         <Button Tag="Офлайн" Click="DesktopShortcutClick" Style="{StaticResource QuietButton}" Height="64" Padding="12" Margin="5,0,0,0" HorizontalContentAlignment="Stretch" Background="Transparent"><StackPanel Orientation="Horizontal"><Path Data="M12,3 V16 M6,10 L12,16 L18,10 M4,18 V22 H20 V18" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="25" Height="25" Stretch="Uniform" Margin="0,0,12,0"/><StackPanel><TextBlock Text="Офлайн" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Без интернета" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" Margin="0,5,0,0"/></StackPanel></StackPanel></Button>
        </UniformGrid>
       </StackPanel>
+      <UniformGrid Columns="2" Margin="0,12,0,0" Visibility="{Binding Visibility,ElementName=HomeHeading}"><Button x:Name="HomeDailyButton" Style="{StaticResource QuietButton}" Click="HomeDailyClick" Height="64" Padding="10" HorizontalContentAlignment="Left" ToolTip="Подборки дня"/><Button x:Name="HomeContinueButton" Style="{StaticResource QuietButton}" Click="HomeContinueClick" Height="64" Padding="10" HorizontalContentAlignment="Left" ToolTip="Продолжить здесь"/></UniformGrid>
       <StackPanel x:Name="DesktopRecentSection" Margin="0,24,0,0" Visibility="Collapsed"><TextBlock Text="Недавно слушали" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,12"/><WrapPanel x:Name="DesktopRecentTracks"/></StackPanel>
      </StackPanel></ScrollViewer>
     </Grid>
@@ -160,7 +161,7 @@
        </Viewbox>
        <Border Background="Transparent" BorderThickness="0" Padding="0,8" Visibility="{Binding Visibility,ElementName=LyricsPanel}">
         <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-         <StackPanel Margin="4,4,36,12"><TextBlock Text="Текст песни" FontSize="19" FontWeight="SemiBold"/><TextBlock x:Name="LyricsTimingLabel" Text="Загрузка текста" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" TextWrapping="Wrap" TextTrimming="None" Margin="0,4,0,0"/></StackPanel>
+         <StackPanel Margin="4,4,36,12"><TextBlock Text="Текст песни" FontSize="23" FontWeight="SemiBold"/><TextBlock x:Name="LyricsTimingLabel" Text="Загрузка текста" FontSize="12" Foreground="{DynamicResource SecondaryBrush}" TextWrapping="Wrap" TextTrimming="None" Margin="0,4,0,0"/></StackPanel>
          <ScrollViewer x:Name="LyricsPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0"><TextBlock x:Name="LyricsText" TextWrapping="Wrap" TextTrimming="None" FontSize="30" Margin="4,12,4,100" LineHeight="44" TextAlignment="Left"/></ScrollViewer>
         </Grid>
        </Border>
@@ -170,7 +171,7 @@
                 CornerRadius="0" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="0">
         <Viewbox x:Name="DesktopControlsScale" MaxWidth="460" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
          <StackPanel Width="400">
-       <Border x:Name="LyricsSmallCover" Width="176" Height="176" CornerRadius="12" Margin="0,0,0,20" HorizontalAlignment="Left" Visibility="{Binding Visibility,ElementName=LyricsPanel}"><Border.Clip><RectangleGeometry Rect="0,0,176,176" RadiusX="12" RadiusY="12"/></Border.Clip><Image Source="{Binding Source,ElementName=Cover}" Stretch="UniformToFill"/></Border>
+       <Border x:Name="LyricsSmallCover" Width="300" Height="300" CornerRadius="18" Margin="0,0,0,22" HorizontalAlignment="Center" Visibility="{Binding Visibility,ElementName=LyricsPanel}"><Border.Clip><RectangleGeometry Rect="0,0,300,300" RadiusX="18" RadiusY="18"/></Border.Clip><Image Source="{Binding Source,ElementName=Cover}" Stretch="UniformToFill"/></Border>
        <DockPanel LastChildFill="True" HorizontalAlignment="Left"><Border x:Name="FullTitleExplicit" DockPanel.Dock="Right" Visibility="Collapsed" CornerRadius="4" Background="{DynamicResource InputBrush}" Padding="4,2" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Explicit"><TextBlock Text="E" FontSize="16" FontWeight="Bold"/></Border><TextBlock x:Name="FullTitle" Text="Выбери трек" FontSize="30" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Left" TextTrimming="CharacterEllipsis" MaxHeight="76" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/></DockPanel>
        <TextBlock x:Name="FullArtist" TextTrimming="CharacterEllipsis" ToolTipService.ShowDuration="15000" MouseLeftButtonUp="FullArtistClick" Cursor="Hand" FontSize="16" Foreground="{DynamicResource SecondaryBrush}" HorizontalAlignment="Left" TextAlignment="Left" Margin="0,8,0,24" ToolTip="Открыть исполнителя"/>
        <Slider x:Name="FullSeek" IsMoveToPointEnabled="True" Minimum="0" Maximum="1" PreviewMouseLeftButtonDown="SeekStart" PreviewMouseLeftButtonUp="SeekEnd" AutomationProperties.Name="Позиция воспроизведения"/>

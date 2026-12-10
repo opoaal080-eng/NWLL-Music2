@@ -319,20 +319,22 @@
    <Setter Property="Background"><Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#FF252B35" Offset="0"/><GradientStop Color="#FF13171E" Offset="1"/></LinearGradientBrush></Setter.Value></Setter><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/><Setter Property="HasDropShadow" Value="True"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
-    <Border Background="{TemplateBinding Background}" BorderThickness="0" CornerRadius="14" Padding="6">
+    <Border Background="{TemplateBinding Background}" BorderThickness="0" CornerRadius="16" Padding="7" MinWidth="250"><Border.Effect><DropShadowEffect BlurRadius="22" ShadowDepth="2" Opacity=".3" Color="#000000"/></Border.Effect>
      <ScrollViewer MaxHeight="540" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter/></ScrollViewer>
     </Border>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style TargetType="Separator"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Separator"><Border Height="8" Background="Transparent" IsHitTestVisible="False"/></ControlTemplate></Setter.Value></Setter></Style>
   <Style TargetType="MenuItem">
    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="Transparent"/>
-   <Setter Property="Padding" Value="14,9"/><Setter Property="FontSize" Value="14"/>
+   <Setter Property="Padding" Value="12,9"/><Setter Property="FontSize" Value="14"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
     <Grid>
      <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="8">
-      <Grid Margin="{TemplateBinding Padding}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="18"/></Grid.ColumnDefinitions>
-       <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}"/>
-       <TextBlock x:Name="Arrow" Grid.Column="1" Text="›" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{DynamicResource SecondaryBrush}"/>
+      <Grid Margin="{TemplateBinding Padding}"><Grid.ColumnDefinitions><ColumnDefinition x:Name="IconColumn" Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="18"/></Grid.ColumnDefinitions>
+       <ContentPresenter ContentSource="Icon" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+       <ContentPresenter Grid.Column="1" ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}"/>
+       <TextBlock x:Name="Arrow" Grid.Column="2" Text="›" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed" Foreground="{DynamicResource SecondaryBrush}"/>
       </Grid>
      </Border>
      <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="4" AllowsTransparency="True" IsOpen="{Binding IsSubmenuOpen,RelativeSource={RelativeSource TemplatedParent}}" PopupAnimation="Fade">
@@ -340,7 +342,8 @@
      </Popup>
     </Grid>
     <ControlTemplate.Triggers>
-     <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Surface" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
+     <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource SoftHoverBrush}"/></Trigger>
+     <Trigger Property="Icon" Value="{x:Null}"><Setter TargetName="IconColumn" Property="Width" Value="0"/></Trigger>
      <Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
     </ControlTemplate.Triggers>
