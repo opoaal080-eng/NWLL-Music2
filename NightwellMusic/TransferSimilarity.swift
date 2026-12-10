@@ -177,6 +177,29 @@ struct TransferMetadata: Sendable {
             guard !a.isEmpty, !b.isEmpty else { continue }
             pairs.append((b,a,true,!spaced)); pairs.append((a,b,true,!spaced))
         }
+        // A reupload can put the real artist in brackets instead of the
+        // artist field: "Song (Artist).mp3" or "(Artist) Song".
+        // Treat each group as a hypothesis, never blindly discard parentheses.
+        // Match it only against exact artist and title evidence. Keep all other
+        // groups and version labels attached to the title.
+        let brackets = try! NSRegularExpression(pattern: #"\(([^()\[\]【】]+)\)|\[([^()\[\]【】]+)\]|【([^()\[\]【】]+)】"#)
+        let nonCredit = #"(?i)\b(?:remix|remiks|ремикс|live|concert|концерт\w*|acoustic|акуст\w*|instrumental|инструментал\w*|karaoke|караоке|cover|кавер|sped\s*up|speed\s*up|nightcore|slowed|замедлен\w*|reverb|remaster\w*|ремастер\w*|radio\s+edit|extended|clean\s+version|demo|демо|official|audio|video|lyrics?|visuali[sz]er|hq|hd|4k|feat\.?|ft\.?|featuring|при\s+уч\w*|prod\.?|produced\s+by|edit|version|версия)\b"#
+        for match in brackets.matches(in: recordingTitle, range: ns).prefix(8) {
+            guard let whole = Range(match.range, in: recordingTitle) else { continue }
+            let part = (1...3).compactMap { Range(match.range(at: $0), in: recordingTitle) }.first
+            guard let part else { continue }
+            let credit = TransferText.replace(String(recordingTitle[part]),
+                #"(?i)^\s*(?:original\s+artist|original\s+performer|artist|performer|оригинальный\s+исполнитель|исполнитель|артист)\s*[:=]\s*"#, "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !credit.isEmpty, credit.count <= 160,
+                  credit.range(of: nonCredit, options: .regularExpression) == nil,
+                  credit.range(of: #"^\d{4}$"#, options: .regularExpression) == nil else { continue }
+            var song = recordingTitle
+            song.removeSubrange(whole)
+            song = TransferText.replace(song, #"\s+"#).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !song.isEmpty else { continue }
+            pairs.append((song,credit,true,true))
+        }
         var seen = Set<String>()
         variants = pairs.compactMap { title,artist,embedded,loose in
             let t = TransferText.title(title), a = TransferText.key(artist)
@@ -218,7 +241,8 @@ enum TransferSimilarity {
                     }
                 }
                 if a.looseSeparator || b.looseSeparator {
-                    guard artistExact, a.title.core == b.title.core ||
+                    guard a.artist == b.artist || Set(a.credits) == Set(b.credits),
+                          a.title.core == b.title.core ||
                           TransferText.compact(a.title.core) == TransferText.compact(b.title.core) else { continue }
                 }
                 let hardA = a.title.versions.subtracting(["remaster"]), hardB = b.title.versions.subtracting(["remaster"])

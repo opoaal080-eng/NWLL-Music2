@@ -16,6 +16,11 @@ import Foundation
             let result = try DeviceTransferMatcher.match(prepared:screenshot,catalogJSON:Data(uploads.utf8),mode:mode)
             precondition(result[0]["track_id"] as? String == "a", "Compact dash, extensions, version guards: \(result)")
         }
+        let brackets = #"[{"id":"one","title":"Офишлбывший (А4).mp3","artist":"Uploader","duration":179},{"id":"cover","title":"Офишлбывший (А4) (Cover)","artist":"Uploader","duration":179}]"#
+        for mode in ["safe","balanced","wide"] {
+            let result = try DeviceTransferMatcher.match(prepared:screenshot,catalogJSON:Data(brackets.utf8),mode:mode)
+            precondition(result[0]["track_id"] as? String == "one", "Bracketed artist: \(result)")
+        }
         print("Device matching: composite performers, missing tracks, version/duration guards passed")
     }
 }
