@@ -154,27 +154,30 @@ final class DeviceTransferMatcher {
             List<Integer> names=byTitle.get(title);if(names!=null)possible.addAll(names);
             List<Integer> artists=byArtist.get(artist);
             if(artists!=null)for(int j=0;j<Math.min(artists.size(),250);j++)possible.add(artists.get(j));
-            // Prefer exact title+artist pairs even when a popular artist has many songs.
+            ArrayList<Candidate> exacts=new ArrayList<>();
             for(int index:possible){
                 Candidate candidate=pool.get(index);
                 if(!importedISRC.isEmpty()&&!candidate.isrc.isEmpty()&&!importedISRC.equals(candidate.isrc))continue;
                 boolean exact=false;
                 for(String[] pair:candidate.variants)if(title.equals(pair[0])&&artist.equals(pair[1])){exact=true;break;}
-                if(exact){
-                    double duration=original.optDouble("duration",0);
-                    if(duration<=0||candidate.duration<=0||Math.abs(duration-candidate.duration)<=Math.max(14,duration*.13)){
-                        JSONObject row=new JSONObject(original.toString());
-                        row.put("track_id",candidate.id);
-                        row.put("found_title",candidate.title);
-                        row.put("found_artist",candidate.artist);
-                        row.put("reason","");
-                        out.put(row);
-                        possible=null;
-                        break;
-                    }
-                }
+                double duration=original.optDouble("duration",0);
+                if(exact&&(duration<=0||candidate.duration<=0||Math.abs(duration-candidate.duration)<=Math.max(14,duration*.13)))exacts.add(candidate);
             }
-            if(possible==null)continue;
+            if(!exacts.isEmpty()){
+                double duration=original.optDouble("duration",0);
+                exacts.sort(Comparator.comparingDouble((Candidate c)->duration>0&&c.duration>0?Math.abs(duration-c.duration):Double.MAX_VALUE).thenComparing(c->c.id));
+                Candidate winner=exacts.get(0);
+                boolean ambiguous=false;
+                for(Candidate other:exacts){
+                    if(winner.id.equals(other.id)||(!winner.isrc.isEmpty()&&winner.isrc.equals(other.isrc)))continue;
+                    if(duration>0&&winner.duration>0&&other.duration>0&&Math.abs(duration-winner.duration)<=Math.max(3,duration*.02)&&Math.abs(duration-other.duration)-Math.abs(duration-winner.duration)>Math.max(3,duration*.02))continue;
+                    ambiguous=true;break;
+                }
+                JSONObject row=new JSONObject(original.toString());
+                if(ambiguous){row.put("track_id",JSONObject.NULL);row.put("match_ambiguous",true);row.put("reason","Несколько разных записей, нужна проверка");}
+                else{row.put("track_id",winner.id);row.put("found_title",winner.title);row.put("found_artist",winner.artist);row.put("reason","");}
+                out.put(row);continue;
+            }
             // Remote search snapshots are small: score all candidates even with typos.
             if(pool.size()<=250)for(int j=0;j<pool.size();j++)possible.add(j);
             double highest=0,runnerUp=0;Candidate winner=null;
@@ -189,13 +192,14 @@ final class DeviceTransferMatcher {
                 }else if(grade>runnerUp){runnerUp=grade;}
             }
             JSONObject row=new JSONObject(original.toString());
-            if(winner!=null&&(highest>=.999||highest-runnerUp>=.025)){
+            if(winner!=null&&highest-runnerUp>=.025){
                 row.put("track_id",winner.id);
                 row.put("found_title",winner.title);
                 row.put("found_artist",winner.artist);
                 row.put("reason","");
             }else{
                 row.put("track_id",JSONObject.NULL);
+                if(winner!=null)row.put("match_ambiguous",true);
                 row.put("reason",winner==null?"Не найдено надёжного совпадения в каталоге":
                     "Несколько похожих версий, нужна ручная проверка");
             }

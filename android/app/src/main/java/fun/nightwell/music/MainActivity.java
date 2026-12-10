@@ -6431,12 +6431,14 @@ public final class MainActivity extends Activity {
     private volatile int transferGeneration;
     private JSONArray transferMatches=new JSONArray();
     private String transferPlaylistID="";
+    private String transferRequestID="";
+    private JSONObject transferCommitPayload;
     private final java.util.Set<String> transferSavedIDs=new java.util.HashSet<>();
 
     void nativeTransfer(){
         if(transferDialog!=null&&transferDialog.isShowing())transferDialog.dismiss();
         transferGeneration++;transferBusy=false;transferMissingReport="";
-        transferMatches=new JSONArray();transferSavedIDs.clear();transferPlaylistID="";
+        transferMatches=new JSONArray();transferSavedIDs.clear();transferPlaylistID="";transferRequestID=java.util.UUID.randomUUID().toString();transferCommitPayload=null;
         LinearLayout panel=column();panel.setPadding(dp(16),dp(10),dp(16),dp(8));
         EditText title=new EditText(this);title.setSingleLine(true);title.setText("Перенос музыки");title.setHint("Название плейлиста");title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});styleField(title);panel.addView(title);transferTitle=title;
         TextView methodLabel=text("Способ переноса",14);methodLabel.setPadding(0,dp(12),0,dp(4));panel.addView(methodLabel);
@@ -6454,10 +6456,11 @@ public final class MainActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent){}
         });
         TextView searchLabel=text("Точность совпадений",13);searchLabel.setPadding(0,dp(8),0,dp(4));panel.addView(searchLabel);
-        Spinner modes=new NightwellPicker(this);String[] modeNames={"Точный","Умный","Максимальный"};modes.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,modeNames));modes.setSelection(2);panel.addView(modes);transferMode=modes;
-        TextView info=text("JSON, CSV или TXT до 1 МБ. Поиск и оценка совпадений проходят на устройстве, сервер ищет кандидатов и сохраняет плейлист.",12);
+        Spinner modes=new NightwellPicker(this);String[] modeNames={"Точный","Умный","Максимальный"};modes.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,modeNames));modes.setSelection(1);panel.addView(modes);transferMode=modes;
+        TextView info=text("JSON, CSV или TXT до 1 МБ. Каталог и сопоставление на устройстве. Сервер сохраняет плейлист одним запросом.",12);
         info.setPadding(0,dp(8),0,dp(8));panel.addView(info);panel.addView(sheetAction("Выбрать файл",this::choosePlaylistDocument));
         EditText input=new EditText(this);input.setMinLines(3);input.setMaxLines(5);input.setGravity(Gravity.TOP);input.setHint("Список треков");styleField(input);input.setSaveEnabled(false);panel.addView(input);transferInput=input;
+        android.widget.CheckBox extraSearch=new android.widget.CheckBox(this);extraSearch.setText("Дополнительный поиск в источниках (до 10 треков)");extraSearch.setChecked(false);panel.addView(extraSearch);
         TextView result=text("Разбор и сопоставление выполняются на Android.",13);panel.addView(result);transferNote=result;
         Button missing=new Button(this);missing.setAllCaps(false);missing.setText("Показать ненайденные треки");missing.setVisibility(View.GONE);
         missing.setOnClickListener(v->{
@@ -6488,6 +6491,8 @@ public final class MainActivity extends Activity {
             String raw=input.getText().toString(),titleText=title.getText().toString().trim();
             if(raw.trim().isEmpty()||titleText.isEmpty()){result.setText("Укажи название плейлиста и список треков");return;}
             transferBusy=true;final int ticket=++transferGeneration;
+            transferRequestID=java.util.UUID.randomUUID().toString();transferCommitPayload=null;
+            final boolean remoteEnabled=extraSearch.isChecked();
             final String mode=new String[]{"safe","balanced","wide"}[modes.getSelectedItemPosition()];
             final boolean neural=method.getSelectedItemPosition()==1;
             final NativeAPI client=api;final String owner=user;
@@ -6497,46 +6502,41 @@ public final class MainActivity extends Activity {
             io.execute(()->{
                 try{
                     JSONArray prepared=TransferPreparation.parse(raw);
-                    JSONArray index=client.request("api/tracks").optJSONArray("tracks");
-                    if(index==null||index.length()==0)throw new java.io.IOException("Каталог пуст, проверь подключение.");
+                    JSONArray index=TransferCatalogV2.load(client,owner);
+                    if(ticket!=transferGeneration||client!=api||!owner.equals(user))return;
                     JSONArray rows=neural
                         ?DeviceNeuralTransferMatcher.match(prepared,index,mode,
                             ()->ticket!=transferGeneration||Thread.currentThread().isInterrupted())
                         :DeviceTransferMatcher.match(prepared,index,mode);
-                    // The server responds only to ordinary /api/tracks?q= searches.
-                    // Each additional result is matched locally, never by import jobs.
-                    for(int i=0;i<rows.length();i++){
-                        if(ticket!=transferGeneration||Thread.currentThread().isInterrupted())return;
+                    int remoteCount=0;
+                    for(int i=0;remoteEnabled&&i<rows.length()&&remoteCount<10;i++){
+                        if(ticket!=transferGeneration||Thread.currentThread().isInterrupted()||client!=api||!owner.equals(user))return;
                         JSONObject item=rows.optJSONObject(i);
-                        if(item==null||!item.isNull("track_id"))continue;
-                        final int position=i;
-                        String candidateMode=mode.equals("safe")?"safe":"wide";
-                        for(String query:TransferPreparation.searchQueries(
-                                item.optString("title"),item.optString("artist"))){
+                        if(item==null||!item.isNull("track_id")||item.optBoolean("match_ambiguous"))continue;
+                        remoteCount++;
+                        JSONArray candidates=new JSONArray();
+                        java.util.HashSet<String> seen=new java.util.HashSet<>();
+                        int requests=0;
+                        boolean incomplete=false;
+                        for(String query:TransferPreparation.searchQueries(item.optString("title"),item.optString("artist"))){
+                            if(++requests>2)break;
                             if(ticket!=transferGeneration||Thread.currentThread().isInterrupted())return;
                             try{
                                 JSONObject search=client.request("api/tracks?q="+java.net.URLEncoder.encode(query,"UTF-8"));
-                                JSONArray candidates=search.optJSONArray("tracks");
-                                if(candidates==null||candidates.length()==0)continue;
-                                JSONArray single=new JSONArray().put(item);
-                                JSONArray accepted=DeviceTransferMatcher.match(single,candidates,candidateMode);
-                                JSONObject match=accepted.optJSONObject(0);
-                                if(neural&&(match==null||match.isNull("track_id"))&&candidates.length()>1){
-                                    accepted=DeviceNeuralTransferMatcher.match(single,candidates,candidateMode,
-                                        ()->ticket!=transferGeneration||Thread.currentThread().isInterrupted());
-                                    match=accepted.optJSONObject(0);
+                                if(search.optBoolean("search_pending",false)){incomplete=true;continue;}
+                                JSONArray list=search.optJSONArray("tracks");
+                                if(list!=null)for(int k=0;k<Math.min(500,list.length());k++){
+                                    JSONObject row=list.optJSONObject(k);
+                                    if(row!=null&&seen.add(row.optString("id")))candidates.put(row);
                                 }
-                                if(match!=null&&!match.isNull("track_id")){
-                                    rows.put(i,match);
-                                    break;
-                                }
-                            }catch(java.util.concurrent.CancellationException cancelled){return;}
-                            catch(Exception ignored){}
+                            }catch(Exception ignored){incomplete=true;}
                         }
-                        if((position+1)%8==0)ui.post(()->{
-                            if(ticket!=transferGeneration||transferDialog!=dialog||!dialog.isShowing())return;
-                            result.setText("Проверяем новые результаты поиска: "+(position+1)+"/"+rows.length());
-                        });
+                        if(!incomplete&&candidates.length()>0){
+                            JSONObject match=DeviceTransferMatcher.match(new JSONArray().put(item),candidates,mode).optJSONObject(0);
+                            if(match!=null&&!match.isNull("track_id"))rows.put(i,match);
+                        }
+                        final int checked=remoteCount;
+                        ui.post(()->{if(ticket==transferGeneration&&transferDialog==dialog&&dialog.isShowing())result.setText("Дополнительный поиск: "+checked+"/10");});
                     }
                     if(ticket!=transferGeneration)return;
                     int matched=0;StringBuilder unfound=new StringBuilder();int missingCount=0;
@@ -6577,38 +6577,29 @@ public final class MainActivity extends Activity {
             result.setText("Сохраняем плейлист с телефона…");
             io.execute(()->{
                 try{
-                    if(transferPlaylistID.isEmpty()){
-                        JSONObject playlist=client.request("api/playlists","POST",new JSONObject().put("name",titleText));
-                        transferPlaylistID=playlist.optString("id");
-                        if(transferPlaylistID.isEmpty())throw new java.io.IOException("Не удалось создать плейлист.");
+                    if(ticket!=transferGeneration||client!=api||!owner.equals(user))return;
+                    JSONObject payload=transferCommitPayload;
+                    if(payload==null){
+                        java.util.LinkedHashSet<String> ids=new java.util.LinkedHashSet<>();
+                        for(int i=0;i<rows.length();i++){
+                            JSONObject row=rows.optJSONObject(i);
+                            if(row!=null&&!row.isNull("track_id"))ids.add(row.optString("track_id"));
+                        }
+                        if(ids.isEmpty())throw new java.io.IOException("Нет найденных треков");
+                        payload=new JSONObject().put("name",titleText).put("request_id",transferRequestID).put("track_ids",new JSONArray(ids));
+                        transferCommitPayload=payload;
                     }
-                    java.util.LinkedHashSet<String> ids=new java.util.LinkedHashSet<>();
-                    for(int i=0;i<rows.length();i++){
-                        JSONObject row=rows.optJSONObject(i);
-                        if(row!=null&&!row.isNull("track_id"))ids.add(row.optString("track_id"));
-                    }
-                    int failed=0;
-                    for(String id:ids){
-                        if(ticket!=transferGeneration||Thread.currentThread().isInterrupted())return;
-                        if(transferSavedIDs.contains(id))continue;
-                        try{
-                            client.request("api/playlists/"+Uri.encode(transferPlaylistID)+"/tracks/"+Uri.encode(id),
-                                "POST",new JSONObject());
-                            transferSavedIDs.add(id);
-                        }catch(Exception e){failed++;}
-                        final int count=transferSavedIDs.size();
-                        if((count+failed)%5==0)ui.post(()->{
-                            if(ticket!=transferGeneration||transferDialog!=dialog||!dialog.isShowing())return;
-                            result.setText("Сохраняем с устройства: "+count+"/"+ids.size());
-                        });
-                    }
-                    final int total=ids.size(),count=transferSavedIDs.size(),errors=failed;
+                    JSONObject committed=client.request("api/v2/transfer/commit","POST",payload);
+                    final int count=committed.getInt("saved");
+                    final JSONArray rejected=committed.getJSONArray("rejected");
+                    transferPlaylistID=committed.getString("id");
                     ui.post(()->{
                         if(ticket!=transferGeneration||transferDialog!=dialog||!dialog.isShowing()||client!=api||!owner.equals(user))return;
                         transferBusy=false;
-                        result.setText("Плейлист: "+count+"/"+total+" треков. Ошибок сохранения: "+errors);
-                        if(count<total)dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(true);
-                        if(count==total)load();
+                        result.setText("Плейлист готов: "+count+" треков. Недоступно: "+rejected.length());
+                        dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(false);
+                        dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(false);
+                        load();
                     });
                 }catch(Exception e){
                     ui.post(()->{

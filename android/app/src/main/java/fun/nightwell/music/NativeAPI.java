@@ -153,11 +153,11 @@ final class NativeAPI {
             throw new NetworkRetry.HttpFailure(code,message,errorCode);
         }
         if(code==204||code==205||c.getContentLengthLong()==0)return new JSONObject();
-        int limit=c.getURL().getPath().equals("/api/tracks")?32*1024*1024:4*1024*1024;
+        int limit=c.getURL().getPath().equals("/api/v2/transfer/catalog")?64*1024*1024:c.getURL().getPath().equals("/api/tracks")?32*1024*1024:4*1024*1024;
         byte[] bytes=read(c.getInputStream(),limit);
         if(bytes.length==0)return new JSONObject();
         JSONObject payload=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
-        normalizeArtistCredits(payload);
+        if(!c.getURL().getPath().equals("/api/v2/transfer/catalog"))normalizeArtistCredits(payload);
         return payload;
     }
     /** Normalize only known track-shaped JSON, not artist-directory/user objects. */

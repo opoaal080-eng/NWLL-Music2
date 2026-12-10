@@ -168,7 +168,7 @@ final class DeviceNeuralTransferMatcher {
         for(int i=0;i<matched.length();i++){
             if(cancelled.getAsBoolean())throw new CancellationException();
             JSONObject row=matched.optJSONObject(i);
-            if(row==null||!row.isNull("track_id"))continue;
+            if(row==null||!row.isNull("track_id")||row.optBoolean("match_ambiguous"))continue;
             String title=DeviceTransferMatcher.normalize(row.optString("title"));
             String artist=DeviceTransferMatcher.normalize(row.optString("artist"));
             double duration=row.optDouble("duration",0);
