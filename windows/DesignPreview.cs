@@ -123,6 +123,8 @@ public partial class MainWindow {
   Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=Visibility.Visible;await PreviewWindow(this,"30-desktop-wide-player");
   if(PlayerArtworkPane.ActualWidth<=0||PlayerControlsPane.ActualWidth<=0)throw new InvalidOperationException("Desktop player columns not measured");
   Width=800;Height=620;Show("Главная");await PreviewWindow(this,"31-desktop-compact-home");
+  ToggleDesktopQueue(true);await PreviewWindow(this,"37-compact-queue");if(DesktopContentArea.Visibility!=Visibility.Hidden)throw new InvalidOperationException("Compact queue must not overlap content");ToggleDesktopQueue(false);
+  Show("Поиск");shown=demo.ToList();Tracks.ItemsSource=shown;Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=Visibility.Visible;ReturnFromDesktopPlayer();if(Tracks.Items.Count!=demo.Count||Library.Visibility!=Visibility.Visible)throw new InvalidOperationException("Closing player discarded search results");
   if(desktopSidebar?.Visibility!=Visibility.Collapsed||compactNavigation?.Visibility!=Visibility.Visible)throw new InvalidOperationException("Compact navigation is clipped");
   Show("Медиатека");await PreviewWindow(this,"32-desktop-compact-library");
   Width=1120;Height=800;
@@ -134,7 +136,7 @@ public partial class MainWindow {
   Show("Главная");ToggleDesktopQueue(true);await PreviewWindow(this,"35-standard-queue");
   if(queuePane!=null&&queuePane.TranslatePoint(new Point(0,queuePane.ActualHeight),desktopWorkspace).Y>Dock.TranslatePoint(new Point(0,0),desktopWorkspace).Y+1)throw new InvalidOperationException("Queue overlaps mini player");
   ToggleDesktopQueue(false);
-  File.WriteAllText("ui-previews/checks.json",JsonSerializer.Serialize(new{theme="vice-standard-winter",allThreeThemes=true,themeSwitch=true,playCenteredAndLarge=true,states=35,logoNavigation=true,hiddenBackgroundStopped=true,networkRequests=0,compactWidth=800,compactHeight=620,primaryContrast=Contrast(BrushHex("TextBrush"),BrushHex("SurfaceBrush")),secondaryContrast=Contrast(BrushHex("SecondaryBrush"),BrushHex("InputBrush"))}));
+  File.WriteAllText("ui-previews/checks.json",JsonSerializer.Serialize(new{theme="vice-standard-winter",allThreeThemes=true,themeSwitch=true,playCenteredAndLarge=true,states=37,logoNavigation=true,hiddenBackgroundStopped=true,networkRequests=0,compactWidth=800,compactHeight=620,primaryContrast=Contrast(BrushHex("TextBrush"),BrushHex("SurfaceBrush")),secondaryContrast=Contrast(BrushHex("SecondaryBrush"),BrushHex("InputBrush"))}));
  }
  string BrushHex(string key){var color=((SolidColorBrush)FindResource(key)).Color;return $"{color.R:X2}{color.G:X2}{color.B:X2}";}
  async Task PreviewWindow(Window window,string name){await Task.Delay(120);window.UpdateLayout();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Render);await PreviewElement(window,name);}

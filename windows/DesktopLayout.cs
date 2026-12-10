@@ -235,7 +235,8 @@ public partial class MainWindow
         UpdateIPhoneTabs();
         foreach (var pair in sectionButtons)
         {
-            bool active = pair.Key == screen || (pair.Key == "Плейлисты" && playlist.Length > 0);
+            bool overlay=settingsPane?.Visibility==Visibility.Visible||profilePane?.Visibility==Visibility.Visible||familyPane?.Visibility==Visibility.Visible;
+            bool active = !overlay&&(pair.Key == screen || (pair.Key == "Плейлисты" && playlist.Length > 0));
             pair.Value.Background = active ? new LinearGradientBrush(Color.FromArgb(39,255,255,255),Color.FromArgb(4,255,255,255),0) : Brushes.Transparent;
             pair.Value.Foreground = active ? Brushes.White : SecondaryText;
             pair.Value.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
@@ -269,6 +270,7 @@ public partial class MainWindow
     {
         if ((settingsPane?.Visibility == Visibility.Visible) ||
             (profilePane?.Visibility == Visibility.Visible) ||
+            (familyPane?.Visibility == Visibility.Visible) ||
             (queuePane?.Visibility == Visibility.Visible))
         {
             CloseDesktopPanes();
@@ -284,7 +286,7 @@ public partial class MainWindow
 
     async void LyricsButtonClick(object sender, RoutedEventArgs e)
     {
-        if (Current != null) { SetKaraoke(false); await Guard(() => Lyrics(Current)); }
+        if (Current != null) { if(LyricsPanel.Visibility==Visibility.Visible&&!desktopKaraoke){CloseLyricsClick(sender,e);return;} SetKaraoke(false); await Guard(() => Lyrics(Current)); }
     }
 
     DataTemplate CreateMediaRowTemplate(string titlePath, string? detailPath)
@@ -541,13 +543,13 @@ public partial class MainWindow
         if (profilePane != null) profilePane.Visibility = Visibility.Collapsed;
         if (familyPane != null) familyPane.Visibility = Visibility.Collapsed;
         if (queuePane != null) queuePane.Visibility = Visibility.Collapsed;
-        ApplyQueueSpace();
+        ApplyQueueSpace();UpdateSidebarSelection();
     }
 
     void ShowDesktopPane(Border? selected)
     {
         CloseDesktopPanes();
-        if (selected != null){DesktopContentArea.Visibility=Visibility.Hidden;selected.Visibility=Visibility.Visible;}
+        if (selected != null){DesktopContentArea.Visibility=Visibility.Hidden;selected.Visibility=Visibility.Visible;UpdateSidebarSelection();}
     }
 
     void CreateSettingsPane()
@@ -682,7 +684,7 @@ public partial class MainWindow
             });
         };
         var actions=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,8,0,20)};
-        content.Children.Add(actions);
+        content.Children.Add(actions);content.SizeChanged+=(_,_)=>actions.Columns=content.ActualWidth<550?1:2;
         actions.Children.Add(ProfileAction("devices","Устройства и семья","Управление подключениями",OpenFamilyPane));
         actions.Children.Add(ProfileAction("identity","Music Identity","Твоя музыкальная статистика",OpenMusicIdentity));
         actions.Children.Add(ProfileAction("history","История","Недавно прослушанное",OpenHistory));

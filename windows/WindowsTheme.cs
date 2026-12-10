@@ -125,7 +125,7 @@ public partial class MainWindow
             ? Visibility.Visible : Visibility.Collapsed;
         if (desktopShell != null) desktopShell.Background = DesktopGradient();
         if (desktopSidebar != null) desktopSidebar.Background = Brushes.Transparent;
-        if (queuePane != null) queuePane.Background = (Brush)FindResource("RailBrush");
+        ApplyQueueSpace();
         if (settingsPane != null) settingsPane.Background = Brushes.Transparent;
         if (profilePane != null) profilePane.Background = Brushes.Transparent;
         if (familyPane != null) familyPane.Background = Brushes.Transparent;

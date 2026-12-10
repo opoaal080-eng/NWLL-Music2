@@ -11,9 +11,10 @@ public partial class MainWindow
     void SetupDesktopSizing()
     {
         SizeChanged+=(_,_)=>ApplyDesktopSizing();
+        if(desktopWorkspace!=null)desktopWorkspace.SizeChanged+=(_,_)=>ApplyWorkspaceGeometry();
         Loaded+=(_,_)=>ApplyDesktopSizing();
         PlayerPage.IsVisibleChanged+=(_,_)=>ApplyDesktopSizing();
-        LyricsPanel.IsVisibleChanged+=(_,_)=>PlayerArtworkBox.Visibility=LyricsPanel.IsVisible?Visibility.Collapsed:Visibility.Visible;
+        LyricsPanel.IsVisibleChanged+=(_,_)=>PlayerArtworkBox.Visibility=LyricsPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;
         ApplyDesktopSizing();
     }
     void OpenCompactNavigationMenu()
@@ -28,6 +29,18 @@ public partial class MainWindow
         Add("Nightwell Premium","premium",OpenPremiumPane);
         menu.IsOpen=true;
     }
+    void ApplyWorkspaceGeometry(){
+        double w=desktopWorkspace?.ActualWidth??Width; if(w<=0)w=Width;
+        bool narrow=w<930;
+        MiniRightControls.Width=narrow?182:218;
+        MiniVolumeValue.Visibility=narrow?Visibility.Collapsed:Visibility.Visible;
+        MiniVolumeLabelColumn.Width=new GridLength(narrow?0:38);
+        PlayerLayout.Margin=new Thickness(w<900?20:36,8,w<900?20:36,20);
+        PlayerLayout.ColumnDefinitions[1].Width=new GridLength(w<900?24:48);
+        LyricsSmallCover.Width=LyricsSmallCover.Height=w<900?144:176;
+        LyricsSmallCover.Clip=new RectangleGeometry(new Rect(0,0,LyricsSmallCover.Width,LyricsSmallCover.Height),12,12);
+        ApplyQueueSpace();
+    }
     void ApplyDesktopSizing()
     {
         if(desktopSidebar==null||sidebarColumn==null)return;
@@ -41,7 +54,7 @@ public partial class MainWindow
         LogoHome.Visibility=expanded?Visibility.Collapsed:Visibility.Visible;
         NavigationMenu.Visibility=PlayerPage.Visibility!=Visibility.Visible?Visibility.Visible:Visibility.Collapsed;
         NavigationMenu.Content=NightwellIcons.Draw(width<1040?"more":"sidebar",21);
-        ApplyQueueSpace();
+        ApplyWorkspaceGeometry();
         NavigationMenu.ToolTip=width<1040?"Меню":expanded?"Скрыть боковую панель":"Показать боковую панель";
     }
 }
