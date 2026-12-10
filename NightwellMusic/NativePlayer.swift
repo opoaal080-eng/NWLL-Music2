@@ -1298,7 +1298,8 @@ final class NativePlayer {
         if let value = track._offline_lyrics, let data = try? JSONEncoder().encode(value) {
             lyrics = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         }
-        return NativeTrack(id: track.id, title: track.title, artist: track.artist,
+        let credit = artistCredit(for: track.dictionary)
+        return NativeTrack(id: track.id, title: credit.title, artist: credit.artist,
             album: track.album ?? "", duration: track.duration ?? 0, cover: track.cover_url,
             source: track.source, sourceURL: track.source_url, remote: track.is_remote ?? false,
             offline: track._offline ?? false, offlineAccount: track._offline_account ?? "", offlineLyrics: lyrics, explicit: track.explicit, catalogRevision: track.catalog_revision)
@@ -1359,11 +1360,27 @@ final class NativePlayer {
             offlineLyrics: item["_offline_lyrics"] as? [String: Any], explicit: item["explicit"] as? Bool, catalogRevision: (item["catalog_revision"] as? NSNumber)?.intValue)
     }
 
+    private var attributionIndex = ArtistAttribution.ReferenceIndex()
+    private var attributionOrigin: URL?
+    private var attributionAccount = ""
+    func setAttributionIndex(_ index: ArtistAttribution.ReferenceIndex, origin: URL, account: String) {
+        attributionIndex = index
+        attributionOrigin = origin
+        attributionAccount = account
+    }
     private func artistCredit(for item: [String: Any]) -> (title: String, artist: String) {
         let title = item["title"] as? String ?? ""
         let artist = item["artist"] as? String ?? ""
+        func corrected(_ title: String, _ artist: String) -> (title: String, artist: String) {
+            guard attributionOrigin == origin, attributionAccount == offlineAccount,
+                  !(item["metadata_title"] is String && (item["metadata_artist"] is String || item["performer"] is String || item["artist_credit"] is String)),
+                  let fix = attributionIndex.correct(title: title, artist: artist, id: item["id"] as? String ?? "",
+                      isrc: item["isrc"] as? String, duration: (item["duration"] as? NSNumber)?.doubleValue)
+            else { return (title, artist) }
+            return fix
+        }
         if (item["_artist_attribution_version"] as? NSNumber)?.intValue == ArtistAttribution.version {
-            return (title, artist)
+            return corrected(title, artist)
         }
         let recovered = ArtistAttribution.recoverV2(artist: artist, uploader: item["uploader"] as? String,
             version: (item["_artist_attribution_version"] as? NSNumber)?.intValue)
@@ -1375,7 +1392,7 @@ final class NativePlayer {
             metadataArtist: item["metadata_artist"] as? String,
             metadataTitle: item["metadata_title"] as? String, uploader: recovered.uploader
         )
-        return (value.title, value.artist)
+        return corrected(value.title, value.artist)
     }
 
     // Nightwell Adaptive Streaming: routes are scoped to this queue/account.

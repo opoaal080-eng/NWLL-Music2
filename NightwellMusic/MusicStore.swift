@@ -601,17 +601,30 @@ struct NightwellAccountDevicesResponse: Decodable {
         }
         return catalogSyncState
     }
+    private var attributionIndex = ArtistAttribution.ReferenceIndex()
+    private var attributionScope = ""
+    private func rebuildAttributionIndex(_ tracks: [Track]) -> [Track] {
+        let scope = catalogVisibilityScope
+        let updates = catalogSyncSnapshot().tracks
+        let merged = tracks.map { track in updates[track.id].map { track.catalogUpdated($0) } ?? track }
+        let references = (merged + Array(updates.values)).compactMap(\.attributionReference)
+        attributionIndex = ArtistAttribution.ReferenceIndex(references)
+        attributionScope = scope
+        NativePlayer.shared.setAttributionIndex(attributionIndex, origin: origin, account: account?.id ?? "")
+        return merged.map { $0.reconciled(using: attributionIndex) }
+    }
     private func catalogUpdated(_ tracks:[Track]) -> [Track] {
         let updates = catalogSyncSnapshot().tracks
-        guard !updates.isEmpty else { return tracks }
-        return tracks.map { track in updates[track.id].map { track.catalogUpdated($0) } ?? track }
+        let merged = updates.isEmpty ? tracks : tracks.map { track in updates[track.id].map { track.catalogUpdated($0) } ?? track }
+        guard attributionScope == catalogVisibilityScope else { return merged }
+        return merged.map { $0.reconciled(using: attributionIndex) }
     }
     private func applyCatalogUpdates(_ updates:[String:Track]) {
         guard !updates.isEmpty else { return }
         func map(_ items:[Track])->[Track] {
             items.map { item in updates[item.id].map { item.catalogUpdated($0) } ?? item }
         }
-        let a=map(catalog), b=map(results), c=map(favoriteTrackDetails), d=map(offline)
+        let a=rebuildAttributionIndex(map(catalog)), b=catalogUpdated(map(results)), c=catalogUpdated(map(favoriteTrackDetails)), d=catalogUpdated(map(offline))
         if a != catalog { catalog=a }
         if b != results { results=b }
         if c != favoriteTrackDetails { favoriteTrackDetails=c; persistFavoriteTrackDetails() }
@@ -1030,7 +1043,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         if legacy != nil, LocalFirstCache.shared.write(data, key: key) {
             UserDefaults.standard.removeObject(forKey: legacyKey)
         }
-        catalog = catalogUpdated(cache.tracks)
+        catalog = rebuildAttributionIndex(cache.tracks)
         likes = Set(cache.likes)
         if account?.id == owner {
             // Session snapshots already preserve the displayed newest-first order.
@@ -1710,7 +1723,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                     let value: TrackResult = try await client.request("/api/tracks", timeout: 15)
                     guard current() else { return }
                     let previous = self.favoriteDisplayTracks
-                    self.catalog = self.catalogUpdated(value.tracks)
+                    self.catalog = self.rebuildAttributionIndex(value.tracks)
                     self.lastCatalogRefreshScope = scope
                     self.lastCatalogRefreshUptime = ProcessInfo.processInfo.systemUptime
                     // Keep liked tracks that temporarily disappear from the catalog.
@@ -2113,7 +2126,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                             guard let indexed else { continue }
                             // The slower local/fast preview must not overwrite
                             // the newer literal provider's metadata.
-                            pool.mergeProvider(indexed.tracks.filter { !hidden.contains($0.id) && !primaryIDs.contains($0.id) },
+                            pool.mergeProvider(catalogUpdated(indexed.tracks).filter { !hidden.contains($0.id) && !primaryIDs.contains($0.id) },
                                 queryPriority: Int.max - 1, id: { $0.id })
                         case .primary(let response):
                             guard let firstRequest else { continue }
@@ -2121,7 +2134,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                                 requests.failed(firstRequest, now: ProcessInfo.processInfo.systemUptime)
                                 continue
                             }
-                            let incoming = response.tracks.filter { !hidden.contains($0.id) }
+                            let incoming = catalogUpdated(response.tracks).filter { !hidden.contains($0.id) }
                             primaryIDs = Set(incoming.map(\.id))
                             pool.mergeProvider(incoming, queryPriority: firstRequest.priority, id: { $0.id })
                             requests.received(firstRequest, pending: response.search_pending == true || response.search_limited == true,
@@ -2166,7 +2179,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                         let response: TrackResult = try await client.request(request.path,timeout:12,retry:false)
                         guard generation == searchGeneration, !Task.isCancelled else { return }
                         let hiddenSearch = catalogHidden("search")
-                        let incoming = response.tracks.filter { !hiddenSearch.contains($0.id) }
+                        let incoming = catalogUpdated(response.tracks).filter { !hiddenSearch.contains($0.id) }
                         pool.mergeProvider(incoming,queryPriority:request.priority,id: { $0.id })
                         let candidates = pool.all.filter { !hiddenSearch.contains($0.id) }
                         let providerRanks = pool.providerRanks
@@ -2971,12 +2984,13 @@ struct NightwellAccountDevicesResponse: Decodable {
             let value: TrackResult = try await client.request("/api/playlists/" + id + "/tracks", timeout: 10)
             guard !Task.isCancelled, generation == sessionGeneration, server == origin,
                   key == playlistCacheKey(id) else { throw CancellationError() }
-            if key != nil { persistPlaylistTracks(value.tracks, playlist: id, fromServer: true, version: value.playlist_order_version) }
+            let corrected = catalogUpdated(value.tracks)
+            if key != nil { persistPlaylistTracks(corrected, playlist: id, fromServer: true, version: value.playlist_order_version) }
             if let verifiedKey {
                 if playlistVerifiedAt.count >= 256 { playlistVerifiedAt.removeAll(keepingCapacity: true) }
                 playlistVerifiedAt[verifiedKey] = ProcessInfo.processInfo.systemUptime
             }
-            return orderedPlaylistTracks(value.tracks, playlist: id)
+            return orderedPlaylistTracks(corrected, playlist: id)
         } catch {
             guard !Task.isCancelled, generation == sessionGeneration, server == origin,
                   key == playlistCacheKey(id) else { throw CancellationError() }

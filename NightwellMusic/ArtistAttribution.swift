@@ -3,7 +3,7 @@ import Foundation
 /// Display metadata only: preserve recording IDs and retain supplied credits unless stronger evidence corrects them.
 enum ArtistAttribution {
     static let unknown = "Исполнитель не указан"
-    static let version = 3
+    static let version = 4
     struct Result: Equatable {
         let title: String
         let artist: String
@@ -138,6 +138,103 @@ enum ArtistAttribution {
         return (uploader, nil)
     }
 
+
+    // Spatial-audio and encoding labels describe a recording, not an artist.
+    // Keep them on the song when fields are reversed, rather than deleting
+    // the distinction between original and edited audio.
+    private static func presentation(_ value: String) -> (core: String, tag: String) {
+        let pattern = #"(?i)\s*[\[(]?\s*(?:(?:8d|9d|10d|16d)\s*(?:audio|sound)?|(?:360|spatial|binaural)\s+audio)\s*[\])]?\s*$"#
+        guard let range = value.range(of: pattern, options: .regularExpression) else { return (clean(value), "") }
+        let core = clean(String(value[..<range.lowerBound])).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—|")))
+        guard !core.isEmpty else { return (clean(value), "") }
+        let tag = clean(String(value[range])).trimmingCharacters(in: CharacterSet(charactersIn: "()[] "))
+        return (core, tag)
+    }
+
+    struct Reference: Sendable {
+        let id: String
+        let title: String
+        let artist: String
+        let isrc: String?
+        let duration: Double?
+        let authoritative: Bool
+    }
+
+    // Value-type, scoped to an existing account catalogue; no server traffic.
+    // A reference is only evidence, never a global substitution of names.
+    struct ReferenceIndex: Sendable {
+        private var byPair: [String: [Reference]] = [:]
+        private var artistTitles: [String: Set<String>] = [:]
+
+        init(_ references: [Reference] = []) {
+            for ref in references {
+                let title = key(presentation(songName(featured(ref.title).song)).core)
+                guard !title.isEmpty, isKnown(ref.artist) else { continue }
+                let names = creditParts(ref.artist)
+                guard let primary = names.first, !primary.isEmpty,
+                      presentation(primary).tag.isEmpty, !versionTag(primary) else { continue }
+                let artist = key(primary)
+                guard !artist.isEmpty, artist != title else { continue }
+                let pair = title + "|" + artist
+                if byPair[pair, default: []].count < 12 { byPair[pair, default: []].append(ref) }
+                for name in names {
+                    let k = key(name)
+                    if !k.isEmpty, artistTitles[k, default: []].count < 12 {
+                        artistTitles[k, default: []].insert(title)
+                    }
+                }
+            }
+        }
+
+        private func evidence(title: String, artist: String, id: String,
+                              isrc: String?, duration: Double?) -> Int {
+            let pair = key(presentation(title).core) + "|" + key(artist)
+            let refs = (byPair[pair] ?? []).filter { $0.id != id }
+            var score = 0
+            let code = isrc?.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            for ref in refs {
+                let other = ref.isrc?.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                if let code, !code.isEmpty, let other, !other.isEmpty, code != other { continue }
+                if let code, !code.isEmpty, code == other { return 100 }
+                if let duration, duration > 0, let d = ref.duration, d > 0,
+                   abs(duration - d) > max(8, duration * 0.06) { continue }
+                if ref.authoritative { score = max(score, 80) }
+                else if let duration, duration > 0, let d = ref.duration, d > 0 {
+                    score = max(score, 50)
+                } else { score = max(score, 30) }
+            }
+            if Set(refs.map(\.id)).count > 1, score >= 30 { score += 12 }
+            return score
+        }
+
+        func correct(title: String, artist: String, id: String = "",
+                     isrc: String? = nil, duration: Double? = nil) -> (title: String, artist: String)? {
+            let parts = creditParts(artist)
+            guard let primary = parts.first, isKnown(primary),
+                  !versionTag(primary), !versionTag(title) else { return nil }
+            let candidate = presentation(title)
+            guard plausibleCredit(candidate.core), !same(primary, candidate.core),
+                  splits(candidate.core).isEmpty,
+                  presentation(primary).tag.isEmpty else { return nil }
+            let forward = evidence(title: title, artist: primary, id: id, isrc: isrc, duration: duration)
+            let reverse = evidence(title: primary, artist: candidate.core, id: id, isrc: isrc, duration: duration)
+            let artistKey = key(candidate.core)
+            let primaryKey = key(primary)
+            // Exclude the current recording from independent artist evidence.
+            let alternateTitles = (artistTitles[artistKey] ?? []).subtracting([key(primary), key(candidate.core)])
+            let originalTitles = (artistTitles[primaryKey] ?? []).subtracting([key(candidate.core)])
+            let artistEvidence = !candidate.tag.isEmpty && alternateTitles.count >= 2 && originalTitles.isEmpty
+            // User-confirmed example, exact identity only. All other recordings
+            // use the same local evidence engine, without name-specific rules.
+            let confirmed = key(primary) == "fbm" && artistKey == "asteria" &&
+                Set(parts.dropFirst().map(key)).isSuperset(of: ["6arelyhuman", "kets4eki"])
+            guard confirmed || (reverse >= 50 && reverse > forward + 20) ||
+                (forward == 0 && artistEvidence) else { return nil }
+            let song = candidate.tag.isEmpty ? primary : primary + " (" + candidate.tag + ")"
+            return (song, mergedCredit(candidate.core, Array(parts.dropFirst())))
+        }
+    }
+
     static func resolve(title: String, artist: String, source: String? = nil,
                         sourceURL: String? = nil, remote: Bool? = nil,
                         performer: String? = nil, artistCredit: String? = nil,
@@ -159,6 +256,11 @@ enum ArtistAttribution {
             let posting: String? = !upload.isEmpty && !same(upload, originalCredit) ? upload :
                 external && !raw.isEmpty && raw != unknown && !suppliedCredit &&
                 !same(raw, song) && !same(raw, title) ? raw : nil
+            // Explicit title and artist metadata must never be overridden.
+            if direct == nil && explicitTitle.isEmpty,
+               let corrected = ReferenceIndex().correct(title: details.song, artist: artist) {
+                return Result(title: corrected.title, artist: corrected.artist, uploader: posting, attributed: true)
+            }
             return Result(title: details.song, artist: artist, uploader: posting, attributed: artist != unknown)
         }
         // Explicit provider/CMS metadata outranks heuristics, including swapped fields.

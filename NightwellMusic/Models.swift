@@ -64,6 +64,8 @@ struct Track: Identifiable, Codable, Equatable {
     var _artist_checked: Bool?
     var _artist_attribution_version: Int?
     var metadata_title: String?
+    var _raw_title: String?
+    var _raw_artist: String?
 
     init(id: String, title: String, artist: String, album: String? = nil,
          isrc: String? = nil, duration: Double? = nil, cover_url: String? = nil, source: String? = nil,
@@ -88,7 +90,7 @@ struct Track: Identifiable, Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, artist, album, isrc, duration, cover_url, source, source_url, is_remote, explicit, catalog_revision
-        case _offline, _offline_account, _offline_lyrics, uploader, performer, artist_credit, metadata_artist, _artist_checked, _artist_attribution_version, metadata_title
+        case _offline, _offline_account, _offline_lyrics, uploader, performer, artist_credit, metadata_artist, _artist_checked, _artist_attribution_version, metadata_title, _raw_title, _raw_artist
     }
 
     init(from decoder: Decoder) throws {
@@ -113,9 +115,11 @@ struct Track: Identifiable, Codable, Equatable {
         let metadataTitle = try c.decodeIfPresent(String.self, forKey: .metadata_title)
         let attributionVersion = try c.decodeIfPresent(Int.self, forKey: ._artist_attribution_version)
         let recovered = ArtistAttribution.recoverV2(artist: artist, uploader: storedUploader, version: attributionVersion)
+        let originalTitle = try c.decodeIfPresent(String.self, forKey: ._raw_title)
+        let originalArtist = try c.decodeIfPresent(String.self, forKey: ._raw_artist)
         let previouslyChecked = attributionVersion == ArtistAttribution.version
         let parsed = previouslyChecked ? nil : ArtistAttribution.resolve(
-            title: title, artist: recovered.artist, source: source, sourceURL: sourceURL,
+            title: originalTitle ?? title, artist: originalArtist ?? recovered.artist, source: source, sourceURL: sourceURL,
             remote: isRemote, performer: performer, artistCredit: credit,
             metadataArtist: metadataArtist, metadataTitle: metadataTitle, uploader: recovered.uploader
         )
@@ -131,6 +135,8 @@ struct Track: Identifiable, Codable, Equatable {
             explicit: try c.decodeIfPresent(Bool.self, forKey: .explicit),
             _artist_attribution_version: ArtistAttribution.version, metadata_title: metadataTitle
         )
+        _raw_title = originalTitle ?? title
+        _raw_artist = originalArtist ?? recovered.artist
         catalog_revision = try c.decodeIfPresent(Int.self, forKey: .catalog_revision)
     }
 
@@ -488,6 +494,32 @@ struct EmailAuthResponse: Decodable {
 
 // Apply published display metadata without changing a downloaded file or queue identity.
 extension Track {
+    var attributionReference: ArtistAttribution.Reference? {
+        let explicitArtist = [metadata_artist, performer, artist_credit].compactMap { $0 }.first { ArtistAttribution.isKnown($0) }
+        let explicitTitle = metadata_title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let authoritative = explicitArtist != nil && explicitTitle?.isEmpty == false
+        // Do not train the index on a guessed uploader/title split or a
+        // previously reversed spatial-audio label.
+        guard authoritative || (ArtistAttribution.isKnown(artist) &&
+            (uploader == nil || uploader != artist) &&
+            !title.lowercased().contains(" feat.") && !title.lowercased().contains(" ft.") &&
+            (_raw_artist == nil || _raw_artist == artist)) else { return nil }
+        return .init(id: id, title: authoritative ? explicitTitle! : title,
+            artist: authoritative ? explicitArtist! : artist, isrc: isrc,
+            duration: duration, authoritative: authoritative)
+    }
+
+    func reconciled(using index: ArtistAttribution.ReferenceIndex) -> Track {
+        guard metadata_title?.isEmpty != false ||
+              [metadata_artist, performer, artist_credit].compactMap({ $0 }).allSatisfy({ !ArtistAttribution.isKnown($0) }),
+              ArtistAttribution.isRemote(source: source, sourceURL: source_url, remote: is_remote) || uploader != nil,
+              let corrected = index.correct(title: title, artist: artist, id: id, isrc: isrc, duration: duration) else { return self }
+        var result = self
+        result.title = corrected.title
+        result.artist = corrected.artist
+        return result
+    }
+
     func catalogUpdated(_ fresh: Track) -> Track {
         guard id == fresh.id, (catalog_revision ?? 0) <= (fresh.catalog_revision ?? 0) else { return self }
         var result = self
@@ -497,6 +529,7 @@ extension Track {
         result.performer = fresh.performer; result._artist_checked = fresh._artist_checked
         result.uploader = fresh.uploader; result.metadata_title = fresh.metadata_title
         result._artist_attribution_version = fresh._artist_attribution_version
+        result._raw_title = fresh._raw_title; result._raw_artist = fresh._raw_artist
         result.catalog_revision = fresh.catalog_revision
         return result
     }
