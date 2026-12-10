@@ -111,11 +111,13 @@ struct Track: Identifiable, Codable, Equatable {
         let credit = try c.decodeIfPresent(String.self, forKey: .artist_credit)
         let metadataArtist = try c.decodeIfPresent(String.self, forKey: .metadata_artist)
         let metadataTitle = try c.decodeIfPresent(String.self, forKey: .metadata_title)
-        let previouslyChecked = try c.decodeIfPresent(Int.self, forKey: ._artist_attribution_version) == ArtistAttribution.version
+        let attributionVersion = try c.decodeIfPresent(Int.self, forKey: ._artist_attribution_version)
+        let recovered = ArtistAttribution.recoverV2(artist: artist, uploader: storedUploader, version: attributionVersion)
+        let previouslyChecked = attributionVersion == ArtistAttribution.version
         let parsed = previouslyChecked ? nil : ArtistAttribution.resolve(
-            title: title, artist: artist, source: source, sourceURL: sourceURL,
+            title: title, artist: recovered.artist, source: source, sourceURL: sourceURL,
             remote: isRemote, performer: performer, artistCredit: credit,
-            metadataArtist: metadataArtist, metadataTitle: metadataTitle, uploader: storedUploader
+            metadataArtist: metadataArtist, metadataTitle: metadataTitle, uploader: recovered.uploader
         )
         self.init(
             id: id, title: parsed?.title ?? title,
@@ -123,7 +125,7 @@ struct Track: Identifiable, Codable, Equatable {
             album: album, isrc: isrc, duration: duration, cover_url: cover,
             source: source, source_url: sourceURL, is_remote: isRemote,
             _offline: offline, _offline_account: offlineAccount, _offline_lyrics: lyrics,
-            uploader: storedUploader ?? parsed?.uploader,
+            uploader: recovered.uploader ?? parsed?.uploader,
             performer: performer, artist_credit: credit,
             metadata_artist: metadataArtist, _artist_checked: true,
             explicit: try c.decodeIfPresent(Bool.self, forKey: .explicit),

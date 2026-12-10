@@ -15,8 +15,7 @@ ensure(remotelyUploaded.uploader == "some_upload_account", "must preserve upload
 
 let unnamed = ArtistAttribution.resolve(
     title: "Покинула чат", artist: "random uploader", source: "soundcloud")
-ensure(unnamed.artist == ArtistAttribution.unknown, "unverified cloud uploader must not be credited")
-ensure(!unnamed.attributed && unnamed.uploader == "random uploader", "keep uploader separately")
+ensure(unnamed.artist == "random uploader" && unnamed.attributed, "ordinary field remains available without contrary evidence")
 
 let realMetadata = ArtistAttribution.resolve(
     title: "Песня", artist: "uploaded_by_99", source: "soundcloud",
@@ -31,7 +30,7 @@ let local = ArtistAttribution.resolve(title: "Песня", artist: "Исполн
 ensure(local.artist == "Исполнитель", "keep local tags")
 
 let version = ArtistAttribution.resolve(title: "Песня - Remix", artist: "someUploader", source: "soundcloud")
-ensure(version.artist == ArtistAttribution.unknown && version.title == "Песня - Remix", "version label must not become artist")
+ensure(version.artist == "someUploader" && version.title == "Песня - Remix", "version label must not become artist")
 ensure(ArtistAttribution.isRemote(source: nil, sourceURL: "https://soundcloud.com/example/track", remote: nil),
        "remote source URLs should be detected")
 let reversed = ArtistAttribution.resolve(title: "Песня — Артист", artist: "Артист", source: "soundcloud")
@@ -45,11 +44,29 @@ ensure(tight.title == "Офишлбывший" && tight.artist == "А4", "compac
 let bracket = ArtistAttribution.resolve(title: "Песня (Артист) (Remix).mp3", artist: "Uploader", source: "soundcloud", uploader: "Uploader")
 ensure(bracket.title == "Песня (Remix)" && bracket.artist == "Артист", "bracket credit preserves version")
 let titleBracket = ArtistAttribution.resolve(title: "Song (Subtitle)", artist: "Uploader", source: "soundcloud")
-ensure(titleBracket.title == "Song (Subtitle)" && titleBracket.artist == ArtistAttribution.unknown, "do not guess subtitle is artist")
+ensure(titleBracket.title == "Song (Subtitle)" && titleBracket.artist == "Uploader", "do not guess subtitle is artist")
 let known = ArtistAttribution.resolve(title: "Spider-Man", artist: "Artist", source: "soundcloud", uploader: "Uploader")
 ensure(known.title == "Spider-Man" && known.artist == "Artist", "preserve a hyphenated title and known credit")
 let repeatPass = ArtistAttribution.resolve(title: tight.title, artist: tight.artist, source: "soundcloud", uploader: tight.uploader)
 ensure(repeatPass.title == tight.title && repeatPass.artist == tight.artist, "normalization is stable with uploader evidence")
+let artistField = ArtistAttribution.resolve(title: "Song.mp3", artist: "Real Artist", source: "soundcloud")
+ensure(artistField.artist == "Real Artist" && artistField.title == "Song", "preserve ordinary artist field")
+let actualUploader = ArtistAttribution.resolve(title: "Song", artist: "Real Artist", source: "soundcloud", metadataArtist: "Real Artist", uploader: "Real Artist")
+ensure(actualUploader.artist == "Real Artist", "musicians can upload their own songs")
+let migrated = ArtistAttribution.recoverV2(artist: ArtistAttribution.unknown, uploader: "Real Artist", version: 2)
+ensure(migrated.artist == "Real Artist" && migrated.uploader == nil, "recover v2 artist")
+let guests = ArtistAttribution.resolve(title: "Song ft. 6arelyhuman & kets4eki", artist: "FBM", source: "soundcloud")
+ensure(guests.title == "Song" && guests.artist == "FBM, 6arelyhuman, kets4eki", "unlabelled primary must not be guessed, explicit guests are credited")
+let embeddedGuests = ArtistAttribution.resolve(title: "Real Artist — Song (feat. Guest & Guest 2).mp3", artist: "FBM", source: "soundcloud")
+ensure(embeddedGuests.title == "Song" && embeddedGuests.artist == "Real Artist, Guest, Guest 2" && embeddedGuests.uploader == "FBM", "embedded credit overrides uploader and retains guests")
+let featVersion = ArtistAttribution.resolve(title: "Song (feat. Guest) (Remix)", artist: "Artist", source: "soundcloud")
+ensure(featVersion.title == "Song (Remix)" && featVersion.artist == "Artist, Guest", "version suffix retained")
+let explicitGuests = ArtistAttribution.resolve(title: "Song feat. Guest", artist: "Uploader", source: "soundcloud", metadataArtist: "Artist, Guest")
+ensure(explicitGuests.title == "Song" && explicitGuests.artist == "Artist, Guest", "no duplicate guests")
+let russianGuests = ArtistAttribution.resolve(title: "Песня (при уч. Гость)", artist: "Артист", source: "soundcloud")
+ensure(russianGuests.title == "Песня" && russianGuests.artist == "Артист, Гость", "Russian featuring")
+let artistComposite = ArtistAttribution.resolve(title: "Song", artist: "Artist — Song", source: "soundcloud")
+ensure(artistComposite.title == "Song" && artistComposite.artist == "Artist", "composite artist field")
 print("Artist attribution regression tests passed")
 
 

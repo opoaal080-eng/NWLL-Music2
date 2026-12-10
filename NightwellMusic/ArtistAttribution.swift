@@ -1,9 +1,9 @@
 import Foundation
 
-/// Display metadata only: preserve recording IDs and never infer identity from an upload account.
+/// Display metadata only: preserve recording IDs and retain supplied credits unless stronger evidence corrects them.
 enum ArtistAttribution {
     static let unknown = "Исполнитель не указан"
-    static let version = 2
+    static let version = 3
     struct Result: Equatable {
         let title: String
         let artist: String
@@ -90,6 +90,54 @@ enum ArtistAttribution {
               plausibleCredit(split.left), !versionTag(split.right) else { return nil }
         return (split.left, split.right)
     }
+
+    private static let featureMarker = #"(?:feat(?:uring)?\.?|ft\.?|при\s+уч(?:астии|аст)?\.?)"#
+    // Extract only explicitly labelled guests. Preserve unlabelled subtitles,
+    // mix/version annotations and the spelling of actual artist names.
+    private static func featured(_ value: String) -> (song: String, guests: [String]) {
+        var song = value
+        var guests: [String] = []
+        let patterns = [
+            #"(?i)[(\[]\s*"# + featureMarker + #"\s+([^\])]+)[\])]"#,
+            #"(?i)\s+"# + featureMarker + #"\s+([^()\[\]]+)(?=\s*[\[(]|$)"#
+        ]
+        for pattern in patterns {
+            let regex = try! NSRegularExpression(pattern: pattern)
+            let matches = regex.matches(in: song, range: NSRange(song.startIndex..., in: song))
+            for match in matches.reversed() {
+                guard let whole = Range(match.range, in: song),
+                      let group = Range(match.range(at: 1), in: song) else { continue }
+                let names = clean(String(song[group]))
+                // A trailing unbracketed version tag is not an artist.
+                guard !names.isEmpty, names.count <= 200, !versionTag(names) else { continue }
+                let remainder = clean(String(song[..<whole.lowerBound]) + " " + String(song[whole.upperBound...]))
+                guard !remainder.isEmpty else { continue }
+                guests.insert(contentsOf: creditParts(names), at: 0)
+                song = remainder
+            }
+        }
+        return (clean(song.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)), guests)
+    }
+    private static func creditParts(_ value: String) -> [String] {
+        let separated = value.replacingOccurrences(of: #"(?i)\s+"# + featureMarker + #"\s+|\s+[&+x×]\s+|\s*,\s*|\s*;\s*"#,
+            with: "\n", options: .regularExpression)
+        return separated.components(separatedBy: .newlines).map(clean).filter { !$0.isEmpty }
+    }
+    private static func mergedCredit(_ base: String, _ guests: [String]) -> String {
+        guard !guests.isEmpty else { return base }
+        var seen = Set<String>()
+        let primary = isKnown(base) ? creditParts(base) : []
+        let all = (primary + guests).filter { seen.insert(key($0)).inserted && !key($0).isEmpty }
+        if all.isEmpty { return base }
+        return primary.isEmpty ? "feat. " + all.joined(separator: ", ") : all.joined(separator: ", ")
+    }
+    // v2 mistakenly treated the only artist field as an upload account and
+    // stored it under uploader. Recover that value without a network request.
+    static func recoverV2(artist: String, uploader: String?, version: Int?) -> (artist: String, uploader: String?) {
+        guard version == 2, !isKnown(artist), let uploader, isKnown(uploader) else { return (artist, uploader) }
+        return (uploader, nil)
+    }
+
     static func resolve(title: String, artist: String, source: String? = nil,
                         sourceURL: String? = nil, remote: Bool? = nil,
                         performer: String? = nil, artistCredit: String? = nil,
@@ -98,16 +146,20 @@ enum ArtistAttribution {
         let title = songName(clean(title)), raw = clean(artist), upload = clean(uploader)
         let explicitTitle = songName(clean(metadataTitle))
         let direct = [metadataArtist, performer, artistCredit].map(clean).first {
-            isKnown($0) && !same($0, upload)
+            isKnown($0)
         }
         let external = isRemote(source: source, sourceURL: sourceURL, remote: remote)
         let knownUploader = !upload.isEmpty && same(raw, upload)
         func result(_ song: String, _ credit: String) -> Result {
-            let artist = isKnown(credit) ? credit : unknown
-            let posting = !upload.isEmpty && !same(upload, artist) ? upload :
-                external && !raw.isEmpty && raw != unknown && !same(raw, artist) &&
+            let details = featured(songName(clean(song)))
+            let originalCredit = isKnown(credit) ? credit : unknown
+            let artist = mergedCredit(originalCredit, details.guests)
+            // Adding a guest does not turn the real primary artist into an uploader.
+            let suppliedCredit = creditParts(originalCredit).contains { same($0, raw) } || same(raw, originalCredit)
+            let posting: String? = !upload.isEmpty && !same(upload, originalCredit) ? upload :
+                external && !raw.isEmpty && raw != unknown && !suppliedCredit &&
                 !same(raw, song) && !same(raw, title) ? raw : nil
-            return Result(title: songName(clean(song)), artist: artist, uploader: posting, attributed: artist != unknown)
+            return Result(title: details.song, artist: artist, uploader: posting, attributed: artist != unknown)
         }
         // Explicit provider/CMS metadata outranks heuristics, including swapped fields.
         if let direct {
@@ -126,8 +178,14 @@ enum ArtistAttribution {
             if same(raw, explicitTitle), plausibleCredit(title), !same(title, explicitTitle) {
                 return result(explicitTitle, title)
             }
-            if isKnown(raw), !knownUploader, !cloud(source: source, sourceURL: sourceURL) || (!upload.isEmpty && !knownUploader) {
+            if isKnown(raw), !knownUploader {
                 return result(explicitTitle, raw)
+            }
+        }
+        if isKnown(raw) {
+            for split in splits(raw) {
+                if same(split.right, title), plausibleCredit(split.left) { return result(title, split.left) }
+                if same(split.left, title), plausibleCredit(split.right) { return result(title, split.right) }
             }
         }
         guard external || knownUploader else { return result(explicitTitle.isEmpty ? title : explicitTitle, raw) }
@@ -152,10 +210,10 @@ enum ArtistAttribution {
         // Conventional explicit Artist — Song notation. A plain tight ASCII
         // hyphen in a word is not enough evidence, e.g. "Spider-Man".
         if let parsed = extract(title) { return result(parsed.song, parsed.performer) }
-        // If the provider identifies a different uploader, the artist field
-        // is not that uploader. Other providers may expose actual performer tags.
-        if isKnown(raw), !knownUploader,
-           (!cloud(source: source, sourceURL: sourceURL) || !upload.isEmpty) {
+        // A provider can already return the actual artist in its normal field,
+        // and musicians can upload their own recordings. Keep that value unless
+        // a stronger explicit credit or title pattern has corrected it.
+        if isKnown(raw) {
             return result(explicitTitle.isEmpty ? title : explicitTitle, raw)
         }
         return result(explicitTitle.isEmpty ? title : explicitTitle, unknown)
