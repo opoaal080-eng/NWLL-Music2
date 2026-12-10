@@ -21,14 +21,20 @@ public partial class MainWindow
         glassScene.Background=Brushes.Transparent;
         foreach(var visual in visuals){workspace.Children.Remove(visual);Grid.SetRowSpan(visual,1);glassScene.Children.Add(visual);}
         Grid.SetRowSpan(glassScene,5);workspace.Children.Insert(0,glassScene);
-        var mini=new Border{CornerRadius=new CornerRadius(14),IsHitTestVisible=false};
-        mini.Background=Brushes.Transparent;
-        mini.Margin=Dock.Margin;
-        mini.Height=Dock.Height;
+        var mini=new Border{IsHitTestVisible=false,Background=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(0,1),GradientStops=new GradientStopCollection{new GradientStop(Colors.Transparent,0),new GradientStop(Color.FromArgb(15,8,10,15),.45),new GradientStop(Color.FromArgb(45,8,10,15),1)}}};
+        mini.Margin=new Thickness(0,-24,0,0);
         mini.SetBinding(VisibilityProperty,new Binding("Visibility"){Source=Dock});
         Grid.SetRow(mini,3);
         workspace.Children.Insert(workspace.Children.IndexOf(Dock),mini);
         Dock.Background=Brushes.Transparent;
+        // Fade only the scroll viewport at its clipped edge. Never blur the actual controls.
+        AddScrollEdgeFade(DesktopHomeScroll,26);
+        AddScrollEdgeFade(Tracks,24);
+    }
+    void AddScrollEdgeFade(FrameworkElement element,double pixels){
+        var mask=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(0,1),GradientStops=new GradientStopCollection{new GradientStop(Colors.White,0),new GradientStop(Colors.White,.9),new GradientStop(Colors.Transparent,1)}};
+        void Update(){double h=element.ActualHeight;mask.GradientStops[1].Offset=h>pixels?1-pixels/h:0;}
+        element.OpacityMask=mask;element.SizeChanged+=(_,_)=>Update();Update();
     }
     Grid MakeGlass(double radius)
     {

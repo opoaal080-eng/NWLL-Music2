@@ -27,6 +27,7 @@ internal static class NightwellChrome
         });
         var root = new Grid { ClipToBounds = true };
         root.SetResourceReference(Panel.BackgroundProperty, "WindowBrush");
+        if(main && content is Grid shell)root.SetBinding(Panel.BackgroundProperty,new System.Windows.Data.Binding("Background"){Source=shell});
         if(main){void AdjustMaximized(){root.Margin=window.WindowState==WindowState.Maximized?new Thickness(7):new Thickness(0);}window.StateChanged+=(_,_)=>AdjustMaximized();AdjustMaximized();}
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

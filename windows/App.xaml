@@ -111,6 +111,8 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <!-- Quiet actions no longer flash opaque grey on hover; a clear focus ring is retained. -->
+  <RadialGradientBrush x:Key="SoftSelectedBrush" Center=".42,.5" GradientOrigin=".42,.5" RadiusX=".68" RadiusY=".8"><GradientStop Color="#30FFFFFF" Offset="0"/><GradientStop Color="#14FFFFFF" Offset=".55"/><GradientStop Color="#00FFFFFF" Offset="1"/></RadialGradientBrush>
+  <RadialGradientBrush x:Key="SoftHoverBrush" Center=".5,.5" RadiusX=".65" RadiusY=".8"><GradientStop Color="#24FFFFFF" Offset="0"/><GradientStop Color="#0EFFFFFF" Offset=".58"/><GradientStop Color="#00FFFFFF" Offset="1"/></RadialGradientBrush>
   <Style x:Key="QuietButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Background" Value="Transparent"/>
    <Setter Property="BorderBrush" Value="Transparent"/>
@@ -120,7 +122,7 @@
      <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}"/>
     </Border>
     <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{DynamicResource QuietHoverBrush}"/><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource PlayerActionOutlineBrush}"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource SoftHoverBrush}"/><Setter TargetName="Surface" Property="BorderBrush" Value="Transparent"/></Trigger>
      <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Background" Value="{DynamicResource QuietPressedBrush}"/></Trigger>
      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value=".36"/></Trigger>
     </ControlTemplate.Triggers>
@@ -136,7 +138,7 @@
     <Border CornerRadius="12" Background="{TemplateBinding Background}">
      <Grid>
       <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
-      <Border x:Name="Hover" CornerRadius="12" Background="#10FFFFFF" BorderBrush="#20FFFFFF" BorderThickness="1" Opacity="0" IsHitTestVisible="False"/>
+      <Border x:Name="Hover" CornerRadius="12" Background="{StaticResource SoftHoverBrush}" BorderBrush="Transparent" BorderThickness="0" Opacity="0" IsHitTestVisible="False"/>
      </Grid>
     </Border>
     <ControlTemplate.Triggers>
@@ -286,12 +288,12 @@
    <Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Padding" Value="8,4"/><Setter Property="Margin" Value="0,2"/>
    <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="FocusVisualStyle" Value="{StaticResource ControlFocus}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
-    <Border x:Name="Row" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="{TemplateBinding Padding}">
+    <Border x:Name="Row" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="0" CornerRadius="10" Padding="{TemplateBinding Padding}">
      <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
     </Border>
     <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
-     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource SelectionBrush}"/><Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource LineBrush}"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource SoftHoverBrush}"/></Trigger>
+     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource SoftSelectedBrush}"/><Setter TargetName="Row" Property="BorderBrush" Value="Transparent"/></Trigger>
      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
@@ -317,7 +319,7 @@
    <Setter Property="Background"><Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#FF252B35" Offset="0"/><GradientStop Color="#FF13171E" Offset="1"/></LinearGradientBrush></Setter.Value></Setter><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/><Setter Property="HasDropShadow" Value="True"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
-    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="6">
+    <Border Background="{TemplateBinding Background}" BorderThickness="0" CornerRadius="14" Padding="6">
      <ScrollViewer MaxHeight="540" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter/></ScrollViewer>
     </Border>
    </ControlTemplate></Setter.Value></Setter>
@@ -334,7 +336,7 @@
       </Grid>
      </Border>
      <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="4" AllowsTransparency="True" IsOpen="{Binding IsSubmenuOpen,RelativeSource={RelativeSource TemplatedParent}}" PopupAnimation="Fade">
-      <Border Background="{DynamicResource PaneBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="12" Padding="6"><ScrollViewer MaxHeight="530"><ItemsPresenter/></ScrollViewer></Border>
+      <Border Background="{DynamicResource PaneBrush}" BorderThickness="0" CornerRadius="12" Padding="6"><ScrollViewer MaxHeight="530"><ItemsPresenter/></ScrollViewer></Border>
      </Popup>
     </Grid>
     <ControlTemplate.Triggers>
@@ -366,7 +368,7 @@
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
     <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" IsDirectionReversed="True" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value}" ViewportSize="{TemplateBinding ViewportSize}">
      <Track.DecreaseRepeatButton><RepeatButton x:Name="Before" Command="ScrollBar.PageUpCommand"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
-     <Track.Thumb><Thumb MinHeight="24"><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="{DynamicResource AccentSurfaceBrush}" CornerRadius="3" Margin="3,1"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+     <Track.Thumb><Thumb MinHeight="24"><Thumb.Template><ControlTemplate TargetType="Thumb"><Border CornerRadius="4" Margin="4,2"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#00FFFFFF" Offset="0"/><GradientStop Color="#45FFFFFF" Offset=".5"/><GradientStop Color="#00FFFFFF" Offset="1"/></LinearGradientBrush></Border.Background></Border></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
      <Track.IncreaseRepeatButton><RepeatButton x:Name="After" Command="ScrollBar.PageDownCommand"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
     </Track>
     <ControlTemplate.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/><Setter TargetName="Before" Property="Command" Value="ScrollBar.PageLeftCommand"/><Setter TargetName="After" Property="Command" Value="ScrollBar.PageRightCommand"/></Trigger></ControlTemplate.Triggers>

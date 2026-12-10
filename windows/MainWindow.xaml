@@ -62,7 +62,7 @@
   <Grid x:Name="DesktopContentArea" Grid.Row="1" ClipToBounds="True">
    <Grid>
     <Grid x:Name="Home">
-     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="28,12,28,20" MaxWidth="1200">
+     <ScrollViewer x:Name="DesktopHomeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="28,12,28,42" MaxWidth="1200">
       <TextBlock Text="Главная" FontSize="36" FontWeight="SemiBold" Margin="0,0,0,16" Visibility="{Binding Visibility,ElementName=HomeHeading}"/>
       <Border Padding="0,24,0,24" BorderThickness="0" Visibility="{Binding Visibility,ElementName=HomeHeading}">
        <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -110,14 +110,14 @@
        <StackPanel x:Name="SearchCategoryButtons" Orientation="Horizontal"><Button Content="Исполнители" Click="SearchArtistsClick" Style="{StaticResource QuietButton}" Height="36" Margin="0,0,8,0"/><Button Content="Плейлисты" Click="SearchPlaylistsClick" Style="{StaticResource QuietButton}" Height="36" Margin="0"/></StackPanel>
       </DockPanel>
      </StackPanel>
-     <Grid Grid.Row="2"><Border x:Name="CollectionPanel" Background="Transparent" CornerRadius="0" Visibility="{Binding Visibility,ElementName=Tracks}" IsHitTestVisible="False"/><ListBox x:Name="Tracks" Padding="8" MouseDoubleClick="TrackDoubleClick" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+     <Grid Grid.Row="2"><Border x:Name="CollectionPanel" Background="Transparent" CornerRadius="0" Visibility="{Binding Visibility,ElementName=Tracks}" IsHitTestVisible="False"/><ListBox x:Name="Tracks" Padding="8,8,8,36" MouseDoubleClick="TrackDoubleClick" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
       <ListBox.ItemTemplate><DataTemplate><Grid MinHeight="58">
        <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
        <Border Grid.ColumnSpan="4" CornerRadius="9" Margin="-2,-2,-2,-2" BorderThickness="0" Background="#12FFFFFF" IsHitTestVisible="False">
         <Border.BorderBrush><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#44FFFFFF" Offset="0"/><GradientStop Color="#B0FFFFFF" Offset=".45"/><GradientStop Color="#18FFFFFF" Offset="1"/></LinearGradientBrush></Border.BorderBrush>
         <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Value="True"><DataTrigger.Binding><MultiBinding Converter="{StaticResource TrackMatch}"><Binding Path="id"/><Binding Path="MainWindow.PlayingTrackId" Source="{x:Static Application.Current}"/></MultiBinding></DataTrigger.Binding><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style>
        </Border>
-       <Border Width="44" Height="44" CornerRadius="8" Background="#282828" BorderBrush="#3E3E3E" BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Center" ClipToBounds="True">
+       <Border Width="44" Height="44" CornerRadius="8" Background="#282828" BorderBrush="Transparent" BorderThickness="0" HorizontalAlignment="Left" VerticalAlignment="Center" ClipToBounds="True">
         <Grid><Path Data="M10,17 V5 L20,3 V14 M10,8 L20,6 M10,17 A3,2 0 1 0 10,20 A3,2 0 0 0 10,17 M20,14 A3,2 0 1 0 20,17 A3,2 0 0 0 20,14" Stroke="#999999" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="19" Height="23" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
          <local:NativeArtworkView Width="42" Height="42" Stretch="UniformToFill"><Image.Clip><RectangleGeometry Rect="0,0,42,42" RadiusX="7" RadiusY="7"/></Image.Clip></local:NativeArtworkView>
         </Grid>
@@ -204,13 +204,13 @@
   <TextBlock x:Name="Status" Grid.Row="2" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" MaxHeight="44" Margin="24,7,24,2">
    <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
   </TextBlock>
-  <Border x:Name="Dock" Grid.Row="3" Height="86" Margin="16,4,16,8" Background="Transparent" BorderBrush="#20FFFFFF" BorderThickness="0,1,0,0" CornerRadius="0" Padding="8,8">
+  <Border x:Name="Dock" Grid.Row="3" Height="86" Margin="16,4,16,8" Background="Transparent" BorderBrush="Transparent" BorderThickness="0" CornerRadius="0" Padding="8,8">
    <Grid>
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="20"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Grid VerticalAlignment="Center" Margin="0,0,12,0">
      <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
-     <Border MouseLeftButtonUp="OpenPlayerClick" Cursor="Hand" Width="48" Height="48" CornerRadius="8" Background="#2F2F2F" BorderBrush="#464646" BorderThickness="1" HorizontalAlignment="Left">
+     <Border MouseLeftButtonUp="OpenPlayerClick" Cursor="Hand" Width="48" Height="48" CornerRadius="8" Background="#2F2F2F" BorderBrush="Transparent" BorderThickness="0" HorizontalAlignment="Left">
       <Grid><Path Data="M10,17 V5 L20,3 V14 M10,8 L20,6 M10,17 A3,2 0 1 0 10,20 A3,2 0 0 0 10,17 M20,14 A3,2 0 1 0 20,17 A3,2 0 0 0 20,14" Stroke="#C0C0C0" StrokeThickness="1.6" Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
        <Image x:Name="MiniCover" Width="46" Height="46" Stretch="UniformToFill"><Image.Clip><RectangleGeometry Rect="0,0,46,46" RadiusX="7" RadiusY="7"/></Image.Clip></Image>
       </Grid>

@@ -56,6 +56,7 @@ public partial class MainWindow
         existing.Margin = new Thickness(0);
         desktopWorkspace = existing;
         SetupIPhoneDock(existing);
+        if(glassScene!=null){existing.Children.Remove(glassScene);Grid.SetRowSpan(glassScene,1);Grid.SetColumnSpan(glassScene,2);desktopShell.Children.Insert(0,glassScene);}
         Grid.SetColumn(existing, 1);
         desktopShell.Children.Add(existing);
         Content = desktopShell;
@@ -117,8 +118,8 @@ public partial class MainWindow
         var rail = new Border
         {
             Background = Brushes.Transparent,
-            BorderBrush = new SolidColorBrush(Color.FromArgb(22,255,255,255)),
-            BorderThickness = new Thickness(0,0,1,0),
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
             Padding = new Thickness(14, 14, 14, 14)
         };
         var dock = new DockPanel { LastChildFill = true };
@@ -132,8 +133,7 @@ public partial class MainWindow
         dock.Children.Add(brand);
 
         var footer = new StackPanel();
-        footer.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("LineBrush"),
-            Margin = new Thickness(10, 7, 10, 11) });
+        footer.Children.Add(new Border { Height = 16, Background = Brushes.Transparent, IsHitTestVisible=false });
         AddAction(footer, "⚙", "Настройки", OpenSettingsPane);
         AddAction(footer, "◉", "Профиль", OpenProfilePane);
         DockPanel.SetDock(footer, System.Windows.Controls.Dock.Bottom);
@@ -183,8 +183,7 @@ public partial class MainWindow
 
     void AddSeparator(StackPanel list)
     {
-        list.Children.Add(new Border { Height = 1,
-            Background = (Brush)FindResource("LineBrush"), Margin = new Thickness(8, 10, 8, 10) });
+        list.Children.Add(new Border { Height = 16, Background=Brushes.Transparent, IsHitTestVisible=false });
     }
 
     Button RailButton(string symbol, string label)
@@ -237,7 +236,7 @@ public partial class MainWindow
         {
             bool overlay=settingsPane?.Visibility==Visibility.Visible||profilePane?.Visibility==Visibility.Visible||familyPane?.Visibility==Visibility.Visible;
             bool active = !overlay&&(pair.Key == screen || (pair.Key == "Плейлисты" && playlist.Length > 0));
-            pair.Value.Background = active ? new LinearGradientBrush(Color.FromArgb(39,255,255,255),Color.FromArgb(4,255,255,255),0) : Brushes.Transparent;
+            pair.Value.Background = active ? (Brush)FindResource("SoftSelectedBrush") : Brushes.Transparent;
             pair.Value.Foreground = active ? Brushes.White : SecondaryText;
             pair.Value.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             pair.Value.BorderBrush = Brushes.Transparent;
@@ -474,7 +473,7 @@ public partial class MainWindow
         var titles=new StackPanel{VerticalAlignment=VerticalAlignment.Center};titles.Children.Add(new TextBlock { Text = "Очередь", FontSize = 23, FontWeight = FontWeights.SemiBold });
         queueSummary = new TextBlock { Foreground = SecondaryText, Margin = new Thickness(0,4,0,0) };titles.Children.Add(queueSummary);panelContent.Children.Add(titles);
         queuePane = new Border { Background = RailBackground, CornerRadius = new CornerRadius(12),
-            BorderBrush = (Brush)FindResource("LineBrush"), BorderThickness = new Thickness(1),
+            BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0),
             Padding = new Thickness(12), Width = 360, Margin = new Thickness(12,4,16,8), HorizontalAlignment = HorizontalAlignment.Right,
             Visibility = Visibility.Collapsed };
         var grid = new Grid();
