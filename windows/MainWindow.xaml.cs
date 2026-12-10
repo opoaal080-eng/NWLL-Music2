@@ -167,7 +167,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
     var saved=await Task.Run(()=>ReadLibrarySnapshot(scope));
     if(!CurrentLoad()||account!=owner)return;
     if(saved!=null&&saved.Tracks!=null&&saved.Likes!=null&&saved.Playlists!=null){
-     catalog=await PrepareCatalogMetadata(saved.Tracks);likeOrder=saved.Likes;likes=likeOrder.ToHashSet();playlists=saved.Playlists;
+     var prepared=await PrepareCatalogMetadata(saved.Tracks);if(!CurrentLoad()||account!=owner)return;catalog=prepared;likeOrder=saved.Likes;likes=likeOrder.ToHashSet();playlists=saved.Playlists;
      if(screen!="Поиск")Show(screen);
     }
    }
@@ -183,7 +183,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
    await Task.WhenAll(tracksTask,likesTask,playlistsTask,artistTask);
    if(!CurrentLoad()||account!=owner)return;
    if(!fresh){
-    catalog=await PrepareCatalogMetadata(ParseTracks(await tracksTask));lastCatalogRefreshScope=scope;lastCatalogRefreshAt=Environment.TickCount64;
+    var prepared=await PrepareCatalogMetadata(ParseTracks(await tracksTask));if(!CurrentLoad()||account!=owner)return;catalog=prepared;lastCatalogRefreshScope=scope;lastCatalogRefreshAt=Environment.TickCount64;
    }
    if(ReferenceEquals(originalLikes,likeOrder)){
     likeOrder=nas!=null?nas.Favorites.ToList():(await likesTask).GetProperty("ids").Deserialize<List<string>>()??[];likes=likeOrder.ToHashSet();

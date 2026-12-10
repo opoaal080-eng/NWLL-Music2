@@ -27,7 +27,7 @@ public partial class MainWindow
     {
         var ids=excluded.ToHashSet();
         var result=new List<Track>();
-        void Add(IEnumerable<Track> tracks) { foreach(var t in tracks) if(HolidayMatch(t)&&!hiddenTracks.Contains(t.id)&&ids.Add(t.id)) result.Add(t); }
+        void Add(IEnumerable<Track> tracks) { foreach(var t in tracks) if(HolidayMatch(t)&&!hiddenTracks.Contains(t.id)&&!ArtistBlocked(t)&&ids.Add(t.id)) result.Add(t); }
         var local=await Task.Run(ReadOffline);
         Add(local);
         if(account.Length==0 || !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())return result;

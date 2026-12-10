@@ -11,7 +11,7 @@ public partial class MainWindow
     List<Track>? preparedRhythm;
     long preparedRhythmAt,lastRhythmPreparation;
     bool preparingRhythm;
-    string RhythmPreparationKey()=>origin+"|"+account+"|"+WaveRoute+"|"+WaveQuery+"|"+holidayEnabled+"|"+string.Join(",",tasteArtists)+"|"+string.Join(",",hiddenTracks.OrderBy(x=>x));
+    string RhythmPreparationKey(){RestoreBlockedArtists();return origin+"|"+account+"|"+WaveRoute+"|"+WaveQuery+"|"+holidayEnabled+"|"+string.Join(",",tasteArtists)+"|"+string.Join(",",hiddenTracks.OrderBy(x=>x))+"|"+string.Join(",",blockedArtistNames.OrderBy(x=>x));}
     List<Track>? TakePreparedRhythm()
     {
         if(preparedRhythmKey!=RhythmPreparationKey()||Environment.TickCount64-preparedRhythmAt>120000){preparedRhythm=null;return null;}
