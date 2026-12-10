@@ -56,4 +56,11 @@ final class PlaybackProgressPresentationTests: XCTestCase {
         XCTAssertEqual(PlaybackProgressPresentation.fraction(position: .nan, duration: 180), 0)
         XCTAssertEqual(PlaybackProgressPresentation.fraction(position: 1, duration: 0), 0)
     }
+    func testDisplaySecondsRejectsMalformedTimeAndIntegerOverflow() {
+        XCTAssertEqual(PlaybackProgressPresentation.displaySeconds(.nan), 0)
+        XCTAssertEqual(PlaybackProgressPresentation.displaySeconds(.infinity), 0)
+        XCTAssertEqual(PlaybackProgressPresentation.displaySeconds(-10), 0)
+        XCTAssertEqual(PlaybackProgressPresentation.displaySeconds(123.9), 123)
+        XCTAssertEqual(PlaybackProgressPresentation.displaySeconds(Double.greatestFiniteMagnitude), Int(Int32.max))
+    }
 }

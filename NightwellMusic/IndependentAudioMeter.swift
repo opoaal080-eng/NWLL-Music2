@@ -167,6 +167,15 @@ final class EnvelopeDownload: NSObject, URLSessionDownloadDelegate {
         self.origin = origin; self.byteLimit = min(OfflineStore.limit, max(1024, byteLimit)); self.priority = priority
     }
     func start(_ request: URLRequest, complete: @escaping (Result<URL, Error>) -> Void) {
+        // Cancellation may arrive before the operation starts, or while
+        // the URLSession is being installed. Publish all state under the
+        // same lock as finish and never strand a checked continuation.
+        lock.lock()
+        guard !finished, self.complete == nil else {
+            lock.unlock()
+            complete(.failure(URLError(.cancelled)))
+            return
+        }
         self.complete = complete
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil; config.urlCache = nil
@@ -176,7 +185,9 @@ final class EnvelopeDownload: NSObject, URLSessionDownloadDelegate {
         let session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
         self.session = session
         let task = session.downloadTask(with: request); self.task = task
-        task.priority = priority; task.resume()
+        task.priority = priority
+        lock.unlock()
+        task.resume()
     }
     func cancel() { finish(.failure(URLError(.cancelled))) }
     private func finish(_ result: Result<URL, Error>) {
@@ -203,7 +214,9 @@ final class EnvelopeDownload: NSObject, URLSessionDownloadDelegate {
         } catch { finish(.failure(error)) }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error { finish(.failure(error)) }
+        // A normal successful transfer already finished in the download
+        // delegate. If that callback did not deliver a file, still settle.
+        finish(.failure(error ?? URLError(.cannotDecodeContentData)))
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {

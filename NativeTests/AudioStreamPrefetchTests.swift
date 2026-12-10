@@ -48,4 +48,20 @@ final class AudioStreamPrefetchTests: XCTestCase {
         XCTAssertFalse(AudioStreamPrefetch.sameOrigin(origin,
             URL(string: "https://user:pass@music.nightwell.fun/")!))
     }
+    func testDownloadCancelledBeforeStartStillCompletes() {
+        let origin = URL(string: "https://music.nightwell.fun/")!
+        let download = EnvelopeDownload(origin: origin)
+        download.cancel()
+        let completed = expectation(description: "cancelled download must settle")
+        completed.assertForOverFulfill = true
+        download.start(URLRequest(url: origin)) { result in
+            if case .failure(let error) = result {
+                XCTAssertEqual((error as? URLError)?.code, .cancelled)
+            } else {
+                XCTFail("Cancelled download unexpectedly succeeded")
+            }
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 1)
+    }
 }
