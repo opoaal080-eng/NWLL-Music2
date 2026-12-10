@@ -109,7 +109,7 @@ public partial class MainWindow
   Merge(catalog.Concat(queue));
   var independent=Portrait(artistKnownUrls.GetValueOrDefault(ArtistKey(name)));
   try{
-   var offline=await Task.Run(ReadOffline,token);Merge(offline);
+   var offline=await Task.Run(ReadOffline,token);Merge(CorrectMetadata(offline));
    bool confirmed=false;
    try{using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(TimeSpan.FromSeconds(12));
     var data=await client.Request("api/artists/profile?name="+Uri.EscapeDataString(name),cancellation:timeout.Token);if(!Valid())return;

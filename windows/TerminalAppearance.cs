@@ -56,7 +56,7 @@ public partial class MainWindow {
   panel.Children.Add(Label("Плотность"));var density=new Slider{Minimum=.1,Maximum=1,Value=TerminalAppearance.Density};panel.Children.Add(density);
   var note=new TextBlock{TextWrapping=TextWrapping.Wrap};panel.Children.Add(note);
   var apply=new Button{Content="Применить цвета и движение"};panel.Children.Add(apply);
-  apply.Click+=(_,_)=>{var colors=boxes.Select(b=>TerminalAppearance.Valid(b.Text,"")).ToArray();if(colors.Any(string.IsNullOrEmpty)){note.Text="Укажи шесть шестнадцатеричных цифр.";return;}TerminalAppearance.Accent=colors[0];TerminalAppearance.Code=colors[1];TerminalAppearance.Binary=colors[2];TerminalAppearance.Motion=motion.IsChecked==true;TerminalAppearance.Speed=speed.Value;TerminalAppearance.Density=density.Value;ApplyVisualTheme("terminal");note.Text="Применено.";}
+  apply.Click+=(_,_)=>{var colors=boxes.Select(b=>TerminalAppearance.Valid(b.Text,"")).ToArray();if(colors.Any(string.IsNullOrEmpty)){note.Text="Укажи шесть шестнадцатеричных цифр.";return;}TerminalAppearance.Accent=colors[0];TerminalAppearance.Code=colors[1];TerminalAppearance.Binary=colors[2];TerminalAppearance.Motion=motion.IsChecked==true;TerminalAppearance.Speed=speed.Value;TerminalAppearance.Density=density.Value;ApplyVisualTheme("terminal");note.Text="Применено.";};
   var reset=new Button{Content="Сбросить цвета"};panel.Children.Add(reset);reset.Click+=(_,_)=>{boxes[0].Text="65FFB1";boxes[1].Text="42D99A";boxes[2].Text="35CBFF";motion.IsChecked=true;speed.Value=.8;density.Value=.7;apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
   return panel;
  }

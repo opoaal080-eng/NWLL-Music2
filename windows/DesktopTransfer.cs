@@ -89,8 +89,8 @@ public partial class MainWindow {
    var result=await client.Request("api/v2/transfer/commit","POST",new{name=title,request_id=draft.RequestId,track_ids=ids},timeout.Token);
    if(!Current())return;
    string id=result.GetProperty("id").GetString()??throw new IOException("Нет ID плейлиста.");
-   var saved=result.GetProperty("track_ids").Deserialize<List<string>>()??new();
    var rejected=result.GetProperty("rejected").Deserialize<List<string>>()??new();
+   var saved=result.TryGetProperty("track_ids",out var savedRows)&&savedRows.ValueKind==JsonValueKind.Array?savedRows.Deserialize<List<string>>()??new():ids.Where(x=>!rejected.Contains(x)).ToList();
    draft=draft with{PlaylistId=id,Saved=saved,Matches=draft.Matches.Select(x=>x.Found!=null&&rejected.Contains(x.Found.id)?x with{Found=null,Reason="Недоступно. Выбери замену."}:x).ToList()};await Persist();
    if(!playlists.Any(p=>p.id==id)){playlists.Add(new Playlist{id=id,name=title});if(screen=="Плейлисты")Show(screen);}
   });

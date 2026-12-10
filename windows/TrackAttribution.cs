@@ -29,12 +29,12 @@ internal static class TrackAttribution {
  static (string Core,string Tag) Spatial(string title){var m=Regex.Match(title,@"(?i)\s*[\[(]?\s*(?:(?:8d|9d|10d|16d)\s*(?:audio|sound)?|(?:360|spatial|binaural)\s+audio)\s*[\])]?\s*$");return m.Success&&title[..m.Index].Trim().Length>0?(title[..m.Index].Trim().TrimEnd('-','–','—','|').Trim(),m.Value.Trim(' ','(',')','[',']')):(title,"");}
  static string? ExplicitArtist(Track t)=>new[]{t.metadata_artist,t.performer,t.artist_credit}.FirstOrDefault(Known);
  static bool Authoritative(Track t)=>Known(ExplicitArtist(t))&&!string.IsNullOrWhiteSpace(t.metadata_title);
- static bool Remote(Track t)=>t.is_remote||t.source is "cloud" or "sc" or "soundcloud"||Uri.TryCreate(t.source_url,UriKind.Absolute,out var u)&&(u.Host=="soundcloud.com"||u.Host.EndsWith(".soundcloud.com")||u.Host.EndsWith(".sndcdn.com"));
+ static bool Remote(Track t)=>t.is_remote||!string.IsNullOrWhiteSpace(t.uploader)||(t.source?.ToLowerInvariant() is "cloud" or "sc" or "soundcloud" or "audius")||Uri.TryCreate(t.source_url,UriKind.Absolute,out var u)&&(u.Host=="soundcloud.com"||u.Host.EndsWith(".soundcloud.com")||u.Host.EndsWith(".sndcdn.com"));
  public static void Normalize(Track t){
   if(t._artist_attribution_version==Version&&t._raw_title!=null&&t._raw_artist!=null)return;
   string title=Song(t._raw_title??t.title),raw=Clean(t._raw_artist??t.artist),upload=Clean(t._raw_uploader??t.uploader);
   if(t._artist_attribution_version==2&&!Known(raw)&&Known(upload)){raw=upload;upload="";}
-  t._raw_title??=title;t._raw_artist??=raw;t._raw_uploader??=upload;t._artist_attribution_version=Version;
+  t._raw_title??=t.title;t._raw_artist??=raw;t._raw_uploader??=upload;t._artist_attribution_version=Version;
   string direct=Clean(ExplicitArtist(t)),explicitTitle=Song(t.metadata_title);
   bool remote=Remote(t),knownUploader=Same(raw,upload);
   void Set(string song,string artist){
