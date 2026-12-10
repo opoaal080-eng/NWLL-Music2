@@ -62,7 +62,14 @@ public partial class MainWindow {
        throw new InvalidOperationException("Compact player clips queue/lyrics controls");
   Width=1120;Height=800;
   using var lyrics=JsonDocument.Parse("{\"plain\":\"Город засыпает, огни не спешат.\\nВ каждом окне свой маленький мир.\\nМузыка рядом, и время звучит.\"}");
-  LyricsText.Text=lyrics.RootElement.GetProperty("plain").GetString();LyricsPanel.Visibility=Visibility.Visible;await PreviewWindow(this,"06-lyrics");LyricsPanel.Visibility=Visibility.Collapsed;
+  LyricsText.Text=lyrics.RootElement.GetProperty("plain").GetString();LyricsPanel.Visibility=Visibility.Visible;await PreviewWindow(this,"06-lyrics");
+  SetKaraoke(true);
+  using(var karaokeDemo=JsonDocument.Parse("[{\"time\":1,\"text\":\"Тихий город\",\"words\":[{\"start\":1,\"text\":\"Тихий \"},{\"start\":2,\"text\":\"город\"}]},{\"time\":4,\"text\":\"Музыка рядом\"}]")){
+   RenderDesktopKaraoke(karaokeDemo.RootElement,1.5);
+   if(karaokeRows.Count!=2||karaokeActive!=0||karaokeRows[0].Words.Count!=2||karaokeRows[1].Words.Count!=0)throw new InvalidOperationException("Karaoke timing or line fallback failed");
+   await PreviewWindow(this,"36-desktop-karaoke");
+  }
+  SetKaraoke(false);LyricsPanel.Visibility=Visibility.Collapsed;
   var settings=Settings(false);settings.Show();await PreviewWindow(settings,"07-settings");settings.Close();
   account="preview";tasteArtists=["Nightwell Sessions","Nocturne"];await TasteSettings();
   var taste=Application.Current.Windows.OfType<Window>().Last(w=>w!=this);await PreviewWindow(taste,"08-taste");

@@ -68,7 +68,7 @@ public partial class MainWindow {
    ResetTransportRamp();index=next;
    currentID=track.id;ActiveArtwork=null;PlayingTrackId=currentID;UpdatePlaybackChrome();TakePlaybackHere();pausedAtMs=0;MiniTitle.Text=FullTitle.Text=track.title;MiniTitleExplicit.Visibility=FullTitleExplicit.Visibility=track.Explicit==true?Visibility.Visible:Visibility.Collapsed;MiniArtist.Text=FullArtist.Text=track.artist;
    lyricsCancellation?.Cancel();currentLyrics=null;lyricsID="";renderedLyric=int.MinValue;
-   Cover.Source=MiniCover.Source=null;LyricsPanel.Visibility=Visibility.Collapsed;Cover.Visibility=Visibility.Visible;
+   Cover.Source=MiniCover.Source=null;RefreshLyricsAfterTrackChange(track);
    if(Uri.TryCreate(api.Origin,track.cover_url??("api/covers/"+track.id),out var uri)&&uri.Scheme=="https")_=LoadCover(uri,track.id);
    ScheduleVolumeUpdate();
    RecordTrackStart();mixRecent.Enqueue(track.id);while(mixRecent.Count>120)mixRecent.Dequeue();Status.Text="";_=Prefetch();

@@ -69,10 +69,16 @@ public partial class MainWindow
         SetKaraoke(true);
         await Guard(()=>Lyrics(Current));
     }
+    void RefreshLyricsAfterTrackChange(Track track)
+    {
+        if(desktopKaraoke&&PlayerPage.IsVisible){karaokeKey="";karaokeRows.Clear();karaokeActive=-2;_=Guard(()=>Lyrics(track));}
+        else{LyricsPanel.Visibility=Visibility.Collapsed;Cover.Visibility=Visibility.Visible;}
+    }
     void SetKaraoke(bool enabled)
     {
         if(desktopKaraoke==enabled)return;
         desktopKaraoke=enabled;
+        timer.Interval=TimeSpan.FromMilliseconds(enabled?150:400);
         karaokeKey="";karaokeRows.Clear();karaokeActive=-2;
         lyricRunsKey="";lyricRuns.Clear();renderedLyric=int.MinValue;
         LyricsText.Inlines.Clear();
@@ -110,6 +116,13 @@ public partial class MainWindow
             }
         return false;
     }
+    async void SeekKaraokeLine(double seconds)
+    {
+        if(Current==null||audioLength<=0)return;
+        double target=Math.Clamp(seconds,0,audioLength/1000.0);
+        if(roomCode.Length>0)await Guard(()=>RoomCommand("seek",position:target));
+        else _=AudioCommand(()=>player.Time=(long)(target*1000));
+    }
     void RenderDesktopKaraoke(JsonElement lines,double position)
     {
         if(lines.ValueKind!=JsonValueKind.Array)return;
@@ -134,6 +147,7 @@ public partial class MainWindow
                 var runs=new List<Run>();var timed=new List<(double,Run)>();
                 if(segments.Count==0){var run=new Run(text);runs.Add(run);LyricsText.Inlines.Add(run);}
                 else foreach(var segment in segments){var run=new Run(segment.Text);runs.Add(run);timed.Add((segment.Time,run));LyricsText.Inlines.Add(run);}
+                foreach(var lyricRun in runs)lyricRun.MouseLeftButtonUp+=(_,e)=>{e.Handled=true;SeekKaraokeLine(start);};
                 karaokeRows.Add((start,timed,runs));
                 LyricsText.Inlines.Add(new LineBreak());LyricsText.Inlines.Add(new LineBreak());
             }
