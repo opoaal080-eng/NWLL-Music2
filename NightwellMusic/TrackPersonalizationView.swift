@@ -562,13 +562,13 @@ struct MusicIdentityView: View {
                             Text(date.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "ru_RU"))))
                                 .frame(width: 42, alignment: .leading)
                             ProgressView(value: min(1, amount / 3600)).tint(appearance.progressTint)
-                            Text(String(Int(amount / 60)) + " мин").font(.caption)
+                            Text(String(PlaybackProgressPresentation.displaySeconds(amount / 60)) + " мин").font(.caption)
                         }
                     }
                 }
                 NightwellFeatureSection("Любимые исполнители") {
                     ForEach(Array(artists.prefix(10)), id: \.0) { item in
-                        LabeledContent(item.0, value: String(Int(item.1 / 60)) + " мин")
+                        LabeledContent(item.0, value: String(PlaybackProgressPresentation.displaySeconds(item.1 / 60)) + " мин")
                     }
                     if artists.isEmpty { Text("Пока нет данных") }
                 }
@@ -581,7 +581,7 @@ struct MusicIdentityView: View {
                         }.sorted { $0.seconds > $1.seconds }.prefix(10))) { entry in
                         VStack(alignment: .leading) {
                             NightwellMarquee(entry.title)
-                            NightwellMarquee(entry.artist + " · " + String(Int(entry.seconds / 60)) + " мин")
+                            NightwellMarquee(entry.artist + " · " + String(PlaybackProgressPresentation.displaySeconds(entry.seconds / 60)) + " мин")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }

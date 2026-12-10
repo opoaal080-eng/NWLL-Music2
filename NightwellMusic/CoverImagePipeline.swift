@@ -70,16 +70,16 @@ actor CoverImagePipeline {
     }
 
     private init() {
-        decoded.totalCostLimit = 48 * 1024 * 1024
-        decoded.countLimit = 180
-        compressed.totalCostLimit = 28 * 1024 * 1024
-        compressed.countLimit = 100
+        decoded.totalCostLimit = 32 * 1024 * 1024
+        decoded.countLimit = 140
+        compressed.totalCostLimit = 12 * 1024 * 1024
+        compressed.countLimit = 64
 
         let configuration = URLSessionConfiguration.default
         // Versioned cache is intentionally separate from pre-v2 artwork.
         // The previous builds could retain modified cover thumbnails.
         configuration.urlCache = URLCache(
-            memoryCapacity: 28 * 1024 * 1024,
+            memoryCapacity: 8 * 1024 * 1024,
             diskCapacity: 160 * 1024 * 1024,
             diskPath: "nightwell-cover-thumbnails-raw-v2"
         )
@@ -195,10 +195,16 @@ actor CoverImagePipeline {
                    let credential = try? AccountDeviceVault.read(origin: origin, account: account.id) {
                     request.setValue(credential.device_token, forHTTPHeaderField: "X-NW-Device-Token")
                 }
-                let (bytes, response) = try await session.data(for: request)
-                guard let http = response as? HTTPURLResponse,
+                // Download to disk before allocating image data. The old
+                // data(for:) could buffer arbitrarily large CDN error bodies.
+                let (file, response) = try await session.download(for: request)
+                defer { try? FileManager.default.removeItem(at: file) }
+                guard !Task.isCancelled, let http = response as? HTTPURLResponse,
                       (200..<300).contains(http.statusCode),
-                      bytes.count > 0, bytes.count <= 8 * 1024 * 1024,
+                      let length = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                      length > 0, length <= 8 * 1024 * 1024 else { return nil }
+                let bytes = try Data(contentsOf: file)
+                guard bytes.count == length,
                       CGImageSourceCreateWithData(bytes as CFData, nil) != nil else { return nil }
                 return bytes
             } catch {

@@ -15,12 +15,16 @@ struct TrackEnvelope: Codable {
         (averageRMS == nil || (averageRMS!.isFinite && averageRMS! >= 0 && averageRMS! <= 1))
     }
     func level(at seconds: Double, playing: Bool) -> Double {
-        guard playing, seconds.isFinite, seconds >= 0, seconds < duration, !levels.isEmpty else { return 0 }
-        let position = seconds * framesPerSecond
-        let index = min(levels.count - 1, Int(position))
+        guard playing, duration.isFinite, seconds.isFinite, seconds >= 0,
+              seconds < duration, framesPerSecond.isFinite, framesPerSecond > 0,
+              framesPerSecond <= 30, !levels.isEmpty else { return 0 }
+        let position = min(Double(levels.count - 1), seconds * framesPerSecond)
+        guard position.isFinite, position >= 0 else { return 0 }
+        let index = Int(position)
         let next = min(levels.count - 1, index + 1)
         let fraction = position - floor(position)
-        return Double(levels[index]) * (1 - fraction) + Double(levels[next]) * fraction
+        let value = Double(levels[index]) * (1 - fraction) + Double(levels[next]) * fraction
+        return value.isFinite ? min(1, max(0, value)) : 0
     }
     static func analyse(_ url: URL, cancelled: () -> Bool = { false }) throws -> TrackEnvelope {
         if cancelled() { throw CancellationError() }

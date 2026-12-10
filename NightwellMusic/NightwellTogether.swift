@@ -163,8 +163,10 @@ enum TogetherRhythm {
         status = "Участников: \(next.members.count)"
         guard let track = next.track else { return }
 
-        let positionMS = max(0, next.position_ms
-            + (next.playing ? max(0, next.server_time_ms - next.updated_at_ms) : 0))
+        let base = next.position_ms.isFinite ? min(86_400_000, max(0, next.position_ms)) : 0
+        let difference = next.server_time_ms - next.updated_at_ms
+        let elapsed = next.playing && difference.isFinite ? min(86_400_000, max(0, difference)) : 0
+        let positionMS = min(86_400_000, base + elapsed)
         let expectedSeconds = positionMS / 1000.0
         if store.clock.id != track.id {
             var allTracks = next.queue
@@ -197,7 +199,9 @@ enum TogetherRhythm {
         guard !code.isEmpty else { return }
         var payload: [String: Any] = ["action": action]
         if let trackID { payload["track_id"] = trackID }
-        if let positionSeconds { payload["position_ms"] = Int64(positionSeconds * 1000) }
+        if let positionSeconds, positionSeconds.isFinite {
+            payload["position_ms"] = Int64(min(86_400, max(0, positionSeconds)) * 1000)
+        }
         do {
             let _: OK = try await store.api.request(
                 "/api/together/rooms/" + code + "/command",
