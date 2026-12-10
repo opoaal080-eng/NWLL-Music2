@@ -1647,22 +1647,7 @@ struct NativeRoot: View {
         }
     }
     private var favoriteTracks: [Track] {
-        let entries = store.favoriteDisplayTracks
-        if favoriteSort == "title" && favoritePremium.allowed {
-            return entries.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        }
-        if favoriteSort == "artist" && favoritePremium.allowed {
-            return entries.sorted { $0.artist.localizedStandardCompare($1.artist) == .orderedAscending }
-        }
-        // The catalogue order is unrelated to the time a song was liked.
-        // The saved per-account favorite order is newest first.
-        // The store already presents the known chronology in order. Only
-        // records absent from that chronology need the title fallback sort.
-        let orderedIDs = Set(store.favoriteOrder)
-        guard let firstUnordered = entries.firstIndex(where: { !orderedIDs.contains($0.id) }) else { return entries }
-        return Array(entries[..<firstUnordered]) + entries[firstUnordered...].sorted {
-            $0.title.localizedStandardCompare($1.title) == .orderedAscending
-        }
+        store.sortedFavoriteTracks(favoritePremium.allowed ? favoriteSort : "recent")
     }
     private var playlistScope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") }
     private var activePlaylistOrganization: PlaylistOrganization {
@@ -1787,7 +1772,7 @@ struct NativeRoot: View {
         case .likes:
             let tracks = favoriteTracks
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     collectionScrollMarker
 
                     // Match the opened-playlist layout, but display the actual
@@ -3742,7 +3727,10 @@ private struct PlaylistDownloadRing: View {
         .allowsHitTesting(false)
         // Refresh cache only when jobs start or finish, not on every progress tick.
         .task(id: store.pendingDownloadKeys) {
-            trackIDs = (store.cachedPlaylistTracks(playlistID) ?? []).map(\.id)
+            guard !store.pendingDownloadKeys.isEmpty else { trackIDs = []; return }
+            let cached = await store.loadCachedPlaylistTracks(playlistID)
+            guard !Task.isCancelled else { return }
+            trackIDs = (cached ?? []).map(\.id)
         }
     }
 }
@@ -3799,7 +3787,7 @@ struct PlaylistScreen: View {
     @State private var shareURL: String?
     @State private var sharing = false
     @State private var tracks: [Track] = []
-    @State private var isLoading = false
+    @State private var isLoading = true
     @State private var loadFailed = false
 
     init(close: @escaping () -> Void, playlist: Playlist, previewTracks: [Track]? = nil,
@@ -3870,7 +3858,7 @@ struct PlaylistScreen: View {
             }
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     if embedded {
                         GeometryReader { geometry in
                             Color.clear.preference(key: CollectionScrollOffsetKey.self,
@@ -4059,14 +4047,16 @@ struct PlaylistScreen: View {
         }
         #endif
         // Show the device snapshot immediately; networking must not blank it.
-        let cached = store.cachedPlaylistTracks(playlist.id)
-        if let cached { tracks = cached }
-        isLoading = cached == nil
+        isLoading = tracks.isEmpty
         loadFailed = false
+        let cached = await store.loadCachedPlaylistTracks(playlist.id)
+        guard !Task.isCancelled else { return }
+        if let cached, tracks != cached { tracks = cached }
+        isLoading = tracks.isEmpty
         do {
             let fresh = try await store.playlistTracks(playlist.id, allowFreshCache: !force)
             guard !Task.isCancelled else { return }
-            tracks = fresh
+            if tracks != fresh { tracks = fresh }
         } catch {
             guard !Task.isCancelled else { return }
             loadFailed = cached == nil
