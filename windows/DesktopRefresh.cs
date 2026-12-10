@@ -22,9 +22,9 @@ public partial class MainWindow
     readonly Dictionary<Run,double> lyricEnds=new();
     readonly Dictionary<Run,LinearGradientBrush> lyricFills=new();
     static bool ReadWordEnd(JsonElement word,out double end){end=0;foreach(string key in new[]{"end","end_ms"})if(word.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.Number&&v.TryGetDouble(out end)){if(key=="end_ms")end/=1000;return double.IsFinite(end)&&end>=0;}return false;}
-    void PaintTimedWord(Run run,double start,double position){double end=lyricEnds.GetValueOrDefault(run,start+.4);double progress=Math.Clamp((position-start)/Math.Max(.06,end-start),0,1);if(progress<=0){if(!ReferenceEquals(run.Foreground,ActivePendingLyric))run.Foreground=ActivePendingLyric;return;}if(progress>=1){if(!ReferenceEquals(run.Foreground,Brushes.White))run.Foreground=Brushes.White;return;}if(!lyricFills.TryGetValue(run,out var brush)){brush=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5),GradientStops=new GradientStopCollection{new GradientStop(Colors.White,0),new GradientStop(Colors.White,0),new GradientStop(Color.FromArgb(115,255,255,255),0),new GradientStop(Color.FromArgb(115,255,255,255),1)}};lyricFills[run]=brush;}brush.GradientStops[1].Offset=progress;brush.GradientStops[2].Offset=Math.Min(1,progress+.025);run.Foreground=brush;}
+    void PaintTimedWord(Run run,double start,double position){double end=lyricEnds.GetValueOrDefault(run,start+.4);double progress=Math.Clamp((position-start)/Math.Max(.06,end-start),0,1);if(progress<=0){if(!ReferenceEquals(run.Foreground,ActivePendingLyric))run.Foreground=ActivePendingLyric;return;}if(progress>=1){if(!ReferenceEquals(run.Foreground,Brushes.White))run.Foreground=Brushes.White;return;}if(!lyricFills.TryGetValue(run,out var brush)){brush=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5),GradientStops=new GradientStopCollection{new GradientStop(Colors.White,0),new GradientStop(Colors.White,0),new GradientStop(Color.FromArgb(115,255,255,255),0),new GradientStop(Color.FromArgb(115,255,255,255),1)}};lyricFills[run]=brush;}brush.GradientStops[1].Offset=progress;brush.GradientStops[2].Offset=Math.Min(1,progress+.10);run.Foreground=brush;}
     void ApplyQueueSpace(){if(DesktopContentArea==null)return;bool open=queuePane?.Visibility==Visibility.Visible;double available=desktopWorkspace?.ActualWidth??0;bool separate=available>=920;double width=separate?Math.Min(350,available*.34):Math.Max(0,available-32);DesktopContentArea.Margin=new Thickness(0,0,open&&separate?width+16:0,0);bool other=settingsPane?.Visibility==Visibility.Visible||profilePane?.Visibility==Visibility.Visible||familyPane?.Visibility==Visibility.Visible;DesktopContentArea.Visibility=other||open&&!separate?Visibility.Hidden:Visibility.Visible;if(queuePane!=null){queuePane.Width=width;queuePane.Background=Brushes.Transparent;queuePane.BorderThickness=new Thickness(0);queuePane.HorizontalAlignment=separate?HorizontalAlignment.Right:HorizontalAlignment.Stretch;}}
-    void LayoutDesktopLyrics(){bool open=LyricsPanel.Visibility==Visibility.Visible;Grid.SetColumn(PlayerArtworkPane,open?2:0);Grid.SetColumn(PlayerControlsPane,open?0:2);PlayerLayout.ColumnDefinitions[0].Width=new GridLength(open?1:1,GridUnitType.Star);PlayerLayout.ColumnDefinitions[2].Width=new GridLength(open?1.55:1,GridUnitType.Star);PlayerLayout.MaxWidth=open?1440:1120;timer.Interval=TimeSpan.FromMilliseconds(open?80:400);LyricsText.TextAlignment=TextAlignment.Left;}
+    void LayoutDesktopLyrics(){bool open=LyricsPanel.Visibility==Visibility.Visible;Grid.SetColumn(PlayerArtworkPane,open?2:0);Grid.SetColumn(PlayerControlsPane,open?0:2);PlayerLayout.ColumnDefinitions[0].Width=new GridLength(open?1:1,GridUnitType.Star);PlayerLayout.ColumnDefinitions[2].Width=new GridLength(open?1.55:1,GridUnitType.Star);PlayerLayout.MaxWidth=open?1440:1120;timer.Interval=TimeSpan.FromMilliseconds(open?33:400);LyricsText.TextAlignment=TextAlignment.Left;}
     double karaokeSize=36;
     string karaokeKey="";
     int karaokeActive=-2;
@@ -65,8 +65,8 @@ public partial class MainWindow
         FullSeek.LostMouseCapture+=(_,_)=>Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>scrubbing=false));
         DesktopSeek.PreviewKeyUp+=async(_,e)=>{if(e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown){await CommitDesktopSeek(DesktopSeek.Value);e.Handled=true;}};
         FullSeek.PreviewKeyUp+=async(_,e)=>{if(e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown){await CommitDesktopSeek(FullSeek.Value);e.Handled=true;}};
-        LyricsPanel.PreviewMouseWheel+=(_,_)=>lyricsManualScrollUntil=Environment.TickCount64+4000;
-        LyricsPanel.IsVisibleChanged+=(_,_)=>LayoutDesktopLyrics();
+        LyricsPanel.PreviewMouseWheel+=(_,_)=>{lyricsManualScrollUntil=Environment.TickCount64+4000;CancelLyricsMotion();};
+        LyricsPanel.IsVisibleChanged+=(_,_)=>{CancelLyricsMotion();LayoutDesktopLyrics();};
     }
     long lyricsManualScrollUntil;
     async System.Threading.Tasks.Task CommitDesktopSeek(double position){if(Current==null||audioLength<=0)return;double target=Math.Clamp(position,0,audioLength/1000.0);lyricsManualScrollUntil=0;pendingSeek=null;if(roomCode.Length>0)await Guard(()=>RoomCommand("seek",position:target));else await AudioCommand(()=>player.Time=(long)(target*1000));}
@@ -197,7 +197,7 @@ public partial class MainWindow
             var run=karaokeRows[active].Runs[0];
             Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{
                 if(!LyricsPanel.IsVisible||karaokeActive!=active||Environment.TickCount64<lyricsManualScrollUntil)return;
-                try{var rect=run.ContentStart.GetCharacterRect(LogicalDirection.Forward);if(!rect.IsEmpty)LyricsPanel.ScrollToVerticalOffset(Math.Max(0,rect.Top+LyricsText.Margin.Top-LyricsPanel.ViewportHeight*.43));}catch{}
+                try{var rect=run.ContentStart.GetCharacterRect(LogicalDirection.Forward);if(!rect.IsEmpty)ScrollLyricsSmooth(Math.Max(0,rect.Top+LyricsText.Margin.Top-LyricsPanel.ViewportHeight*.43));}catch{}
             }));
         }
         karaokeActive=active;

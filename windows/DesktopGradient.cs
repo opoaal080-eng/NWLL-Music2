@@ -52,12 +52,16 @@ public partial class MainWindow
         var colors=new[]{BlendDesktop(dark,desktopAccent,.38),BlendDesktop(dark,desktopAccent2,.17),Color.FromRgb(8,10,15)};
         for(int i=0;i<colors.Length;i++)gradient.GradientStops[i].BeginAnimation(GradientStop.ColorProperty,new ColorAnimation(colors[i],TimeSpan.FromMilliseconds(650)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseInOut}});
     }
+    readonly System.Collections.Generic.List<Track> sessionRecent=new();
+    string recentOwner="";
+    void UpdateRecentOnTrackChange(){if(IsDesignPreview||Current==null)return;EnsureRecentOwner();var current=Current;sessionRecent.RemoveAll(t=>t.id==current.id);sessionRecent.Insert(0,current);if(sessionRecent.Count>6)sessionRecent.RemoveRange(6,sessionRecent.Count-6);_=RefreshDesktopRecent();}
+    void EnsureRecentOwner(){if(recentOwner!=account){recentOwner=account;sessionRecent.Clear();}}
     async System.Threading.Tasks.Task RefreshDesktopRecent()
     {
         if(IsDesignPreview||DesktopRecentTracks==null)return;
-        string owner=account;var history=await GetIdentity();
-        if(account!=owner||!Home.IsVisible||backgroundOnly)return;
-        var tracks=history.OrderByDescending(v=>v.Started).Select(v=>v.Track).DistinctBy(v=>v.id).Take(6).ToList();
+        EnsureRecentOwner();string owner=account;var history=await GetIdentity();
+        if(account!=owner||backgroundOnly)return;
+        var tracks=sessionRecent.Concat(history.OrderByDescending(v=>v.Started).Select(v=>v.Track)).DistinctBy(v=>v.id).Take(6).ToList();
         RenderDesktopRecent(tracks);
     }
     void RenderDesktopRecent(System.Collections.Generic.IEnumerable<Track> tracks)
@@ -81,6 +85,7 @@ public partial class MainWindow
             var more=new Button{Content=glyph,Style=(Style)FindResource("IconButton"),Width=32,Height=32,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,6,6,0),Background=Brushes.Transparent,BorderThickness=new Thickness(0),ToolTip="Действия с треком"};
             System.Windows.Automation.AutomationProperties.SetName(more,"Действия: "+track.title);
             more.Click+=(_,_)=>TrackMenu(track,more);coverHost.Children.Add(more);
+            coverHost.Children.Add(new DesktopPlayingIndicator{TrackId=track.id,Width=28,Height=24,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(10),IsHitTestVisible=false});
             card.Children.Add(coverHost);
             card.Children.Add(new TextBlock{Text=track.title,FontSize=15,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,0),TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=track.title});
             card.Children.Add(new TextBlock{Text=track.artist,FontSize=12,Foreground=SecondaryText,Margin=new Thickness(0,4,0,0),TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=track.artist});

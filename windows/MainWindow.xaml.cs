@@ -380,8 +380,8 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
  }
 
  async void ToggleClick(object sender,RoutedEventArgs e){if(ReferenceEquals(sender,HomePlay)&&homeHoldConsumed){homeHoldConsumed=false;return;}if(Current==null){await NewWave();return;}if(roomCode.Length>0){await Guard(()=>RoomCommand(audioPlaying?"pause":"play"));return;}TakePlaybackHere();await ToggleWithFade();}
- async void TrackDoubleClick(object sender,MouseButtonEventArgs e){if(Tracks.SelectedItem is Track t){if(roomCode.Length>0){await Guard(()=>RoomCommand("track",t.id));return;}ClearSmartRepeat();ResetOfflineRhythm();holidayWaveActive=false;TakePlaybackHere();queue=shown.ToList();index=queue.FindIndex(v=>v.id==t.id);wave=false;PlayCurrent();}}
- void PlayCurrent(){ResetTransportRamp();nextCancellation?.Cancel();var t=Current;if(t==null)return;pausedAtMs=0;var local=LocalAudioPath(t);if(local==null&&account.Length==0){Login();return;}string path=local??StreamPath(t);var sound=EqualizerFor(t.id);_=AudioCommand(()=>{ApplyEqualizer(player,sound);using var media=new Media(vlc,path,local==null?FromType.FromLocation:FromType.FromPath);player.Play(media);});lyricsCancellation?.Cancel();currentLyrics=null;lyricsID="";renderedLyric=int.MinValue;currentID=t.id;ActiveArtwork=null;PlayingTrackId=t.id;UpdatePlaybackChrome();mixRecent.Enqueue(t.id);while(mixRecent.Count>120)mixRecent.Dequeue();MiniTitle.Text=FullTitle.Text=t.title;MiniTitleExplicit.Visibility=FullTitleExplicit.Visibility=t.Explicit==true?Visibility.Visible:Visibility.Collapsed;MiniArtist.Text=FullArtist.Text=t.artist;LyricsText.Text="";RefreshLyricsAfterTrackChange(t);if(Uri.TryCreate(api.Origin,t.cover_url??("api/covers/"+t.id),out var coverURI)&&coverURI.Scheme=="https")_=LoadCover(coverURI,t.id);else {Cover.Source=MiniCover.Source=null;SetDesktopArtworkGradient(null);}RecordTrackStart();Dock.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.6,1,TimeSpan.FromSeconds(.7)));}
+ async void TrackDoubleClick(object sender,MouseButtonEventArgs e){if(e.ClickCount==1&&DesktopMotion.ClickedItem(Tracks,e.OriginalSource) is Track t){if(roomCode.Length>0){await Guard(()=>RoomCommand("track",t.id));return;}ClearSmartRepeat();ResetOfflineRhythm();holidayWaveActive=false;TakePlaybackHere();queue=shown.ToList();index=queue.FindIndex(v=>v.id==t.id);wave=false;PlayCurrent();}}
+ void PlayCurrent(){ResetTransportRamp();nextCancellation?.Cancel();var t=Current;if(t==null)return;pausedAtMs=0;var local=LocalAudioPath(t);if(local==null&&account.Length==0){Login();return;}string path=local??StreamPath(t);var sound=EqualizerFor(t.id);_=AudioCommand(()=>{ApplyEqualizer(player,sound);using var media=new Media(vlc,path,local==null?FromType.FromLocation:FromType.FromPath);player.Play(media);});lyricsCancellation?.Cancel();currentLyrics=null;lyricsID="";renderedLyric=int.MinValue;currentID=t.id;ActiveArtwork=null;PlayingTrackId=t.id;UpdatePlaybackChrome();mixRecent.Enqueue(t.id);while(mixRecent.Count>120)mixRecent.Dequeue();MiniTitle.Text=FullTitle.Text=t.title;MiniTitleExplicit.Visibility=FullTitleExplicit.Visibility=t.Explicit==true?Visibility.Visible:Visibility.Collapsed;MiniArtist.Text=FullArtist.Text=t.artist;LyricsText.Text="";RefreshLyricsAfterTrackChange(t);if(Uri.TryCreate(api.Origin,t.cover_url??("api/covers/"+t.id),out var coverURI)&&coverURI.Scheme=="https")_=LoadCover(coverURI,t.id);else {Cover.Source=MiniCover.Source=null;SetDesktopArtworkGradient(null);}RecordTrackStart();if(!IsDesignPreview){DesktopMotion.Reveal(MiniTitle,200);DesktopMotion.Reveal(FullTitle,220);}}
  // Make an iPhone-like 6x6 artwork colour map, off the UI thread.
  static BitmapSource ArtworkAmbient(BitmapSource source){
   const int size=6;
@@ -434,7 +434,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
     return (cover:bitmap,colors:ArtworkPalette(bitmap));
    },lifetime.Token);
    if(currentID!=id||lifetime.IsCancellationRequested)return;
-   Cover.Source=MiniCover.Source=ActiveArtwork=result.cover;
+   Cover.Source=MiniCover.Source=ActiveArtwork=result.cover;if(!IsDesignPreview){DesktopMotion.Reveal(Cover,300);DesktopMotion.Reveal(MiniCover,250);}
    Ribbon.SetPalette(result.colors.Item1,result.colors.Item2);
    SetDesktopArtworkGradient(result.cover);
   }catch(OperationCanceledException){}catch{
@@ -525,7 +525,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   if(screen=="Избранное")Show("Избранное");
  }
  async Task Lyrics(Track t){
-  CloseDesktopPanes();lyricsManualScrollUntil=0;Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=LyricsPanel.Visibility=Visibility.Visible;Ribbon.Visibility=Visibility.Visible;Ribbon.EdgeOnly=false;Ribbon.Focused=true;Cover.Visibility=Visibility.Collapsed;
+  if(PlayerPage.Visibility!=Visibility.Visible)CloseDesktopPanes();lyricsManualScrollUntil=0;Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=LyricsPanel.Visibility=Visibility.Visible;Ribbon.Visibility=Visibility.Visible;Ribbon.EdgeOnly=false;Ribbon.Focused=true;Cover.Visibility=Visibility.Collapsed;
   if(lyricsID==t.id&&currentLyrics.HasValue){SyncLyrics();if(DateTime.UtcNow-lyricsFetchedAt<TimeSpan.FromMinutes(2))return;}
   lyricsCancellation?.Cancel();lyricsCancellation=new();var token=lyricsCancellation.Token;lyricsID=t.id;currentLyrics=null;renderedLyric=int.MinValue;LyricsTimingLabel.Text="Загрузка текста";LyricsText.Text="Ищем подходящий текст…";
   string folder=Path.Combine(NativeAPI.Storage,"lyrics");Directory.CreateDirectory(folder);string cache=Path.Combine(folder,t.id+".json");
@@ -557,7 +557,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   panel.Children.Add(new TextBlock{Text=$"{queue.Count} треков",Foreground=(Brush)FindResource("SecondaryBrush"),Margin=new Thickness(0,0,0,16)});
   var list=new ListBox{ItemsSource=queue,ItemTemplate=Tracks.ItemTemplate,Height=400};
   panel.Children.Add(list);var window=Sheet("Очередь",panel,570,show);
-  list.MouseDoubleClick+=async(_,_)=>{if(list.SelectedItem is Track t){if(roomCode.Length>0)await Guard(()=>RoomCommand("track",t.id));else{index=queue.IndexOf(t);PlayCurrent();}window.Close();}};
+  list.MouseLeftButtonUp+=async(_,e)=>{if(e.ClickCount==1&&DesktopMotion.ClickedItem(list,e.OriginalSource) is Track t){if(roomCode.Length>0)await Guard(()=>RoomCommand("track",t.id));else{index=queue.IndexOf(t);PlayCurrent();}}};
   return window;
  }
  void BackgroundClick(object sender,RoutedEventArgs e){Show("Главная");HideSidebarForBackground();backgroundOnly=true;Header.Visibility=Dock.Visibility=HomeControls.Visibility=HomeHeading.Visibility=Visibility.Collapsed;PlaybackBadge.Visibility=Status.Visibility=DesktopRecentSection.Visibility=Visibility.Collapsed;HeaderRow.Height=new GridLength(0);MouseDoubleClick-=RestoreBackground;MouseDoubleClick+=RestoreBackground;}

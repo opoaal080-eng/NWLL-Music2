@@ -101,6 +101,7 @@ public partial class MainWindow
         button.Content = NightwellIcons.Draw(state, button == HomePlay ? 33 : button == MiniPlay ? 23 : 29,
             Brushes.White, state == "play");
         button.Tag = state;
+        if(button.Content is FrameworkElement glyph&&button.IsLoaded&&!IsDesignPreview)DesktopMotion.Reveal(glyph,150);
     }
 
     bool? lastHeartVector;

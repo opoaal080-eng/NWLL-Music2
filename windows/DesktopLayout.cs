@@ -113,6 +113,7 @@ public partial class MainWindow
         Home.IsVisibleChanged+=(_,_)=>{if(Home.IsVisible)_=RefreshDesktopRecent();RefreshRemoteHandoff();};
         Header.IsVisibleChanged+=(_,_)=>RefreshRemoteHandoff();
         SetupRemoteHandoff();
+        foreach(var pane in new FrameworkElement?[]{settingsPane,profilePane,queuePane,desktopSidebar,RemoteContinueBanner,CompactContinueButton})if(pane!=null)pane.IsVisibleChanged+=(_,_)=>{if(pane.IsVisible&&!IsDesignPreview)DesktopMotion.Reveal(pane,220);};
         CreateFamilyPane();
         UpdateSidebarSelection();
     }
@@ -344,11 +345,11 @@ public partial class MainWindow
             ItemTemplate = CreateMediaRowTemplate("name", null),
             FontSize = 17,
             Padding = new Thickness(0),
-            ToolTip = "Двойной щелчок открывает плейлист"
+            ToolTip = "Один щелчок открывает плейлист"
         };
-        playlistDirectory.MouseDoubleClick += async (_, _) =>
+        playlistDirectory.MouseLeftButtonUp += async (_, e) =>
         {
-            if (playlistDirectory.SelectedItem is Playlist chosen) await OpenPlaylistAsync(chosen);
+            if (e.ClickCount==1&&DesktopMotion.ClickedItem(playlistDirectory,e.OriginalSource) is Playlist chosen) await OpenPlaylistAsync(chosen);
         };
         Panel.SetZIndex(playlistDirectory, 5);
         tracksArea.Children.Add(playlistDirectory);
@@ -448,9 +449,9 @@ public partial class MainWindow
     void CreateQueuePane()
     {
         queueList = new ListBox { ItemTemplate = Tracks.ItemTemplate, FontSize = 14, Background = Brushes.Transparent };
-        queueList.MouseDoubleClick += async (_, _) =>
+        queueList.MouseLeftButtonUp += async (_, e) =>
         {
-            if (queueList.SelectedItem is not Track selected) return;
+            if (e.ClickCount!=1||DesktopMotion.ClickedItem(queueList,e.OriginalSource) is not Track selected) return;
             if (roomCode.Length > 0) await Guard(() => RoomCommand("track", selected.id));
             else
             {
@@ -459,7 +460,6 @@ public partial class MainWindow
                 index = target;
                 PlayCurrent();
             }
-            ToggleDesktopQueue(false);
         };
         var panelContent = new Grid{Margin=new Thickness(0,0,0,12)};
         panelContent.ColumnDefinitions.Add(new ColumnDefinition());panelContent.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});

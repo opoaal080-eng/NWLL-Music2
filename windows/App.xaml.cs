@@ -13,6 +13,7 @@ public partial class App:Application {
     DwmSetWindowAttribute(handle,35,ref caption,4);DwmSetWindowAttribute(handle,36,ref text,4);
    }catch(DllNotFoundException){}catch(EntryPointNotFoundException){}
   }));
+  DesktopMotion.Register();
   base.OnStartup(e);
  }
  [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr handle,int attribute,ref int value,int size);

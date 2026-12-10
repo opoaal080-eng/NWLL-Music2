@@ -181,7 +181,7 @@ public partial class MainWindow {
   if(listeningID.Length>0)_=ReportListening(true);
   listeningID=currentID;listenedSeconds=0;submittedListeningSeconds=0;
   listeningSession=Guid.NewGuid().ToString("N");listeningOwner=account;listeningOrigin=origin;
-  acknowledgedListeningSession="";lastListenTick=lastListeningReport=Environment.TickCount64;wasListeningAudible=false;BeginIdentity();
+  acknowledgedListeningSession="";lastListenTick=lastListeningReport=Environment.TickCount64;wasListeningAudible=false;BeginIdentity();UpdateRecentOnTrackChange();
  }
  void UpdateListening(){
   var now=Environment.TickCount64;

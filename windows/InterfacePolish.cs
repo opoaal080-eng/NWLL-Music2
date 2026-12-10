@@ -8,6 +8,8 @@ using System.Windows.Media.Imaging;
 namespace Nightwell.Native;
 public partial class MainWindow {
  public static readonly DependencyProperty PlayingTrackIdProperty=DependencyProperty.Register(nameof(PlayingTrackId),typeof(string),typeof(MainWindow),new PropertyMetadata(""));
+ public static readonly DependencyProperty TrackAudibleProperty=DependencyProperty.Register(nameof(TrackAudible),typeof(bool),typeof(MainWindow),new PropertyMetadata(false));
+ public bool TrackAudible{get=>(bool)GetValue(TrackAudibleProperty);set=>SetValue(TrackAudibleProperty,value);}
  public static readonly DependencyProperty ActiveArtworkProperty=DependencyProperty.Register(nameof(ActiveArtwork),typeof(ImageSource),typeof(MainWindow));
  public string PlayingTrackId{get=>(string)GetValue(PlayingTrackIdProperty);set=>SetValue(PlayingTrackIdProperty,value);}
  public ImageSource? ActiveArtwork{get=>(ImageSource?)GetValue(ActiveArtworkProperty);set=>SetValue(ActiveArtworkProperty,value);}
@@ -15,7 +17,7 @@ public partial class MainWindow {
  void LogoHomeClick(object sender,RoutedEventArgs e){LeaveBackgroundMode();Show("Главная");}
  void LeaveBackgroundMode(){if(backgroundOnly)RestoreSidebarAfterBackground();backgroundOnly=false;ApplyDesktopSizing();Status.ClearValue(VisibilityProperty);Header.Visibility=HomeControls.Visibility=HomeHeading.Visibility=PlaybackBadge.Visibility=Visibility.Visible;HeaderRow.Height=new GridLength(56);MouseDoubleClick-=RestoreBackground;}
  void UpdatePlaybackChrome(){
-  PlayingTrackId=currentID;RefreshQueuePresentation();Ribbon.Playing=audioPlaying;Ribbon.Intensity=userVolume;Ribbon.Focused=PlayerPage.Visibility==Visibility.Visible;
+  PlayingTrackId=currentID;TrackAudible=audioPlaying;RefreshQueuePresentation();Ribbon.Playing=audioPlaying;Ribbon.Intensity=userVolume;Ribbon.Focused=PlayerPage.Visibility==Visibility.Visible;
   SetHeartVector(likes.Contains(currentID));
   FullLike.ToolTip=MiniLike.ToolTip=likes.Contains(currentID)?"Убрать из избранного":"В избранное";
   PlaybackBadgeText.Text=Current==null?"ТВОЙ ПОТОК":audioPlaying?"СЕЙЧАС ИГРАЕТ":"НА ПАУЗЕ";

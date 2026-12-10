@@ -68,7 +68,7 @@ public partial class MainWindow
         foreach(var day in rows.OrderByDescending(x=>x.Started).Take(150).GroupBy(x=>x.Started.LocalDateTime.Date)){
             panel.Children.Add(Label(day.Key.ToString("dddd, d MMMM",CultureInfo.GetCultureInfo("ru-RU"))));
             foreach(var entry in day){
-                var button=new Button{Content=entry.Track.title+"  ·  "+entry.Track.artist,Style=(Style)FindResource("QuietButton"),HorizontalAlignment=HorizontalAlignment.Stretch};
+                var button=new Button{Content=TrackIndicatorLabel(entry.Track.id,entry.Track.title+"  ·  "+entry.Track.artist),Style=(Style)FindResource("QuietButton"),HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Left};
                 button.Click+=(_,_)=>{
                     if(!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()&&LocalAudioPath(entry.Track)==null){Status.Text="Трек не скачан";return;}
                     ClearSmartRepeat();ResetOfflineRhythm();holidayWaveActive=false;queue=new(){entry.Track};index=0;wave=false;TakePlaybackHere();PlayCurrent();window.Close();

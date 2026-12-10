@@ -113,7 +113,7 @@
        <StackPanel x:Name="SearchCategoryButtons" Orientation="Horizontal"><Button Content="Исполнители" Click="SearchArtistsClick" Style="{StaticResource QuietButton}" Height="36" Margin="0,0,8,0"/><Button Content="Плейлисты" Click="SearchPlaylistsClick" Style="{StaticResource QuietButton}" Height="36" Margin="0"/></StackPanel>
       </DockPanel>
      </StackPanel>
-     <Grid Grid.Row="2"><Border x:Name="CollectionPanel" Background="Transparent" CornerRadius="0" Visibility="{Binding Visibility,ElementName=Tracks}" IsHitTestVisible="False"/><ListBox x:Name="Tracks" Padding="8,8,8,36" MouseDoubleClick="TrackDoubleClick" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+     <Grid Grid.Row="2"><Border x:Name="CollectionPanel" Background="Transparent" CornerRadius="0" Visibility="{Binding Visibility,ElementName=Tracks}" IsHitTestVisible="False"/><ListBox x:Name="Tracks" Padding="8,8,8,36" MouseLeftButtonUp="TrackDoubleClick" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
       <ListBox.ItemTemplate><DataTemplate><Grid MinHeight="58">
        <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
        <Border Grid.ColumnSpan="4" CornerRadius="9" Margin="-2,-2,-2,-2" BorderThickness="0" Background="Transparent" IsHitTestVisible="False">
@@ -123,6 +123,7 @@
        <Border Width="44" Height="44" CornerRadius="8" Background="#282828" BorderBrush="Transparent" BorderThickness="0" HorizontalAlignment="Left" VerticalAlignment="Center" ClipToBounds="True">
         <Grid><Path Data="M10,17 V5 L20,3 V14 M10,8 L20,6 M10,17 A3,2 0 1 0 10,20 A3,2 0 0 0 10,17 M20,14 A3,2 0 1 0 20,17 A3,2 0 0 0 20,14" Stroke="#999999" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="19" Height="23" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
          <local:NativeArtworkView Width="42" Height="42" Stretch="UniformToFill"><Image.Clip><RectangleGeometry Rect="0,0,42,42" RadiusX="7" RadiusY="7"/></Image.Clip></local:NativeArtworkView>
+         <local:DesktopPlayingIndicator TrackId="{Binding id}" Width="20" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
         </Grid>
        </Border>
        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
@@ -239,7 +240,7 @@
      <Slider x:Name="VolumeSlider" Grid.Column="3" Minimum="0" Maximum="100" Value="100" ValueChanged="VolumeChanged" AutoToolTipPlacement="TopLeft" AutoToolTipPrecision="0" AutomationProperties.Name="Громкость миниплеера"/>
      <TextBlock x:Name="MiniVolumeValue" Grid.Column="4" Text="100%" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" TextAlignment="Right" VerticalAlignment="Center"/>
     </Grid>
-    <Grid Grid.Row="1" Grid.ColumnSpan="3" Margin="0,1,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions><TextBlock x:Name="DesktopElapsed" Text="0:00" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}"/><Slider x:Name="DesktopSeek" Grid.Column="1" Height="20" Minimum="0" Maximum="1" IsMoveToPointEnabled="True" AutomationProperties.Name="Позиция миниплеера" Margin="4,0"/><TextBlock x:Name="DesktopDuration" Grid.Column="2" Text="0:00" TextAlignment="Right" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}"/></Grid>
+    <Grid Grid.Row="1" Grid.ColumnSpan="3" Margin="0,1,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions><TextBlock x:Name="DesktopElapsed" Text="0:00" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}"/><Slider x:Name="DesktopSeek" Grid.Column="1" Height="20" Style="{StaticResource MiniSeekStyle}" Minimum="0" Maximum="1" IsMoveToPointEnabled="True" AutomationProperties.Name="Позиция миниплеера" Margin="4,0"/><TextBlock x:Name="DesktopDuration" Grid.Column="2" Text="0:00" TextAlignment="Right" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}"/></Grid>
     <Border x:Name="MiniProgress" Visibility="Collapsed" Background="#939393" HorizontalAlignment="Left" Width="0" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-4" Grid.ColumnSpan="3" IsHitTestVisible="False" CornerRadius="1"/>
    </Grid>
   </Border>

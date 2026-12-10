@@ -64,9 +64,8 @@ public partial class MainWindow
     }
     void AnimatePage(FrameworkElement page)
     {
-        if(IsDesignPreview||!IsLoaded||!SystemParameters.ClientAreaAnimation)return;
-        var easing=new CubicEase{EasingMode=EasingMode.EaseOut};
-        page.BeginAnimation(OpacityProperty,new DoubleAnimation(.25,1,TimeSpan.FromMilliseconds(180)){EasingFunction=easing,FillBehavior=FillBehavior.Stop});
+        if(IsDesignPreview||!IsLoaded)return;
+        DesktopMotion.Reveal(page,240);
     }
     void AnimateNavigation(string destination)
     {
