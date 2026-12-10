@@ -18,11 +18,11 @@ public partial class MainWindow
         // or the glass itself: that would create a recursive VisualBrush.
         var visuals=new UIElement[]{ViceSunsetBackdrop,VicePalmFoliage,ViceScrim,PlayerAmbientLayer,Ribbon,SnowScene};
         glassScene=new Grid{IsHitTestVisible=false,ClipToBounds=true};
-        glassScene.SetResourceReference(Panel.BackgroundProperty,"WindowBrush");
+        glassScene.Background=Brushes.Transparent;
         foreach(var visual in visuals){workspace.Children.Remove(visual);Grid.SetRowSpan(visual,1);glassScene.Children.Add(visual);}
         Grid.SetRowSpan(glassScene,5);workspace.Children.Insert(0,glassScene);
         var mini=new Border{CornerRadius=new CornerRadius(14),IsHitTestVisible=false};
-        mini.SetResourceReference(Border.BackgroundProperty,"DockBrush");
+        mini.Background=Brushes.Transparent;
         mini.Margin=Dock.Margin;
         mini.Height=Dock.Height;
         mini.SetBinding(VisibilityProperty,new Binding("Visibility"){Source=Dock});

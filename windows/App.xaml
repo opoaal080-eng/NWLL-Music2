@@ -314,7 +314,7 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="ContextMenu">
-   <Setter Property="Background" Value="{DynamicResource PaneBrush}"/><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+   <Setter Property="Background"><Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#FF252B35" Offset="0"/><GradientStop Color="#FF13171E" Offset="1"/></LinearGradientBrush></Setter.Value></Setter><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/><Setter Property="HasDropShadow" Value="True"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
     <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="6">
@@ -324,7 +324,7 @@
   </Style>
   <Style TargetType="MenuItem">
    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="Transparent"/>
-   <Setter Property="Padding" Value="12,10"/><Setter Property="FontSize" Value="14"/>
+   <Setter Property="Padding" Value="14,9"/><Setter Property="FontSize" Value="14"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
     <Grid>
      <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="8">

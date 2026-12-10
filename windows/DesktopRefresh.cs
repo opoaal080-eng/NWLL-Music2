@@ -16,11 +16,11 @@ public partial class MainWindow
 {
     bool desktopKaraoke, desktopSeeking, exactKaraokeWords=true;
     DateTime lyricsFetchedAt=DateTime.MinValue;
-    static readonly Brush FutureLyric=FrozenLyric(120,255,255,255), PastLyric=FrozenLyric(145,255,255,255), ActivePendingLyric=FrozenLyric(155,255,255,255);
+    static readonly Brush FutureLyric=FrozenLyric(90,255,255,255), PastLyric=FrozenLyric(120,255,255,255), ActivePendingLyric=FrozenLyric(115,255,255,255);
     static Brush FrozenLyric(byte a,byte r,byte g,byte b){var brush=new SolidColorBrush(Color.FromArgb(a,r,g,b));brush.Freeze();return brush;}
     readonly List<bool> exactLyricRows=new();
     void ApplyQueueSpace(){if(DesktopContentArea==null)return;bool open=queuePane?.Visibility==Visibility.Visible;double available=desktopWorkspace?.ActualWidth??0;DesktopContentArea.Margin=new Thickness(0,0,open&&available>=780?Math.Min(360,available*.42)+16:0,0);if(queuePane!=null)queuePane.Width=Math.Min(360,Math.Max(260,available*.42));}
-    void LayoutDesktopLyrics(){bool open=LyricsPanel.Visibility==Visibility.Visible;Grid.SetColumn(PlayerArtworkPane,open?2:0);Grid.SetColumn(PlayerControlsPane,open?0:2);PlayerLayout.ColumnDefinitions[0].Width=new GridLength(open?1:1,GridUnitType.Star);PlayerLayout.ColumnDefinitions[2].Width=new GridLength(open?1.65:1,GridUnitType.Star);timer.Interval=TimeSpan.FromMilliseconds(open?80:400);LyricsText.TextAlignment=TextAlignment.Left;}
+    void LayoutDesktopLyrics(){bool open=LyricsPanel.Visibility==Visibility.Visible;Grid.SetColumn(PlayerArtworkPane,open?2:0);Grid.SetColumn(PlayerControlsPane,open?0:2);PlayerLayout.ColumnDefinitions[0].Width=new GridLength(open?1:1,GridUnitType.Star);PlayerLayout.ColumnDefinitions[2].Width=new GridLength(open?1.85:1,GridUnitType.Star);PlayerLayout.MaxWidth=open?1440:1120;timer.Interval=TimeSpan.FromMilliseconds(open?80:400);LyricsText.TextAlignment=TextAlignment.Left;}
     double karaokeSize=36;
     string karaokeKey="";
     int karaokeActive=-2;
@@ -88,8 +88,8 @@ public partial class MainWindow
         karaokeKey="";karaokeRows.Clear();karaokeActive=-2;
         lyricRunsKey="";lyricRuns.Clear();renderedLyric=int.MinValue;
         LyricsText.Inlines.Clear();
-        LyricsText.FontSize=enabled?karaokeSize:26;
-        LyricsText.LineHeight=enabled?karaokeSize*1.5:39;
+        LyricsText.FontSize=enabled?karaokeSize:30;
+        LyricsText.LineHeight=enabled?karaokeSize*1.45:44;
         LayoutDesktopLyrics();
         KaraokeButton.Opacity=enabled?1:.75;
         KaraokeButton.ToolTip=enabled?"Закрыть караоке":"Караоке";

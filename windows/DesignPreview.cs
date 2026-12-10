@@ -63,6 +63,8 @@ public partial class MainWindow {
   Width=1120;Height=800;
   using var lyrics=JsonDocument.Parse("{\"plain\":\"Город засыпает, огни не спешат.\\nВ каждом окне свой маленький мир.\\nМузыка рядом, и время звучит.\"}");
   LyricsText.Text=lyrics.RootElement.GetProperty("plain").GetString();LyricsPanel.Visibility=Visibility.Visible;await PreviewWindow(this,"06-lyrics");
+  SetDesktopArtworkGradient(PreviewCover());
+  if(desktopShell?.Background is not LinearGradientBrush||desktopSidebar?.Background!=Brushes.Transparent)throw new InvalidOperationException("Desktop gradient must be continuous");
   SetKaraoke(true);
   using(var karaokeDemo=JsonDocument.Parse("[{\"time\":1,\"text\":\"Тихий город\",\"words\":[{\"start\":1,\"text\":\"Тихий \"},{\"start\":2,\"text\":\"город\"}]},{\"time\":4,\"text\":\"Музыка рядом\"}]")){
    RenderDesktopKaraoke(karaokeDemo.RootElement,1.5);

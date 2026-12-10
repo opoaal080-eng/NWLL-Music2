@@ -45,7 +45,7 @@ public partial class MainWindow
         Width = 1280;
         Height = 820;
 
-        desktopShell = new Grid { Background = (Brush)FindResource("WindowBrush") };
+        desktopShell = new Grid { Background = DesktopGradient() };
         sidebarColumn = new ColumnDefinition { Width = new GridLength(224) };
         desktopShell.ColumnDefinitions.Add(sidebarColumn);
         desktopShell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -73,7 +73,7 @@ public partial class MainWindow
             }
             if (HomeHeading.Children[1] is TextBlock heading)
             {
-                heading.FontSize = 36;
+                heading.FontSize = 48;
                 heading.FontWeight = FontWeights.Bold;
                 heading.TextAlignment = TextAlignment.Left;
             }
@@ -90,14 +90,12 @@ public partial class MainWindow
         // Keep the player's blurred artwork continuous behind its top toolbar and controls.
         PlayerPage.IsVisibleChanged += (_, _) =>
         {
-            PlayerAmbientLayer.Visibility = PlayerPage.Visibility == Visibility.Visible
-                ? Visibility.Visible : Visibility.Collapsed;
+            PlayerAmbientLayer.Visibility = Visibility.Collapsed;
             VicePalmFoliage.Visibility = visualTheme == "vice" &&
                                          PlayerPage.Visibility != Visibility.Visible
                 ? Visibility.Visible : Visibility.Collapsed;
         };
-        PlayerAmbientLayer.Visibility = PlayerPage.Visibility == Visibility.Visible
-            ? Visibility.Visible : Visibility.Collapsed;
+        PlayerAmbientLayer.Visibility = Visibility.Collapsed;
         ApplyPlayerVectorIcons();
         SetupIPhoneGestures();
         SetupPageTransitions();
@@ -116,9 +114,9 @@ public partial class MainWindow
     {
         var rail = new Border
         {
-            Background = RailBackground,
-            BorderBrush = (Brush)FindResource("LineBrush"),
-            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(22,255,255,255)),
+            BorderThickness = new Thickness(0,0,1,0),
             Padding = new Thickness(14, 14, 14, 14)
         };
         var dock = new DockPanel { LastChildFill = true };
@@ -236,8 +234,9 @@ public partial class MainWindow
         foreach (var pair in sectionButtons)
         {
             bool active = pair.Key == screen || (pair.Key == "Плейлисты" && playlist.Length > 0);
-            pair.Value.Background = active ? SelectedBackground : Brushes.Transparent;
+            pair.Value.Background = active ? new LinearGradientBrush(Color.FromArgb(39,255,255,255),Color.FromArgb(4,255,255,255),0) : Brushes.Transparent;
             pair.Value.Foreground = active ? Brushes.White : SecondaryText;
+            pair.Value.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             pair.Value.BorderBrush = Brushes.Transparent;
         }
     }
@@ -500,14 +499,13 @@ public partial class MainWindow
 
     Border MakeWorkspacePane(string title, out StackPanel contents)
     {
-        var frame = new Border { Background = PaneBackground, BorderBrush = (Brush)FindResource("LineBrush"),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Margin=new Thickness(16,8,16,12),
+        var frame = new Border { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Margin=new Thickness(12,4,12,8),
             Padding = new Thickness(24, 16, 24, 16), Visibility = Visibility.Collapsed };
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
-        var done = new Button { Content = "Готово", Style = (Style)FindResource("PrimaryButton"), MinWidth = 100 };
+        var done = new Button { Content = NightwellIcons.Draw("close",20), Style = (Style)FindResource("IconButton"), ToolTip="Закрыть раздел" };
         done.Click += (_, _) => CloseDesktopPanes();
         DockPanel.SetDock(done, System.Windows.Controls.Dock.Right);
         top.Children.Add(done);
@@ -515,7 +513,7 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center });
         grid.Children.Add(top);
 
-        contents = new StackPanel { MaxWidth = 800, HorizontalAlignment = HorizontalAlignment.Stretch };
+        contents = new StackPanel { MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Stretch };
         var scroll = new ScrollViewer { Content = contents, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Grid.SetRow(scroll, 1);
         grid.Children.Add(scroll);
@@ -536,6 +534,7 @@ public partial class MainWindow
 
     void CloseDesktopPanes()
     {
+        if(DesktopContentArea!=null)DesktopContentArea.Visibility=Visibility.Visible;
         if (settingsPane != null) settingsPane.Visibility = Visibility.Collapsed;
         if (profilePane != null) profilePane.Visibility = Visibility.Collapsed;
         if (familyPane != null) familyPane.Visibility = Visibility.Collapsed;
@@ -546,7 +545,7 @@ public partial class MainWindow
     void ShowDesktopPane(Border? selected)
     {
         CloseDesktopPanes();
-        if (selected != null) selected.Visibility = Visibility.Visible;
+        if (selected != null){DesktopContentArea.Visibility=Visibility.Hidden;selected.Visibility=Visibility.Visible;}
     }
 
     void CreateSettingsPane()
@@ -651,14 +650,12 @@ public partial class MainWindow
     void CreateProfilePane()
     {
         profilePane = MakeWorkspacePane("Профиль", out var content);
-        content.Children.Add(new Border { Width = 74, Height = 74, CornerRadius = new CornerRadius(20),
-            HorizontalAlignment = HorizontalAlignment.Left, Background = SelectedBackground,
-            Child = new TextBlock { Text = "N", FontSize = 38, FontWeight = FontWeights.Black,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
-        content.Children.Add(new TextBlock { Text = "Nightwell Music", FontSize = 22,
-            FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 18, 0, 7) });
-        accountSummary = new TextBlock { Foreground = SecondaryText, Margin = new Thickness(0, 0, 0, 20) };
-        content.Children.Add(accountSummary);
+        var identityHeader=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,12,0,28)};
+        var mark=NightwellIcons.Draw("brand",64,Brushes.White,true);mark.Margin=new Thickness(0,0,24,0);identityHeader.Children.Add(mark);
+        var details=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+        details.Children.Add(new TextBlock{Text="Твой аккаунт",FontSize=30,FontWeight=FontWeights.SemiBold});
+        accountSummary=new TextBlock{Foreground=SecondaryText,FontSize=14,Margin=new Thickness(0,6,0,0)};
+        details.Children.Add(accountSummary);identityHeader.Children.Add(details);content.Children.Add(identityHeader);
         content.Children.Add(SectionLabel("АККАУНТ"));
         signInButton = RailButton("◉", "Войти или зарегистрироваться");
         signInButton.Click += (_, _) => Login();
@@ -682,15 +679,18 @@ public partial class MainWindow
                 Show("Главная");
             });
         };
-        content.Children.Add(signOutButton);
+        var actions=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,8,0,20)};
+        content.Children.Add(actions);
         var familyButton = RailButton("devices", "Устройства и семья");
         familyButton.Click += (_, _) => OpenFamilyPane();
-        content.Children.Add(familyButton);
-        var identity=RailButton("identity","Music Identity");identity.Click+=(_,_)=>OpenMusicIdentity();content.Children.Add(identity);
-        var history=RailButton("history","История");history.Click+=(_,_)=>OpenHistory();content.Children.Add(history);
+        actions.Children.Add(ProfileAction("devices","Устройства и семья","Управление подключениями",OpenFamilyPane));
+        actions.Children.Add(ProfileAction("identity","Music Identity","Твоя музыкальная статистика",OpenMusicIdentity));
+        actions.Children.Add(ProfileAction("history","История","Недавно прослушанное",OpenHistory));
         var continueButton = RailButton("◷", "Продолжить здесь");
         continueButton.Click += (_, _) => _ = Guard(ContinueHere);
-        content.Children.Add(continueButton);
+        actions.Children.Add(ProfileAction("continue","Продолжить здесь","Перенести воспроизведение",()=>_=Guard(ContinueHere)));
+        actions.Children.Add(ProfileAction("premium","Nightwell Premium","Подписка и возможности",OpenPremiumPane));
+        content.Children.Add(signOutButton);
     }
 
     void OpenProfilePane()

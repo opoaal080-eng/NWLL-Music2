@@ -123,12 +123,12 @@ public partial class MainWindow
         ViceScrim.Visibility = vice ? Visibility.Visible : Visibility.Collapsed;
         VicePalmFoliage.Visibility = vice && PlayerPage.Visibility != Visibility.Visible
             ? Visibility.Visible : Visibility.Collapsed;
-        if (desktopShell != null) desktopShell.Background = (Brush)FindResource("WindowBrush");
-        if (desktopSidebar != null) desktopSidebar.Background = (Brush)FindResource("RailBrush");
+        if (desktopShell != null) desktopShell.Background = DesktopGradient();
+        if (desktopSidebar != null) desktopSidebar.Background = Brushes.Transparent;
         if (queuePane != null) queuePane.Background = (Brush)FindResource("RailBrush");
-        if (settingsPane != null) settingsPane.Background = (Brush)FindResource("PaneBrush");
-        if (profilePane != null) profilePane.Background = (Brush)FindResource("PaneBrush");
-        if (familyPane != null) familyPane.Background = (Brush)FindResource("PaneBrush");
+        if (settingsPane != null) settingsPane.Background = Brushes.Transparent;
+        if (profilePane != null) profilePane.Background = Brushes.Transparent;
+        if (familyPane != null) familyPane.Background = Brushes.Transparent;
         Dock.Background = Brushes.Transparent;
         MiniProgress.Background = (Brush)FindResource("AccentBrush");
 
