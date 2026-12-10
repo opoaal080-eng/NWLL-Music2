@@ -117,14 +117,16 @@ public partial class MainWindow {
   ApplyVisualTheme("vice",false);
   if (monoAccent == BrushHex("AccentBrush"))
     throw new InvalidOperationException("Theme palettes did not switch");
-  Width=1440;Height=900;Show("Главная");await PreviewWindow(this,"28-desktop-wide-home");
+  Width=1440;Height=900;Show("Главная");RenderDesktopRecent(demo);await PreviewWindow(this,"28-desktop-wide-home");
+  foreach(var card in DesktopRecentTracks.Children.OfType<StackPanel>()){var host=(Grid)card.Children[0];var more=(Button)host.Children[2];var pos=more.TranslatePoint(new Point(0,0),host);if(Math.Abs(host.ActualWidth-host.ActualHeight)>1||Math.Abs(host.ActualWidth-pos.X-more.ActualWidth-6)>1||Math.Abs(pos.Y-6)>1||more.Background!=Brushes.Transparent)throw new InvalidOperationException("Recent artwork menu is not anchored to the cover");}
+  var homeLeft=DesktopHomeTitle.TranslatePoint(new Point(),desktopWorkspace).X;var cardLeft=((FrameworkElement)DesktopRecentTracks.Children[0]).TranslatePoint(new Point(),desktopWorkspace).X;if(Math.Abs(homeLeft-cardLeft)>1)throw new InvalidOperationException("Home content is not aligned");
   if(desktopSidebar?.Visibility!=Visibility.Visible||compactNavigation?.Visibility!=Visibility.Collapsed)throw new InvalidOperationException("Desktop navigation not aligned");
   var mid=MiniPlay.TranslatePoint(new Point(MiniPlay.ActualWidth/2,MiniPlay.ActualHeight/2),Dock);
   if(Math.Abs(mid.X-Dock.ActualWidth/2)>3)throw new InvalidOperationException("Mini transport is not centered");
   Show("Медиатека");await PreviewWindow(this,"29-desktop-wide-library");
   Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=Visibility.Visible;await PreviewWindow(this,"30-desktop-wide-player");
   if(PlayerArtworkPane.ActualWidth<=0||PlayerControlsPane.ActualWidth<=0)throw new InvalidOperationException("Desktop player columns not measured");
-  Width=800;Height=620;Show("Главная");await PreviewWindow(this,"31-desktop-compact-home");
+  Width=800;Height=620;Show("Главная");RenderDesktopRecent(demo);await PreviewWindow(this,"31-desktop-compact-home");
   ToggleDesktopQueue(true);await PreviewWindow(this,"37-compact-queue");if(DesktopContentArea.Visibility!=Visibility.Hidden)throw new InvalidOperationException("Compact queue must not overlap content");ToggleDesktopQueue(false);
   Show("Поиск");shown=demo.ToList();Tracks.ItemsSource=shown;Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=Visibility.Visible;ReturnFromDesktopPlayer();if(Tracks.Items.Count!=demo.Count||Library.Visibility!=Visibility.Visible)throw new InvalidOperationException("Closing player discarded search results");
   if(desktopSidebar?.Visibility!=Visibility.Collapsed||compactNavigation?.Visibility!=Visibility.Visible)throw new InvalidOperationException("Compact navigation is clipped");

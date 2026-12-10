@@ -64,7 +64,9 @@ public partial class MainWindow
 
         // The home page has only the primary listening actions.
         HomeHeading.HorizontalAlignment = HorizontalAlignment.Left;
-        HomeHeading.Margin = new Thickness(0, 0, 0, 4);
+        HomeHeading.Margin = new Thickness(0);
+        DesktopHomeShortcuts.SizeChanged+=(_,_)=>DesktopHomeShortcuts.Columns=DesktopHomeShortcuts.ActualWidth>=1240?5:DesktopHomeShortcuts.ActualWidth>=620?3:2;
+        DesktopRecentTracks.SizeChanged+=(_,_)=>ResizeDesktopRecentCards();
         if (HomeHeading.Children.Count >= 3)
         {
             if (HomeHeading.Children[0] is TextBlock eyebrow)
@@ -74,7 +76,7 @@ public partial class MainWindow
             }
             if (HomeHeading.Children[1] is TextBlock heading)
             {
-                heading.FontSize = 48;
+                heading.FontSize = 44;
                 heading.FontWeight = FontWeights.Bold;
                 heading.TextAlignment = TextAlignment.Left;
             }
@@ -225,7 +227,7 @@ public partial class MainWindow
         {
             bool overlay=settingsPane?.Visibility==Visibility.Visible||profilePane?.Visibility==Visibility.Visible||familyPane?.Visibility==Visibility.Visible;
             bool active = !overlay&&(pair.Key == screen || (pair.Key == "Плейлисты" && playlist.Length > 0));
-            pair.Value.Background = active ? (Brush)FindResource("SoftSelectedBrush") : Brushes.Transparent;
+            pair.Value.Background = Brushes.Transparent;
             pair.Value.Foreground = active ? Brushes.White : SecondaryText;
             pair.Value.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             pair.Value.BorderBrush = Brushes.Transparent;
@@ -289,7 +291,7 @@ public partial class MainWindow
         badge.SetValue(FrameworkElement.WidthProperty, 44.0);
         badge.SetValue(FrameworkElement.HeightProperty, 44.0);
         badge.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
-        badge.SetValue(Border.BackgroundProperty, SelectedBackground);
+        badge.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         var overlay = new FrameworkElementFactory(typeof(Grid));
         var symbol = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
         symbol.SetValue(System.Windows.Shapes.Path.DataProperty, NightwellIcons.GeometryFor("playlist"));

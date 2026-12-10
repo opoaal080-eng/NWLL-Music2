@@ -15,7 +15,7 @@ public partial class MainWindow
         if (Library.Children.OfType<Grid>().FirstOrDefault(g => Grid.GetRow(g) == 2) is not Grid area) return;
         var panel = new StackPanel { MaxWidth = 1400, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0,0,0,12) };
         var favorites = new Grid { Height = 104 };
-        var favoriteBackground = new Border { CornerRadius = new CornerRadius(12) };favoriteBackground.Background=new LinearGradientBrush(Color.FromArgb(45,255,255,255),Colors.Transparent,0);
+        var favoriteBackground = new Border { CornerRadius = new CornerRadius(12) };favoriteBackground.Background=Brushes.Transparent;
         favorites.Children.Add(favoriteBackground);
         var heart = NightwellIcons.Draw("heart", 48, Brushes.White, true);
         heart.HorizontalAlignment = HorizontalAlignment.Right; heart.VerticalAlignment = VerticalAlignment.Center;
@@ -43,7 +43,7 @@ public partial class MainWindow
             detail.SetResourceReference(TextBlock.ForegroundProperty,"SecondaryBrush");texts.Children.Add(detail);
             row.Children.Add(texts);
             var button=new Button { Style=(Style)FindResource("LibraryTileButton"), Content=row, MinHeight=72,Padding=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch, Margin=new Thickness(4) };
-            button.SetResourceReference(Control.BackgroundProperty,"CollectionSurfaceBrush");
+            button.Background=Brushes.Transparent;
             button.Click+=(_,_)=>action();tiles.Children.Add(button);
         }
         Tile("Плейлисты","Твои коллекции","playlist",()=>Show("Плейлисты"));

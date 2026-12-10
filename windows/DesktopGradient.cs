@@ -52,7 +52,66 @@ public partial class MainWindow
         var colors=new[]{BlendDesktop(dark,desktopAccent,.38),BlendDesktop(dark,desktopAccent2,.17),Color.FromRgb(8,10,15)};
         for(int i=0;i<colors.Length;i++)gradient.GradientStops[i].BeginAnimation(GradientStop.ColorProperty,new ColorAnimation(colors[i],TimeSpan.FromMilliseconds(650)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseInOut}});
     }
-    async System.Threading.Tasks.Task RefreshDesktopRecent(){if(IsDesignPreview||DesktopRecentTracks==null)return;string owner=account;var history=await GetIdentity();if(account!=owner||!Home.IsVisible||backgroundOnly)return;var tracks=history.OrderByDescending(v=>v.Started).Select(v=>v.Track).DistinctBy(v=>v.id).Take(6).ToList();DesktopRecentTracks.Children.Clear();DesktopRecentSection.Visibility=tracks.Count>0?Visibility.Visible:Visibility.Collapsed;foreach(var track in tracks){var row=new StackPanel{Width=188};var artwork=new NativeArtworkView{Width=152,Height=152,Stretch=Stretch.UniformToFill,DataContext=track,HorizontalAlignment=HorizontalAlignment.Left,Clip=new RectangleGeometry(new Rect(0,0,152,152),12,12)};row.Children.Add(artwork);row.Children.Add(new TextBlock{Text=track.title,FontSize=15,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,9,0,0),TextTrimming=TextTrimming.CharacterEllipsis});row.Children.Add(new TextBlock{Text=track.artist,FontSize=12,Foreground=SecondaryText,Margin=new Thickness(0,4,0,0),TextTrimming=TextTrimming.CharacterEllipsis});var button=new Button{Content=row,Style=(Style)FindResource("QuietButton"),Padding=new Thickness(8),HorizontalContentAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,8,8),ToolTip=track.title};button.Click+=(_,_)=>{if(roomCode.Length>0){_=Guard(()=>RoomCommand("track",track.id));return;}ClearSmartRepeat();ResetOfflineRhythm();holidayWaveActive=false;queue=new(){track};index=0;wave=false;TakePlaybackHere();PlayCurrent();};var card=new Grid{Width=188,Margin=new Thickness(0,0,8,8)};button.Margin=new Thickness(0);card.Children.Add(button);var more=new Button{Content=NightwellIcons.Draw("more",18),Style=(Style)FindResource("IconButton"),Width=32,Height=32,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,12,12,0),Background=new SolidColorBrush(Color.FromArgb(180,12,14,18)),ToolTip="Действия с треком"};more.Click+=(_,_)=>TrackMenu(track,more);card.Children.Add(more);DesktopRecentTracks.Children.Add(card);}}
+    async System.Threading.Tasks.Task RefreshDesktopRecent()
+    {
+        if(IsDesignPreview||DesktopRecentTracks==null)return;
+        string owner=account;var history=await GetIdentity();
+        if(account!=owner||!Home.IsVisible||backgroundOnly)return;
+        var tracks=history.OrderByDescending(v=>v.Started).Select(v=>v.Track).DistinctBy(v=>v.id).Take(6).ToList();
+        RenderDesktopRecent(tracks);
+    }
+    void RenderDesktopRecent(System.Collections.Generic.IEnumerable<Track> tracks)
+    {
+        DesktopRecentTracks.Children.Clear();
+        foreach(var track in tracks.Take(6))
+        {
+            var card=new StackPanel{Width=160,Margin=new Thickness(0,0,16,16)};
+            // A square artwork host is the sole anchor for the ellipsis.
+            var coverHost=new Grid{Width=160,Height=160,ClipToBounds=true};
+            var cover=IsDesignPreview?new Image{Source=PreviewCover(),Stretch=Stretch.UniformToFill}:new NativeArtworkView{DataContext=track,Stretch=Stretch.UniformToFill};
+            var coverClip=new Border{CornerRadius=new CornerRadius(12),Child=cover};
+            coverHost.Children.Add(coverClip);
+            coverHost.SizeChanged+=(_,_)=>coverClip.Clip=new RectangleGeometry(new Rect(0,0,coverHost.ActualWidth,coverHost.ActualHeight),12,12);
+            var play=new Button{Style=(Style)FindResource("QuietButton"),Padding=new Thickness(0),Margin=new Thickness(0),Background=Brushes.Transparent,BorderThickness=new Thickness(0),HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,ToolTip=track.title,Content=new Border{Background=Brushes.Transparent}};
+            System.Windows.Automation.AutomationProperties.SetName(play,"Воспроизвести "+track.title);
+            play.Click+=(_,_)=>{if(roomCode.Length>0){_=Guard(()=>RoomCommand("track",track.id));return;}ClearSmartRepeat();ResetOfflineRhythm();holidayWaveActive=false;queue=new(){track};index=0;wave=false;TakePlaybackHere();PlayCurrent();};
+            coverHost.Children.Add(play);
+            var glyph=NightwellIcons.Draw("more",20,Brushes.White);
+            glyph.Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=Colors.Black,BlurRadius=5,ShadowDepth=0,Opacity=.95};
+            var more=new Button{Content=glyph,Style=(Style)FindResource("IconButton"),Width=32,Height=32,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,6,6,0),Background=Brushes.Transparent,BorderThickness=new Thickness(0),ToolTip="Действия с треком"};
+            System.Windows.Automation.AutomationProperties.SetName(more,"Действия: "+track.title);
+            more.Click+=(_,_)=>TrackMenu(track,more);coverHost.Children.Add(more);
+            card.Children.Add(coverHost);
+            card.Children.Add(new TextBlock{Text=track.title,FontSize=15,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,0),TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=track.title});
+            card.Children.Add(new TextBlock{Text=track.artist,FontSize=12,Foreground=SecondaryText,Margin=new Thickness(0,4,0,0),TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=track.artist});
+            DesktopRecentTracks.Children.Add(card);
+        }
+        DesktopRecentSection.Visibility=DesktopRecentTracks.Children.Count>0?Visibility.Visible:Visibility.Collapsed;
+        ResizeDesktopRecentCards();
+    }
+    void ResizeDesktopRecentCards()
+    {
+        double available=DesktopRecentTracks.ActualWidth;
+        if(available<100)return;
+        int columns=Math.Clamp((int)Math.Floor((available+16)/170),2,6);
+        double size=Math.Floor((available-columns*16)/columns);
+        foreach(var card in DesktopRecentTracks.Children.OfType<StackPanel>())
+        {
+            card.Width=size;
+            if(card.Children[0] is Grid cover){cover.Width=size;cover.Height=size;}
+        }
+    }
+    Grid HomeShortcutContent(string icon,string title,string description)
+    {
+        var row=new Grid{VerticalAlignment=VerticalAlignment.Center};
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(40)});
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        var glyph=NightwellIcons.Draw(icon,24);glyph.HorizontalAlignment=HorizontalAlignment.Left;glyph.VerticalAlignment=VerticalAlignment.Center;row.Children.Add(glyph);
+        var labels=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+        labels.Children.Add(new TextBlock{Text=title,FontSize=15,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis});
+        labels.Children.Add(new TextBlock{Text=description,FontSize=12,Foreground=SecondaryText,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,4,0,0)});
+        Grid.SetColumn(labels,1);row.Children.Add(labels);return row;
+    }
     StackPanel ProfileActionContent(string icon,string title,string description)
     {
         var row=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
