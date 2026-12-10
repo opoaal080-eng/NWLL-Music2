@@ -2124,8 +2124,17 @@ enum CollectionTrackFilter {
         }
     }
     static func matching(_ tracks: [Track], query: String) -> [Track] {
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return tracks }
-        return tracks.filter { matches($0, query: query) }
+        let terms = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !terms.isEmpty else { return tracks }
+        var result: [Track] = []
+        for (index, track) in tracks.enumerated() {
+            if index.isMultiple(of: 128), Task.isCancelled { return [] }
+            let text = [track.title, track.artist, track.album ?? ""].joined(separator: " ")
+            if terms.allSatisfy({ text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }) {
+                result.append(track)
+            }
+        }
+        return result
     }
 }
 
@@ -2170,6 +2179,12 @@ private struct CollectionTrackSearch: View {
     var heading = "Треки"
     @AppStorage("nw-collection-track-cards") private var trackCards = false
     @State private var query = ""
+    @State private var filtered: [Track] = []
+    @State private var filteredRequest: FilterRequest?
+    private struct FilterRequest: Equatable {
+        let query: String
+        let tracks: [Track]
+    }
     @State private var expanded = false
     @State private var selecting = false
     @State private var selected = Set<String>()
@@ -2180,7 +2195,10 @@ private struct CollectionTrackSearch: View {
     private var scope: String { store.origin.absoluteString + "|" + (store.account?.id ?? "device") + "|" + (playlist?.id ?? "") }
 
     var body: some View {
-        let results = CollectionTrackFilter.matching(tracks, query: query)
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = FilterRequest(query: text, tracks: text.isEmpty ? [] : tracks)
+        let filtering = !text.isEmpty && filteredRequest != request
+        let results = text.isEmpty ? tracks : (filtering ? [] : filtered)
         VStack(alignment: .leading, spacing: 10) {
             if quiet {
                 quietSearchHeader(results: results)
@@ -2211,11 +2229,13 @@ private struct CollectionTrackSearch: View {
                 .padding(.horizontal, 10)
                 .nightwellFeatureCard(18, selected: expanded)
             }
-            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Найдено: " + String(results.count))
+            if !text.isEmpty {
+                Text(filtering ? "Ищем…" : "Найдено: " + String(results.count))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if selecting {
+            if filtering {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+            } else if selecting {
                 selectionControls(visible: results)
                 if !selectionMessage.isEmpty {
                     Text(selectionMessage).font(.caption).foregroundStyle(.secondary)
@@ -2250,6 +2270,23 @@ private struct CollectionTrackSearch: View {
             } else {
                 TrackList(tracks: results, playlist: playlist, embedded: true, playbackQueue: tracks, quiet: quiet, cards: trackCards)
             }
+        }
+        .task(id: request) {
+            guard !request.query.isEmpty else {
+                filtered = []; filteredRequest = nil
+                return
+            }
+            // Avoid dispatching a scan for every intermediate keystroke.
+            if request.tracks.count > 300 {
+                do { try await Task.sleep(nanoseconds: 65_000_000) } catch { return }
+            }
+            let worker = Task.detached(priority: .userInitiated) {
+                CollectionTrackFilter.matching(request.tracks, query: request.query)
+            }
+            let matches = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard !Task.isCancelled else { return }
+            filtered = matches
+            filteredRequest = request
         }
         .onChange(of: scope) { _, _ in
             query = ""; expanded = false; focused = false
