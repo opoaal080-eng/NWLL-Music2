@@ -14,6 +14,7 @@ public partial class MainWindow
     // account settings and the debounced playback settings file.
     string visualTheme = "standard";
     readonly List<ComboBox> visualThemeSelectors = new();
+    bool applyingVisualTheme;
     string ThemeSettingsPath => Path.Combine(NativeAPI.Storage, "windows-appearance.json");
 
     void InitializeVisualTheme()
@@ -23,9 +24,18 @@ public partial class MainWindow
         {
             using var json = JsonDocument.Parse(File.ReadAllText(ThemeSettingsPath));
             if (json.RootElement.TryGetProperty("theme", out var value))
-                preferred = value.GetString() switch { "vice" => "vice", "winter" => "winter", _ => "standard" };
+                preferred = value.GetString() switch { "vice" => "vice", "winter" => "winter", "terminal" => "terminal", _ => "standard" };
         }
         catch { /* First run uses the same standard theme as iOS. */ }
+        try {
+            using var json = JsonDocument.Parse(File.ReadAllText(ThemeSettingsPath));var r=json.RootElement;
+            if(r.TryGetProperty("accent",out var a))TerminalAppearance.Accent=TerminalAppearance.Valid(a.GetString(),"65FFB1");
+            if(r.TryGetProperty("code",out var c))TerminalAppearance.Code=TerminalAppearance.Valid(c.GetString(),"42D99A");
+            if(r.TryGetProperty("binary",out var b))TerminalAppearance.Binary=TerminalAppearance.Valid(b.GetString(),"35CBFF");
+            if(r.TryGetProperty("motion",out var m))TerminalAppearance.Motion=m.GetBoolean();
+            if(r.TryGetProperty("speed",out var s))TerminalAppearance.Speed=Math.Clamp(s.GetDouble(),.15,2);
+            if(r.TryGetProperty("density",out var d))TerminalAppearance.Density=Math.Clamp(d.GetDouble(),.1,1);
+        } catch {}
         ApplyVisualTheme(preferred, false);
     }
 
@@ -36,11 +46,12 @@ public partial class MainWindow
         picker.Items.Add("Стандартная · чёрно-белая");
         picker.Items.Add("Vice Nights · закат");
         picker.Items.Add("Winter Edition · зимняя ночь");
-        picker.SelectedIndex = visualTheme == "winter" ? 2 : visualTheme == "vice" ? 1 : 0;
+        picker.Items.Add("Terminal · код и неон");
+        picker.SelectedIndex = visualTheme == "terminal" ? 3 : visualTheme == "winter" ? 2 : visualTheme == "vice" ? 1 : 0;
         picker.SelectionChanged += (_, _) =>
         {
-            if (picker.SelectedIndex < 0) return;
-            ApplyVisualTheme(picker.SelectedIndex == 2 ? "winter" : picker.SelectedIndex == 1 ? "vice" : "standard");
+            if (picker.SelectedIndex < 0 || applyingVisualTheme) return;
+            ApplyVisualTheme(picker.SelectedIndex == 3 ? "terminal" : picker.SelectedIndex == 2 ? "winter" : picker.SelectedIndex == 1 ? "vice" : "standard");
         };
         visualThemeSelectors.Add(picker);
         return picker;
@@ -59,9 +70,13 @@ public partial class MainWindow
 
     void ApplyVisualTheme(string requested, bool save = true)
     {
+        if(applyingVisualTheme)return;
+        applyingVisualTheme=true;
+        try {
+        bool terminal = requested == "terminal";
         bool vice = requested == "vice";
         bool winter = requested == "winter";
-        visualTheme = winter ? "winter" : vice ? "vice" : "standard";
+        visualTheme = terminal ? "terminal" : winter ? "winter" : vice ? "vice" : "standard";
         var palette = new Dictionary<string, (string basic, string vice)>
         {
             ["WindowBrush"] = ("#101216", "#15101C"),
@@ -116,6 +131,13 @@ public partial class MainWindow
             foreach(var item in winterPalette) SetThemeToken(item.Key,item.Value);
         }
 
+        if(terminal)ApplyTerminalPalette();
+        Application.Current.Resources["TerminalVisibility"]=terminal?Visibility.Visible:Visibility.Collapsed;
+        Application.Current.Resources["ThemeFont"]=new FontFamily(terminal?"Consolas, Segoe UI":"Segoe UI Variable, Segoe UI");
+        Application.Current.Resources["ThemeRadius"]=new CornerRadius(terminal?2:12);
+        foreach(Window w in Application.Current.Windows)NightwellChrome.RefreshTerminal(w);
+        Ribbon.Opacity=terminal?0:.22;
+        PlayerAmbientLayer.Opacity=terminal?0:1;
         // Vice Nights owns the home/library background; artwork-based ambient
         // still owns the full-screen player in BOTH themes.
         SnowScene.Visibility = winter ? Visibility.Visible : Visibility.Collapsed;
@@ -142,7 +164,7 @@ public partial class MainWindow
         foreach (var picker in visualThemeSelectors.ToArray())
         {
             if (!picker.IsLoaded && picker.Parent == null) { visualThemeSelectors.Remove(picker); continue; }
-            int index = winter ? 2 : vice ? 1 : 0;
+            int index = terminal ? 3 : winter ? 2 : vice ? 1 : 0;
             if (picker.SelectedIndex != index) picker.SelectedIndex = index;
         }
         if (!save) return;
@@ -151,9 +173,10 @@ public partial class MainWindow
             Directory.CreateDirectory(NativeAPI.Storage);
             string file = ThemeSettingsPath;
             string temp = file + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(new { theme = visualTheme }));
+            File.WriteAllText(temp, JsonSerializer.Serialize(new { theme = visualTheme, accent=TerminalAppearance.Accent, code=TerminalAppearance.Code, binary=TerminalAppearance.Binary, motion=TerminalAppearance.Motion, speed=TerminalAppearance.Speed, density=TerminalAppearance.Density }));
             File.Move(temp, file, true);
         }
         catch { /* Appearance still changes without filesystem access. */ }
+        } finally { applyingVisualTheme=false; }
     }
 }

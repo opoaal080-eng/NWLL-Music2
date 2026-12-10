@@ -558,9 +558,10 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 0, 9)
         });
         visualThemeCard.Children.Add(CreateVisualThemeSelector());
+        visualThemeCard.Children.Add(TerminalSettingsPanel());
         visualThemeCard.Children.Add(new TextBlock
         {
-            Text = "Стандартная: чёрно-белая. Vice Nights: закат, пальмы и тёплые акценты.",
+            Text = "Тема применяется ко всем разделам, включая окна и меню.",
             TextWrapping = TextWrapping.Wrap, Foreground = SecondaryText,
             FontSize = 12, Margin = new Thickness(0, 10, 0, 4)
         });

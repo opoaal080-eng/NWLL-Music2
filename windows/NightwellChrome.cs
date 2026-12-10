@@ -14,6 +14,8 @@ namespace Nightwell.Native;
 // Native resizing and keyboard semantics, with no Windows-drawn title bar.
 internal static class NightwellChrome
 {
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Window,TerminalCodeLayer> TerminalLayers=new();
+    internal static void RefreshTerminal(Window window){if(TerminalLayers.TryGetValue(window,out var layer))layer.Refresh();}
     internal static void Attach(Window window, bool main = false)
     {
         if (window.Content is not UIElement content) return;
@@ -68,6 +70,8 @@ internal static class NightwellChrome
         Action("close", "Закрыть", () => window.Close());
         root.Children.Add(bar);
         Grid.SetRow(content, 1); root.Children.Add(content);
+        var terminalLayer=new TerminalCodeLayer();Grid.SetRowSpan(terminalLayer,2);Panel.SetZIndex(terminalLayer,1000);root.Children.Add(terminalLayer);TerminalLayers.Add(window,terminalLayer);
+        window.SetResourceReference(Control.FontFamilyProperty,"ThemeFont");
         window.Content = root;
         if (!main) window.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; window.Close(); } };
     }

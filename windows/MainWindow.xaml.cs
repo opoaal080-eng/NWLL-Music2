@@ -539,7 +539,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   AddCatalogExplicitPreference(playback);
   panel.Children.Add(SettingsCard(playback));
   panel.Children.Add(Label("ОФОРМЛЕНИЕ"));
-  panel.Children.Add(SettingsCard(CreateVisualThemeSelector()));
+  panel.Children.Add(SettingsCard(CreateVisualThemeSelector()));panel.Children.Add(TerminalSettingsPanel());
   var library=new StackPanel();
   var downloadToggle=new CheckBox{Content="Автозагрузка избранного",IsChecked=autoDownload};downloadToggle.Click+=(_,_)=>{autoDownload=downloadToggle.IsChecked==true;SaveMobileSettings();};library.Children.Add(downloadToggle);
   var lyricsToggle=new CheckBox{Content="Текст в такт",IsChecked=syncLyrics};lyricsToggle.Click+=(_,_)=>{syncLyrics=lyricsToggle.IsChecked==true;renderedLyric=int.MinValue;SaveMobileSettings();};library.Children.Add(lyricsToggle);panel.Children.Add(SettingsCard(library));

@@ -27,7 +27,7 @@ internal static class NightwellIcons
             Fill = filled || kind == "pause" ? (stroke ?? DefaultStroke) : Brushes.Transparent,
             SnapsToDevicePixels = true
         };
-        if(stroke==null){path.SetResourceReference(Shape.StrokeProperty,"TextBrush");if(filled||kind=="pause")path.SetResourceReference(Shape.FillProperty,"TextBrush");}
+        if(stroke==null||ReferenceEquals(stroke,Brushes.White)){path.SetResourceReference(Shape.StrokeProperty,"TextBrush");if(filled||kind=="pause")path.SetResourceReference(Shape.FillProperty,"TextBrush");}
         return path;
     }
 

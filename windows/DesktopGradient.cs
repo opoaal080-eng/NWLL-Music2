@@ -14,6 +14,7 @@ public partial class MainWindow
     LinearGradientBrush? desktopGradient;
     Brush DesktopGradient()
     {
+        if(visualTheme=="terminal")return (Brush)FindResource("WindowBrush");
         if(desktopGradient==null)desktopGradient=new LinearGradientBrush{
             StartPoint=new Point(.08,0),EndPoint=new Point(.92,1),ColorInterpolationMode=ColorInterpolationMode.ScRgbLinearInterpolation,
             GradientStops=new GradientStopCollection{new GradientStop(Color.FromRgb(25,35,52),0),new GradientStop(Color.FromRgb(23,31,45),.23),new GradientStop(Color.FromRgb(18,23,34),.50),new GradientStop(Color.FromRgb(12,16,24),.78),new GradientStop(Color.FromRgb(9,12,17),1)}};
@@ -53,7 +54,8 @@ public partial class MainWindow
             Color Pick(int k)=>Color.FromRgb((byte)(red[k]/weights[k]*255),(byte)(green[k]/weights[k]*255),(byte)(blue[k]/weights[k]*255));
             if(weights[first]>.25){desktopAccent=Pick(first);desktopAccent2=second>=0&&weights[second]>.25?Pick(second):desktopAccent;}
         }catch{}
-        Ribbon.SetPalette(desktopAccent,desktopAccent2);Ribbon.Opacity=.22;
+        Ribbon.SetPalette(desktopAccent,desktopAccent2);Ribbon.Opacity=visualTheme=="terminal"?0:.22;
+        if(visualTheme=="terminal")return;
         var gradient=(LinearGradientBrush)DesktopGradient();
         var dark=Color.FromRgb(10,13,20);
         var top=BlendDesktop(dark,desktopAccent,.38);var middle=BlendDesktop(dark,desktopAccent2,.17);var bottom=Color.FromRgb(8,10,15);
