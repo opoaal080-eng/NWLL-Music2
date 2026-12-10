@@ -2593,10 +2593,15 @@ final class NativePlayer {
         }
         let generation = waveGeneration
         waveTask = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
-            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            // Reject oversized responses before allocating the JSON object.
+            let json = data.flatMap { bytes -> [String: Any]? in
+                guard bytes.count <= 2 * 1024 * 1024 else { return nil }
+                return (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
+            }
             DispatchQueue.main.async {
                 guard let self, self.waveGeneration == generation, self.waveActive else { return }
                 self.waveTask = nil; self.waveRetryAt = Date().addingTimeInterval(5)
+                guard self.tracks.indices.contains(self.index) else { return }
                 guard let response = response as? HTTPURLResponse, response.statusCode == 200,
                       let data, data.count <= 2 * 1024 * 1024, let raw = json?["tracks"] as? [[String: Any]] else {
                     self.handleWaveRefillFailure("Не удалось пополнить подборку.")
@@ -2622,7 +2627,7 @@ final class NativePlayer {
                 }
                 self.error = ""; self.waveRefillFailures = 0
                 self.waveRetryAt = Date().addingTimeInterval(self.tracks.count - self.index - 1 + fresh.count < 8 ? 2 : 30)
-                let removeCount = max(0, self.index - 5)
+                let removeCount = min(self.tracks.count, max(0, self.index - 5))
                 if removeCount > 0 && self.pendingNextIndex == nil {
                     self.tracks.removeFirst(removeCount); self.index -= removeCount
                 }

@@ -818,9 +818,9 @@ private struct FullPlayerProgress: View {
     }
 
     private func timeLabels(position: Double, duration: Double) -> some View {
-        let elapsed = position.isFinite ? max(0, Int(position)) : 0
+        let elapsed = PlaybackProgressPresentation.displaySeconds(position)
         let remaining = duration.isFinite && position.isFinite
-            ? max(0, Int(duration - position)) : 0
+            ? PlaybackProgressPresentation.displaySeconds(duration - position) : 0
         let animate = active && scene == .active && !reduced && !seeking &&
             clock.displayID == clock.id
         return HStack {
@@ -1708,7 +1708,7 @@ private struct PlaybackSleepTimerView: View {
     }
 }
 
-func formatTime(_ seconds: Double) -> String { let value = seconds.isFinite ? max(0, Int(seconds)) : 0; return String(format: "%d:%02d", value / 60, value % 60) }
+func formatTime(_ seconds: Double) -> String { let value = PlaybackProgressPresentation.displaySeconds(seconds); return String(format: "%d:%02d", value / 60, value % 60) }
 
 struct PlaybackQueue: View {
     @Environment(\.nightwellAppearance) private var appearance
@@ -2163,7 +2163,7 @@ struct AuthSheet: View {
                                 code = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
                             }
                         TimelineView(.periodic(from: .now, by: 1)) { context in
-                            let remaining = max(0, Int(ceil(challenge.resend_at - context.date.timeIntervalSince1970)))
+                            let remaining = PlaybackProgressPresentation.displaySeconds(ceil(challenge.resend_at - context.date.timeIntervalSince1970))
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(context.date.timeIntervalSince1970 < challenge.expires_at
                                      ? "Код действует 10 минут. Если письма нет, проверь спам."

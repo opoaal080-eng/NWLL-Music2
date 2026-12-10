@@ -3,6 +3,13 @@ import Foundation
 /// Sampling belongs to the small progress controls, never the shared playback
 /// clock: a smooth playhead must not rebuild artwork, lists or player menus.
 enum PlaybackProgressPresentation {
+    // Limit presentation-only times to an enormous but safely representable
+    // value before integer conversion. Never trap on malformed metadata.
+    static func displaySeconds(_ seconds: Double) -> Int {
+        guard seconds.isFinite, seconds > 0 else { return 0 }
+        return Int(min(seconds, Double(Int32.max)))
+    }
+
     static func position(displayPosition: Double, duration: Double,
                          playing: Bool, displayMatchesPlayback: Bool,
                          livePosition: () -> Double) -> Double {

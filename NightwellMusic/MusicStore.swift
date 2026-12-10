@@ -3593,7 +3593,8 @@ struct NightwellAccountDevicesResponse: Decodable {
         // Include queued tracks at 0%, and hide the indicator as soon as the
         // underlying job finishes instead of retaining the last displayed value.
         guard pendingDownloadKeys.contains(key) else { return nil }
-        return downloadFractions[key] ?? 0
+        let fraction = downloadFractions[key] ?? 0
+        return fraction.isFinite ? min(1, max(0, fraction)) : 0
     }
     func playlistDownloadProgress(_ tracks: [Track]) -> Double? {
         guard !pendingDownloadKeys.isEmpty else { return nil }
@@ -3611,7 +3612,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
             // Queued tracks contribute 0 until data is actually transferred.
             if pendingDownloadKeys.contains(key) {
-                return result + min(0.999, max(0, downloadFractions[key] ?? 0))
+                let fraction = downloadFractions[key] ?? 0
+                return result + (fraction.isFinite ? min(0.999, max(0, fraction)) : 0)
             }
             return result
         }
