@@ -83,7 +83,7 @@ enum TransferPreparation {
             // Preserve their ISRC identities instead of discarding one before
             // the recording/version guards have a chance to match it.
             let identity = (row["isrc"] as? String).map { "isrc:" + $0 }
-                ?? ("metadata:" + key(row["artist"] as? String ?? "") + "\n" + key(row["title"] as? String ?? ""))
+                ?? ("metadata:" + key(row["artist"] as? String ?? "") + "\n" + key(TransferText.stripAudioExtension(row["title"] as? String ?? "")))
             return seen.insert(identity).inserted
         }
         guard !unique.isEmpty else { throw fail("В списке нет треков") }
@@ -98,7 +98,7 @@ enum TransferPreparation {
         let distinctive = words.enumerated().sorted {
             $0.element.count == $1.element.count ? $0.offset < $1.offset : $0.element.count > $1.element.count
         }.prefix(2).sorted { $0.offset < $1.offset }.map(\.element).joined(separator: " ")
-        var options = [artist + " " + title, primary + " " + cleaned]
+        var options = [artist + " " + TransferText.stripAudioExtension(title), primary + " " + cleaned]
         if cleaned.count >= 4 { options.append(cleaned) }
         options.append(TransferText.key(primary + " " + cleaned))
         if words.count > 2 { options.append(primary + " " + distinctive) }

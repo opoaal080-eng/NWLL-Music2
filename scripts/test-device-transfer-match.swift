@@ -10,6 +10,12 @@ import Foundation
         precondition(items[1]["track_id"] is NSNull)
         precondition(items[2]["track_id"] is NSNull)
         precondition(items[1]["reason"] as? String != nil)
+        let screenshot = #"[{"title":"Офишлбывший.mp3","artist":"А4","duration":178}]"#
+        let uploads = #"[{"id":"a","title":"A4–офишлбывший","artist":"Borea wd","duration":179},{"id":"b","title":"А4-Офишлбывший.mp3","artist":"Mari Grishina","duration":179},{"id":"speed","title":"A4–Офишлбывший speed up.mp3","artist":"Uploader","duration":179}]"#
+        for mode in ["safe","balanced","wide"] {
+            let result = try DeviceTransferMatcher.match(prepared:screenshot,catalogJSON:Data(uploads.utf8),mode:mode)
+            precondition(result[0]["track_id"] as? String == "a", "Compact dash, extensions, version guards: \(result)")
+        }
         print("Device matching: composite performers, missing tracks, version/duration guards passed")
     }
 }
