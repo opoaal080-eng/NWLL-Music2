@@ -67,6 +67,20 @@ let russianGuests = ArtistAttribution.resolve(title: "Песня (при уч. �
 ensure(russianGuests.title == "Песня" && russianGuests.artist == "Артист, Гость", "Russian featuring")
 let artistComposite = ArtistAttribution.resolve(title: "Song", artist: "Artist — Song", source: "soundcloud")
 ensure(artistComposite.title == "Song" && artistComposite.artist == "Artist", "composite artist field")
+let reversedScreenshot = ArtistAttribution.resolve(title: "asteria 9D audio", artist: "FBM, 6arelyhuman, kets4eki", source: "soundcloud")
+ensure(reversedScreenshot.title == "FBM (9D audio)" && reversedScreenshot.artist == "asteria, 6arelyhuman, kets4eki", "confirmed screenshot regression")
+let index = ArtistAttribution.ReferenceIndex([
+    .init(id: "ref1", title: "Northern Lights", artist: "Luna", isrc: nil, duration: 185, authoritative: true),
+    .init(id: "ref2", title: "Moon", artist: "Luna", isrc: nil, duration: 190, authoritative: true),
+    .init(id: "ref3", title: "Sky", artist: "Luna", isrc: nil, duration: 192, authoritative: true)
+])
+let swappedFields = index.correct(title: "Luna", artist: "Northern Lights", id: "wrong", duration: 186)
+ensure(swappedFields?.title == "Northern Lights" && swappedFields?.artist == "Luna", "general reference-backed reversed fields")
+let spatial = index.correct(title: "Luna 8D audio", artist: "New song, Guest", id: "wrong")
+ensure(spatial?.title == "New song (8D audio)" && spatial?.artist == "Luna, Guest", "independent artist evidence")
+ensure(index.correct(title: "Northern Lights", artist: "Luna", id: "correct") == nil, "correct metadata stays correct")
+ensure(index.correct(title: "Unknown one", artist: "Unknown two", id: "unknown") == nil, "no guessing arbitrary reversed fields")
+ensure(index.correct(title: "Luna", artist: "Northern Lights", id: "wrong", duration: 40) == nil, "different recording duration rejected")
 print("Artist attribution regression tests passed")
 
 
