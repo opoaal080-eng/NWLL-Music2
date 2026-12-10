@@ -1,0 +1,4 @@
+# Nightwell Lyrics Sync iOS (0.1)
+Native SwiftUI / AVAudioPlayer / WhisperKit 0.14.1. Import an audio file and optionally an already separated vocal stem with identical start and duration. Select Russian or English, choose model, paste known lyrics or leave empty for recognition. First model download requires network. All recognition is on device.
+The ordered token alignment uses ASR word timings; it is not acoustic forced alignment. Unmatched words are left untimed for manual repair, and low-confidence or matched timings still require listening. No automatic Demucs conversion is included. The original lyrics and current project are stored locally. Enhanced LRC export uses strictly increasing millisecond timestamps and refuses missing/backward timings. No server publishing or signing in this prototype. 
+Build with XcodeGen or use the workflow. Models are downloaded by WhisperKit on first use rather than bundled.

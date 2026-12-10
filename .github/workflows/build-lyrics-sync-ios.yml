@@ -1,0 +1,29 @@
+name: Build Nightwell Lyrics Sync iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/lyrics-sync-ios-20261210]
+    paths: ['lyrics-sync-ios/**', '.github/workflows/build-lyrics-sync-ios.yml']
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Build unsigned IPA
+        working-directory: lyrics-sync-ios
+        run: |
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project NightwellLyricsSync.xcodeproj -scheme NightwellLyricsSync
+          xcodebuild -project NightwellLyricsSync.xcodeproj -scheme NightwellLyricsSync -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/NightwellLyricsSync.app Payload/
+          test -s Payload/NightwellLyricsSync.app/NightwellLyricsSync
+          /usr/bin/zip -qr Nightwell-Lyrics-Sync-iOS.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nightwell-Lyrics-Sync-iOS
+          path: lyrics-sync-ios/Nightwell-Lyrics-Sync-iOS.ipa
+          if-no-files-found: error
