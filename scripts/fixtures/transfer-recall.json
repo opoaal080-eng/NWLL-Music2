@@ -1075,5 +1075,186 @@
     ],
     "expected": null,
     "mode": "wide"
+  },
+  {
+    "name": "parenthesized_original_artist_suffix",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Офишлбывший (А4).mp3",
+        "artist": "Uploader",
+        "duration": 179
+      }
+    ],
+    "expected": "yes",
+    "mode": "balanced"
+  },
+  {
+    "name": "parenthesized_original_artist_prefix",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "(А4) Офишлбывший",
+        "artist": "Uploader",
+        "duration": 179
+      }
+    ],
+    "expected": "yes",
+    "mode": "balanced"
+  },
+  {
+    "name": "square_bracket_credit",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Офишлбывший [A4].FLAC",
+        "artist": "Uploader",
+        "duration": 179
+      }
+    ],
+    "expected": "yes",
+    "mode": "balanced"
+  },
+  {
+    "name": "labelled_original_artist",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Офишлбывший (оригинальный исполнитель: А4)",
+        "artist": "Uploader",
+        "duration": 179
+      }
+    ],
+    "expected": "yes",
+    "mode": "balanced"
+  },
+  {
+    "name": "parenthesized_wrong_artist",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Офишлбывший (А5)",
+        "artist": "Uploader",
+        "duration": 179
+      }
+    ],
+    "expected": null,
+    "mode": "balanced"
+  },
+  {
+    "name": "bracket_credit_preserves_speed",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Офишлбывший (А4) (Speed Up).mp3",
+        "artist": "Uploader",
+        "duration": 179
+      }
+    ],
+    "expected": null,
+    "mode": "balanced"
+  },
+  {
+    "name": "bracket_credit_preserves_cover",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Офишлбывший (Cover) (А4)",
+        "artist": "Uploader",
+        "duration": 179
+      }
+    ],
+    "expected": null,
+    "mode": "balanced"
+  },
+  {
+    "name": "bracket_credit_preserves_version_field",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Офишлбывший (А4)",
+        "artist": "Uploader",
+        "duration": 179,
+        "version": "Remix"
+      }
+    ],
+    "expected": null,
+    "mode": "balanced"
+  },
+  {
+    "name": "parenthesized_credit_in_import",
+    "query": {
+      "title": "Офишлбывший (А4).mp3",
+      "artist": "Uploader",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Офишлбывший",
+        "artist": "А4",
+        "duration": 179
+      }
+    ],
+    "expected": "yes",
+    "mode": "safe"
+  },
+  {
+    "name": "natural_parentheses_title_not_stripped",
+    "query": {
+      "title": "Song",
+      "artist": "Artist",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Song (Different Word)",
+        "artist": "Uploader",
+        "duration": 179
+      }
+    ],
+    "expected": null,
+    "mode": "safe"
   }
 ]
