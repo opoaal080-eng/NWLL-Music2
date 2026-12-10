@@ -62,25 +62,25 @@ public partial class MainWindow
         SetupDesktopSizing();
 
         // The home page has only the primary listening actions.
-        HomeHeading.HorizontalAlignment = HorizontalAlignment.Center;
-        HomeHeading.Margin = new Thickness(0, 0, 0, 24);
+        HomeHeading.HorizontalAlignment = HorizontalAlignment.Left;
+        HomeHeading.Margin = new Thickness(0, 0, 0, 4);
         if (HomeHeading.Children.Count >= 3)
         {
             if (HomeHeading.Children[0] is TextBlock eyebrow)
             {
                 eyebrow.Text = "ТВОЯ МУЗЫКА";
-                eyebrow.TextAlignment = TextAlignment.Center;
+                eyebrow.TextAlignment = TextAlignment.Left;
             }
             if (HomeHeading.Children[1] is TextBlock heading)
             {
-                heading.FontSize = 42;
+                heading.FontSize = 36;
                 heading.FontWeight = FontWeights.Bold;
-                heading.TextAlignment = TextAlignment.Center;
+                heading.TextAlignment = TextAlignment.Left;
             }
             if (HomeHeading.Children[2] is TextBlock subtitle)
             {
                 subtitle.Text = "Музыка под твоё настроение";
-                subtitle.TextAlignment = TextAlignment.Center;
+                subtitle.TextAlignment = TextAlignment.Left;
             }
         }
 
@@ -150,13 +150,12 @@ public partial class MainWindow
         AddSection(list, "♫", "Плейлисты");
         AddSection(list, "↓", "Офлайн");
         AddSeparator(list);
-        AddSectionTitle(list, "ВОСПРОИЗВЕДЕНИЕ");
-        AddAction(list, "lyrics", "Караоке", () => KaraokeClick(this, new RoutedEventArgs()));
+        AddSectionTitle(list, "ЕЩЁ");
+        
         AddAction(list, "♬", "Слушать вместе", TogetherWindow);
         AddAction(list, "◷", "Продолжить здесь", () => _ = Guard(ContinueHere));
         AddAction(list, "☷", "Настроить подборку", () => _ = Guard(TasteSettings));
-        AddSeparator(list);
-        AddSectionTitle(list, "ДОПОЛНИТЕЛЬНО");
+        
         AddAction(list, "✧", "Подборки дня", () => _ = Guard(() => BrowsePlaylists(true)));
         AddAction(list, "⇩", "Перенести музыку", NativeTransfer);
         AddAction(list, "◇", "Nightwell Premium", OpenPremiumPane);
@@ -493,6 +492,7 @@ public partial class MainWindow
         bool visible = show ?? queuePane.Visibility != Visibility.Visible;
         if (visible) CloseDesktopPanes();
         queuePane.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        ApplyQueueSpace();
         if (!visible) return;
         queueList.ItemsSource = queue.ToList();
         if (queueSummary != null) queueSummary.Text = queue.Count + " треков";
@@ -540,6 +540,7 @@ public partial class MainWindow
         if (profilePane != null) profilePane.Visibility = Visibility.Collapsed;
         if (familyPane != null) familyPane.Visibility = Visibility.Collapsed;
         if (queuePane != null) queuePane.Visibility = Visibility.Collapsed;
+        ApplyQueueSpace();
     }
 
     void ShowDesktopPane(Border? selected)

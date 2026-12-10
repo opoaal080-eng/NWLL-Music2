@@ -41,6 +41,7 @@ public partial class MainWindow
         LogoHome.Visibility=expanded?Visibility.Collapsed:Visibility.Visible;
         NavigationMenu.Visibility=PlayerPage.Visibility!=Visibility.Visible?Visibility.Visible:Visibility.Collapsed;
         NavigationMenu.Content=NightwellIcons.Draw(width<1040?"more":"sidebar",21);
+        ApplyQueueSpace();
         NavigationMenu.ToolTip=width<1040?"Меню":expanded?"Скрыть боковую панель":"Показать боковую панель";
     }
 }

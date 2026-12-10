@@ -15,6 +15,12 @@ namespace Nightwell.Native;
 public partial class MainWindow
 {
     bool desktopKaraoke, desktopSeeking, exactKaraokeWords=true;
+    DateTime lyricsFetchedAt=DateTime.MinValue;
+    static readonly Brush FutureLyric=FrozenLyric(120,255,255,255), PastLyric=FrozenLyric(145,255,255,255), ActivePendingLyric=FrozenLyric(155,255,255,255);
+    static Brush FrozenLyric(byte a,byte r,byte g,byte b){var brush=new SolidColorBrush(Color.FromArgb(a,r,g,b));brush.Freeze();return brush;}
+    readonly List<bool> exactLyricRows=new();
+    void ApplyQueueSpace(){if(DesktopContentArea==null)return;bool open=queuePane?.Visibility==Visibility.Visible;double available=desktopWorkspace?.ActualWidth??0;DesktopContentArea.Margin=new Thickness(0,0,open&&available>=780?Math.Min(360,available*.42)+16:0,0);if(queuePane!=null)queuePane.Width=Math.Min(360,Math.Max(260,available*.42));}
+    void LayoutDesktopLyrics(){bool open=LyricsPanel.Visibility==Visibility.Visible;Grid.SetColumn(PlayerArtworkPane,open?2:0);Grid.SetColumn(PlayerControlsPane,open?0:2);PlayerLayout.ColumnDefinitions[0].Width=new GridLength(open?1:1,GridUnitType.Star);PlayerLayout.ColumnDefinitions[2].Width=new GridLength(open?1.65:1,GridUnitType.Star);timer.Interval=TimeSpan.FromMilliseconds(open?80:400);LyricsText.TextAlignment=TextAlignment.Left;}
     double karaokeSize=36;
     string karaokeKey="";
     int karaokeActive=-2;
@@ -52,7 +58,7 @@ public partial class MainWindow
             else _=AudioCommand(()=>player.Time=(long)(target*1000));
         }),true);
         DesktopSeek.LostMouseCapture+=(_,_)=>desktopSeeking=false;
-        LyricsPanel.IsVisibleChanged+=(_,_)=>{if(!LyricsPanel.IsVisible&&desktopKaraoke)SetKaraoke(false);};
+        LyricsPanel.IsVisibleChanged+=(_,_)=>{if(!LyricsPanel.IsVisible&&desktopKaraoke)SetKaraoke(false);LayoutDesktopLyrics();};
     }
     void UpdateDesktopSeek(double position,double duration)
     {
@@ -78,15 +84,13 @@ public partial class MainWindow
     {
         if(desktopKaraoke==enabled)return;
         desktopKaraoke=enabled;
-        timer.Interval=TimeSpan.FromMilliseconds(enabled?150:400);
+        
         karaokeKey="";karaokeRows.Clear();karaokeActive=-2;
         lyricRunsKey="";lyricRuns.Clear();renderedLyric=int.MinValue;
         LyricsText.Inlines.Clear();
         LyricsText.FontSize=enabled?karaokeSize:26;
         LyricsText.LineHeight=enabled?karaokeSize*1.5:39;
-        LyricsText.TextAlignment=enabled?TextAlignment.Center:TextAlignment.Left;
-        PlayerLayout.ColumnDefinitions[0].Width=new GridLength(enabled?1.8:1,GridUnitType.Star);
-        PlayerLayout.ColumnDefinitions[2].Width=new GridLength(1,GridUnitType.Star);
+        LayoutDesktopLyrics();
         KaraokeButton.Opacity=enabled?1:.75;
         KaraokeButton.ToolTip=enabled?"Закрыть караоке":"Караоке";
     }
@@ -104,9 +108,10 @@ public partial class MainWindow
         var words=new CheckBox{Content="Подсвечивать слова при наличии точных таймингов",IsChecked=exactKaraokeWords};
         words.Click+=(_,_)=>{exactKaraokeWords=words.IsChecked==true;karaokeKey="";SaveDesktopLyricsPreferences();};
         panel.Children.Add(label);panel.Children.Add(size);panel.Children.Add(words);
-        panel.Children.Add(new TextBlock{Text="Если есть только тайминги строк, подсвечивается вся строка. Вокал не удаляется.",TextWrapping=TextWrapping.Wrap,Foreground=SecondaryText,FontSize=12,Margin=new Thickness(0,8,0,0)});
+        panel.Children.Add(new TextBlock{Text="Если нет точных таймингов слов, подсветка рассчитывается приблизительно. Вокал не удаляется.",TextWrapping=TextWrapping.Wrap,Foreground=SecondaryText,FontSize=12,Margin=new Thickness(0,8,0,0)});
         content.Children.Add(SettingsCard(panel));
     }
+    static string NormalizeLyric(string value)=>System.Text.RegularExpressions.Regex.Replace(value.Trim(),@"\s+"," ");
     static bool ReadWordTime(JsonElement word,out double time)
     {
         time=0;
@@ -128,9 +133,11 @@ public partial class MainWindow
         if(lines.ValueKind!=JsonValueKind.Array)return;
         if(karaokeKey!=lyricsID||karaokeRows.Count!=lines.GetArrayLength()||LyricsText.Inlines.Count==0)
         {
-            karaokeKey=lyricsID;karaokeRows.Clear();LyricsText.Inlines.Clear();karaokeActive=-2;
-            foreach(var line in lines.EnumerateArray())
+            karaokeKey=lyricsID;karaokeRows.Clear();exactLyricRows.Clear();LyricsText.Inlines.Clear();karaokeActive=-2;
+            var all=lines.EnumerateArray().Where(v=>v.TryGetProperty("time",out var vtime)&&vtime.ValueKind==JsonValueKind.Number).OrderBy(v=>v.GetProperty("time").GetDouble()).ToArray();
+            for(int lineIndex=0;lineIndex<all.Length;lineIndex++)
             {
+                var line=all[lineIndex];
                 if(!line.TryGetProperty("time",out var tm)||tm.ValueKind!=JsonValueKind.Number)continue;
                 double start=tm.GetDouble();
                 string text=line.TryGetProperty("text",out var raw)?raw.GetString()??"":"";
@@ -142,28 +149,43 @@ public partial class MainWindow
                         if(!ReadWordTime(word,out double at)||at<previous||!word.TryGetProperty("text",out var value)||value.ValueKind!=JsonValueKind.String){segments.Clear();break;}
                         previous=at;segments.Add((at,value.GetString()??""));
                     }
-                    if(string.Concat(segments.Select(v=>v.Text)).Trim()!=text.Trim())segments.Clear();
+                    if(NormalizeLyric(string.Concat(segments.Select(v=>v.Text)))!=NormalizeLyric(text)){
+                        if(NormalizeLyric(string.Join(" ",segments.Select(v=>v.Text)))==NormalizeLyric(text)){
+                            for(int k=0;k<segments.Count-1;k++)if(!segments[k].Text.EndsWith(" "))segments[k]=(segments[k].Time,segments[k].Text+" ");
+                        }else segments.Clear();
+                    }
                 }
+                bool exact=segments.Count>0;
+                if(!exact&&exactKaraokeWords){
+                    var parts=System.Text.RegularExpressions.Regex.Matches(text,@"\S+\s*").Cast<System.Text.RegularExpressions.Match>().Select(v=>v.Value).ToArray();
+                    double end=lineIndex+1<all.Length?all[lineIndex+1].GetProperty("time").GetDouble():start+4;
+                    double duration=Math.Max(.2,Math.Min(end-start,Math.Max(1.1,parts.Length*1.35)));
+                    double total=parts.Sum(v=>Math.Max(2,v.Trim().Length)),elapsed=0;
+                    foreach(string part in parts){segments.Add((start+duration*elapsed/Math.Max(1,total),part));elapsed+=Math.Max(2,part.Trim().Length);}
+                }
+                exactLyricRows.Add(exact);
                 var runs=new List<Run>();var timed=new List<(double,Run)>();
                 if(segments.Count==0){var run=new Run(text);runs.Add(run);LyricsText.Inlines.Add(run);}
                 else foreach(var segment in segments){var run=new Run(segment.Text);runs.Add(run);timed.Add((segment.Time,run));LyricsText.Inlines.Add(run);}
                 foreach(var lyricRun in runs)lyricRun.MouseLeftButtonUp+=(_,e)=>{e.Handled=true;SeekKaraokeLine(start);};
+                foreach(var lyricRun in runs){lyricRun.FontWeight=FontWeights.SemiBold;lyricRun.Foreground=FutureLyric;}
                 karaokeRows.Add((start,timed,runs));
                 LyricsText.Inlines.Add(new LineBreak());LyricsText.Inlines.Add(new LineBreak());
             }
         }
         int active=karaokeRows.FindLastIndex(row=>row.Time<=position);
+        if(active!=karaokeActive) LyricsTimingLabel.Text=active>=0&&exactLyricRows[active]?"Точная синхронизация по словам":active>=0&&karaokeRows[active].Words.Count>0?"Приблизительная подсветка слов · тайминги строк":"Синхронизация по строкам";
         for(int i=0;i<karaokeRows.Count;i++)
         {
             var row=karaokeRows[i];
-            if(active!=karaokeActive)foreach(var run in row.Runs){run.Foreground=i==active?Brushes.White:new SolidColorBrush(Color.FromArgb((byte)(i<active?125:90),255,255,255));run.FontWeight=i==active?FontWeights.SemiBold:FontWeights.Normal;}
-            if(i==active)foreach(var word in row.Words)word.Word.Foreground=position>=word.Time?Brushes.White:Brushes.Gray;
+            if(active!=karaokeActive)foreach(var run in row.Runs)run.Foreground=i==active?Brushes.White:i<active?PastLyric:FutureLyric;
+            if(i==active)foreach(var word in row.Words){var target=position>=word.Time?Brushes.White:ActivePendingLyric;if(!ReferenceEquals(word.Word.Foreground,target))word.Word.Foreground=target;}
         }
         if(active!=karaokeActive&&active>=0&&karaokeRows[active].Runs.Count>0)
         {
             var run=karaokeRows[active].Runs[0];
             Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{
-                if(!desktopKaraoke||!LyricsPanel.IsVisible||karaokeActive!=active)return;
+                if(!LyricsPanel.IsVisible||karaokeActive!=active)return;
                 try{var rect=run.ContentStart.GetCharacterRect(LogicalDirection.Forward);if(!rect.IsEmpty)LyricsPanel.ScrollToVerticalOffset(Math.Max(0,rect.Top+LyricsText.Margin.Top-LyricsPanel.ViewportHeight*.36));}catch{}
             }));
         }

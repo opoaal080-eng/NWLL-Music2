@@ -460,28 +460,29 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
  }
  async Task Lyrics(Track t){
   Home.Visibility=Library.Visibility=Dock.Visibility=Visibility.Collapsed;PlayerPage.Visibility=LyricsPanel.Visibility=Visibility.Visible;Ribbon.Visibility=Visibility.Visible;Ribbon.EdgeOnly=false;Ribbon.Focused=true;Cover.Visibility=Visibility.Collapsed;
-  if(lyricsID==t.id&&currentLyrics.HasValue){SyncLyrics();return;}
-  lyricsCancellation?.Cancel();lyricsCancellation=new();var token=lyricsCancellation.Token;lyricsID=t.id;currentLyrics=null;renderedLyric=int.MinValue;LyricsText.Text="Ищем подходящий текст…";
+  if(lyricsID==t.id&&currentLyrics.HasValue){SyncLyrics();if(DateTime.UtcNow-lyricsFetchedAt<TimeSpan.FromMinutes(2))return;}
+  lyricsCancellation?.Cancel();lyricsCancellation=new();var token=lyricsCancellation.Token;lyricsID=t.id;currentLyrics=null;renderedLyric=int.MinValue;LyricsTimingLabel.Text="Загрузка текста";LyricsText.Text="Ищем подходящий текст…";
   string folder=Path.Combine(NativeAPI.Storage,"lyrics");Directory.CreateDirectory(folder);string cache=Path.Combine(folder,t.id+".json");
   try{
-   if(File.Exists(cache)&&DateTime.UtcNow-File.GetLastWriteTimeUtc(cache)<TimeSpan.FromDays(30)){var cached=JsonDocument.Parse(await File.ReadAllTextAsync(cache,token)).RootElement.Clone();if(cached.TryGetProperty("status",out var st)&&st.GetString()=="found"){currentLyrics=cached;SyncLyrics();return;}}
+   if(File.Exists(cache)){try{var cached=JsonDocument.Parse(await File.ReadAllTextAsync(cache,token)).RootElement.Clone();if(cached.TryGetProperty("status",out var st)&&st.GetString()=="found"){currentLyrics=cached;SyncLyrics();}}catch(OperationCanceledException){throw;}catch{}}
    for(int round=0;round<20;round++){
     var result=await api.Request("api/lyrics/"+t.id,cancellation:token);if(currentID!=t.id)return;
     string status=result.TryGetProperty("status",out var state)?state.GetString()??"":"";
     if(status is "loading" or "pending" or "unavailable"){double delay=result.TryGetProperty("retry_after",out var retry)?retry.GetDouble():3;await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(delay,2,60)),token);continue;}
-    currentLyrics=result;renderedLyric=int.MinValue;SyncLyrics();if(status is "found" or "instrumental")await File.WriteAllTextAsync(cache,result.GetRawText(),token);return;
+    currentLyrics=result;lyricsFetchedAt=DateTime.UtcNow;karaokeKey="";renderedLyric=int.MinValue;SyncLyrics();if(status is "found" or "instrumental")await File.WriteAllTextAsync(cache,result.GetRawText(),token);return;
    }
-   LyricsText.Text="Поиск текста временно недоступен. Открой текст ещё раз чуть позже.";lyricsID="";
-  }catch(OperationCanceledException){}catch{if(currentID==t.id){lyricsID="";LyricsText.Text="Не удалось загрузить текст. Повтори позже.";}}
+   if(!currentLyrics.HasValue){LyricsText.Text="Поиск текста временно недоступен. Открой текст ещё раз чуть позже.";lyricsID="";}
+  }catch(OperationCanceledException){}catch{if(currentID==t.id&&!currentLyrics.HasValue){lyricsID="";LyricsTimingLabel.Text="Текст недоступен";LyricsText.Text="Не удалось загрузить текст. Повтори позже.";}}
  }
  void SyncLyrics(){
   if(!currentLyrics.HasValue||lyricsID!=currentID||!LyricsPanel.IsVisible)return;
   var result=currentLyrics.Value;
   if((syncLyrics||desktopKaraoke)&&result.TryGetProperty("synced",out var synced)&&synced.GetBoolean()&&result.TryGetProperty("lines",out var lines)){
-   if(desktopKaraoke) RenderDesktopKaraoke(lines,audioTime/1000.0); else RenderKineticLyrics(lines,audioTime/1000.0);
+   RenderDesktopKaraoke(lines,Math.Max(0,audioTime==0&&!audioPlaying?pausedAtMs:audioTime)/1000.0);
   }else{
    var plain=result.TryGetProperty("plain",out var raw)?raw.GetString()??"":"Текст пока не найден";
-   if(lyricRuns.Count>0||LyricsText.Text!=plain){lyricRunsKey="";lyricRuns.Clear();LyricsText.Text=plain;}
+   LyricsTimingLabel.Text="Текст без синхронизации";
+   if(karaokeRows.Count>0||lyricRuns.Count>0||LyricsText.Text!=plain){karaokeKey="";karaokeRows.Clear();lyricRunsKey="";lyricRuns.Clear();LyricsText.Text=plain;}
   }
  }
  void QueueClick(object sender,RoutedEventArgs e)=>ToggleDesktopQueue();

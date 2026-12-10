@@ -82,7 +82,7 @@ public partial class MainWindow
             ["PaneBrush"] = ("#1B1F26", "#2A2132"),
             ["SidebarSelectionBrush"] = ("#303743", "#654571"),
             ["SideSecondaryBrush"] = ("#B8C0CC", "#CAB6D0"),
-            ["DockBrush"] = ("#F01B1F26", "#C92D2137"),
+            ["DockBrush"] = ("#FF1B1F26", "#C92D2137"),
             ["PrimaryButtonBrush"] = ("#EB353E4D", "#E94A3159"),
             ["PrimaryHoverBrush"] = ("#EE475363", "#ED644375"),
             ["PrimaryPressedBrush"] = ("#F05A687A", "#F0785582"),
