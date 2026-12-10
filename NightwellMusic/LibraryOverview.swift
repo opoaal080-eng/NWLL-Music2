@@ -444,7 +444,7 @@ private struct ListeningLibraryView: View {
         if mode == 0 {
             return item.day.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "ru_RU")))
         }
-        return String(Int(item.seconds / 60)) + " мин · " + String(item.plays) + " просл."
+        return String(PlaybackProgressPresentation.displaySeconds(item.seconds / 60)) + " мин · " + String(item.plays) + " просл."
     }
 
     @ViewBuilder private func historyRow(_ item: MusicIdentityEntry, track: Track?, queue: [Track], cards: Bool) -> some View {

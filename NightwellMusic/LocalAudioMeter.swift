@@ -24,6 +24,17 @@ final class LocalAudioMeter {
     private var frames = 0, window = 2205
     private(set) var attached = false
     private var attachmentGeneration = UUID()
+    // AVFoundation can still call a retired tap while a replacement is
+    // prepared. The PCM format and DSP history are not shareable concurrently.
+    private final class TapContext {
+        let meter: LocalAudioMeter
+        let generation: UUID
+        init(_ meter: LocalAudioMeter, generation: UUID) {
+            self.meter = meter; self.generation = generation
+        }
+    }
+    private let pcmLock = NSLock()
+    private var activeTap: UUID?
 
     func attach(to item: AVPlayerItem) {
         guard !attached, !attaching else { return }
@@ -50,23 +61,25 @@ final class LocalAudioMeter {
     }
     func detach(from item: AVPlayerItem) {
         attachmentGeneration = UUID(); attached = false; attaching = false
+        pcmLock.lock(); activeTap = nil; pcmLock.unlock()
         if item.audioMix != nil { item.audioMix = nil }
         lock.lock(); value = 0; rawRMS = 0; updated = 0; lock.unlock()
     }
     private func install(on item: AVPlayerItem, track: AVAssetTrack?, entireMix: Bool = false) {
+        let context = TapContext(self, generation: attachmentGeneration)
         var callbacks = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: Unmanaged.passRetained(self).toOpaque(),
+            clientInfo: Unmanaged.passRetained(context).toOpaque(),
             init: { _, client, storage in storage.pointee = client },
-            finalize: { tap in Unmanaged<LocalAudioMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release() },
+            finalize: { tap in Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release() },
             prepare: { tap, _, description in
-                let meter = Unmanaged<LocalAudioMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
-                meter.configure(description.pointee)
+                let context = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+                context.meter.configure(description.pointee, generation: context.generation)
             }, unprepare: { _ in },
             process: { tap, count, _, buffers, produced, flags in
                 let status = MTAudioProcessingTapGetSourceAudio(tap, count, buffers, flags, nil, produced)
                 guard status == noErr, produced.pointee > 0 else { return }
-                let meter = Unmanaged<LocalAudioMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
-                meter.consume(buffers, frames: Int(produced.pointee))
+                let context = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+                context.meter.consume(buffers, frames: Int(produced.pointee), generation: context.generation)
             })
         #if compiler(>=6.2)
         var result: MTAudioProcessingTap?
@@ -81,7 +94,8 @@ final class LocalAudioMeter {
         let tap = result?.takeRetainedValue()
         #endif
         guard status == noErr, let tap else {
-            Unmanaged<LocalAudioMeter>.fromOpaque(callbacks.clientInfo!).release(); return
+            if let client = callbacks.clientInfo { Unmanaged<TapContext>.fromOpaque(client).release() }
+            return
         }
         let parameters = AVMutableAudioMixInputParameters(track: track)
         #if canImport(NowPlaying)
@@ -91,11 +105,18 @@ final class LocalAudioMeter {
         #endif
         parameters.audioTapProcessor = tap
         let mix = AVMutableAudioMix(); mix.inputParameters = [parameters]
+        pcmLock.lock()
+        activeTap = context.generation
+        format = AudioStreamBasicDescription()
+        pcmLock.unlock()
         item.audioMix = mix; attached = true
     }
 
-    private func configure(_ description: AudioStreamBasicDescription) {
+    private func configure(_ description: AudioStreamBasicDescription, generation: UUID) {
+        pcmLock.lock(); defer { pcmLock.unlock() }
+        guard activeTap == generation else { return }
         format = description
+        bandSums = [0,0,0,0]; midFilter = 0; highFilter = 0
         // The audio tap receives a decoder-provided format. Never convert an
         // invalid/huge sample rate to Int on the real-time audio thread.
         guard description.mSampleRate.isFinite,
@@ -111,8 +132,13 @@ final class LocalAudioMeter {
         midAlpha = 1 - exp(-2 * .pi * 1500 / rate)
         highAlpha = 1 - exp(-2 * .pi * 4500 / rate)
     }
-    private func consume(_ pointer: UnsafeMutablePointer<AudioBufferList>, frames count: Int) {
-        guard format.mFormatID == kAudioFormatLinearPCM,
+    private func consume(_ pointer: UnsafeMutablePointer<AudioBufferList>, frames count: Int, generation: UUID) {
+        // Leave the original samples untouched if another tap is being
+        // configured. Never block the real-time processing callback.
+        guard pcmLock.try() else { return }
+        defer { pcmLock.unlock() }
+        guard activeTap == generation,
+              format.mFormatID == kAudioFormatLinearPCM,
               format.mSampleRate.isFinite, format.mSampleRate > 0,
               format.mSampleRate <= 384_000,
               format.mChannelsPerFrame > 0, format.mChannelsPerFrame <= 32,
@@ -132,7 +158,8 @@ final class LocalAudioMeter {
             for buffer in buffers {
                 let n = Int(buffer.mNumberChannels)
                 defer { channelBase += n }
-                guard let data = buffer.mData else { continue }
+                guard n > 0, n <= channelCount,
+                      let data = buffer.mData, Int(bitPattern: data) % bytes == 0 else { continue }
                 for channel in 0..<n {
                     let offset = (frame * n + channel) * bytes
                     guard offset + bytes <= Int(buffer.mDataByteSize) else { continue }
@@ -141,7 +168,7 @@ final class LocalAudioMeter {
                     if effects {
                         let channelIndex = channelBase + channel
                         sample = room.sample(equalizer.sample(sample, channel: channelIndex), channel: channelIndex)
-                        sample = min(1, max(-1, sample))
+                        sample = sample.isFinite ? min(1, max(-1, sample)) : 0
                         if floating { data.storeBytes(of: Float(sample), toByteOffset: offset, as: Float.self) }
                         else { data.storeBytes(of: Int16(max(-32768, min(32767, sample * 32768))), toByteOffset: offset, as: Int16.self) }
                     }

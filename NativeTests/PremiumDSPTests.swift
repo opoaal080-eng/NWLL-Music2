@@ -11,4 +11,14 @@ final class PremiumDSPTests: XCTestCase {
         XCTAssertGreaterThan(rms(60), rms(1000)*1.7)
         let eq = PremiumDSP(); eq.set([6,6,6,6,6], until: 0); eq.prepare(rate: 44100, channels: 1); XCTAssertEqual(eq.sample(0.25, channel: 0), 0.25, accuracy: 1e-9)
     }
+    func testMalformedEnvelopeDoesNotTrapDuringRendering() {
+        let negative = TrackEnvelope(framesPerSecond: -20, duration: 10, levels: [0.2, 0.6], averageRMS: nil)
+        XCTAssertEqual(negative.level(at: 1, playing: true), 0)
+        let invalid = TrackEnvelope(framesPerSecond: .infinity, duration: 10, levels: [0.2, 0.6], averageRMS: nil)
+        XCTAssertEqual(invalid.level(at: 1, playing: true), 0)
+        let short = TrackEnvelope(framesPerSecond: 20, duration: 10, levels: [0.2, 0.6], averageRMS: nil)
+        XCTAssertEqual(short.level(at: 9, playing: true), 0.6, accuracy: 0.0001)
+        let badSample = TrackEnvelope(framesPerSecond: 20, duration: 10, levels: [.nan], averageRMS: nil)
+        XCTAssertEqual(badSample.level(at: 1, playing: true), 0)
+    }
 }
