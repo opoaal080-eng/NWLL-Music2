@@ -52,6 +52,7 @@
     <Button Click="SearchClick" Visibility="Collapsed" Height="40" MinHeight="0" Margin="0,0,8,0" Style="{StaticResource QuietButton}" ToolTip="Поиск музыки">
      <StackPanel Orientation="Horizontal"><Path Data="M16.2,16.2 L20,20 M10.5,4.5 A6,6 0 1 1 10.49,4.5 Z" Stroke="#B4B4B4" StrokeThickness="1.8" Width="16" Height="16" Stretch="Uniform" Margin="0,0,9,0"/><TextBlock Text="Поиск" Foreground="{DynamicResource SecondaryBrush}"/></StackPanel>
     </Button>
+    <Button x:Name="CompactContinueButton" Visibility="Collapsed" Click="HomeContinueClick" Style="{StaticResource IconButton}" ToolTip="Продолжить музыку с другого устройства" AutomationProperties.Name="Продолжить музыку с другого устройства"/>
     <Button x:Name="ProfileHeaderButton" Style="{StaticResource IconButton}" ToolTip="Профиль" Click="ProfileHeaderClick" AutomationProperties.Name="Профиль"><Path Data="M12,4 A4,4 0 1 0 12.01,4 Z M4,20 V18 Q4,13 12,13 Q20,13 20,18 V20" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="22" Height="22" Stretch="Uniform"/></Button>
     <Button x:Name="NavigationMenu" Click="MenuClick" Style="{StaticResource IconButton}" ToolTip="Скрыть медиатеку" AutomationProperties.Name="Показать или скрыть боковую панель">
      <Path Data="M4,5 H20 V19 H4 Z M9,5 V19 M6,8 H7 M6,11 H7 M6,14 H7" Stroke="#BEBEBE" StrokeThickness="1.6" Width="18" Height="12" Stretch="Uniform"/>
@@ -63,6 +64,7 @@
    <Grid>
     <Grid x:Name="Home">
      <ScrollViewer x:Name="DesktopHomeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="28,14,28,36" MaxWidth="1680">
+      <Button x:Name="RemoteContinueBanner" Visibility="Collapsed" Click="HomeContinueClick" Style="{StaticResource QuietButton}" HorizontalAlignment="Left" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="0,6" Margin="0,0,0,12" ToolTip="Продолжить воспроизведение на этом устройстве" AutomationProperties.Name="Продолжить здесь"/>
       <TextBlock x:Name="DesktopHomeTitle" Text="Главная" FontSize="34" FontWeight="SemiBold" Margin="0,0,0,18" Visibility="{Binding Visibility,ElementName=HomeHeading}"/>
       <Border Padding="0,4,0,8" BorderThickness="0" Visibility="{Binding Visibility,ElementName=HomeHeading}">
        <Grid HorizontalAlignment="Left"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -89,7 +91,6 @@
         <Button x:Name="HomePlaylistsButton" Tag="Плейлисты" Click="DesktopShortcutClick" Style="{StaticResource QuietButton}" Height="60" Padding="0" Margin="0,0,12,4" HorizontalContentAlignment="Stretch" Background="Transparent"/>
         <Button x:Name="HomeOfflineButton" Tag="Офлайн" Click="DesktopShortcutClick" Style="{StaticResource QuietButton}" Height="60" Padding="0" Margin="0,0,12,4" HorizontalContentAlignment="Stretch" Background="Transparent"/>
         <Button x:Name="HomeDailyButton" Style="{StaticResource QuietButton}" Click="HomeDailyClick" Height="60" Padding="0" Margin="0,0,12,4" HorizontalContentAlignment="Stretch" Background="Transparent" ToolTip="Подборки дня"/>
-        <Button x:Name="HomeContinueButton" Style="{StaticResource QuietButton}" Click="HomeContinueClick" Height="60" Padding="0" Margin="0,0,12,4" HorizontalContentAlignment="Stretch" Background="Transparent" ToolTip="Продолжить здесь"/>
        </UniformGrid>
       </StackPanel>
       <StackPanel x:Name="DesktopRecentSection" Margin="0,22,0,0" Visibility="Collapsed"><TextBlock Text="Недавно слушали" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,12"/><WrapPanel x:Name="DesktopRecentTracks" HorizontalAlignment="Stretch"/></StackPanel>

@@ -7,7 +7,7 @@ using System.Windows.Media;
 namespace Nightwell.Native;
 public partial class MainWindow
 {
-    bool sidebarWanted=true;
+    bool sidebarWanted=false;
     void SetupDesktopSizing()
     {
         SizeChanged+=(_,_)=>ApplyDesktopSizing();
@@ -53,6 +53,7 @@ public partial class MainWindow
         NavigationMenu.Visibility=PlayerPage.Visibility!=Visibility.Visible?Visibility.Visible:Visibility.Collapsed;
         NavigationMenu.Content=NightwellIcons.Draw(width<1040?"more":"sidebar",21);
         ApplyWorkspaceGeometry();
+        RefreshRemoteHandoff();
         NavigationMenu.ToolTip=width<1040?"Меню":expanded?"Скрыть боковую панель":"Показать боковую панель";
     }
 }

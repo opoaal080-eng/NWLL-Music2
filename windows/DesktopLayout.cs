@@ -27,7 +27,7 @@ public partial class MainWindow
     TextBlock? transitionText, normalizationText;
     CheckBox? autoDownloadsControl, syncedLyricsControl;
     bool settingsReady;
-    bool sidebarBeforeBackground = true;
+    bool sidebarBeforeBackground = false;
 
     Brush RailBackground => (Brush)FindResource("RailBrush");
     Brush PaneBackground => (Brush)FindResource("PaneBrush");
@@ -46,7 +46,7 @@ public partial class MainWindow
         Height = 820;
 
         desktopShell = new Grid { Background = DesktopGradient() };
-        sidebarColumn = new ColumnDefinition { Width = new GridLength(224) };
+        sidebarColumn = new ColumnDefinition { Width = new GridLength(0) };
         desktopShell.ColumnDefinitions.Add(sidebarColumn);
         desktopShell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         desktopSidebar = CreateSidebar();
@@ -65,7 +65,7 @@ public partial class MainWindow
         // The home page has only the primary listening actions.
         HomeHeading.HorizontalAlignment = HorizontalAlignment.Left;
         HomeHeading.Margin = new Thickness(0);
-        DesktopHomeShortcuts.SizeChanged+=(_,_)=>DesktopHomeShortcuts.Columns=DesktopHomeShortcuts.ActualWidth>=1240?5:DesktopHomeShortcuts.ActualWidth>=620?3:2;
+        DesktopHomeShortcuts.SizeChanged+=(_,_)=>DesktopHomeShortcuts.Columns=DesktopHomeShortcuts.ActualWidth>=900?4:DesktopHomeShortcuts.ActualWidth>=620?3:2;
         DesktopRecentTracks.SizeChanged+=(_,_)=>ResizeDesktopRecentCards();
         if (HomeHeading.Children.Count >= 3)
         {
@@ -110,7 +110,9 @@ public partial class MainWindow
         CreateQueuePane();
         CreateSettingsPane();
         CreateProfilePane();
-        Home.IsVisibleChanged+=(_,_)=>{if(Home.IsVisible)_=RefreshDesktopRecent();};
+        Home.IsVisibleChanged+=(_,_)=>{if(Home.IsVisible)_=RefreshDesktopRecent();RefreshRemoteHandoff();};
+        Header.IsVisibleChanged+=(_,_)=>RefreshRemoteHandoff();
+        SetupRemoteHandoff();
         CreateFamilyPane();
         UpdateSidebarSelection();
     }
@@ -665,6 +667,7 @@ public partial class MainWindow
                 likes = [];
                 playlists = [];
                 account = "";
+                StopDeviceSync();
                 Show("Главная");
             });
         };

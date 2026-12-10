@@ -97,7 +97,7 @@ public partial class MainWindow {
   finally{prefetchGate.Release();}
  }
  async Task InitializeMobileFeatures(){
-  StartDeviceSync();
+  EnsureDeviceSync();
   try{var json=await File.ReadAllTextAsync(Path.Combine(NativeAPI.Storage,"mobile-settings.json"));using var doc=JsonDocument.Parse(json);var d=doc.RootElement;
    quality=d.GetProperty("quality").GetString()??"auto";character=d.GetProperty("character").GetString()??"balanced";mood=d.GetProperty("mood").GetString()??"any";language=d.GetProperty("language").GetString()??"any";
    hiddenTracks=d.GetProperty("hidden").Deserialize<HashSet<string>>()??[];autoDownload=d.GetProperty("autoDownload").GetBoolean();syncLyrics=d.GetProperty("syncLyrics").GetBoolean();holidayEnabled=d.TryGetProperty("holidayEnabled",out var holiday)&&holiday.GetBoolean();
@@ -202,9 +202,23 @@ public partial class MainWindow {
  }
  static bool ValidAudio(string path){try{using var stream=File.OpenRead(path);if(stream.Length<128)return false;Span<byte> header=stackalloc byte[12];if(stream.Read(header)<12)return false;return header[0]==0xff||(header[0]==73&&header[1]==68&&header[2]==51)||System.Text.Encoding.ASCII.GetString(header[4..8])=="ftyp"||System.Text.Encoding.ASCII.GetString(header[..4]) is "OggS" or "fLaC" or "RIFF";}catch{return false;}}
  async Task ContinueHere(){
-  var remote=await api.Request("api/playback/state");var id=remote.GetProperty("track_id").GetString();if(string.IsNullOrEmpty(id)){Status.Text="На других устройствах пока ничего не играет";return;}
-  var tracks=ParseTracks(await api.Request("api/playback/queue"));int target=tracks.FindIndex(t=>t.id==id);if(target<0)throw new IOException("Трек больше недоступен");
-  await api.Request("api/playback/state","PUT",new{device_id=deviceID,revision=remote.GetProperty("revision").GetInt64(),takeover=true,track_id=id,queue=tracks.Select(t=>t.id).ToArray(),position=remote.GetProperty("position").GetDouble(),playing=remote.GetProperty("playing").GetBoolean(),repeat=remote.GetProperty("repeat").GetInt32(),shuffle=remote.GetProperty("shuffle").GetBoolean(),wave=remote.GetProperty("wave").GetBoolean()});
-  TakePlaybackHere();queue=tracks;index=target;pendingSeek=remote.GetProperty("position").GetDouble();restorePaused=!remote.GetProperty("playing").GetBoolean();PlayCurrent();
+  if(liveBusy||!liveRemote.HasValue||account.Length==0||roomCode.Length>0)return;
+  string expected=account;var token=liveCancellation?.Token??lifetime.Token;liveBusy=true;
+  try{
+   var remote=await api.Request("api/playback/state",cancellation:token);
+   if(token.IsCancellationRequested||account!=expected)return;
+   if(!IsRemotePlayback(remote,deviceID)){SetRemotePlayback(null);return;}
+   var id=remote.GetProperty("track_id").GetString()!;
+   var tracks=ParseTracks(await api.Request("api/playback/queue",cancellation:token));
+   if(token.IsCancellationRequested||account!=expected)return;
+   int target=tracks.FindIndex(t=>t.id==id);if(target<0)throw new IOException("Трек больше недоступен");
+   int mode=remote.GetProperty("repeat").GetInt32();bool random=remote.GetProperty("shuffle").GetBoolean(),isWave=remote.GetProperty("wave").GetBoolean();
+   bool seasonal=remote.TryGetProperty("holiday_wave",out var holiday)&&holiday.ValueKind==JsonValueKind.True;
+   double position=remote.GetProperty("position").GetDouble();bool playing=remote.GetProperty("playing").GetBoolean();
+   var accepted=await api.Request("api/playback/state","PUT",new{device_id=deviceID,revision=remote.GetProperty("revision").GetInt64(),takeover=true,track_id=id,queue=tracks.Select(t=>t.id).ToArray(),position,playing,repeat=mode,shuffle=random,wave=isWave,holiday_wave=seasonal},token);
+   if(token.IsCancellationRequested||account!=expected)return;
+   liveOwner=true;liveTakeoverPending=false;lastLiveRevision=accepted.GetProperty("revision").GetInt64();SetRemotePlayback(null);
+   ClearSmartRepeat();ResetOfflineRhythm();queue=tracks;index=target;repeat=mode;shuffle=random;wave=isWave;holidayWaveActive=seasonal;pendingSeek=position;restorePaused=!playing;PlayCurrent();
+  }finally{if(!token.IsCancellationRequested&&account==expected)liveBusy=false;}
  }
 }

@@ -147,12 +147,13 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
    if(!CurrentLoad())return;
    client.Csrf=me.GetProperty("csrf").GetString()??"";
    string owner=me.GetProperty("user").ValueKind==JsonValueKind.Object?me.GetProperty("user").GetProperty("id").GetString()??"":"";
-   if(account!=owner){ClearLibraryData();lastCatalogRefreshAt=-1;lastCatalogRefreshScope="";}
+   if(account!=owner){StopDeviceSync();ClearLibraryData();lastCatalogRefreshAt=-1;lastCatalogRefreshScope="";}
    account=owner;client.SetDeviceAccount(owner);
    if(owner.Length==0){ClearLibraryData();Status.Text="Войди в аккаунт или открой офлайн-файлы";return;}
    try{await client.RegisterWindowsDevice();}
    catch{if(CurrentLoad()){ClearLibraryData();lastCatalogRefreshAt=-1;lastCatalogRefreshScope="";}throw;}
    if(!CurrentLoad()||account!=owner)return;
+   EnsureDeviceSync();
    string scope=LibraryScope(owner);
    if(catalog.Count==0&&playlists.Count==0&&likes.Count==0){
     var saved=await Task.Run(()=>ReadLibrarySnapshot(scope));

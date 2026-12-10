@@ -131,7 +131,8 @@ public partial class MainWindow
         HomePlaylistsButton.Content=HomeShortcutContent("playlist","Плейлисты","Твои коллекции");
         HomeOfflineButton.Content=HomeShortcutContent("download","Офлайн","Без интернета");
         HomeDailyButton.Content=HomeShortcutContent("sparkle","Подборки дня","Новые открытия");
-        HomeContinueButton.Content=HomeShortcutContent("continue","Продолжить здесь","Музыка с другого устройства");
+        CompactContinueButton.Content=NightwellIcons.Draw("continue",22);
+        var handoff=new StackPanel{Orientation=Orientation.Horizontal};var handoffIcon=NightwellIcons.Draw("continue",20);handoffIcon.Margin=new Thickness(0,0,10,0);handoff.Children.Add(handoffIcon);handoff.Children.Add(new TextBlock{Text="Музыка на другом устройстве · Продолжить здесь",VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis});RemoteContinueBanner.Content=handoff;
         CollectionActions.Content = NightwellIcons.Draw("more", 20);
         FullPrevious.Content = NightwellIcons.Draw("previous", 23);
         FullNext.Content = NightwellIcons.Draw("next", 23);
