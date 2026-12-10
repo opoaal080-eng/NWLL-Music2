@@ -25,8 +25,8 @@ internal static class LocalTransferInput {
    title=title.Trim();artist=artist.Trim();
    if(title.Length==0||artist.Length==0||title.Length>300||artist.Length>300)throw new InvalidDataException("Проверь название и исполнителя трека.");
    if(result.Count>=1000)throw new InvalidDataException("Переноси до 1000 треков за раз.");
-   var code=(isrc??"").Trim().ToUpperInvariant();
-   result.Add(new Row(title,artist,duration,Regex.IsMatch(code,@"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")?code:null));
+   var code=TransferMetadataMatcher.Code(isrc);
+   result.Add(new Row(title,artist,duration,code));
   }
   var raw=input.Trim().TrimStart('\uFEFF');
   if(raw.StartsWith("[")||raw.StartsWith("{")) {
@@ -86,7 +86,7 @@ internal static class LocalTransferInput {
     }
    }
   }
-  var unique=result.DistinctBy(x=>x.ISRC!=null?"isrc:"+x.ISRC:"metadata:"+Normalize(x.Artist)+"|"+Normalize(x.Title)).ToList();
+  var unique=result.DistinctBy(x=>x.ISRC!=null?"isrc:"+x.ISRC:"metadata:"+Normalize(x.Artist)+"|"+Normalize(TransferMetadataMatcher.Strip(x.Title))).ToList();
   if(unique.Count==0)throw new InvalidDataException("Нет треков для переноса.");
   return unique;
  }
@@ -106,7 +106,7 @@ internal static class LocalTransferInput {
   cleaned=Regex.Replace(cleaned,@"\b(?:official|music video|lyrics? video|visualizer|audio)\b"," ",RegexOptions.IgnoreCase);
   cleaned=Regex.Replace(cleaned,@"\s+"," ").Trim();
   var unique=new HashSet<string>();
-  foreach(var candidate in new[]{row.Artist+" "+row.Title,row.Artist+" "+cleaned,cleaned,row.Title}) {
+  foreach(var candidate in new[]{row.Artist+" "+TransferMetadataMatcher.Strip(row.Title),TransferMetadataMatcher.Primary(row.Artist)+" "+TransferMetadataMatcher.Clean(row.Title),TransferMetadataMatcher.Clean(row.Title),TransferMetadataMatcher.Key(row.Artist+" "+TransferMetadataMatcher.Clean(row.Title)),cleaned}) {
    var text=candidate.Trim();
    if(text.Length==0||!unique.Add(Normalize(text)))continue;
    yield return text;
