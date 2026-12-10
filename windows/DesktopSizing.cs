@@ -34,7 +34,7 @@ public partial class MainWindow
         double width=ActualWidth>0?ActualWidth:Width;
         bool expanded=sidebarWanted&&width>=1040&&!backgroundOnly&&PlayerPage.Visibility!=Visibility.Visible;
         desktopSidebar.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
-        sidebarColumn.Width=new GridLength(expanded?208:0);
+        sidebarColumn.Width=new GridLength(expanded?224:0);
         if(compactNavigation!=null)compactNavigation.Visibility=expanded||PlayerPage.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;
         bool full=PlayerPage.Visibility==Visibility.Visible;
         if(!backgroundOnly){Header.Visibility=full?Visibility.Collapsed:Visibility.Visible;HeaderRow.Height=new GridLength(full?0:56);}

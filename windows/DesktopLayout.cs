@@ -46,7 +46,7 @@ public partial class MainWindow
         Height = 820;
 
         desktopShell = new Grid { Background = (Brush)FindResource("WindowBrush") };
-        sidebarColumn = new ColumnDefinition { Width = new GridLength(208) };
+        sidebarColumn = new ColumnDefinition { Width = new GridLength(224) };
         desktopShell.ColumnDefinitions.Add(sidebarColumn);
         desktopShell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         desktopSidebar = CreateSidebar();
@@ -101,6 +101,7 @@ public partial class MainWindow
         ApplyPlayerVectorIcons();
         SetupIPhoneGestures();
         SetupPageTransitions();
+        SetupDesktopRefresh();
         SetupSearchProviders();
         CreatePlaylistDirectory();
         CreateIPhoneLibrary();
@@ -118,7 +119,7 @@ public partial class MainWindow
             Background = RailBackground,
             BorderBrush = (Brush)FindResource("LineBrush"),
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(12, 12, 12, 12)
+            Padding = new Thickness(14, 14, 14, 14)
         };
         var dock = new DockPanel { LastChildFill = true };
         rail.Child = dock;
@@ -139,15 +140,18 @@ public partial class MainWindow
         dock.Children.Add(footer);
 
         var list = new StackPanel();
-        AddSectionTitle(list, "МЕДИАТЕКА");
+        AddSectionTitle(list, "ОБЗОР");
         AddSection(list, "⌂", "Главная");
         AddSection(list, "⌕", "Поиск");
+        AddSeparator(list);
+        AddSectionTitle(list, "МОЯ МУЗЫКА");
         AddSection(list, "library", "Медиатека");
         AddSection(list, "♡", "Избранное");
         AddSection(list, "♫", "Плейлисты");
         AddSection(list, "↓", "Офлайн");
         AddSeparator(list);
         AddSectionTitle(list, "ВОСПРОИЗВЕДЕНИЕ");
+        AddAction(list, "lyrics", "Караоке", () => KaraokeClick(this, new RoutedEventArgs()));
         AddAction(list, "♬", "Слушать вместе", TogetherWindow);
         AddAction(list, "◷", "Продолжить здесь", () => _ = Guard(ContinueHere));
         AddAction(list, "☷", "Настроить подборку", () => _ = Guard(TasteSettings));
@@ -205,7 +209,7 @@ public partial class MainWindow
         contents.Children.Add(text);
         return new Button
         {
-            Content = contents, Height = 36, MinHeight = 36, Padding = new Thickness(8, 4, 8, 4), HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = contents, Height = 39, MinHeight = 39, Padding = new Thickness(10, 4, 10, 4), HorizontalContentAlignment = HorizontalAlignment.Stretch,
             BorderThickness = new Thickness(0), BorderBrush = Brushes.Transparent,
             Background = Brushes.Transparent, Margin = new Thickness(0, 1, 0, 1),
             Style = (Style)FindResource("QuietButton"), ToolTip = label
@@ -258,7 +262,7 @@ public partial class MainWindow
     {
         if (desktopSidebar == null || sidebarColumn == null) return;
         desktopSidebar.Visibility = sidebarBeforeBackground ? Visibility.Visible : Visibility.Collapsed;
-        sidebarColumn.Width = new GridLength(sidebarBeforeBackground ? 208 : 0);
+        sidebarColumn.Width = new GridLength(sidebarBeforeBackground ? 224 : 0);
     }
 
     bool HandleDesktopEscape()
@@ -280,7 +284,7 @@ public partial class MainWindow
 
     async void LyricsButtonClick(object sender, RoutedEventArgs e)
     {
-        if (Current != null) await Guard(() => Lyrics(Current));
+        if (Current != null) { SetKaraoke(false); await Guard(() => Lyrics(Current)); }
     }
 
     DataTemplate CreateMediaRowTemplate(string titlePath, string? detailPath)
@@ -613,10 +617,17 @@ public partial class MainWindow
         library.Children.Add(autoDownloadsControl);
         library.Children.Add(syncedLyricsControl);
         content.Children.Add(SettingsCard(library));
+        AddDesktopLyricsSettings(content);
         content.Children.Add(SectionLabel("ТВОЙ РИТМ"));
         var taste = RailButton("☷", "Настроить подборку");
         taste.Click += (_, _) => _ = Guard(TasteSettings);
         content.Children.Add(taste);
+        content.Children.Add(SectionLabel("МУЗЫКА И АККАУНТ"));
+        AddAction(content, "history", "История прослушивания", OpenHistory);
+        AddAction(content, "identity", "Music Identity", OpenMusicIdentity);
+        AddAction(content, "devices", "Устройства и семья", OpenFamilyPane);
+        AddAction(content, "⇩", "Перенос музыки", NativeTransfer);
+        AddAction(content, "◇", "Nightwell Premium", OpenPremiumPane);
     }
 
     TextBlock SectionLabel(string title) => new() { Text = title, FontSize = 11,

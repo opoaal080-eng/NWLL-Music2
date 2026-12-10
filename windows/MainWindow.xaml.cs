@@ -185,7 +185,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
    await Task.Run(()=>WriteLibrarySnapshot(snapshot));
   });
  }
- void Show(string next){searchCancellation?.Cancel();if(next!=screen)playlist="";screen=next;Dock.Visibility=Visibility.Visible;Home.Visibility=next=="Главная"?Visibility.Visible:Visibility.Collapsed;Library.Visibility=next=="Главная"?Visibility.Collapsed:Visibility.Visible;PlayerPage.Visibility=Visibility.Collapsed;Heading.Text=next;Ribbon.Visibility=Visibility.Visible;Ribbon.EdgeOnly=next!="Главная";Ribbon.Focused=false;LibraryEyebrow.Text=next=="Поиск"?"НАХОДИ НОВОЕ":"ТВОЯ МУЗЫКА";EmptyStateTitle.Text=next=="Поиск"?"Найди свою музыку":next=="Офлайн"?"Музыка всегда с тобой":"Твоя музыка будет здесь";EmptyStateBody.Text=next=="Поиск"?"Введи название трека или имя исполнителя":next=="Офлайн"?"Скачай треки или добавь файлы с компьютера":"Добавляй любимые треки и возвращайся к ним";SearchOptions.Visibility=SearchBox.Visibility=next=="Поиск"?Visibility.Visible:Visibility.Collapsed;CollectionActions.Visibility=next=="Поиск"?Visibility.Collapsed:Visibility.Visible;if(next=="Поиск"){SearchBox.Focus();shown=[];}else if(next=="Медиатека"){shown=[];}else if(next=="Избранное"){shown=catalog.Where(t=>likes.Contains(t.id)).ToList();if(premiumSortAllowed&&favoriteOrder=="title")shown=shown.OrderBy(t=>t.title,StringComparer.CurrentCultureIgnoreCase).ToList();else if(premiumSortAllowed&&favoriteOrder=="artist")shown=shown.OrderBy(t=>t.artist,StringComparer.CurrentCultureIgnoreCase).ToList();else{var rank=OrderedIds(likeOrder,"favorites",true).Select((id,i)=>(id,i)).ToDictionary(t=>t.id,t=>t.i);shown=shown.OrderBy(t=>rank.GetValueOrDefault(t.id,int.MaxValue)).ToList();}}else if(next=="Офлайн"){shown=[];_=LoadOfflineTracksAsync();}Tracks.ItemsSource=shown;AfterDesktopNavigation(next);}
+ void Show(string next){SetKaraoke(false);searchCancellation?.Cancel();if(next!=screen)playlist="";screen=next;Dock.Visibility=Visibility.Visible;Home.Visibility=next=="Главная"?Visibility.Visible:Visibility.Collapsed;Library.Visibility=next=="Главная"?Visibility.Collapsed:Visibility.Visible;PlayerPage.Visibility=Visibility.Collapsed;Heading.Text=next;Ribbon.Visibility=Visibility.Visible;Ribbon.EdgeOnly=next!="Главная";Ribbon.Focused=false;LibraryEyebrow.Text=next=="Поиск"?"НАХОДИ НОВОЕ":"ТВОЯ МУЗЫКА";EmptyStateTitle.Text=next=="Поиск"?"Найди свою музыку":next=="Офлайн"?"Музыка всегда с тобой":"Твоя музыка будет здесь";EmptyStateBody.Text=next=="Поиск"?"Введи название трека или имя исполнителя":next=="Офлайн"?"Скачай треки или добавь файлы с компьютера":"Добавляй любимые треки и возвращайся к ним";SearchOptions.Visibility=SearchBox.Visibility=next=="Поиск"?Visibility.Visible:Visibility.Collapsed;CollectionActions.Visibility=next=="Поиск"?Visibility.Collapsed:Visibility.Visible;if(next=="Поиск"){SearchBox.Focus();shown=[];}else if(next=="Медиатека"){shown=[];}else if(next=="Избранное"){shown=catalog.Where(t=>likes.Contains(t.id)).ToList();if(premiumSortAllowed&&favoriteOrder=="title")shown=shown.OrderBy(t=>t.title,StringComparer.CurrentCultureIgnoreCase).ToList();else if(premiumSortAllowed&&favoriteOrder=="artist")shown=shown.OrderBy(t=>t.artist,StringComparer.CurrentCultureIgnoreCase).ToList();else{var rank=OrderedIds(likeOrder,"favorites",true).Select((id,i)=>(id,i)).ToDictionary(t=>t.id,t=>t.i);shown=shown.OrderBy(t=>rank.GetValueOrDefault(t.id,int.MaxValue)).ToList();}}else if(next=="Офлайн"){shown=[];_=LoadOfflineTracksAsync();}Tracks.ItemsSource=shown;AfterDesktopNavigation(next);}
  async Task LoadOfflineTracksAsync(){try{
   var local=await Task.Run(ReadOffline);
   if(screen!="Офлайн")return;
@@ -429,6 +429,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   UpdatePlaybackChrome();
   if(!scrubbing){FullSeek.Maximum=duration;FullSeek.Value=Math.Min(duration,position);}
   FullTime.Text=Time(position);FullRemaining.Text="−"+Time(Math.Max(0,duration-position));
+  UpdateDesktopSeek(position,duration);
   ScheduleVolumeUpdate();
   if(wave&&queue.Count-index<8&&!refilling)_=Refill();
   _=PrepareRhythm();
@@ -476,8 +477,8 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
  void SyncLyrics(){
   if(!currentLyrics.HasValue||lyricsID!=currentID||!LyricsPanel.IsVisible)return;
   var result=currentLyrics.Value;
-  if(syncLyrics&&result.TryGetProperty("synced",out var synced)&&synced.GetBoolean()&&result.TryGetProperty("lines",out var lines)){
-   RenderKineticLyrics(lines,audioTime/1000.0);
+  if((syncLyrics||desktopKaraoke)&&result.TryGetProperty("synced",out var synced)&&synced.GetBoolean()&&result.TryGetProperty("lines",out var lines)){
+   if(desktopKaraoke) RenderDesktopKaraoke(lines,audioTime/1000.0); else RenderKineticLyrics(lines,audioTime/1000.0);
   }else{
    var plain=result.TryGetProperty("plain",out var raw)?raw.GetString()??"":"Текст пока не найден";
    if(lyricRuns.Count>0||LyricsText.Text!=plain){lyricRunsKey="";lyricRuns.Clear();LyricsText.Text=plain;}

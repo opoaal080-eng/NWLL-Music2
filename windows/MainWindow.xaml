@@ -62,7 +62,10 @@
   <Grid Grid.Row="1" ClipToBounds="True">
    <Grid>
     <Grid x:Name="Home">
-     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24,16" MaxWidth="520">
+     <StackPanel HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="24,12" MaxWidth="1040">
+      <Border CornerRadius="24" Padding="24,16" BorderThickness="1" BorderBrush="{DynamicResource LineBrush}" Visibility="{Binding Visibility,ElementName=HomeHeading}">
+       <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#B32C3039" Offset="0"/><GradientStop Color="#7020222A" Offset="0.62"/><GradientStop Color="#40111216" Offset="1"/></LinearGradientBrush></Border.Background>
+       <StackPanel>
       <StackPanel x:Name="HomeHeading" HorizontalAlignment="Center" Margin="0,0,0,24">
        <TextBlock Text="ПЕРСОНАЛЬНАЯ ПОДБОРКА" Style="{StaticResource Caption}" TextAlignment="Center"/>
        <TextBlock Text="Твой ритм" FontSize="42" FontWeight="SemiBold" TextAlignment="Center" Margin="0,8,0,0"/>
@@ -77,13 +80,23 @@
       <Border x:Name="PlaybackBadge" HorizontalAlignment="Center" Margin="0,16,0,0" Background="Transparent" BorderThickness="0" Padding="8,4">
        <StackPanel Orientation="Horizontal"><Ellipse x:Name="PlaybackDot" Width="5" Height="5" Fill="{DynamicResource AccentBrush}" Opacity="0.4" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock x:Name="PlaybackBadgeText" Text="ТВОЙ ПОТОК" Style="{StaticResource Caption}" FontSize="10" VerticalAlignment="Center"/></StackPanel>
       </Border>
+       </StackPanel>
+      </Border>
+      <StackPanel Margin="0,14,0,0" Visibility="{Binding Visibility,ElementName=HomeHeading}">
+       <TextBlock Text="Быстрый доступ" FontSize="20" FontWeight="SemiBold" Margin="2,0,0,8"/>
+       <UniformGrid Columns="3">
+        <Button Tag="Избранное" Click="DesktopShortcutClick" Style="{StaticResource QuietButton}" Height="64" Padding="12" Margin="0,0,5,0" HorizontalContentAlignment="Stretch" Background="{DynamicResource SurfaceBrush}"><StackPanel><TextBlock Text="Избранное" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Любимые треки" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" Margin="0,5,0,0"/></StackPanel></Button>
+        <Button Tag="Плейлисты" Click="DesktopShortcutClick" Style="{StaticResource QuietButton}" Height="64" Padding="12" Margin="5,0" HorizontalContentAlignment="Stretch" Background="{DynamicResource SurfaceBrush}"><StackPanel><TextBlock Text="Плейлисты" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Твои коллекции" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" Margin="0,5,0,0"/></StackPanel></Button>
+        <Button Tag="Офлайн" Click="DesktopShortcutClick" Style="{StaticResource QuietButton}" Height="64" Padding="12" Margin="5,0,0,0" HorizontalContentAlignment="Stretch" Background="{DynamicResource SurfaceBrush}"><StackPanel><TextBlock Text="Офлайн" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Без интернета" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" Margin="0,5,0,0"/></StackPanel></Button>
+       </UniformGrid>
+      </StackPanel>
      </StackPanel>
     </Grid>
 
-    <Grid x:Name="Library" Visibility="Collapsed" Margin="24,12,24,12" MaxWidth="1400">
+    <Grid x:Name="Library" Visibility="Collapsed" Margin="28,14,28,12" MaxWidth="1680">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
      <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <StackPanel><TextBlock x:Name="LibraryEyebrow" Text="ТВОЯ МУЗЫКА" Style="{StaticResource Caption}"/><TextBlock x:Name="Heading" Text="Поиск" FontSize="30" FontWeight="SemiBold" Margin="0,4,0,0"/><TextBlock x:Name="LibraryCount" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,6,0,0" Text="{Binding Items.Count,ElementName=Tracks,Converter={StaticResource TrackCount}}"/></StackPanel>
+      <StackPanel><TextBlock x:Name="LibraryEyebrow" Text="ТВОЯ МУЗЫКА" Style="{StaticResource Caption}"/><TextBlock x:Name="Heading" Text="Поиск" FontSize="34" FontWeight="SemiBold" Margin="0,4,0,0"/><TextBlock x:Name="LibraryCount" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,6,0,0" Text="{Binding Items.Count,ElementName=Tracks,Converter={StaticResource TrackCount}}"/></StackPanel>
       <Button x:Name="CollectionActions" Grid.Column="1" Style="{StaticResource IconButton}" Click="CollectionClick" VerticalAlignment="Bottom" ToolTip="Действия с коллекцией"/>
      </Grid>
      <StackPanel x:Name="SearchOptions" Grid.Row="1" Margin="0,0,0,12">
@@ -97,7 +110,7 @@
       </DockPanel>
      </StackPanel>
      <Grid Grid.Row="2"><Border x:Name="CollectionPanel" Background="{DynamicResource CollectionSurfaceBrush}" CornerRadius="12" Visibility="{Binding Visibility,ElementName=Tracks}" IsHitTestVisible="False"/><ListBox x:Name="Tracks" Padding="8" MouseDoubleClick="TrackDoubleClick" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
-      <ListBox.ItemTemplate><DataTemplate><Grid MinHeight="52">
+      <ListBox.ItemTemplate><DataTemplate><Grid MinHeight="58">
        <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/><ColumnDefinition Width="64"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
        <Border Grid.ColumnSpan="4" CornerRadius="9" Margin="-2,-2,-2,-2" BorderThickness="1" IsHitTestVisible="False">
         <Border.BorderBrush><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#44FFFFFF" Offset="0"/><GradientStop Color="#B0FFFFFF" Offset=".45"/><GradientStop Color="#18FFFFFF" Offset="1"/></LinearGradientBrush></Border.BorderBrush>
@@ -133,7 +146,7 @@
       <TextBlock Grid.Column="1" Text="СЕЙЧАС ИГРАЕТ" Style="{StaticResource Caption}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="FullLike" Content="♡" FontSize="22" Style="{StaticResource IconButton}" Click="LikeClick" ToolTip="В избранное"/><Button x:Name="PlayerMoreButton" Click="CurrentMenuClick" Style="{StaticResource IconButton}" ToolTip="Меню плеера"/></StackPanel>
      </Grid>
-     <Grid x:Name="PlayerLayout" Grid.Row="1" Margin="40,16,40,28">
+     <Grid x:Name="PlayerLayout" Grid.Row="1" Margin="32,16,32,28">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
        <Grid x:Name="PlayerArtworkPane" Grid.Column="0">
        <Viewbox x:Name="PlayerArtworkBox" MaxWidth="420" MaxHeight="420" Stretch="Uniform" StretchDirection="Both" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -145,7 +158,7 @@
         </Border>
        </Viewbox>
        <Border Background="Transparent" CornerRadius="18" BorderThickness="0" Visibility="{Binding Visibility,ElementName=LyricsPanel}">
-        <ScrollViewer x:Name="LyricsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,40,0,0"><TextBlock x:Name="LyricsText" TextWrapping="Wrap" FontSize="24" Margin="8,8,12,16" LineHeight="36" TextAlignment="Left"/></ScrollViewer>
+        <ScrollViewer x:Name="LyricsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Margin="0,40,0,0"><TextBlock x:Name="LyricsText" TextWrapping="Wrap" TextTrimming="None" FontSize="26" Margin="12,12,12,24" LineHeight="39" TextAlignment="Left"/></ScrollViewer>
        </Border>
        <Button x:Name="LyricsCloseButton" Style="{StaticResource IconButton}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Click="CloseLyricsClick" Visibility="{Binding Visibility,ElementName=LyricsPanel}" ToolTip="Вернуться к обложке"/>
       </Grid>
@@ -174,6 +187,7 @@
        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
          <Button x:Name="FullLyricsButton" Click="LyricsButtonClick" Style="{StaticResource PlayerActionButton}" Margin="0,0,10,0" ToolTip="Текст песни" AutomationProperties.Name="Открыть текст песни"/>
          <Button x:Name="TrackSoundButton" Click="TrackSoundClick" Style="{StaticResource PlayerActionButton}" Margin="0,0,10,0" ToolTip="Звук трека" AutomationProperties.Name="Звук трека"><Path Data="M4,6 H8 M12,6 H20 M4,12 H14 M18,12 H20 M4,18 H6 M10,18 H20 M8,4 H12 V8 H8 Z M14,10 H18 V14 H14 Z M6,16 H10 V20 H6 Z" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" Width="22" Height="22" Stretch="Uniform"/></Button>
+         <Button x:Name="KaraokeButton" Click="KaraokeClick" Style="{StaticResource PlayerActionButton}" Margin="0,0,10,0" ToolTip="Караоке" AutomationProperties.Name="Режим караоке"><Path Data="M9,5 A3,3 0 0 1 15,5 V11 A3,3 0 0 1 9,11 Z M5,10 V11 A7,7 0 0 0 19,11 V10 M12,18 V22 M8,22 H16" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="20" Height="22" Stretch="Uniform"/></Button>
          <Button x:Name="FullQueueButton" Click="QueueClick" Style="{StaticResource PlayerActionButton}" ToolTip="Очередь воспроизведения" AutomationProperties.Name="Открыть очередь воспроизведения"/>
         </StackPanel>
       </StackPanel></Viewbox></Border>
@@ -185,8 +199,9 @@
   <TextBlock x:Name="Status" Grid.Row="2" Foreground="{DynamicResource SecondaryBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" MaxHeight="44" Margin="24,7,24,2">
    <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
   </TextBlock>
-  <Border x:Name="Dock" Grid.Row="3" Height="76" Margin="16,4,16,12" Background="{DynamicResource DockBrush}" BorderThickness="0" CornerRadius="16" Padding="16,8">
+  <Border x:Name="Dock" Grid.Row="3" Height="90" Margin="12,4,12,10" Background="{DynamicResource DockBrush}" BorderThickness="0" CornerRadius="14" Padding="16,8">
    <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="20"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Grid VerticalAlignment="Center" Margin="0,0,12,0">
      <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
@@ -215,7 +230,8 @@
      <Slider x:Name="VolumeSlider" Grid.Column="2" Minimum="0" Maximum="100" Value="100" ValueChanged="VolumeChanged" AutoToolTipPlacement="TopLeft" AutoToolTipPrecision="0" AutomationProperties.Name="Громкость миниплеера"/>
      <TextBlock x:Name="MiniVolumeValue" Grid.Column="2" Text="100%" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" TextAlignment="Right" VerticalAlignment="Center"/>
     </Grid>
-    <Border x:Name="MiniProgress" Background="#939393" HorizontalAlignment="Left" Width="0" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-4" Grid.ColumnSpan="3" IsHitTestVisible="False" CornerRadius="1"/>
+    <Grid Grid.Row="1" Grid.ColumnSpan="3" Margin="0,1,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions><TextBlock x:Name="DesktopElapsed" Text="0:00" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}"/><Slider x:Name="DesktopSeek" Grid.Column="1" Minimum="0" Maximum="1" IsMoveToPointEnabled="True" AutomationProperties.Name="Позиция миниплеера" Margin="4,0"/><TextBlock x:Name="DesktopDuration" Grid.Column="2" Text="0:00" TextAlignment="Right" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryBrush}"/></Grid>
+    <Border x:Name="MiniProgress" Visibility="Collapsed" Background="#939393" HorizontalAlignment="Left" Width="0" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-4" Grid.ColumnSpan="3" IsHitTestVisible="False" CornerRadius="1"/>
    </Grid>
   </Border>
  </Grid>
