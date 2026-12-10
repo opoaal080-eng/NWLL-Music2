@@ -954,5 +954,126 @@
     ],
     "expected": "yes",
     "mode": "safe"
+  },
+  {
+    "name": "screenshot_compact_dash_duplicate_uploads",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "a",
+        "title": "A4–офишлбывший",
+        "artist": "Borea wd",
+        "duration": 179
+      },
+      {
+        "id": "b",
+        "title": "А4-Офишлбывший.mp3",
+        "artist": "Mari Grishina",
+        "duration": 179
+      },
+      {
+        "id": "speed",
+        "title": "a4 офишлбывший speed up",
+        "artist": "екалыккакалы",
+        "duration": 155
+      }
+    ],
+    "expected": "a",
+    "mode": "balanced"
+  },
+  {
+    "name": "audio_extension_on_input_and_upload",
+    "query": {
+      "title": "Офишлбывший.MP3",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "b",
+        "title": "А4-Офишлбывший.mp3",
+        "artist": "Mari Grishina",
+        "duration": 179
+      }
+    ],
+    "expected": "b",
+    "mode": "safe"
+  },
+  {
+    "name": "reject_speed_up_even_with_matching_duration",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "speed",
+        "title": "A4–Офишлбывший speed up.mp3",
+        "artist": "Uploader",
+        "duration": 179
+      }
+    ],
+    "expected": null,
+    "mode": "wide"
+  },
+  {
+    "name": "compact_dash_wrong_artist",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "wrong",
+        "title": "A5–Офишлбывший.mp3",
+        "artist": "Uploader",
+        "duration": 178
+      }
+    ],
+    "expected": null,
+    "mode": "wide"
+  },
+  {
+    "name": "extension_only_not_part_of_title",
+    "query": {
+      "title": "Song.mp3",
+      "artist": "Artist",
+      "duration": 180
+    },
+    "candidates": [
+      {
+        "id": "yes",
+        "title": "Song.FLAC",
+        "artist": "Artist",
+        "duration": 180
+      }
+    ],
+    "expected": "yes",
+    "mode": "safe"
+  },
+  {
+    "name": "compact_dash_keeps_explicit_version",
+    "query": {
+      "title": "Офишлбывший",
+      "artist": "А4",
+      "duration": 178
+    },
+    "candidates": [
+      {
+        "id": "wrong",
+        "title": "A4–Офишлбывший.mp3",
+        "artist": "Uploader",
+        "duration": 178,
+        "version": "Remix"
+      }
+    ],
+    "expected": null,
+    "mode": "wide"
   }
 ]

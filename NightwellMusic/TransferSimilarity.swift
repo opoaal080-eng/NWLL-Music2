@@ -43,12 +43,15 @@ enum TransferText {
         let code = replace(value.uppercased(), #"[\s-]"#, "")
         return code.range(of: #"^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$"#, options: .regularExpression) == nil ? nil : code
     }
+    static func stripAudioExtension(_ title: String) -> String {
+        replace(title, #"(?i)(?:\s*\.\s*(?:mp3|m4a|flac|wav|ogg|opus|aac|aiff|alac|wma|mp4))+\s*$"#, "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     static func cleanTitle(_ title: String) -> String {
-        var value = replace(title, #"(?i)[\(\[【](?![^\)\]】]*\b(?:remix|ремикс|live|acoustic|instrumental|cover|karaoke|sped|slowed|reverb|remaster))[^\)\]】]*(?:official|music\s+video|audio|lyrics?|visuali[sz]er|официальн|видеоклип|текст\s+песни|320\s*k?bps|hq|hd|4k)[^\)\]】]*[\)\]】]"#)
+        var value = replace(stripAudioExtension(title), #"(?i)[\(\[【](?![^\)\]】]*\b(?:remix|ремикс|live|acoustic|instrumental|cover|karaoke|sped|slowed|reverb|remaster))[^\)\]】]*(?:official|music\s+video|audio|lyrics?|visuali[sz]er|официальн|видеоклип|текст\s+песни|320\s*k?bps|hq|hd|4k)[^\)\]】]*[\)\]】]"#)
         value = replace(value, #"(?i)\s+(?:[-–—|:]\s*)?(?:official\s+(?:music\s+)?(?:audio|video)|official|lyrics?\s+video|visuali[sz]er|официальн\w*\s+клип|320\s*k?bps|hq|hd|4k)\s*$"#)
         // Featuring belongs to artist credits; it does not change the song title.
         value = replace(value, #"(?i)\s*[\(\[【]?\b"# + featuring + #"\s+[^\)\]】]+[\)\]】]?"#)
-        return replace(value, #"\s+"#).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—|:")))
+        return replace(stripAudioExtension(value), #"\s+"#).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—|:")))
     }
     static func artists(_ credit: String) -> [String] {
         let separated = replace(credit, creditSeparator, "\n")
@@ -113,7 +116,7 @@ enum TransferText {
         }
         // A trailing version label is common without brackets. Do not classify
         // natural titles such as "Live Forever" or "Cover Me" as versions.
-        let trailing = #"(?i)\s+(remix|ремикс|live|acoustic|instrumental|karaoke|cover|sped\s*up|nightcore|slowed(?:\s*[+&]\s*reverb)?|remaster(?:ed)?(?:\s+\d{4})?|radio\s+edit|extended|demo)\s*$"#
+        let trailing = #"(?i)\s+(remix|ремикс|live|acoustic|instrumental|karaoke|cover|sped\s*up|speed\s*up|nightcore|slowed(?:\s*[+&]\s*reverb)?|remaster(?:ed)?(?:\s+\d{4})?|radio\s+edit|extended|demo)\s*$"#
         if let r = core.range(of: trailing, options: .regularExpression), !core[..<r.lowerBound].trimmingCharacters(in: .whitespaces).isEmpty {
             sections.append(String(core[r])); core.removeSubrange(r)
         }
@@ -137,6 +140,7 @@ struct TransferMetadata: Sendable {
         let artist: String
         let credits: [String]
         let embedded: Bool
+        let looseSeparator: Bool
     }
     let id: String
     let rawTitle: String
@@ -151,23 +155,34 @@ struct TransferMetadata: Sendable {
         let seconds = (row["duration"] as? NSNumber)?.doubleValue
         duration = seconds.flatMap { $0.isFinite && $0 > 0 && $0 < 86_400 ? $0 : nil }
         isrc = TransferText.isrc(row["isrc"] as? String)
-        var pairs: [(String,String,Bool)] = [(rawTitle,rawArtist,false)]
-        for field in ["performer","artist_credit","metadata_artist"] {
-            if let credit = row[field] as? String, !credit.isEmpty { pairs.append((rawTitle,credit,false)) }
+        var recordingTitle = TransferText.stripAudioExtension(rawTitle)
+        if let version = row["version"] as? String, !TransferText.key(version).isEmpty,
+           !TransferText.key(recordingTitle).contains(TransferText.key(version)) {
+            recordingTitle += " (" + version + ")"
         }
-        for divider in [" - "," — "," – "," | "," : "] {
-            if let r = rawTitle.range(of: divider) {
-                let a = String(rawTitle[..<r.lowerBound]), b = String(rawTitle[r.upperBound...])
-                if !a.isEmpty, !b.isEmpty { pairs.append((b,a,true)); pairs.append((a,b,true)) }
-                break
-            }
+        var pairs: [(String,String,Bool,Bool)] = [(recordingTitle,rawArtist,false,false)]
+        for field in ["performer","artist_credit","metadata_artist"] {
+            if let credit = row[field] as? String, !credit.isEmpty { pairs.append((recordingTitle,credit,false,false)) }
+        }
+        // Uploaders often omit spaces around a dash (A4–Офишлбывший).
+        // Keep the unsplit title as the main variant. Tight separators are
+        // accepted only on exact title + artist evidence, never fuzzy guesses.
+        let divider = try! NSRegularExpression(pattern: #"\s+[-‐‑–—−|:]\s+|[-‐‑–—−]"#)
+        let ns = NSRange(recordingTitle.startIndex..., in: recordingTitle)
+        for match in divider.matches(in: recordingTitle, range: ns).prefix(6) {
+            guard let r = Range(match.range, in: recordingTitle) else { continue }
+            let a = String(recordingTitle[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+            let b = String(recordingTitle[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+            let spaced = recordingTitle[r].first?.isWhitespace == true && recordingTitle[r].last?.isWhitespace == true
+            guard !a.isEmpty, !b.isEmpty else { continue }
+            pairs.append((b,a,true,!spaced)); pairs.append((a,b,true,!spaced))
         }
         var seen = Set<String>()
-        variants = pairs.compactMap { title,artist,embedded in
+        variants = pairs.compactMap { title,artist,embedded,loose in
             let t = TransferText.title(title), a = TransferText.key(artist)
             guard !t.core.isEmpty, !a.isEmpty, a != TransferText.key("Исполнитель не указан"),
                   seen.insert(t.core + "|" + a + "|" + t.versions.sorted().joined()).inserted else { return nil }
-            return Variant(title: t, artist: a, credits: TransferText.artists(artist), embedded: embedded)
+            return Variant(title: t, artist: a, credits: TransferText.artists(artist), embedded: embedded, looseSeparator: loose)
         }
     }
 }
@@ -201,6 +216,10 @@ enum TransferSimilarity {
                         if x == y, i == 0 || j == 0 { artistExact = true }
                         if i == 0, j == 0 { primary = value }
                     }
+                }
+                if a.looseSeparator || b.looseSeparator {
+                    guard artistExact, a.title.core == b.title.core ||
+                          TransferText.compact(a.title.core) == TransferText.compact(b.title.core) else { continue }
                 }
                 let hardA = a.title.versions.subtracting(["remaster"]), hardB = b.title.versions.subtracting(["remaster"])
                 var versionConflict = hardA != hardB
