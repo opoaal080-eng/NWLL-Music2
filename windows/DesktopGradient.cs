@@ -54,20 +54,24 @@ public partial class MainWindow
     }
     readonly System.Collections.Generic.List<Track> sessionRecent=new();
     string recentOwner="";
-    void UpdateRecentOnTrackChange(){if(IsDesignPreview||Current==null)return;EnsureRecentOwner();var current=Current;sessionRecent.RemoveAll(t=>t.id==current.id);sessionRecent.Insert(0,current);if(sessionRecent.Count>6)sessionRecent.RemoveRange(6,sessionRecent.Count-6);_=RefreshDesktopRecent();}
-    void EnsureRecentOwner(){if(recentOwner!=account){recentOwner=account;sessionRecent.Clear();}}
+    readonly System.Collections.Generic.List<Track> recentDisk=new();
+    string renderedRecentSignature="";
+    void UpdateRecentOnTrackChange(){if(IsDesignPreview||Current==null)return;EnsureRecentOwner();var current=Current;sessionRecent.RemoveAll(t=>t.id==current.id);sessionRecent.Insert(0,current);if(sessionRecent.Count>6)sessionRecent.RemoveRange(6,sessionRecent.Count-6);RenderDesktopRecent(sessionRecent.Concat(recentDisk).DistinctBy(t=>t.id).Take(6));_=RefreshDesktopRecent();}
+    void EnsureRecentOwner(){if(recentOwner!=account){recentOwner=account;sessionRecent.Clear();recentDisk.Clear();renderedRecentSignature="";DesktopRecentTracks.Children.Clear();DesktopRecentSection.Visibility=Visibility.Collapsed;}}
     async System.Threading.Tasks.Task RefreshDesktopRecent()
     {
         if(IsDesignPreview||DesktopRecentTracks==null)return;
         EnsureRecentOwner();string owner=account;var history=await GetIdentity();
         if(account!=owner||backgroundOnly)return;
-        var tracks=sessionRecent.Concat(history.OrderByDescending(v=>v.Started).Select(v=>v.Track)).DistinctBy(v=>v.id).Take(6).ToList();
+        recentDisk.Clear();recentDisk.AddRange(history.OrderByDescending(v=>v.Started).Select(v=>v.Track).DistinctBy(t=>t.id).Take(6));
+        var tracks=sessionRecent.Concat(recentDisk).DistinctBy(v=>v.id).Take(6).ToList();
         RenderDesktopRecent(tracks);
     }
     void RenderDesktopRecent(System.Collections.Generic.IEnumerable<Track> tracks)
     {
+        var entries=tracks.Take(6).ToList();string signature=string.Join("|",entries.Select(t=>t.id));if(!IsDesignPreview&&signature==renderedRecentSignature)return;renderedRecentSignature=signature;
         DesktopRecentTracks.Children.Clear();
-        foreach(var track in tracks.Take(6))
+        foreach(var track in entries)
         {
             var card=new StackPanel{Width=160,Margin=new Thickness(0,0,16,16)};
             // A square artwork host is the sole anchor for the ellipsis.

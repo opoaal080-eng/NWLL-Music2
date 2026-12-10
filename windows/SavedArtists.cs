@@ -73,18 +73,7 @@ public partial class MainWindow {
  }
  async Task OpenDesktopArtists(){
   if(account.Length==0){Login();return;}
-  await SyncDesktopArtists();
-  var panel=new StackPanel();panel.Children.Add(Label("Избранные исполнители"));
-  if(desktopArtists.Count==0)panel.Children.Add(Label("Добавляй артистов из их профилей"));
-  var owner=account;var window=Sheet("Исполнители",panel);
-  foreach(string name in desktopArtists.ToList()){
-   var row=new DockPanel{Margin=new Thickness(0,3,0,3)};
-   var remove=new Button{Content="Убрать",MinWidth=86};DockPanel.SetDock(remove,System.Windows.Controls.Dock.Right);
-   remove.Click+=async(_,_)=>{if(owner!=account)return;if(IsDesktopArtistSaved(name))await Guard(()=>ToggleDesktopArtist(name));if(!IsDesktopArtistSaved(name))panel.Children.Remove(row);};
-   row.Children.Add(remove);
-   var open=new Button{Content=name,HorizontalContentAlignment=HorizontalAlignment.Left};
-   open.Click+=async(_,_)=>{if(owner!=account)return;window.Close();await Guard(()=>ArtistProfile(name));};
-   row.Children.Add(open);panel.Children.Add(row);
-  }
+  RestoreDesktopArtists();Show("Исполнители");RenderArtistDirectory(desktopArtists.ToList());
+  var owner=account;await SyncDesktopArtists();if(owner==account&&screen=="Исполнители")RenderArtistDirectory(desktopArtists.ToList());
  }
 }

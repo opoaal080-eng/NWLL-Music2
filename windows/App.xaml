@@ -366,15 +366,6 @@
     </Grid>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
-  <Style x:Key="MiniSeekStyle" TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
-    <Grid MinWidth="60"><Track x:Name="PART_Track" Height="20" VerticalAlignment="Center" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{Binding Value,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" IsDirectionReversed="{TemplateBinding IsDirectionReversed}">
-     <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Grid Background="Transparent"><Border Height="2" VerticalAlignment="Center" Background="#80FFFFFF" CornerRadius="1"/></Grid></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
-     <Track.Thumb><Thumb Width="8" Height="16"><Thumb.Template><ControlTemplate TargetType="Thumb"><Grid Background="Transparent"><Ellipse x:Name="Dot" Width="6" Height="6" Fill="#B0FFFFFF" Opacity=".55"/></Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Dot" Property="Opacity" Value="1"/></Trigger><Trigger Property="IsDragging" Value="True"><Setter TargetName="Dot" Property="Opacity" Value="1"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
-     <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Grid Background="Transparent"><Border Height="2" VerticalAlignment="Center" Background="#22FFFFFF" CornerRadius="1"/></Grid></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
-    </Track></Grid>
-   </ControlTemplate></Setter.Value></Setter>
-  </Style>
   <Style TargetType="ScrollBar">
    <Setter Property="Width" Value="12"/><Setter Property="Background" Value="Transparent"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">

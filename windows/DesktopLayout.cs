@@ -107,6 +107,7 @@ public partial class MainWindow
         SetupSearchProviders();
         CreatePlaylistDirectory();
         CreateIPhoneLibrary();
+        SetupArtistWorkspace();
         CreateQueuePane();
         CreateSettingsPane();
         CreateProfilePane();
@@ -359,7 +360,7 @@ public partial class MainWindow
             Content = NightwellIcons.Draw("back", 21), Style = (Style)FindResource("IconButton"),
             Visibility = Visibility.Collapsed, ToolTip = "Назад к плейлистам", Margin = new Thickness(0, 0, 9, 0)
         };
-        libraryBackButton.Click += (_, _) => Show("Плейлисты");
+        libraryBackButton.Click += (_, _) => {if(screen=="Исполнитель")ReturnFromArtist();else if(screen=="Исполнители")Show("Медиатека");else Show("Плейлисты");};
         if (Library.Children.OfType<Grid>().FirstOrDefault(g => Grid.GetRow(g) == 0) is Grid headingArea)
         {
             if (headingArea.ColumnDefinitions.Count == 2)
@@ -377,6 +378,7 @@ public partial class MainWindow
     async Task OpenPlaylistAsync(Playlist chosen)
     {
         CloseDesktopPanes();
+        UpdateArtistWorkspace(chosen.name);
         UpdateIPhoneLibrary(chosen.name);
         AnimateNavigation(chosen.name);
         playlist = chosen.id;
@@ -411,16 +413,17 @@ public partial class MainWindow
     {
         CloseDesktopPanes();
         UpdateIPhoneLibrary(next);
+        UpdateArtistWorkspace(next);
         AnimateNavigation(next);
         if (playlistDirectory != null)
         {
-            Tracks.Visibility=next=="Плейлисты"||next=="Медиатека"?Visibility.Collapsed:Visibility.Visible;
+            Tracks.Visibility=next=="Плейлисты"||next=="Медиатека"||next=="Исполнители"?Visibility.Collapsed:Visibility.Visible;
             if(EmptyStateTitle.Parent is StackPanel empty&&next=="Плейлисты")empty.Visibility=Visibility.Collapsed;
             playlistDirectory.Visibility = next == "Плейлисты" ? Visibility.Visible : Visibility.Collapsed;
             if (next == "Плейлисты") playlistDirectory.ItemsSource = playlists.ToList();
         }
         if (libraryBackButton != null)
-            libraryBackButton.Visibility = playlist.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            libraryBackButton.Visibility = playlist.Length > 0||next is "Исполнитель" or "Исполнители" ? Visibility.Visible : Visibility.Collapsed;
         LibraryCount.Visibility = next is "Плейлисты" or "Медиатека" ? Visibility.Collapsed : Visibility.Visible;
         if (next == "Плейлисты")
         {

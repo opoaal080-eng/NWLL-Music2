@@ -123,8 +123,8 @@ public partial class MainWindow {
    foreach(var track in value.GetProperty("queue").EnumerateArray().Take(70)){
     var title=(track.GetProperty("artist").GetString()??"")+" · "+(track.GetProperty("title").GetString()??"");
     var id=track.GetProperty("id").GetString()??"";
-    if(TogetherMayControl)togetherPanel.Children.Add(TogetherButton("▶ "+title,()=>_=TogetherCommand("track",id)));
-    else togetherPanel.Children.Add(TogetherText(title));
+    if(TogetherMayControl){var action=TogetherButton(title,()=>_=TogetherCommand("track",id));action.Content=TrackIndicatorLabel(id,title);togetherPanel.Children.Add(action);}
+    else togetherPanel.Children.Add(TrackIndicatorLabel(id,title));
    }
   }
   togetherPanel.Children.Add(TogetherButton("Покинуть комнату",()=>_=TogetherLeave()));

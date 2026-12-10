@@ -148,17 +148,7 @@ public partial class MainWindow {
  async Task ArtistProfile(string credit){
   var names=Regex.Split(credit,@"\s*(?:,|&|feat\.?|ft\.?| x | / )\s*",RegexOptions.IgnoreCase).Where(x=>x.Length>0).ToArray();
   if(names.Length>1){var panel=new StackPanel{Margin=new Thickness(22)};var window=Sheet("Выбери исполнителя",panel,320);foreach(var name in names){var b=new Button{Content=name};b.Click+=async(_,_)=>{window.Close();await Guard(()=>ArtistProfile(name));};panel.Children.Add(b);}return;}
-  var response=await api.Request("api/artists/profile?name="+Uri.EscapeDataString(credit));
-  Show("Исполнитель");Heading.Text=credit;shown=ParseTracks(response);Tracks.ItemsSource=shown;
-  var profilePanel=new StackPanel{Margin=new Thickness(22)};
-  var picture=new Image{Height=240,Stretch=Stretch.Uniform,Visibility=Visibility.Collapsed};
-  profilePanel.Children.Add(picture);profilePanel.Children.Add(Label(credit));
-  var saveArtist=new Button{Content=IsDesktopArtistSaved(credit)?"Убрать из коллекции":"Добавить в коллекцию"};
-  saveArtist.Click+=async(_,_)=>{await Guard(()=>ToggleDesktopArtist(credit));saveArtist.Content=IsDesktopArtistSaved(credit)?"Убрать из коллекции":"Добавить в коллекцию";};
-  profilePanel.Children.Add(saveArtist);Sheet("Исполнитель",profilePanel,400);
-  if(response.TryGetProperty("artist",out var artist)&&artist.TryGetProperty("image_url",out var image)&&image.ValueKind==JsonValueKind.String&&Uri.TryCreate(image.GetString(),UriKind.Absolute,out var uri)&&uri.Scheme=="https"){
-   try{var bytes=await artworkHTTP.GetByteArrayAsync(uri);var bitmap=await Task.Run(()=>{using var stream=new MemoryStream(bytes);var b=new BitmapImage();b.BeginInit();b.CacheOption=BitmapCacheOption.OnLoad;b.DecodePixelWidth=480;b.StreamSource=stream;b.EndInit();b.Freeze();return b;});picture.Source=bitmap;picture.Visibility=Visibility.Visible;}catch{}
-  }
+  await OpenArtistWorkspace(credit);
  }
  async Task BrowsePlaylists(bool daily,string query=""){
   var response=await api.Request(daily?"api/daily-public-playlists":"api/community-playlists?q="+Uri.EscapeDataString(query)+"&limit=30");
