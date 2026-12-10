@@ -15,9 +15,16 @@ public partial class MainWindow
     Brush DesktopGradient()
     {
         if(desktopGradient==null)desktopGradient=new LinearGradientBrush{
-            StartPoint=new Point(.12,0),EndPoint=new Point(.88,1),
-            GradientStops=new GradientStopCollection{new GradientStop(Color.FromRgb(25,35,52),0),new GradientStop(Color.FromRgb(18,23,34),.48),new GradientStop(Color.FromRgb(9,12,17),1)}};
+            StartPoint=new Point(.08,0),EndPoint=new Point(.92,1),ColorInterpolationMode=ColorInterpolationMode.ScRgbLinearInterpolation,
+            GradientStops=new GradientStopCollection{new GradientStop(Color.FromRgb(25,35,52),0),new GradientStop(Color.FromRgb(23,31,45),.23),new GradientStop(Color.FromRgb(18,23,34),.50),new GradientStop(Color.FromRgb(12,16,24),.78),new GradientStop(Color.FromRgb(9,12,17),1)}};
         return desktopGradient;
+    }
+    UIElement GradientDither(){
+        const int size=128;var random=new Random(6248);var pixels=new byte[size*size*4];
+        for(int p=0;p<pixels.Length;p+=4){byte a=(byte)random.Next(0,4);byte v=random.Next(2)==0?(byte)0:(byte)255;pixels[p]=pixels[p+1]=pixels[p+2]=v;pixels[p+3]=a;}
+        var image=BitmapSource.Create(size,size,96,96,PixelFormats.Bgra32,null,pixels,size*4);image.Freeze();
+        var brush=new ImageBrush(image){TileMode=TileMode.Tile,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(0,0,size,size),Stretch=Stretch.Fill};brush.Freeze();
+        var layer=new Border{Background=brush,IsHitTestVisible=false};RenderOptions.SetBitmapScalingMode(layer,BitmapScalingMode.NearestNeighbor);return layer;
     }
     static Color BlendDesktop(Color a,Color b,double factor)
     {
@@ -46,10 +53,11 @@ public partial class MainWindow
             Color Pick(int k)=>Color.FromRgb((byte)(red[k]/weights[k]*255),(byte)(green[k]/weights[k]*255),(byte)(blue[k]/weights[k]*255));
             if(weights[first]>.25){desktopAccent=Pick(first);desktopAccent2=second>=0&&weights[second]>.25?Pick(second):desktopAccent;}
         }catch{}
-        Ribbon.SetPalette(desktopAccent,desktopAccent2);Ribbon.Opacity=.32;
+        Ribbon.SetPalette(desktopAccent,desktopAccent2);Ribbon.Opacity=.22;
         var gradient=(LinearGradientBrush)DesktopGradient();
         var dark=Color.FromRgb(10,13,20);
-        var colors=new[]{BlendDesktop(dark,desktopAccent,.38),BlendDesktop(dark,desktopAccent2,.17),Color.FromRgb(8,10,15)};
+        var top=BlendDesktop(dark,desktopAccent,.38);var middle=BlendDesktop(dark,desktopAccent2,.17);var bottom=Color.FromRgb(8,10,15);
+        var colors=new[]{top,BlendDesktop(top,middle,.35),middle,BlendDesktop(middle,bottom,.65),bottom};
         for(int i=0;i<colors.Length;i++)gradient.GradientStops[i].BeginAnimation(GradientStop.ColorProperty,new ColorAnimation(colors[i],TimeSpan.FromMilliseconds(650)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseInOut}});
     }
     readonly System.Collections.Generic.List<Track> sessionRecent=new();

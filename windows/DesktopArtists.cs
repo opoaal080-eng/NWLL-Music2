@@ -57,6 +57,7 @@ public partial class MainWindow
   if(artistHero!=null)artistHero.Visibility=next=="Исполнитель"?Visibility.Visible:Visibility.Collapsed;
   if(artistDirectory!=null)artistDirectory.Visibility=next=="Исполнители"?Visibility.Visible:Visibility.Collapsed;
   if(next=="Исполнители"&&EmptyStateTitle.Parent is StackPanel empty)empty.Visibility=Visibility.Collapsed;
+  Heading.Visibility=next=="Исполнитель"?Visibility.Collapsed:Visibility.Visible;
   if(next=="Исполнитель"||next=="Исполнители")CollectionActions.Visibility=Visibility.Collapsed;
  }
  void ReturnFromArtist(){if(artistPrevious=="Исполнители")_=Guard(OpenDesktopArtists);else Show(artistPrevious);}

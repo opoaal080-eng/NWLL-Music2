@@ -56,7 +56,7 @@ public partial class MainWindow
         existing.Margin = new Thickness(0);
         desktopWorkspace = existing;
         SetupIPhoneDock(existing);
-        if(glassScene!=null){existing.Children.Remove(glassScene);Grid.SetRowSpan(glassScene,1);Grid.SetColumnSpan(glassScene,2);desktopShell.Children.Insert(0,glassScene);}
+        if(glassScene!=null){existing.Children.Remove(glassScene);Grid.SetRowSpan(glassScene,1);Grid.SetColumnSpan(glassScene,2);desktopShell.Children.Insert(0,glassScene);var dither=GradientDither();Grid.SetColumnSpan(dither,2);desktopShell.Children.Insert(1,dither);}
         Grid.SetColumn(existing, 1);
         desktopShell.Children.Add(existing);
         Content = desktopShell;
@@ -424,7 +424,7 @@ public partial class MainWindow
         }
         if (libraryBackButton != null)
             libraryBackButton.Visibility = playlist.Length > 0||next is "Исполнитель" or "Исполнители" ? Visibility.Visible : Visibility.Collapsed;
-        LibraryCount.Visibility = next is "Плейлисты" or "Медиатека" ? Visibility.Collapsed : Visibility.Visible;
+        LibraryCount.Visibility = next is "Плейлисты" or "Медиатека" or "Исполнители" or "Исполнитель" ? Visibility.Collapsed : Visibility.Visible;
         if (next == "Плейлисты")
         {
             CollectionActions.Content = NightwellIcons.Draw("more", 20);

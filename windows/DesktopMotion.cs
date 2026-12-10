@@ -16,6 +16,8 @@ internal static class DesktopMotion
  internal static void Register(){
   EventManager.RegisterClassHandler(typeof(ButtonBase),UIElement.PreviewMouseLeftButtonDownEvent,new MouseButtonEventHandler((s,e)=>{if(s is Button b)Pulse(b,.96);}),true);
   EventManager.RegisterClassHandler(typeof(ButtonBase),UIElement.PreviewMouseLeftButtonUpEvent,new MouseButtonEventHandler((s,e)=>{if(s is Button b)Pulse(b,1);}),true);
+  EventManager.RegisterClassHandler(typeof(ButtonBase),UIElement.MouseEnterEvent,new MouseEventHandler((s,e)=>{if(s is Button b&&!b.IsPressed)Pulse(b,1.015);}),true);
+  EventManager.RegisterClassHandler(typeof(ButtonBase),UIElement.LostMouseCaptureEvent,new MouseEventHandler((s,e)=>{if(s is Button b)Pulse(b,b.IsMouseOver?1.015:1);}),true);
   EventManager.RegisterClassHandler(typeof(ButtonBase),UIElement.MouseLeaveEvent,new MouseEventHandler((s,e)=>{if(s is Button b)Pulse(b,1);}),true);
   EventManager.RegisterClassHandler(typeof(ContextMenu),ContextMenu.OpenedEvent,new RoutedEventHandler((s,e)=>{if(s is ContextMenu menu)Reveal(menu,180);}));
   EventManager.RegisterClassHandler(typeof(Window),FrameworkElement.LoadedEvent,new RoutedEventHandler((s,e)=>{if(s is Window w&&w is not MainWindow&&w.Content is FrameworkElement content)Reveal(content,220);}));
@@ -56,7 +58,7 @@ public sealed class DesktopPlayingIndicator:FrameworkElement
  }
  static void Changed(DependencyObject d,DependencyPropertyChangedEventArgs e)=>((DesktopPlayingIndicator)d).Update();
  void Update(){if(IsLoaded&&IsVisible&&Active&&Audible&&SystemParameters.ClientAreaAnimation)timer.Start();else timer.Stop();AutomationProperties.SetName(this,Active?(Audible?"Сейчас играет":"На паузе"):"");InvalidateVisual();}
- protected override void OnRender(DrawingContext dc){base.OnRender(dc);if(!Active)return;double w=ActualWidth/7.5,h=ActualHeight;var brush=Brushes.White;var outline=new Pen(new SolidColorBrush(Color.FromArgb(180,0,0,0)),1);for(int i=0;i<4;i++){double height=h*(Audible&&SystemParameters.ClientAreaAnimation?.25+.65*Math.Abs(Math.Sin(Environment.TickCount64/180.0+i*1.1)):.28);dc.DrawRoundedRectangle(brush,outline,new Rect(i*w*2,(h-height)/2,w,height),w/2,w/2);}}
+ protected override void OnRender(DrawingContext dc){base.OnRender(dc);if(!Active)return;double w=ActualWidth/7.5,h=ActualHeight;var brush=Brushes.White;var outline=new Pen(new SolidColorBrush(Color.FromArgb(180,0,0,0)),1);for(int i=0;i<4;i++){double height=h*(Audible&&SystemParameters.ClientAreaAnimation ? .25+.65*Math.Abs(Math.Sin(Environment.TickCount64/180.0+i*1.1)):.28);dc.DrawRoundedRectangle(brush,outline,new Rect(i*w*2,(h-height)/2,w,height),w/2,w/2);}}
 }
 public partial class MainWindow
 {

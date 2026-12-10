@@ -66,7 +66,7 @@ public partial class MainWindow {
   var samplePixels=new byte[32*32*4];for(int i=0;i<samplePixels.Length;i+=4){samplePixels[i]=25;samplePixels[i+1]=15;samplePixels[i+2]=185;samplePixels[i+3]=255;}
   SetDesktopArtworkGradient(BitmapSource.Create(32,32,96,96,PixelFormats.Bgra32,null,samplePixels,128));
   if(desktopAccent.R<=desktopAccent.B)throw new InvalidOperationException("Artwork gradient ignored saturated album colors");
-  if(desktopShell?.Background is not LinearGradientBrush||desktopSidebar?.Background!=Brushes.Transparent||glassScene?.Parent!=desktopShell)throw new InvalidOperationException("Desktop gradient must be continuous");
+  if(desktopShell?.Background is not LinearGradientBrush smooth||smooth.GradientStops.Count!=5||smooth.ColorInterpolationMode!=ColorInterpolationMode.ScRgbLinearInterpolation||desktopSidebar?.Background!=Brushes.Transparent||glassScene?.Parent!=desktopShell)throw new InvalidOperationException("Desktop gradient must be continuous and smooth");
   if(desktopSidebar.BorderThickness!=new Thickness(0)||Dock.BorderThickness!=new Thickness(0)||DesktopHomeScroll.OpacityMask is not LinearGradientBrush)throw new InvalidOperationException("Desktop seams must fade without hard borders");
   if(LyricsSmallCover.Width<228)throw new InvalidOperationException("Lyrics artwork is too small");
   SetKaraoke(true);

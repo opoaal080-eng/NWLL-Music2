@@ -17,7 +17,7 @@ public sealed class RibbonScene:FrameworkElement {
  public RibbonScene(){
   IsHitTestVisible=false;
   for(int i=0;i<3;i++){
-   glows[i]=new RadialGradientBrush();glows[i].GradientStops.Add(new GradientStop(first,0));glows[i].GradientStops.Add(new GradientStop(Color.FromArgb(0,first.R,first.G,first.B),1));
+   glows[i]=new RadialGradientBrush{ColorInterpolationMode=ColorInterpolationMode.ScRgbLinearInterpolation};foreach(double offset in new[]{0.0,.22,.46,.70,.87,1.0})glows[i].GradientStops.Add(new GradientStop(Colors.Transparent,offset));
    silk[i]=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.3,1)};
    foreach(var offset in new[]{0.0,.24,.52,.75,1.0})silk[i].GradientStops.Add(new GradientStop(Colors.Transparent,offset));
   }
@@ -45,7 +45,7 @@ public sealed class RibbonScene:FrameworkElement {
   dc.PushClip(new RectangleGeometry(new Rect(0,0,w,h)));
   dc.PushOpacity(Focused?.70:1);
   for(int i=0;i<3;i++){
-   Color color=i==1?second:first;var glow=glows[i];glow.GradientStops[0].Color=Alpha(color,210);glow.GradientStops[1].Color=Alpha(color,0);
+   Color color=i==1?second:first;var glow=glows[i];for(int j=0;j<glow.GradientStops.Count;j++){double p=glow.GradientStops[j].Offset;double fade=1-p*p*(3-2*p);glow.GradientStops[j].Color=Alpha(color,(int)Math.Round(180*fade));}
    double x=EdgeOnly?(i==0?.15+.18*Math.Sin(t):i==1?.76+.16*Math.Cos(t*.7):.5):(i==0?-.06+.06*Math.Sin(t):i==1?1.06+.06*Math.Cos(t*.7):.5+.25*Math.Sin(t*.5));
    double y=EdgeOnly?-.13+.12*Math.Cos(t*.7+i):(i==2?1.12:.45+.32*Math.Sin(t*.6+i));
    double radiusX=w*(EdgeOnly?.49:i==2?.59:.54),radiusY=h*(EdgeOnly?.62:i==2?.62:.87);
