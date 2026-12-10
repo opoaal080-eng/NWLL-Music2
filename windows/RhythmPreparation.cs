@@ -17,7 +17,7 @@ public partial class MainWindow
         if(preparedRhythmKey!=RhythmPreparationKey()||Environment.TickCount64-preparedRhythmAt>120000){preparedRhythm=null;return null;}
         var ready=preparedRhythm;preparedRhythm=null;lastRhythmPreparation=0;
         var recent=mixRecent.TakeLast(12).Append(currentID).ToHashSet();
-        return ready?.Where(t=>!recent.Contains(t.id)&&!hiddenTracks.Contains(t.id)).ToList();
+        return ready?.Where(t=>!recent.Contains(t.id)&&!hiddenTracks.Contains(t.id)&&!ArtistBlocked(t)).ToList();
     }
     async Task PrepareRhythm()
     {
@@ -34,7 +34,7 @@ public partial class MainWindow
             if(holidayEnabled)ready=await SeasonalTracks(exclude,true);
             else{
                 var result=await api.Request(WaveRoute+"?mix="+Guid.NewGuid().ToString("N")+WaveQuery+"&exclude="+Uri.EscapeDataString(string.Join(',',exclude)),cancellation:budget.Token);
-                ready=ParseTracks(result).Where(t=>!exclude.Contains(t.id)&&!hiddenTracks.Contains(t.id)).ToList();
+                ready=ParseTracks(result).Where(t=>!exclude.Contains(t.id)&&!hiddenTracks.Contains(t.id)&&!ArtistBlocked(t)).ToList();
             }
             if(key!=RhythmPreparationKey()||mixing||offlineRhythm||ready.Count==0)return;
             preparedRhythm=ready;preparedRhythmKey=key;preparedRhythmAt=Environment.TickCount64;

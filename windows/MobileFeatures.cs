@@ -146,7 +146,7 @@ public partial class MainWindow {
  async void SearchPlaylistsClick(object sender,RoutedEventArgs e)=>await Guard(()=>BrowsePlaylists(false,SearchBox.Text));
  async void SearchArtistsClick(object sender,RoutedEventArgs e)=>await Guard(async()=>{var response=await api.Request("api/artists?q="+Uri.EscapeDataString(SearchBox.Text)+"&limit=30");var panel=new StackPanel{Margin=new Thickness(24)};var window=Sheet("Исполнители",panel);foreach(var artist in response.GetProperty("artists").EnumerateArray()){string name=artist.GetProperty("name").GetString()!;var b=new Button{Content=name};b.Click+=async(_,_)=>{window.Close();await Guard(()=>ArtistProfile(name));};panel.Children.Add(b);}});
  async Task ArtistProfile(string credit){
-  var names=Regex.Split(credit,@"\s*(?:,|&|feat\.?|ft\.?| x | / )\s*",RegexOptions.IgnoreCase).Where(x=>x.Length>0).ToArray();
+  var names=ArtistCredits(credit).DistinctBy(ArtistKey).ToArray();
   if(names.Length>1){var panel=new StackPanel{Margin=new Thickness(22)};var window=Sheet("Выбери исполнителя",panel,320);foreach(var name in names){var b=new Button{Content=name};b.Click+=async(_,_)=>{window.Close();await Guard(()=>ArtistProfile(name));};panel.Children.Add(b);}return;}
   await OpenArtistWorkspace(credit);
  }

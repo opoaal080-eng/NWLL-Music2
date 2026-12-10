@@ -262,11 +262,11 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
    var next=warmed??new List<Track>();
    if(next.Count==0){var response=await api.Request(WaveRoute+"?mix="+nonce+WaveQuery+
       "&exclude="+Uri.EscapeDataString(string.Join(',',exclude)));
-      next=ParseTracks(response).Where(t=>t.id!=currentID&&!hiddenTracks.Contains(t.id)).ToList();}
+      next=ParseTracks(response).Where(t=>t.id!=currentID&&!hiddenTracks.Contains(t.id)&&!ArtistBlocked(t)).ToList();}
    if(next.Count==0 && currentID.Length>0){
     var response=await api.Request(WaveRoute+"?mix="+nonce+WaveQuery+
        "&exclude="+Uri.EscapeDataString(currentID));
-    next=ParseTracks(response).Where(t=>t.id!=currentID).ToList();
+    next=ParseTracks(response).Where(t=>t.id!=currentID&&!hiddenTracks.Contains(t.id)&&!ArtistBlocked(t)).ToList();
    }
    if(next.Count==0){
     HomeWaveNote.Text="Новых треков пока нет. Попробуй чуть позже.";
@@ -360,7 +360,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
  async void PreviousClick(object sender,RoutedEventArgs e){ClearSmartRepeat();ResetTransportRamp();if(roomCode.Length>0){await Guard(()=>RoomCommand("previous"));return;}if(Current==null)return;long now=Environment.TickCount64;if(audioTime>3000&&!(previousID==currentID&&now-lastPrevious<3000)){lastPrevious=now;previousID=currentID;_=AudioCommand(()=>player.Time=0);return;}previousID="";index=(index-1+queue.Count)%queue.Count;PlayCurrent();}
  void Advance(){if(nextPreparing||queue.Count==0)return;if(ConsumeSmartRepeat()||repeat==2){PlayCurrent();return;}if(offlineRhythm&&index+1>=queue.Count){index=0;PlayCurrent();return;}if(wave&&index+1>=queue.Count){_=Refill(true);return;}if(shuffle&&queue.Count>1)index=(index+Random.Shared.Next(1,queue.Count))%queue.Count;else if(index+1<queue.Count)index++;else if(repeat==1)index=0;else return;PlayCurrent();}
  long lastRefillAt;
- async Task Refill(bool advanceIfWaiting=false){if(!advanceIfWaiting&&Environment.TickCount64-lastRefillAt<6000)return;if(refilling||!wave||offlineRhythm||(account.Length==0&&!holidayWaveActive))return;refilling=true;lastRefillAt=Environment.TickCount64;var expectedQueue=queue;await Guard(async()=>{if(holidayWaveActive){var festiveFresh=await SeasonalTracks(queue.Select(t=>t.id),false);if(!ReferenceEquals(queue,expectedQueue)||!wave||offlineRhythm)return;queue.AddRange(festiveFresh);if(advanceIfWaiting&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}else if(festiveFresh.Count==0)Status.Text="Новые новогодние треки пока не найдены.";return;}var exclude=string.Join(',',queue.TakeLast(150).Select(t=>t.id));var value=await api.Request(WaveRoute+"?"+WaveQuery.TrimStart('&')+"&exclude="+Uri.EscapeDataString(exclude));var ids=queue.Select(t=>t.id).ToHashSet();var fresh=ParseTracks(value).Where(t=>!ids.Contains(t.id)).ToList();if(!ReferenceEquals(queue,expectedQueue)||!wave||offlineRhythm)return;queue.AddRange(fresh);if(advanceIfWaiting&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}});refilling=false;}
+ async Task Refill(bool advanceIfWaiting=false){if(!advanceIfWaiting&&Environment.TickCount64-lastRefillAt<6000)return;if(refilling||!wave||offlineRhythm||(account.Length==0&&!holidayWaveActive))return;refilling=true;lastRefillAt=Environment.TickCount64;var expectedQueue=queue;await Guard(async()=>{if(holidayWaveActive){var festiveFresh=await SeasonalTracks(queue.Select(t=>t.id),false);if(!ReferenceEquals(queue,expectedQueue)||!wave||offlineRhythm)return;queue.AddRange(festiveFresh);if(advanceIfWaiting&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}else if(festiveFresh.Count==0)Status.Text="Новые новогодние треки пока не найдены.";return;}var exclude=string.Join(',',queue.TakeLast(150).Select(t=>t.id));var value=await api.Request(WaveRoute+"?"+WaveQuery.TrimStart('&')+"&exclude="+Uri.EscapeDataString(exclude));var ids=queue.Select(t=>t.id).ToHashSet();var fresh=ParseTracks(value).Where(t=>!ids.Contains(t.id)&&!hiddenTracks.Contains(t.id)&&!ArtistBlocked(t)).ToList();if(!ReferenceEquals(queue,expectedQueue)||!wave||offlineRhythm)return;queue.AddRange(fresh);if(advanceIfWaiting&&!nextPreparing&&index+1<queue.Count){index++;PlayCurrent();}});refilling=false;}
  async void Tick(){
   if(Current==null||sampleBusy || !await audioGate.WaitAsync(0))return;
   sampleBusy=true;
