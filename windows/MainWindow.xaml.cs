@@ -53,7 +53,7 @@ public partial class MainWindow:Window {
     });
     var state=restored.state;
     if(state==null||state.Origin!=origin)return;
-    queue=state.Queue.Where(t=>state.Account==account&&account.Length>0||restored.local.ContainsKey(t.id))
+    queue=CorrectMetadata(state.Queue).Where(t=>state.Account==account&&account.Length>0||restored.local.ContainsKey(t.id))
        .Select(t=>restored.local.GetValueOrDefault(t.id,t)).ToList();
     index=queue.FindIndex(t=>t.id==state.ID);if(index<0){queue=[];return;}
     repeat=state.Repeat;shuffle=state.Shuffle;wave=state.Wave;holidayWaveActive=state.Holiday;offlineRhythm=state.Offline;
@@ -87,7 +87,15 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
  }else {await LoadAccount();await RestorePlaybackAsync();await InitializeMobileFeatures();if(!Application.Current.Windows.OfType<Window>().Any(w=>w!=this&&w.IsVisible))ShowStartupHints();}
 }catch(Exception ex){Status.Text="Не удалось запустить плеер: "+ex.Message;if(IsDesignPreview||Environment.GetCommandLineArgs().Contains("--native-smoke")){File.WriteAllText("ui-preview-error.txt",ex.ToString());Environment.ExitCode=1;Close();}}};Closed+=(_,_)=>{if(!IsDesignPreview){CaptureIdentity();QueueSavePlayback();}timer.Stop();searchCancellation?.Cancel();lyricsCancellation?.Cancel();lifetime.Cancel();_ = Task.Run(()=>{player?.Stop();player?.Dispose();vlc?.Dispose();proxy?.Dispose();api?.Dispose();});};}
  async Task Guard(Func<Task> action){try{await action();}catch(OperationCanceledException){}catch(Exception e){Status.Text=e.Message;}}
- List<Track> ParseTracks(JsonElement json)=>json.GetProperty("tracks").Deserialize<List<Track>>()??[];
+ volatile TrackAttribution.Index metadataIndex=new(Array.Empty<Track>());
+ List<Track> ParseTracks(JsonElement json)=>CorrectMetadata(json.GetProperty("tracks").Deserialize<List<Track>>()??[]);
+ List<Track> CorrectMetadata(IEnumerable<Track> rows){var snapshot=metadataIndex;return rows.Select(snapshot.Correct).ToList();}
+ async Task<List<Track>> PrepareCatalogMetadata(List<Track> rows){
+  var client=api;var owner=account;
+  var prepared=await Task.Run(()=>{var index=new TrackAttribution.Index(rows);return (index,tracks:rows.Select(index.Correct).ToList());});
+  if(ReferenceEquals(api,client)&&owner==account)metadataIndex=prepared.index;
+  return prepared.tracks;
+ }
  // Only display a local snapshot after the server confirms the account and device.
  sealed record LibrarySnapshot(string Scope,DateTimeOffset SavedAt,List<Track> Tracks,List<string> Likes,List<Playlist> Playlists);
  long libraryLoadGeneration,lastCatalogRefreshAt=-1;
@@ -137,7 +145,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   libraryLoadGeneration++;
   lastCatalogRefreshAt=-1;lastCatalogRefreshScope="";
  }
- void ClearLibraryData(){catalog=[];likeOrder=[];likes=[];playlists=[];shown=[];ClearSavedArtistView();Tracks.ItemsSource=shown;}
+ void ClearLibraryData(){metadataIndex=new(Array.Empty<Track>());catalog=[];likeOrder=[];likes=[];playlists=[];shown=[];ClearSavedArtistView();Tracks.ItemsSource=shown;}
  async Task LoadAccount(){
   long generation=++libraryLoadGeneration;
   await Guard(async()=>{
@@ -159,7 +167,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
     var saved=await Task.Run(()=>ReadLibrarySnapshot(scope));
     if(!CurrentLoad()||account!=owner)return;
     if(saved!=null&&saved.Tracks!=null&&saved.Likes!=null&&saved.Playlists!=null){
-     catalog=saved.Tracks;likeOrder=saved.Likes;likes=likeOrder.ToHashSet();playlists=saved.Playlists;
+     catalog=await PrepareCatalogMetadata(saved.Tracks);likeOrder=saved.Likes;likes=likeOrder.ToHashSet();playlists=saved.Playlists;
      if(screen!="Поиск")Show(screen);
     }
    }
@@ -175,7 +183,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
    await Task.WhenAll(tracksTask,likesTask,playlistsTask,artistTask);
    if(!CurrentLoad()||account!=owner)return;
    if(!fresh){
-    catalog=ParseTracks(await tracksTask);lastCatalogRefreshScope=scope;lastCatalogRefreshAt=Environment.TickCount64;
+    catalog=await PrepareCatalogMetadata(ParseTracks(await tracksTask));lastCatalogRefreshScope=scope;lastCatalogRefreshAt=Environment.TickCount64;
    }
    if(ReferenceEquals(originalLikes,likeOrder)){
     likeOrder=nas!=null?nas.Favorites.ToList():(await likesTask).GetProperty("ids").Deserialize<List<string>>()??[];likes=likeOrder.ToHashSet();
@@ -502,7 +510,7 @@ player.Volume=(int)Math.Round(userVolume*100);player.EndReached+=(_,_)=>Dispatch
   if(screen=="Офлайн")Show("Офлайн");
   return Task.CompletedTask;
  }
- List<Track> ReadOffline(){Directory.CreateDirectory(OfflineRoot);var result=new List<Track>();foreach(var f in Directory.GetFiles(OfflineRoot,"*.json")){try{var t=JsonSerializer.Deserialize<Track>(File.ReadAllText(f));if(t?.LocalPath!=null&&File.Exists(t.LocalPath)&&ValidAudio(t.LocalPath))result.Add(t);}catch{}}return result;}
+ List<Track> ReadOffline(){Directory.CreateDirectory(OfflineRoot);var result=new List<Track>();foreach(var f in Directory.GetFiles(OfflineRoot,"*.json")){try{var t=JsonSerializer.Deserialize<Track>(File.ReadAllText(f));if(t?.LocalPath!=null&&File.Exists(t.LocalPath)&&ValidAudio(t.LocalPath))result.Add(metadataIndex.Correct(t));}catch{}}return result;}
  async void Import(){var selectedFiles=NightwellChrome.PickFiles(this,true,".mp3",".m4a",".aac",".flac",".wav",".ogg");if(selectedFiles.Length==0)return;await Guard(async()=>{await Task.Run(()=>{Directory.CreateDirectory(OfflineRoot);foreach(var file in selectedFiles){string id="local_"+Guid.NewGuid().ToString("N"),target=Path.Combine(OfflineRoot,id+Path.GetExtension(file));File.Copy(file,target);var t=new Track{id=id,title=Path.GetFileNameWithoutExtension(file),artist="На этом устройстве",LocalPath=target};File.WriteAllText(Path.Combine(OfflineRoot,id+".json"),JsonSerializer.Serialize(t));}});await RefreshDownloadBadges();Show("Офлайн");});}
  async Task Download(List<Track> tracks){if(downloading)return;if(account.Length==0){Login();return;}downloading=true;Directory.CreateDirectory(OfflineRoot);int added=0,skip=0,failed=0;try{foreach(var t in tracks){if(LocalAudioPath(t)!=null){skip++;continue;}if(t.source=="audius"||t.id.StartsWith("audius_",StringComparison.OrdinalIgnoreCase)){failed++;continue;}Status.Text=$"Загрузка {added+skip+failed+1} / {tracks.Count}";try{bool ready=false;for(int attempt=0;attempt<100;attempt++){var preparation=await api.Request("api/offline-export/"+t.id);string state=preparation.GetProperty("status").GetString()??"";if(state=="ready"){ready=true;break;}if(state=="error")throw new IOException(preparation.GetProperty("error").GetString());await Task.Delay(3000);}if(!ready)throw new IOException("Подготовка аудио заняла слишком много времени");using var response=await api.HTTP.GetAsync("api/offline-export/"+t.id+"?download=true",System.Net.Http.HttpCompletionOption.ResponseHeadersRead);response.EnsureSuccessStatusCode();if(response.Content.Headers.ContentType?.MediaType?.Contains("json")==true)throw new IOException("Аудио ещё не готово. Повтори загрузку.");if(response.Content.Headers.ContentLength>32*1024*1024)throw new IOException("Слишком большой файл");string target=Path.Combine(OfflineRoot,t.id+".m4a");await using(var file=File.Create(target+".tmp")){await using var input=await response.Content.ReadAsStreamAsync();byte[] buffer=new byte[16384];int count;long size=0;while((count=await input.ReadAsync(buffer))>0){size+=count;if(size>32*1024*1024)throw new IOException("Слишком большой файл");await file.WriteAsync(buffer.AsMemory(0,count));}}if(!await Task.Run(()=>ValidAudio(target+".tmp")))throw new IOException("Сервер вернул повреждённое аудио");File.Move(target+".tmp",target,true);File.WriteAllText(Path.Combine(OfflineRoot,t.id+".json"),JsonSerializer.Serialize(t with{LocalPath=target}));MarkDownloaded(t.id,true);added++;}catch{failed++;}}Status.Text=failed==0?"Успешно загружено":$"Загрузка завершена · успешно: {added} · ошибок: {failed}";}finally{downloading=false;}}
  void Login(){

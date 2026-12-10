@@ -157,7 +157,7 @@ public partial class MainWindow {
   foreach(var value in response.GetProperty("playlists").EnumerateArray()){
    var entry=value.Clone();var id=entry.GetProperty("id").GetString()!;var name=entry.GetProperty("name").GetString()!;
    var open=new Button{Content=name};panel.Children.Add(open);open.Click+=async(_,_)=>await Guard(async()=>{
-    var data=entry.TryGetProperty("tracks",out var raw)?raw.Deserialize<List<Track>>()??[]:ParseTracks(await api.Request("api/community-playlists/"+id));
+    var data=entry.TryGetProperty("tracks",out var raw)?CorrectMetadata(raw.Deserialize<List<Track>>()??[]):ParseTracks(await api.Request("api/community-playlists/"+id));
     Show(name);shown=data;Tracks.ItemsSource=data;window.Close();
    });
    var save=new Button{Content="♡ Сохранить в мои плейлисты"};panel.Children.Add(save);save.Click+=async(_,_)=>await Guard(async()=>{save.IsEnabled=false;try{await api.Request((daily?"api/daily-public-playlists/":"api/community-playlists/")+id+"/save","POST",daily?new{track_ids=entry.GetProperty("tracks").Deserialize<List<Track>>()!.Select(t=>t.id).ToArray()}:null);save.Content="Сохранено";await LoadAccount();}catch{save.IsEnabled=true;throw;}});
