@@ -106,6 +106,7 @@ public partial class MainWindow
         CreateQueuePane();
         CreateSettingsPane();
         CreateProfilePane();
+        Home.IsVisibleChanged+=(_,_)=>{if(Home.IsVisible)_=RefreshDesktopRecent();};
         CreateFamilyPane();
         UpdateSidebarSelection();
     }

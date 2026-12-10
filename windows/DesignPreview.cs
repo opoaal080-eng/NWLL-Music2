@@ -69,9 +69,9 @@ public partial class MainWindow {
   using(var karaokeDemo=JsonDocument.Parse("[{\"time\":1,\"text\":\"Тихий город\",\"words\":[{\"start\":1,\"text\":\"Тихий \"},{\"start\":2,\"text\":\"город\"}]},{\"time\":4,\"text\":\"Музыка рядом\"}]")){
    RenderDesktopKaraoke(karaokeDemo.RootElement,1.5);
    if(karaokeRows.Count!=2||karaokeActive!=0||karaokeRows[0].Words.Count!=2||karaokeRows[1].Words.Count!=2||!exactLyricRows[0]||exactLyricRows[1])throw new InvalidOperationException("Karaoke timing or line fallback failed");
-   if(!ReferenceEquals(karaokeRows[0].Words[0].Word.Foreground,Brushes.White)||ReferenceEquals(karaokeRows[0].Words[1].Word.Foreground,Brushes.White))throw new InvalidOperationException("Words must highlight at different timestamps");
+   if(karaokeRows[0].Words[0].Word.Foreground is not LinearGradientBrush firstFill||firstFill.GradientStops[1].Offset<.45||firstFill.GradientStops[1].Offset>.55||ReferenceEquals(karaokeRows[0].Words[1].Word.Foreground,Brushes.White))throw new InvalidOperationException("Words must fill progressively at different timestamps");
    RenderDesktopKaraoke(karaokeDemo.RootElement,2.1);
-   if(!ReferenceEquals(karaokeRows[0].Words[1].Word.Foreground,Brushes.White))throw new InvalidOperationException("Second word must highlight after its timestamp");
+   if(!ReferenceEquals(karaokeRows[0].Words[0].Word.Foreground,Brushes.White)||karaokeRows[0].Words[1].Word.Foreground is not LinearGradientBrush)throw new InvalidOperationException("Second word must fill after its timestamp");
    await PreviewWindow(this,"36-desktop-karaoke");
   }
   SetKaraoke(false);LyricsPanel.Visibility=Visibility.Collapsed;

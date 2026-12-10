@@ -19,6 +19,10 @@ public partial class MainWindow
     static readonly Brush FutureLyric=FrozenLyric(90,255,255,255), PastLyric=FrozenLyric(120,255,255,255), ActivePendingLyric=FrozenLyric(115,255,255,255);
     static Brush FrozenLyric(byte a,byte r,byte g,byte b){var brush=new SolidColorBrush(Color.FromArgb(a,r,g,b));brush.Freeze();return brush;}
     readonly List<bool> exactLyricRows=new();
+    readonly Dictionary<Run,double> lyricEnds=new();
+    readonly Dictionary<Run,LinearGradientBrush> lyricFills=new();
+    static bool ReadWordEnd(JsonElement word,out double end){end=0;foreach(string key in new[]{"end","end_ms"})if(word.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.Number&&v.TryGetDouble(out end)){if(key=="end_ms")end/=1000;return double.IsFinite(end)&&end>=0;}return false;}
+    void PaintTimedWord(Run run,double start,double position){double end=lyricEnds.GetValueOrDefault(run,start+.4);double progress=Math.Clamp((position-start)/Math.Max(.06,end-start),0,1);if(progress<=0){run.Foreground=ActivePendingLyric;return;}if(progress>=1){run.Foreground=Brushes.White;return;}if(!lyricFills.TryGetValue(run,out var brush)){brush=new LinearGradientBrush{StartPoint=new Point(0,.5),EndPoint=new Point(1,.5),GradientStops=new GradientStopCollection{new GradientStop(Colors.White,0),new GradientStop(Colors.White,0),new GradientStop(Color.FromArgb(115,255,255,255),0),new GradientStop(Color.FromArgb(115,255,255,255),1)}};lyricFills[run]=brush;}brush.GradientStops[1].Offset=progress;brush.GradientStops[2].Offset=Math.Min(1,progress+.025);run.Foreground=brush;}
     void ApplyQueueSpace(){if(DesktopContentArea==null)return;bool open=queuePane?.Visibility==Visibility.Visible;double available=desktopWorkspace?.ActualWidth??0;DesktopContentArea.Margin=new Thickness(0,0,open&&available>=780?Math.Min(360,available*.42)+16:0,0);if(queuePane!=null)queuePane.Width=Math.Min(360,Math.Max(260,available*.42));}
     void LayoutDesktopLyrics(){bool open=LyricsPanel.Visibility==Visibility.Visible;Grid.SetColumn(PlayerArtworkPane,open?2:0);Grid.SetColumn(PlayerControlsPane,open?0:2);PlayerLayout.ColumnDefinitions[0].Width=new GridLength(open?1:1,GridUnitType.Star);PlayerLayout.ColumnDefinitions[2].Width=new GridLength(open?1.85:1,GridUnitType.Star);PlayerLayout.MaxWidth=open?1440:1120;timer.Interval=TimeSpan.FromMilliseconds(open?80:400);LyricsText.TextAlignment=TextAlignment.Left;}
     double karaokeSize=36;
@@ -133,7 +137,7 @@ public partial class MainWindow
         if(lines.ValueKind!=JsonValueKind.Array)return;
         if(karaokeKey!=lyricsID||karaokeRows.Count!=lines.GetArrayLength()||LyricsText.Inlines.Count==0)
         {
-            karaokeKey=lyricsID;karaokeRows.Clear();exactLyricRows.Clear();LyricsText.Inlines.Clear();karaokeActive=-2;
+            karaokeKey=lyricsID;karaokeRows.Clear();exactLyricRows.Clear();lyricEnds.Clear();lyricFills.Clear();LyricsText.Inlines.Clear();karaokeActive=-2;
             var all=lines.EnumerateArray().Where(v=>v.TryGetProperty("time",out var vtime)&&vtime.ValueKind==JsonValueKind.Number).OrderBy(v=>v.GetProperty("time").GetDouble()).ToArray();
             for(int lineIndex=0;lineIndex<all.Length;lineIndex++)
             {
@@ -141,13 +145,13 @@ public partial class MainWindow
                 if(!line.TryGetProperty("time",out var tm)||tm.ValueKind!=JsonValueKind.Number)continue;
                 double start=tm.GetDouble();
                 string text=line.TryGetProperty("text",out var raw)?raw.GetString()??"":"";
-                var segments=new List<(double Time,string Text)>();
+                var segments=new List<(double Time,string Text)>();var explicitEnds=new List<double>();
                 if(exactKaraokeWords&&line.TryGetProperty("words",out var words)&&words.ValueKind==JsonValueKind.Array)
                 {
                     double previous=start-.5;
                     foreach(var word in words.EnumerateArray()){
                         if(!ReadWordTime(word,out double at)||at<previous||!word.TryGetProperty("text",out var value)||value.ValueKind!=JsonValueKind.String){segments.Clear();break;}
-                        previous=at;segments.Add((at,value.GetString()??""));
+                        previous=at;segments.Add((at,value.GetString()??""));explicitEnds.Add(ReadWordEnd(word,out var e)&&e>at?e:double.NaN);
                     }
                     if(NormalizeLyric(string.Concat(segments.Select(v=>v.Text)))!=NormalizeLyric(text)){
                         if(NormalizeLyric(string.Join(" ",segments.Select(v=>v.Text)))==NormalizeLyric(text)){
@@ -166,7 +170,7 @@ public partial class MainWindow
                 exactLyricRows.Add(exact);
                 var runs=new List<Run>();var timed=new List<(double,Run)>();
                 if(segments.Count==0){var run=new Run(text);runs.Add(run);LyricsText.Inlines.Add(run);}
-                else foreach(var segment in segments){var run=new Run(segment.Text);runs.Add(run);timed.Add((segment.Time,run));LyricsText.Inlines.Add(run);}
+                else for(int k=0;k<segments.Count;k++){var segment=segments[k];var run=new Run(segment.Text);runs.Add(run);timed.Add((segment.Time,run));LyricsText.Inlines.Add(run);double next=k+1<segments.Count?segments[k+1].Time:Math.Min(segment.Time+1.1,lineIndex+1<all.Length?all[lineIndex+1].GetProperty("time").GetDouble():segment.Time+1.1);double end=exact&&k<explicitEnds.Count&&double.IsFinite(explicitEnds[k])?explicitEnds[k]:next;lyricEnds[run]=Math.Max(segment.Time+.06,Math.Min(end,segment.Time+4));}
                 foreach(var lyricRun in runs)lyricRun.MouseLeftButtonUp+=(_,e)=>{e.Handled=true;SeekKaraokeLine(start);};
                 foreach(var lyricRun in runs){lyricRun.FontWeight=FontWeights.SemiBold;lyricRun.Foreground=FutureLyric;}
                 karaokeRows.Add((start,timed,runs));
@@ -179,14 +183,14 @@ public partial class MainWindow
         {
             var row=karaokeRows[i];
             if(active!=karaokeActive)foreach(var run in row.Runs)run.Foreground=i==active?Brushes.White:i<active?PastLyric:FutureLyric;
-            if(i==active)foreach(var word in row.Words){var target=position>=word.Time?Brushes.White:ActivePendingLyric;if(!ReferenceEquals(word.Word.Foreground,target))word.Word.Foreground=target;}
+            if(i==active)foreach(var word in row.Words)PaintTimedWord(word.Word,word.Time,position);
         }
         if(active!=karaokeActive&&active>=0&&karaokeRows[active].Runs.Count>0)
         {
             var run=karaokeRows[active].Runs[0];
             Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{
                 if(!LyricsPanel.IsVisible||karaokeActive!=active)return;
-                try{var rect=run.ContentStart.GetCharacterRect(LogicalDirection.Forward);if(!rect.IsEmpty)LyricsPanel.ScrollToVerticalOffset(Math.Max(0,rect.Top+LyricsText.Margin.Top-LyricsPanel.ViewportHeight*.36));}catch{}
+                try{var rect=run.ContentStart.GetCharacterRect(LogicalDirection.Forward);if(!rect.IsEmpty)LyricsPanel.ScrollToVerticalOffset(Math.Max(0,rect.Top+LyricsText.Margin.Top-LyricsPanel.ViewportHeight*.43));}catch{}
             }));
         }
         karaokeActive=active;

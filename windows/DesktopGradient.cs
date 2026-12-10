@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -45,11 +46,13 @@ public partial class MainWindow
             Color Pick(int k)=>Color.FromRgb((byte)(red[k]/weights[k]*255),(byte)(green[k]/weights[k]*255),(byte)(blue[k]/weights[k]*255));
             if(weights[first]>.25){desktopAccent=Pick(first);desktopAccent2=second>=0&&weights[second]>.25?Pick(second):desktopAccent;}
         }catch{}
+        Ribbon.SetPalette(desktopAccent,desktopAccent2);Ribbon.Opacity=.32;
         var gradient=(LinearGradientBrush)DesktopGradient();
         var dark=Color.FromRgb(10,13,20);
         var colors=new[]{BlendDesktop(dark,desktopAccent,.38),BlendDesktop(dark,desktopAccent2,.17),Color.FromRgb(8,10,15)};
         for(int i=0;i<colors.Length;i++)gradient.GradientStops[i].BeginAnimation(GradientStop.ColorProperty,new ColorAnimation(colors[i],TimeSpan.FromMilliseconds(650)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseInOut}});
     }
+    async System.Threading.Tasks.Task RefreshDesktopRecent(){if(IsDesignPreview||DesktopRecentTracks==null)return;string owner=account;var history=await GetIdentity();if(account!=owner||!Home.IsVisible)return;var tracks=history.OrderByDescending(v=>v.Started).Select(v=>v.Track).DistinctBy(v=>v.id).Take(6).ToList();DesktopRecentTracks.Children.Clear();DesktopRecentSection.Visibility=tracks.Count>0?Visibility.Visible:Visibility.Collapsed;foreach(var track in tracks){var row=new StackPanel{Width=188};var artwork=new NativeArtworkView{Width=152,Height=152,Stretch=Stretch.UniformToFill,DataContext=track,HorizontalAlignment=HorizontalAlignment.Left,Clip=new RectangleGeometry(new Rect(0,0,152,152),12,12)};row.Children.Add(artwork);row.Children.Add(new TextBlock{Text=track.title,FontSize=15,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,9,0,0),TextTrimming=TextTrimming.CharacterEllipsis});row.Children.Add(new TextBlock{Text=track.artist,FontSize=12,Foreground=SecondaryText,Margin=new Thickness(0,4,0,0),TextTrimming=TextTrimming.CharacterEllipsis});var button=new Button{Content=row,Style=(Style)FindResource("QuietButton"),Padding=new Thickness(8),HorizontalContentAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,8,8),ToolTip=track.title};button.Click+=(_,_)=>{if(roomCode.Length>0){_=Guard(()=>RoomCommand("track",track.id));return;}ClearSmartRepeat();ResetOfflineRhythm();holidayWaveActive=false;queue=new(){track};index=0;wave=false;TakePlaybackHere();PlayCurrent();};DesktopRecentTracks.Children.Add(button);}}
     Button ProfileAction(string icon,string title,string description,Action run)
     {
         var row=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};

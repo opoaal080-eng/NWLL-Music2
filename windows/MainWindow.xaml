@@ -38,7 +38,7 @@
        </LinearGradientBrush></Border.Background>
       </Border>
      </Grid>
-   <local:RibbonScene x:Name="Ribbon" Grid.RowSpan="4" IsHitTestVisible="False" Opacity="1"/>
+   <local:RibbonScene x:Name="Ribbon" Grid.RowSpan="4" IsHitTestVisible="False" Opacity=".32"/>
    <local:WinterSnow x:Name="SnowScene" Grid.RowSpan="4" IsHitTestVisible="False" Visibility="Collapsed"/>
   <Grid x:Name="Header" Margin="24,4,24,4">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -90,6 +90,7 @@
         <Button Tag="Офлайн" Click="DesktopShortcutClick" Style="{StaticResource QuietButton}" Height="64" Padding="12" Margin="5,0,0,0" HorizontalContentAlignment="Stretch" Background="Transparent"><StackPanel><TextBlock Text="Офлайн" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Без интернета" FontSize="11" Foreground="{DynamicResource SecondaryBrush}" Margin="0,5,0,0"/></StackPanel></Button>
        </UniformGrid>
       </StackPanel>
+      <StackPanel x:Name="DesktopRecentSection" Margin="0,24,0,0" Visibility="Collapsed"><TextBlock Text="Недавно слушали" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,12"/><WrapPanel x:Name="DesktopRecentTracks"/></StackPanel>
      </StackPanel></ScrollViewer>
     </Grid>
 

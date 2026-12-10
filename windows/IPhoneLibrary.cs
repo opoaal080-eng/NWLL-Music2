@@ -15,7 +15,7 @@ public partial class MainWindow
         if (Library.Children.OfType<Grid>().FirstOrDefault(g => Grid.GetRow(g) == 2) is not Grid area) return;
         var panel = new StackPanel { MaxWidth = 1400, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0,0,0,12) };
         var favorites = new Grid { Height = 104 };
-        var favoriteBackground = new Border { CornerRadius = new CornerRadius(12) };favoriteBackground.SetResourceReference(Border.BackgroundProperty,"FavoritesSurfaceBrush");
+        var favoriteBackground = new Border { CornerRadius = new CornerRadius(12) };favoriteBackground.Background=new LinearGradientBrush(Color.FromArgb(45,255,255,255),Colors.Transparent,0);
         favorites.Children.Add(favoriteBackground);
         var heart = NightwellIcons.Draw("heart", 48, Brushes.White, true);
         heart.HorizontalAlignment = HorizontalAlignment.Right; heart.VerticalAlignment = VerticalAlignment.Center;
@@ -36,7 +36,7 @@ public partial class MainWindow
         {
             var row = new Grid { Margin=new Thickness(12,8,12,8) };
             row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(44)});row.ColumnDefinitions.Add(new ColumnDefinition());
-            var glyph = NightwellIcons.Draw(icon,22);glyph.HorizontalAlignment=HorizontalAlignment.Center;glyph.VerticalAlignment=VerticalAlignment.Center; var iconBox=new Border{Width=36,Height=36,CornerRadius=new CornerRadius(9),Child=glyph,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center};iconBox.SetResourceReference(Border.BackgroundProperty,"AccentSurfaceBrush");row.Children.Add(iconBox);
+            var glyph = NightwellIcons.Draw(icon,22);glyph.HorizontalAlignment=HorizontalAlignment.Center;glyph.VerticalAlignment=VerticalAlignment.Center; var iconBox=new Border{Width=36,Height=36,CornerRadius=new CornerRadius(9),Child=glyph,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center};iconBox.Background=Brushes.Transparent;row.Children.Add(iconBox);
             var texts=new StackPanel{VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(texts,1);
             texts.Children.Add(new TextBlock { Text=label,FontSize=15,FontWeight=FontWeights.Medium,TextTrimming=TextTrimming.CharacterEllipsis });
             var detail=new TextBlock { Text=caption,FontSize=12,Margin=new Thickness(0,4,0,0),TextTrimming=TextTrimming.CharacterEllipsis };
