@@ -15,8 +15,8 @@ ensure(remotelyUploaded.uploader == "some_upload_account", "must preserve upload
 
 let unnamed = ArtistAttribution.resolve(
     title: "Покинула чат", artist: "random uploader", source: "soundcloud")
-ensure(unnamed.artist == "random uploader", "fall back to track artist field")
-ensure(unnamed.attributed, "nonempty artist can open profile")
+ensure(unnamed.artist == ArtistAttribution.unknown, "unverified cloud uploader must not be credited")
+ensure(!unnamed.attributed && unnamed.uploader == "random uploader", "keep uploader separately")
 
 let realMetadata = ArtistAttribution.resolve(
     title: "Песня", artist: "uploaded_by_99", source: "soundcloud",
@@ -31,9 +31,25 @@ let local = ArtistAttribution.resolve(title: "Песня", artist: "Исполн
 ensure(local.artist == "Исполнитель", "keep local tags")
 
 let version = ArtistAttribution.resolve(title: "Песня - Remix", artist: "someUploader", source: "soundcloud")
-ensure(version.artist == "someUploader", "version title does not override artist field")
+ensure(version.artist == ArtistAttribution.unknown && version.title == "Песня - Remix", "version label must not become artist")
 ensure(ArtistAttribution.isRemote(source: nil, sourceURL: "https://soundcloud.com/example/track", remote: nil),
        "remote source URLs should be detected")
+let reversed = ArtistAttribution.resolve(title: "Песня — Артист", artist: "Артист", source: "soundcloud")
+ensure(reversed.title == "Песня" && reversed.artist == "Артист", "reverse order with artist evidence")
+let swapped = ArtistAttribution.resolve(title: "Артист", artist: "Песня", source: "soundcloud", metadataArtist: "Артист")
+ensure(swapped.title == "Песня" && swapped.artist == "Артист", "swapped fields corrected with metadata")
+let explicit = ArtistAttribution.resolve(title: "wrong", artist: "Uploader", source: "soundcloud", metadataArtist: "Артист", metadataTitle: "Песня.mp3")
+ensure(explicit.title == "Песня" && explicit.artist == "Артист", "explicit tags win")
+let tight = ArtistAttribution.resolve(title: "А4–Офишлбывший.mp3", artist: "Uploader", source: "soundcloud")
+ensure(tight.title == "Офишлбывший" && tight.artist == "А4", "compact dash and extension")
+let bracket = ArtistAttribution.resolve(title: "Песня (Артист) (Remix).mp3", artist: "Uploader", source: "soundcloud", uploader: "Uploader")
+ensure(bracket.title == "Песня (Remix)" && bracket.artist == "Артист", "bracket credit preserves version")
+let titleBracket = ArtistAttribution.resolve(title: "Song (Subtitle)", artist: "Uploader", source: "soundcloud")
+ensure(titleBracket.title == "Song (Subtitle)" && titleBracket.artist == ArtistAttribution.unknown, "do not guess subtitle is artist")
+let known = ArtistAttribution.resolve(title: "Spider-Man", artist: "Artist", source: "soundcloud", uploader: "Uploader")
+ensure(known.title == "Spider-Man" && known.artist == "Artist", "preserve a hyphenated title and known credit")
+let repeatPass = ArtistAttribution.resolve(title: tight.title, artist: tight.artist, source: "soundcloud", uploader: tight.uploader)
+ensure(repeatPass.title == tight.title && repeatPass.artist == tight.artist, "normalization is stable with uploader evidence")
 print("Artist attribution regression tests passed")
 
 

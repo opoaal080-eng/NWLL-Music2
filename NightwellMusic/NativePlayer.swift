@@ -1291,7 +1291,7 @@ final class NativePlayer {
 
     private func nativeTrack(from track: Track) -> NativeTrack? {
         // Preserve the existing normalization for any unverified metadata.
-        if track._artist_checked != true { return nativeTrack(from: track.dictionary) }
+        if track._artist_attribution_version != ArtistAttribution.version { return nativeTrack(from: track.dictionary) }
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
         guard !track.id.isEmpty, track.id.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
         var lyrics: [String: Any]?
@@ -1338,7 +1338,7 @@ final class NativePlayer {
                 album: item.album, duration: item.duration, cover_url: item.cover,
                 source: item.source, source_url: item.sourceURL, is_remote: item.remote,
                 _offline: item.offline, _offline_account: item.offlineAccount,
-                _offline_lyrics: lyrics, _artist_checked: true, explicit: item.explicit)
+                _offline_lyrics: lyrics, _artist_checked: true, explicit: item.explicit, _artist_attribution_version: ArtistAttribution.version)
             track.catalog_revision = item.catalogRevision
             return track
         }
@@ -1362,7 +1362,7 @@ final class NativePlayer {
     private func artistCredit(for item: [String: Any]) -> (title: String, artist: String) {
         let title = item["title"] as? String ?? ""
         let artist = item["artist"] as? String ?? ""
-        if item["_artist_checked"] as? Bool == true {
+        if (item["_artist_attribution_version"] as? NSNumber)?.intValue == ArtistAttribution.version {
             return (title, artist)
         }
         let value = ArtistAttribution.resolve(
@@ -1370,7 +1370,8 @@ final class NativePlayer {
             sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool,
             performer: item["performer"] as? String,
             artistCredit: item["artist_credit"] as? String,
-            metadataArtist: item["metadata_artist"] as? String
+            metadataArtist: item["metadata_artist"] as? String,
+            metadataTitle: item["metadata_title"] as? String, uploader: item["uploader"] as? String
         )
         return (value.title, value.artist)
     }
@@ -3182,7 +3183,7 @@ final class NativePlayer {
             "audioTap": audioMeter.attached, "independentAuraReady": independentMeter.envelope != nil,
             "queueTracks": (includeQueue ? tracks : []).map { track -> [String: Any] in
                 var item: [String: Any] = ["id": track.id, "title": track.title, "artist": track.artist,
-                    "album": track.album, "duration": track.duration, "is_remote": track.remote, "_artist_checked": true]
+                    "album": track.album, "duration": track.duration, "is_remote": track.remote, "_artist_checked": true, "_artist_attribution_version": ArtistAttribution.version]
                 if let explicit = track.explicit { item["explicit"] = explicit }
                 if let revision = track.catalogRevision { item["catalog_revision"] = revision }
                 if let cover = track.cover { item["cover_url"] = cover }

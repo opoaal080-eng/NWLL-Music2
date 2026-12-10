@@ -97,6 +97,12 @@ jobs:
           python3 -m venv .vice-venv
           .vice-venv/bin/python -m pip install --quiet numpy opencv-python-headless
           .vice-venv/bin/python scripts/prepare-vice-palms.py --platform ios
+      - name: Verify artist attribution and transfer matching
+        run: |
+          swiftc NightwellMusic/ArtistAttribution.swift scripts/test-artist-attribution.swift -o /tmp/nw-artist-test
+          /tmp/nw-artist-test
+          swiftc NightwellMusic/TransferSimilarity.swift NightwellMusic/TransferPreparation.swift NightwellMusic/DeviceTransferMatcher.swift scripts/test-device-transfer-match.swift -o /tmp/nw-transfer-test
+          /tmp/nw-transfer-test
       - name: Generate project
         run: |
           python3 scripts/configure-ios-variant.py --variant "$NW_IOS_VARIANT"

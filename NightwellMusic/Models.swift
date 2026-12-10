@@ -62,6 +62,8 @@ struct Track: Identifiable, Codable, Equatable {
     var artist_credit: String?
     var metadata_artist: String?
     var _artist_checked: Bool?
+    var _artist_attribution_version: Int?
+    var metadata_title: String?
 
     init(id: String, title: String, artist: String, album: String? = nil,
          isrc: String? = nil, duration: Double? = nil, cover_url: String? = nil, source: String? = nil,
@@ -69,7 +71,8 @@ struct Track: Identifiable, Codable, Equatable {
          _offline_account: String? = nil, _offline_lyrics: Lyrics? = nil,
          uploader: String? = nil, performer: String? = nil, artist_credit: String? = nil,
          metadata_artist: String? = nil,
-         _artist_checked: Bool? = nil, explicit: Bool? = nil) {
+         _artist_checked: Bool? = nil, explicit: Bool? = nil,
+         _artist_attribution_version: Int? = nil, metadata_title: String? = nil) {
         self.id = id; self.title = title; self.artist = artist
         self.album = album; self.isrc = isrc; self.duration = duration; self.cover_url = cover_url
         self.source = source; self.source_url = source_url; self.is_remote = is_remote
@@ -78,12 +81,14 @@ struct Track: Identifiable, Codable, Equatable {
         self.uploader = uploader; self.performer = performer
         self.artist_credit = artist_credit; self.metadata_artist = metadata_artist
         self._artist_checked = _artist_checked
+        self._artist_attribution_version = _artist_attribution_version
+        self.metadata_title = metadata_title
         self.explicit = explicit
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, artist, album, isrc, duration, cover_url, source, source_url, is_remote, explicit, catalog_revision
-        case _offline, _offline_account, _offline_lyrics, uploader, performer, artist_credit, metadata_artist, _artist_checked
+        case _offline, _offline_account, _offline_lyrics, uploader, performer, artist_credit, metadata_artist, _artist_checked, _artist_attribution_version, metadata_title
     }
 
     init(from decoder: Decoder) throws {
@@ -105,11 +110,12 @@ struct Track: Identifiable, Codable, Equatable {
         let performer = try c.decodeIfPresent(String.self, forKey: .performer)
         let credit = try c.decodeIfPresent(String.self, forKey: .artist_credit)
         let metadataArtist = try c.decodeIfPresent(String.self, forKey: .metadata_artist)
-        let previouslyChecked = try c.decodeIfPresent(Bool.self, forKey: ._artist_checked) == true
+        let metadataTitle = try c.decodeIfPresent(String.self, forKey: .metadata_title)
+        let previouslyChecked = try c.decodeIfPresent(Int.self, forKey: ._artist_attribution_version) == ArtistAttribution.version
         let parsed = previouslyChecked ? nil : ArtistAttribution.resolve(
             title: title, artist: artist, source: source, sourceURL: sourceURL,
             remote: isRemote, performer: performer, artistCredit: credit,
-            metadataArtist: metadataArtist
+            metadataArtist: metadataArtist, metadataTitle: metadataTitle, uploader: storedUploader
         )
         self.init(
             id: id, title: parsed?.title ?? title,
@@ -120,7 +126,8 @@ struct Track: Identifiable, Codable, Equatable {
             uploader: storedUploader ?? parsed?.uploader,
             performer: performer, artist_credit: credit,
             metadata_artist: metadataArtist, _artist_checked: true,
-            explicit: try c.decodeIfPresent(Bool.self, forKey: .explicit)
+            explicit: try c.decodeIfPresent(Bool.self, forKey: .explicit),
+            _artist_attribution_version: ArtistAttribution.version, metadata_title: metadataTitle
         )
         catalog_revision = try c.decodeIfPresent(Int.self, forKey: .catalog_revision)
     }
@@ -486,6 +493,8 @@ extension Track {
         result.cover_url = fresh.cover_url; result.explicit = fresh.explicit
         result.metadata_artist = fresh.metadata_artist; result.artist_credit = fresh.artist_credit
         result.performer = fresh.performer; result._artist_checked = fresh._artist_checked
+        result.uploader = fresh.uploader; result.metadata_title = fresh.metadata_title
+        result._artist_attribution_version = fresh._artist_attribution_version
         result.catalog_revision = fresh.catalog_revision
         return result
     }

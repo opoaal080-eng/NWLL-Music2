@@ -1,81 +1,167 @@
 import Foundation
 
-/// Remote audio services sometimes use the posting account as their artist field.
-/// Only a dedicated performer credit or an explicit Artist — Song title can override it.
+/// Display metadata only: preserve recording IDs and never infer identity from an upload account.
 enum ArtistAttribution {
     static let unknown = "Исполнитель не указан"
-
+    static let version = 2
     struct Result: Equatable {
         let title: String
         let artist: String
         let uploader: String?
         let attributed: Bool
     }
-
-    static func isRemote(source: String?, sourceURL: String?, remote: Bool?) -> Bool {
-        if remote == true { return true }
-        if source?.lowercased().contains("soundcloud") == true { return true }
+    private static func clean(_ s: String?) -> String {
+        (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private static func songName(_ s: String) -> String {
+        s.replacingOccurrences(of: #"(?i)(?:\s*\.\s*(?:mp3|m4a|flac|wav|ogg|opus|aac|aiff|alac|wma|mp4))+\s*$"#,
+            with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private static func key(_ s: String) -> String {
+        s.precomposedStringWithCompatibilityMapping.lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+            .replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: "", options: .regularExpression)
+    }
+    private static func same(_ a: String, _ b: String) -> Bool {
+        !key(a).isEmpty && key(a) == key(b)
+    }
+    private static func cloud(source: String?, sourceURL: String?) -> Bool {
+        let provider = clean(source).lowercased()
+        if provider.contains("soundcloud") || provider == "cloud" || provider == "sc" { return true }
         guard let sourceURL, let host = URL(string: sourceURL)?.host?.lowercased() else { return false }
-        return host == "soundcloud.com" || host.hasSuffix(".soundcloud.com")
+        return host == "soundcloud.com" || host.hasSuffix(".soundcloud.com") || host.hasSuffix(".sndcdn.com")
     }
-
+    static func isRemote(source: String?, sourceURL: String?, remote: Bool?) -> Bool {
+        remote == true || cloud(source: source, sourceURL: sourceURL)
+    }
+    private static func versionTag(_ value: String) -> Bool {
+        let s = clean(value)
+        return s.range(of: #"(?i)^(?:[\[(]\s*)?(?:remix|ремикс|live|лайв|concert|концерт|acoustic|акустика|instrumental|инструментал|karaoke|караоке|cover|кавер|sped\s*up|speed\s*up|nightcore|slowed|reverb|remaster\w*|radio\s+edit|extended|demo|official|audio|video|lyrics?|visuali[sz]er|hq|hd|4k|feat\.?|ft\.?|featuring|при\s+уч\w*|prod\.?|produced\s+by|edit|version|версия)(?:\b|$)"#,
+            options: .regularExpression) != nil ||
+            s.range(of: #"(?i)\b(?:remix|ремикс|remaster\w*|radio\s+edit|speed\s*up|sped\s*up|slowed|reverb|instrumental|karaoke|cover|кавер)\s*[\])]?$"#, options: .regularExpression) != nil
+    }
+    private static func plausibleCredit(_ s: String) -> Bool {
+        (1...160).contains(s.count) && s.rangeOfCharacter(from: .letters) != nil &&
+            !versionTag(s) && s.range(of: #"^\d{4}$"#, options: .regularExpression) == nil
+    }
+    private struct Split {
+        let left: String
+        let right: String
+        let strongSeparator: Bool
+    }
+    private static func splits(_ title: String) -> [Split] {
+        let regex = try! NSRegularExpression(pattern: #"\s+[-‐‑–—−|:]\s+|[-‐‑–—−]"#)
+        let ns = NSRange(title.startIndex..., in: title)
+        return regex.matches(in: title, range: ns).prefix(6).compactMap { match in
+            guard let r = Range(match.range, in: title) else { return nil }
+            let a = clean(String(title[..<r.lowerBound])), b = clean(String(title[r.upperBound...]))
+            guard !a.isEmpty, !b.isEmpty, b.count <= 250 else { return nil }
+            let separator = String(title[r])
+            let strong = (separator.first?.isWhitespace == true && separator.last?.isWhitespace == true) ||
+                separator.contains("–") || separator.contains("—") ||
+                a.range(of: #"(?i)^[\p{L}]{1,5}\d{1,5}$"#, options: .regularExpression) != nil
+            return Split(left: a, right: b, strongSeparator: strong)
+        }
+    }
+    private struct Bracket {
+        let credit: String
+        let song: String
+        let labelled: Bool
+    }
+    private static func brackets(_ title: String) -> [Bracket] {
+        let regex = try! NSRegularExpression(pattern: #"\(([^()\[\]【】]+)\)|\[([^()\[\]【】]+)\]|【([^()\[\]【】]+)】"#)
+        let ns = NSRange(title.startIndex..., in: title)
+        return regex.matches(in: title, range: ns).prefix(8).compactMap { match in
+            guard let whole = Range(match.range, in: title),
+                  let part = (1...3).compactMap({ Range(match.range(at: $0), in: title) }).first else { return nil }
+            let original = clean(String(title[part]))
+            let credit = clean(original.replacingOccurrences(of: #"(?i)^\s*(?:original\s+artist|original\s+performer|artist|performer|оригинальный\s+исполнитель|исполнитель|артист)\s*[:=]\s*"#, with: "", options: .regularExpression))
+            guard plausibleCredit(credit) else { return nil }
+            var song = title
+            song.removeSubrange(whole)
+            song = clean(song.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression))
+            guard !song.isEmpty else { return nil }
+            return Bracket(credit: credit, song: song, labelled: credit != original)
+        }
+    }
     static func extract(_ title: String) -> (performer: String, song: String)? {
-        let raw = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let separators = [" - ", " – ", " — "]
-        guard let separator = separators.compactMap({ s -> (String, Range<String.Index>)? in
-            guard let range = raw.range(of: s) else { return nil }
-            return (s, range)
-        }).sorted(by: { $0.1.lowerBound < $1.1.lowerBound }).first else { return nil }
-        let performer = String(raw[..<separator.1.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let song = String(raw[separator.1.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (2...90).contains(performer.count), (2...250).contains(song.count),
-              performer.rangeOfCharacter(from: .letters) != nil,
-              song.rangeOfCharacter(from: .letters) != nil else { return nil }
-        let invalid = ["remix", "live", "slowed", "sped up", "spedup", "nightcore",
-                       "instrumental", "radio edit", "official", "lyrics",
-                       "ремикс", "лайв", "ускоренная", "замедленная", "кавер", "инструментал"]
-        let lower = song.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !invalid.contains(lower), !performer.lowercased().hasPrefix("prod."),
-              !performer.lowercased().hasPrefix("produced by") else { return nil }
-        return (performer, song)
+        let value = songName(clean(title))
+        guard let split = splits(value).first, split.strongSeparator,
+              plausibleCredit(split.left), !versionTag(split.right) else { return nil }
+        return (split.left, split.right)
     }
-
     static func resolve(title: String, artist: String, source: String? = nil,
                         sourceURL: String? = nil, remote: Bool? = nil,
                         performer: String? = nil, artistCredit: String? = nil,
-                        metadataArtist: String? = nil) -> Result {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let raw = artist.trimmingCharacters(in: .whitespacesAndNewlines)
-        let remoteUpload = isRemote(source: source, sourceURL: sourceURL, remote: remote)
-        guard remoteUpload else { return Result(title: title, artist: raw, uploader: nil, attributed: !raw.isEmpty) }
-
-        let direct = [metadataArtist, performer, artistCredit]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty && $0 != unknown }
+                        metadataArtist: String? = nil, metadataTitle: String? = nil,
+                        uploader: String? = nil) -> Result {
+        let title = songName(clean(title)), raw = clean(artist), upload = clean(uploader)
+        let explicitTitle = songName(clean(metadataTitle))
+        let direct = [metadataArtist, performer, artistCredit].map(clean).first {
+            isKnown($0) && !same($0, upload)
+        }
+        let external = isRemote(source: source, sourceURL: sourceURL, remote: remote)
+        let knownUploader = !upload.isEmpty && same(raw, upload)
+        func result(_ song: String, _ credit: String) -> Result {
+            let artist = isKnown(credit) ? credit : unknown
+            let posting = !upload.isEmpty && !same(upload, artist) ? upload :
+                external && !raw.isEmpty && raw != unknown && !same(raw, artist) &&
+                !same(raw, song) && !same(raw, title) ? raw : nil
+            return Result(title: songName(clean(song)), artist: artist, uploader: posting, attributed: artist != unknown)
+        }
+        // Explicit provider/CMS metadata outranks heuristics, including swapped fields.
         if let direct {
-            let parsed = extract(title)
-            let cleanedTitle: String
-            if let parsed, parsed.performer.compare(direct, options: .caseInsensitive) == .orderedSame {
-                cleanedTitle = parsed.song
-            } else {
-                cleanedTitle = title
+            if !explicitTitle.isEmpty { return result(explicitTitle, direct) }
+            if same(title, direct), isKnown(raw), !same(raw, direct), !knownUploader {
+                return result(raw, direct)
             }
-            return Result(title: cleanedTitle, artist: direct,
-                          uploader: raw.isEmpty ? nil : raw, attributed: true)
+            for split in splits(title) {
+                if same(split.left, direct), !versionTag(split.right) { return result(split.right, direct) }
+                if same(split.right, direct) { return result(split.left, direct) }
+            }
+            for item in brackets(title) where same(item.credit, direct) { return result(item.song, direct) }
+            return result(title, direct)
         }
-        if let parsed = extract(title) {
-            return Result(title: parsed.song, artist: parsed.performer,
-                          uploader: raw.isEmpty ? nil : raw, attributed: true)
+        if !explicitTitle.isEmpty {
+            if same(raw, explicitTitle), plausibleCredit(title), !same(title, explicitTitle) {
+                return result(explicitTitle, title)
+            }
+            if isKnown(raw), !knownUploader, !cloud(source: source, sourceURL: sourceURL) || (!upload.isEmpty && !knownUploader) {
+                return result(explicitTitle, raw)
+            }
         }
-        // No artist in the title: fall back to the track's own artist field.
-        if !raw.isEmpty && raw != unknown {
-            return Result(title: title, artist: raw, uploader: nil, attributed: true)
+        guard external || knownUploader else { return result(explicitTitle.isEmpty ? title : explicitTitle, raw) }
+        // The known artist can be on either side of the separator.
+        if isKnown(raw), !knownUploader {
+            for split in splits(title) {
+                if same(split.left, raw), !versionTag(split.right) { return result(split.right, raw) }
+                if same(split.right, raw) { return result(split.left, raw) }
+            }
+            for item in brackets(title) where same(item.credit, raw) { return result(item.song, raw) }
         }
-        return Result(title: title, artist: unknown, uploader: nil, attributed: false)
+        let groups = brackets(title)
+        if let labelled = groups.first(where: { $0.labelled }) {
+            return result(labelled.song, labelled.credit)
+        }
+        // An explicitly separate posting account plus a single non-version
+        // bracket is evidence of an embedded credit. Otherwise an arbitrary
+        // parenthesis might be a genuine subtitle; leave it intact.
+        if knownUploader, groups.count == 1, let group = groups.first {
+            return result(group.song, group.credit)
+        }
+        // Conventional explicit Artist — Song notation. A plain tight ASCII
+        // hyphen in a word is not enough evidence, e.g. "Spider-Man".
+        if let parsed = extract(title) { return result(parsed.song, parsed.performer) }
+        // If the provider identifies a different uploader, the artist field
+        // is not that uploader. Other providers may expose actual performer tags.
+        if isKnown(raw), !knownUploader,
+           (!cloud(source: source, sourceURL: sourceURL) || !upload.isEmpty) {
+            return result(explicitTitle.isEmpty ? title : explicitTitle, raw)
+        }
+        return result(explicitTitle.isEmpty ? title : explicitTitle, unknown)
     }
-
     static func isKnown(_ artist: String) -> Bool {
-        let cleaned = artist.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !cleaned.isEmpty && cleaned != unknown
+        let value = clean(artist)
+        return !value.isEmpty && value != unknown
     }
 }
