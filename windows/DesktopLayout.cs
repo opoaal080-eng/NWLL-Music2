@@ -91,6 +91,7 @@ public partial class MainWindow
         PlayerPage.IsVisibleChanged += (_, _) =>
         {
             PlayerAmbientLayer.Visibility = Visibility.Collapsed;
+            ViceSunsetBackdrop.Visibility=ViceScrim.Visibility=visualTheme=="vice"&&!PlayerPage.IsVisible?Visibility.Visible:Visibility.Collapsed;
             VicePalmFoliage.Visibility = visualTheme == "vice" &&
                                          PlayerPage.Visibility != Visibility.Visible
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -682,13 +683,9 @@ public partial class MainWindow
         };
         var actions=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,8,0,20)};
         content.Children.Add(actions);
-        var familyButton = RailButton("devices", "Устройства и семья");
-        familyButton.Click += (_, _) => OpenFamilyPane();
         actions.Children.Add(ProfileAction("devices","Устройства и семья","Управление подключениями",OpenFamilyPane));
         actions.Children.Add(ProfileAction("identity","Music Identity","Твоя музыкальная статистика",OpenMusicIdentity));
         actions.Children.Add(ProfileAction("history","История","Недавно прослушанное",OpenHistory));
-        var continueButton = RailButton("◷", "Продолжить здесь");
-        continueButton.Click += (_, _) => _ = Guard(ContinueHere);
         actions.Children.Add(ProfileAction("continue","Продолжить здесь","Перенести воспроизведение",()=>_=Guard(ContinueHere)));
         actions.Children.Add(ProfileAction("premium","Nightwell Premium","Подписка и возможности",OpenPremiumPane));
         content.Children.Add(signOutButton);

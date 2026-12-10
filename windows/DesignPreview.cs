@@ -63,7 +63,9 @@ public partial class MainWindow {
   Width=1120;Height=800;
   using var lyrics=JsonDocument.Parse("{\"plain\":\"Город засыпает, огни не спешат.\\nВ каждом окне свой маленький мир.\\nМузыка рядом, и время звучит.\"}");
   LyricsText.Text=lyrics.RootElement.GetProperty("plain").GetString();LyricsPanel.Visibility=Visibility.Visible;await PreviewWindow(this,"06-lyrics");
-  SetDesktopArtworkGradient(PreviewCover());
+  var samplePixels=new byte[32*32*4];for(int i=0;i<samplePixels.Length;i+=4){samplePixels[i]=25;samplePixels[i+1]=15;samplePixels[i+2]=185;samplePixels[i+3]=255;}
+  SetDesktopArtworkGradient(BitmapSource.Create(32,32,96,96,PixelFormats.Bgra32,null,samplePixels,128));
+  if(desktopAccent.R<=desktopAccent.B)throw new InvalidOperationException("Artwork gradient ignored saturated album colors");
   if(desktopShell?.Background is not LinearGradientBrush||desktopSidebar?.Background!=Brushes.Transparent)throw new InvalidOperationException("Desktop gradient must be continuous");
   SetKaraoke(true);
   using(var karaokeDemo=JsonDocument.Parse("[{\"time\":1,\"text\":\"Тихий город\",\"words\":[{\"start\":1,\"text\":\"Тихий \"},{\"start\":2,\"text\":\"город\"}]},{\"time\":4,\"text\":\"Музыка рядом\"}]")){

@@ -119,8 +119,8 @@ public partial class MainWindow
         // Vice Nights owns the home/library background; artwork-based ambient
         // still owns the full-screen player in BOTH themes.
         SnowScene.Visibility = winter ? Visibility.Visible : Visibility.Collapsed;
-        ViceSunsetBackdrop.Visibility = vice ? Visibility.Visible : Visibility.Collapsed;
-        ViceScrim.Visibility = vice ? Visibility.Visible : Visibility.Collapsed;
+        ViceSunsetBackdrop.Visibility = vice && PlayerPage.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        ViceScrim.Visibility = ViceSunsetBackdrop.Visibility;
         VicePalmFoliage.Visibility = vice && PlayerPage.Visibility != Visibility.Visible
             ? Visibility.Visible : Visibility.Collapsed;
         if (desktopShell != null) desktopShell.Background = DesktopGradient();
