@@ -122,12 +122,31 @@ import Combine
     func testCheckedMetadataRoundTripPreservesOfflineLyricsAndCredits() throws {
         let lyrics = Lyrics(status: "found", plain: "Saved lyrics",
             lines: [.init(time: 0, text: "Saved lyrics")], synced: true, source: "Offline")
-        let original = Track(id: "offline_A", title: "Artist — Already checked", artist: "Saved credit",
+        var original = Track(id: "offline_A", title: "Artist — Already checked", artist: "Saved credit",
+            duration: 180, source: "soundcloud", is_remote: true, _offline: true,
+            _offline_account: "saved_account", _offline_lyrics: lyrics,
+            uploader: "Posting account", performer: "Different performer", _artist_checked: true,
+            _artist_attribution_version: ArtistAttribution.version)
+        original._raw_title = original.title
+        original._raw_artist = original.artist
+        let decoded = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(original))
+        XCTAssertEqual(decoded, original)
+    }
+
+    func testLegacyCheckedMetadataMigratesOnceAndPreservesOfflineLyrics() throws {
+        let lyrics = Lyrics(status: "found", plain: "Saved lyrics",
+            lines: [.init(time: 0, text: "Saved lyrics")], synced: true, source: "Offline")
+        let legacy = Track(id: "offline_legacy", title: "Artist — Already checked", artist: "Saved credit",
             duration: 180, source: "soundcloud", is_remote: true, _offline: true,
             _offline_account: "saved_account", _offline_lyrics: lyrics,
             uploader: "Posting account", performer: "Different performer", _artist_checked: true)
-        let decoded = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(original))
-        XCTAssertEqual(decoded, original)
+        let migrated = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(legacy))
+        XCTAssertEqual(migrated.artist, "Different performer")
+        XCTAssertEqual(migrated._offline_lyrics, lyrics)
+        XCTAssertEqual(migrated._offline_account, "saved_account")
+        XCTAssertEqual(migrated._artist_attribution_version, ArtistAttribution.version)
+        let restored = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(migrated))
+        XCTAssertEqual(restored, migrated)
     }
 
     func testUncheckedRemoteMetadataStillResolvesArtistCredit() throws {

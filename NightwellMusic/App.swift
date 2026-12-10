@@ -1213,7 +1213,10 @@ struct NativeRoot: View {
     private func libraryScrollPosition(for screen: MusicStore.Screen) -> Binding<String?> {
         // A two-column lazy grid can report alternating IDs for the same row.
         // Do not feed those IDs back into ScrollView while the user is dragging.
-        if collectionCardsEnabled && (screen == .likes || screen == .offline) { return .constant(nil) }
+        // Track rows are nested inside collection search and can disappear or
+        // change identity when account data refreshes. Do not restore an old
+        // row anchor into a newly mounted scroll view.
+        if screen == .likes || screen == .offline { return .constant(nil) }
         let revision = librarySession.revision(for: screen)
         return Binding(get: { librarySession.scrollPosition(for: screen) }, set: { position in
             // Ignore removal callbacks and stale views from before a sort.
@@ -1322,6 +1325,10 @@ struct NativeRoot: View {
         withTransaction(Transaction(animation: animation)) {
             selectedPlaylist = nil
             playlistDetailScrolled = false
+            if screen == .likes || screen == .offline {
+                libraryScrollCollapsed[screen.rawValue] = false
+                librarySession.resetScroll(for: screen)
+            }
             if libraryScreens.contains(screen) { librarySession.remember(screen) }
             store.screen = screen
         }
@@ -1772,7 +1779,9 @@ struct NativeRoot: View {
         case .likes:
             let tracks = favoriteTracks
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                // Keep the header and search container in the layout even
+                // when the nested lazy list changes its estimated height.
+                VStack(alignment: .leading, spacing: 12) {
                     collectionScrollMarker
 
                     // Match the opened-playlist layout, but display the actual
@@ -1857,15 +1866,25 @@ struct NativeRoot: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.white.opacity(0.9))
 
-                    CollectionTrackSearch(tracks: tracks, quiet: true, heading: "Треки")
+                    if tracks.isEmpty && !store.likes.isEmpty {
+                        VStack(spacing: 10) {
+                            Text("Загружаем данные избранного")
+                                .font(.subheadline)
+                            Button("Обновить") { Task { await store.refresh() } }
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 100)
+                    } else {
+                        CollectionTrackSearch(tracks: tracks, quiet: true, heading: "Треки")
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
             }
             .coordinateSpace(name: "nightwell-library-scroll")
             .modifier(NightwellLibraryScrollTracker(collapsed: libraryScrollBinding(for: .likes)))
-            .scrollPosition(id: libraryScrollPosition(for: .likes), anchor: .top)
-            .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
+             .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
             .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
             .scrollDismissesKeyboard(.interactively)
             .id(librarySession.revision(for: .likes))
@@ -2040,8 +2059,7 @@ struct NativeRoot: View {
             }
             .coordinateSpace(name: "nightwell-library-scroll")
             .modifier(NightwellLibraryScrollTracker(collapsed: libraryScrollBinding(for: .offline)))
-            .scrollPosition(id: libraryScrollPosition(for: .offline), anchor: .top)
-            .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
+             .contentMargins(.bottom, bottomContentInset, for: .scrollContent)
             .contentMargins(.bottom, bottomContentInset, for: .scrollIndicators)
             .scrollDismissesKeyboard(.interactively)
         }
@@ -3796,7 +3814,8 @@ private struct PlaylistDownloadProgressView: View {
     @ObservedObject var progress: DownloadProgressPresentation
     let tracks: [Track]
     var body: some View {
-        if let fraction = store.playlistDownloadProgress(tracks) {
+        if let progress = store.playlistDownloadProgress(tracks), progress.isFinite {
+            let fraction = min(1.0, max(0.0, progress))
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text("Скачивание плейлиста").font(.system(size: 12, weight: .medium))
@@ -3895,7 +3914,7 @@ struct PlaylistScreen: View {
             }
 
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     if embedded {
                         GeometryReader { geometry in
                             Color.clear.preference(key: CollectionScrollOffsetKey.self,

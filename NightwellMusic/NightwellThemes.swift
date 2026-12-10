@@ -518,9 +518,10 @@ struct TerminalBackdrop:View {
             TimelineView(.animation(minimumInterval:1.0/20.0,paused:!running)) { tick in
                 let t=running ? tick.date.timeIntervalSinceReferenceDate : 0
                 Canvas { ctx,size in
-                    guard size.width>0,size.height>0 else { return }
+                    guard size.width.isFinite,size.height.isFinite,size.width>0,size.height>0,t.isFinite else { return }
                     let w=Double(size.width),h=Double(size.height)
-                    let v=min(2,max(0.15,speed)),d=min(1,max(0.2,density))
+                    let v=min(2,max(0.15,speed.isFinite ? speed : 0.8))
+                    let d=min(1,max(0.2,density.isFinite ? density : 0.7))
                     var grid=Path()
                     for x in stride(from:0.0,through:w,by:34) { grid.move(to:CGPoint(x:x,y:0));grid.addLine(to:CGPoint(x:x,y:h)) }
                     for y in stride(from:0.0,through:h,by:34) { grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y)) }
@@ -587,7 +588,7 @@ struct TerminalSettings:View {
             VStack(alignment:.leading,spacing:5) {
                 HStack { Text("Скорость"); Spacer(); Text(String(format:"%.1f×",speed)).monospacedDigit() }
                 Slider(value:$speed,in:0.25...2,step:0.05).tint(palette.accent)
-                HStack { Text("Плотность"); Spacer(); Text("\(Int(density*100))%").monospacedDigit() }
+                HStack { Text("Плотность"); Spacer(); Text("\(Int(min(1,max(0.2,density.isFinite ? density : 0.7))*100))%").monospacedDigit() }
                 Slider(value:$density,in:0.2...1,step:0.05).tint(palette.accent)
             }.font(.subheadline)
             Button("Сбросить цвета и эффекты") {
