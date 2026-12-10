@@ -108,9 +108,9 @@ internal static class LocalTransferInput {
   var unique=new HashSet<string>();
   foreach(var candidate in new[]{row.Artist+" "+TransferMetadataMatcher.Strip(row.Title),TransferMetadataMatcher.Primary(row.Artist)+" "+TransferMetadataMatcher.Clean(row.Title),TransferMetadataMatcher.Clean(row.Title),TransferMetadataMatcher.Key(row.Artist+" "+TransferMetadataMatcher.Clean(row.Title)),cleaned}) {
    var text=candidate.Trim();
-   if(text.Length==0||!unique.Add(Normalize(text)))continue;
+   if(text.Length==0||!unique.Add(Regex.Replace(text.ToLowerInvariant(),@"\s+"," ")))continue;
    yield return text;
-   if(unique.Count>=3)yield break;
+   if(unique.Count>=5)yield break;
   }
  }
  public static string Normalize(string text) {
