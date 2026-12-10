@@ -4092,8 +4092,8 @@ struct NightwellNativeTransfer: View {
     @FocusState private var nameFieldFocused: Bool
     @State private var contents = ""
     @State private var selectedFilename = ""
-    @State private var mode = "wide"
-    @State private var transferMethod = "neural"
+    @State private var mode = "balanced"
+    @State private var transferMethod = "fast"
     @State private var etaStage = ""
     @State private var etaStart = Date()
     @State private var etaProgress = 0
@@ -4109,6 +4109,8 @@ struct NightwellNativeTransfer: View {
     @State private var matchedItems: [[String: Any]] = []
     @State private var matchingJobID: String?
     @State private var draftPlaylistID: String?
+    @State private var transferCommitName: String?
+    @State private var transferCommitIDs: [String]?
     @State private var alreadySavedIDs: Set<String> = []
     private let activeStates: Set<String> = ["reading", "matching", "saving"]
     struct ImportJob: Codable {
@@ -4133,7 +4135,7 @@ struct NightwellNativeTransfer: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Перенести музыку").font(.largeTitle.bold())
-                    Text("Обработка плейлиста проходит на iPhone, сервер выполняет только поиск треков и обычное сохранение плейлиста. Ненайденные треки можно экспортировать.")
+                    Text("Каталог и сопоставление работают на iPhone. Сервер получает только готовый плейлист. Дополнительный поиск в источниках запускается отдельно для ненайденных.")
                         .foregroundStyle(.secondary)
                     TextField("Название плейлиста", text: $name).focused($nameFieldFocused).submitLabel(.done).onSubmit { nameFieldFocused = false }.padding(14).nightwellLiquidGlass(18)
                     VStack(alignment: .leading, spacing: 9) {
@@ -4202,12 +4204,12 @@ struct NightwellNativeTransfer: View {
                                             }
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                         }
-                                        if !activeStates.contains(job.state), job.id == matchingJobID {
+                                        if !activeStates.contains(job.state), job.id == matchingJobID, transferCommitIDs == nil {
                                             Button {
                                                 transferTask?.cancel()
                                                 transferTask = Task { await start(retryMissing:true) }
                                             } label: {
-                                                Label("Повторить ненайденные", systemImage:"arrow.clockwise")
+                                                Label("Поиск в источниках (до 10 треков)", systemImage:"arrow.clockwise")
                                             }.disabled(busy || saving)
                                         }
                                         ShareLink(item: missing.map { $0.artist + " — " + $0.title }.joined(separator: "\n")) {
@@ -4363,7 +4365,7 @@ struct NightwellNativeTransfer: View {
         defer { busy = false }
         errorText = ""
         if !retryMissing {
-            job = nil; matchingJobID = nil; matchedItems = []; draftPlaylistID = nil; alreadySavedIDs = []
+            job = nil; matchingJobID = nil; matchedItems = []; draftPlaylistID = nil; alreadySavedIDs = []; transferCommitName = nil; transferCommitIDs = nil
         }
         do {
             let selectedMode = mode
@@ -4380,14 +4382,12 @@ struct NightwellNativeTransfer: View {
                 }.value
                 try Task.checkCancellation()
                 let originals = try JSONSerialization.jsonObject(with:Data(prepared.utf8)) as? [[String:Any]] ?? []
-                // The home catalogue is only a partial snapshot. Include known
-                // favorites and cached playlists, and allow an empty snapshot:
-                // the remote search is still able to find the imported tracks.
-                var local = store.catalog + store.favoriteDisplayTracks + store.results
-                for playlist in store.playlists { local += store.cachedPlaylistTracks(playlist.id) ?? [] }
-                var seen = Set<String>()
-                local = local.filter { seen.insert($0.id).inserted }
-                let localCatalog = try JSONEncoder().encode(local)
+                guard let owner = store.account?.id else { throw APIError(message: "Войди в аккаунт.") }
+                let client = store.api
+                let origin = store.origin
+                let localCatalog = try await client.transferCatalogV2(owner: owner)
+                guard store.account?.id == owner, store.origin == origin else { throw CancellationError() }
+                try Task.checkCancellation()
                 job = currentJob(state:"matching",progress:0,total:originals.count,matched:0,
                                  message:useNeuralMatching ? "Сопоставляем треки нейросетью" : "Ищем треки в медиатеке")
                 let matchingTask = Task.detached(priority:.userInitiated) {
@@ -4404,11 +4404,12 @@ struct NightwellNativeTransfer: View {
             try Task.checkCancellation()
             matchedItems = matching
             let numberFound = matching.filter { $0["track_id"] as? String != nil }.count
-            let unresolved: [(Int,String)] = try matching.enumerated().compactMap { index,row in
-                guard row["track_id"] as? String == nil else { return nil }
+            let unresolvedAll: [(Int,String)] = try matching.enumerated().compactMap { index,row in
+                guard row["track_id"] as? String == nil, row["match_ambiguous"] as? Bool != true else { return nil }
                 let data = try JSONSerialization.data(withJSONObject:[row])
                 return (index,String(decoding:data,as:UTF8.self))
             }
+            let unresolved = retryMissing ? Array(unresolvedAll.prefix(10)) : []
             job = currentJob(state:"matching",progress:numberFound,total:matching.count,matched:numberFound,
                              message:"Ищем недостающие треки в источниках")
             let client = store.api
@@ -4419,9 +4420,9 @@ struct NightwellNativeTransfer: View {
                 return TransferSearchSession.Page(catalogJSON:try JSONEncoder().encode(result.tracks),
                                                   pending:result.search_pending == true,retryAfter:result.search_retry_after)
             }
-            for offset in stride(from:0,to:unresolved.count,by:3) {
+            for offset in stride(from:0,to:unresolved.count,by:1) {
                 try Task.checkCancellation()
-                let batch = Array(unresolved[offset..<min(offset+3,unresolved.count)])
+                let batch = Array(unresolved[offset..<min(offset+1,unresolved.count)])
                 try await withThrowingTaskGroup(of:(Int,Data).self) { group in
                     for (index,original) in batch {
                         group.addTask {
@@ -4438,11 +4439,11 @@ struct NightwellNativeTransfer: View {
                     }
                 }
                 let count = matching.filter { $0["track_id"] as? String != nil }.count
-                let checked = numberFound + min(offset+3,unresolved.count)
+                let checked = numberFound + min(offset+1,unresolved.count)
                 let items = matching.map { row in ImportJob.MatchedItem(title:row["title"] as? String ?? "",
                     artist:row["artist"] as? String ?? "",track_id:row["track_id"] as? String,reason:row["reason"] as? String) }
                 job = currentJob(state:"matching",progress:checked,total:matching.count,matched:count,
-                                 message:"Дополнительный поиск: \(min(offset+3,unresolved.count))/\(unresolved.count)",items:items)
+                                 message:"Дополнительный поиск: \(min(offset+1,unresolved.count))/\(unresolved.count)",items:items)
                 if let job { updateETA(job) }
             }
             try Task.checkCancellation()
@@ -4479,39 +4480,28 @@ struct NightwellNativeTransfer: View {
                          matched: current.matched, saved: alreadySavedIDs.count,
                          message: "Сохраняем плейлист…")
         do {
-            var playlistID = draftPlaylistID
-            if playlistID == nil {
-                let playlist: Playlist = try await store.api.request("/api/playlists",
-                    method: "POST", body: ["name": name])
-                playlistID = playlist.id
-                draftPlaylistID = playlist.id
-            }
-            guard let playlistID else { return }
+            let client = store.api
+            let owner = store.account?.id
+            let origin = store.origin
             let available = matchedItems.compactMap { $0["track_id"] as? String }
             var seenIDs = Set<String>()
-            let ids = available.filter { seenIDs.insert($0).inserted }
-            var failures = 0
-            for id in ids where !alreadySavedIDs.contains(id) {
-                if Task.isCancelled { throw CancellationError() }
-                do {
-                    let _: OK = try await store.api.request("/api/playlists/" + playlistID + "/tracks/" + id,
-                                                             method: "POST", body: [:])
-                    alreadySavedIDs.insert(id)
-                } catch is CancellationError { throw CancellationError() }
-                catch { failures += 1 }
-                if (alreadySavedIDs.count + failures).isMultiple(of: 5) {
-                    job = currentJob(state: "saving", progress: ids.count, total: current.total,
-                                     matched: current.matched, saved: alreadySavedIDs.count,
-                                     message: "Сохраняем с iPhone: \(alreadySavedIDs.count)/\(ids.count)")
-                }
+            let ids = transferCommitIDs ?? available.filter { seenIDs.insert($0).inserted }
+            let title = transferCommitName ?? name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !ids.isEmpty, !title.isEmpty, title.count <= 80 else {
+                throw APIError(message: "Укажи название плейлиста до 80 символов.")
             }
-            let completed = alreadySavedIDs.count == ids.count
-            job = currentJob(state: completed ? "done" : "error", progress: current.total,
-                             total: current.total, matched: current.matched, saved: alreadySavedIDs.count,
-                             message: completed ? "Плейлист готов. Добавлено \(alreadySavedIDs.count) треков." :
-                                "Добавлено \(alreadySavedIDs.count). Не удалось сохранить \(failures). Нажми «Добавить» повторно.")
+            transferCommitIDs = ids
+            transferCommitName = title
+            let result: TransferCommitV2 = try await client.request("/api/v2/transfer/commit", method: "POST",
+                body: ["name": title, "request_id": current.id, "track_ids": ids], timeout: 45, retry: false)
+            guard store.account?.id == owner, store.origin == origin else { throw CancellationError() }
+            draftPlaylistID = result.id
+            alreadySavedIDs = Set(result.track_ids)
+            job = currentJob(state: "done", progress: current.total, total: current.total,
+                matched: current.matched, saved: result.saved,
+                message: "Плейлист готов. Добавлено \(result.saved). Недоступно: \(result.rejected.count).")
             if let job { remember(job) }
-            await store.refresh()
+            await store.refresh(forceCatalog: false)
         } catch {
             errorText = error.localizedDescription
             job = currentJob(state: "error", progress: current.total, total: current.total,
