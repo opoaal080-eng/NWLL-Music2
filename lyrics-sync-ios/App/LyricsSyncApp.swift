@@ -122,39 +122,71 @@ struct SavedProject: Codable {
         player?.pause(); playing = false; busy = true; exported = nil
         let lang = language, chosen = model
         status = "Загрузка модели Core ML. При первом запуске нужен интернет."
-        operation = Task {
-            defer { busy = false; operation = nil }
-            do {
-                let pipe = try await WhisperKit(WhisperKitConfig(model:chosen,verbose:false))
-                try Task.checkCancellation()
-                status = "Распознавание вокала на устройстве…"
-                let options = DecodingOptions(language:lang,wordTimestamps:true,concurrentWorkerCount:1)
-                let result: [TranscriptionResult] = try await pipe.transcribe(audioPath:file.path,decodeOptions:options)
-                try Task.checkCancellation()
-                let recognized = result.flatMap(\.segments).flatMap { $0.words ?? [] }.map {
-                    HeardWord(text:$0.word.trimmingCharacters(in:.whitespacesAndNewlines),start:Double($0.start),end:Double($0.end),confidence:Double($0.probability))
-                }.filter { !$0.text.isEmpty }.sorted { $0.start < $1.start }
-                guard !recognized.isEmpty else { throw SyncError.message("Модель не нашла слов. Попробуй отдельную вокальную дорожку.") }
-                if source.isEmpty {
-                    var generated: [TimedWord] = []
-                    for (row,segment) in result.flatMap(\.segments).enumerated() {
-                        for w in segment.words ?? [] {
-                            let s = w.word.trimmingCharacters(in:.whitespacesAndNewlines)
-                            if !s.isEmpty { generated.append(TimedWord(line:row,text:s,start:Double(w.start),end:Double(w.end),confidence:Double(w.probability))) }
-                        }
+        operation = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.runSync(file: file, source: source, lang: lang, chosen: chosen)
+        }
+    }
+
+    private func runSync(file: URL, source: [TimedWord], lang: String, chosen: String) async {
+        defer { busy = false; operation = nil }
+        do {
+            let config = WhisperKitConfig(model: chosen, verbose: false)
+            let pipe = try await WhisperKit(config)
+            try Task<Never, Never>.checkCancellation()
+            status = "Распознавание вокала на устройстве…"
+            let options = DecodingOptions(language: lang, wordTimestamps: true, concurrentWorkerCount: 1)
+            let result: [TranscriptionResult] = try await pipe.transcribe(audioPath: file.path, decodeOptions: options)
+            try Task<Never, Never>.checkCancellation()
+            var segments: [TranscriptionSegment] = []
+            for item in result { segments.append(contentsOf: item.segments) }
+            var recognized: [HeardWord] = []
+            var generated: [TimedWord] = []
+            var generatedLines: [String] = []
+            for (row, segment) in segments.enumerated() {
+                var line: [String] = []
+                let timings: [WordTiming] = segment.words ?? []
+                for w in timings {
+                    let cleaned = w.word.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+                    if cleaned.isEmpty { continue }
+                    let start = Double(w.start)
+                    let end = Double(w.end)
+                    let confidence = Double(w.probability)
+                    guard start.isFinite, end.isFinite, start >= 0, end >= start else { continue }
+                    let heard = HeardWord(text: cleaned, start: start, end: end, confidence: confidence)
+                    recognized.append(heard)
+                    if source.isEmpty {
+                        let word = TimedWord(line: row, text: cleaned, start: start, end: end, confidence: confidence)
+                        generated.append(word)
+                        line.append(cleaned)
                     }
-                    words = generated
-                    lyrics = Dictionary(grouping:generated,by:\.line).sorted { $0.key < $1.key }.map { $0.value.map(\.text).joined(separator:" ") }.joined(separator:"\n")
-                } else {
-                    status = "Сопоставление введённого текста с распознанными словами…"
-                    let aligned = try await Task.detached(priority:.userInitiated) { try LyricsEngine.align(source,recognized) }.value
-                    try Task.checkCancellation(); words = aligned
                 }
-                let missing = words.filter { $0.start == nil }.count
-                status = "Готово: \(words.count-missing) из \(words.count) слов. Проверь тайминги на слух."
-                save()
-            } catch is CancellationError { status = "Обработка отменена." }
-            catch { status = "Ошибка: \(error.localizedDescription)" }
+                if !line.isEmpty { generatedLines.append(line.joined(separator: " ")) }
+            }
+            recognized.sort { $0.start < $1.start }
+            guard !recognized.isEmpty else { throw SyncError.message("Модель не нашла слов. Попробуй отдельную вокальную дорожку.") }
+            if source.isEmpty {
+                words = generated
+                lyrics = generatedLines.joined(separator: "\n")
+            } else {
+                status = "Сопоставление введённого текста с распознанными словами…"
+                let heard = recognized
+                let worker = Task.detached(priority: .userInitiated) { () throws -> [TimedWord] in
+                    try LyricsEngine.align(source, heard)
+                }
+                let aligned = try await withTaskCancellationHandler(operation: {
+                    try await worker.value
+                }, onCancel: { worker.cancel() })
+                try Task<Never, Never>.checkCancellation()
+                words = aligned
+            }
+            let missing = words.filter { $0.start == nil }.count
+            status = "Готово: \(words.count-missing) из \(words.count) слов. Проверь тайминги на слух."
+            save()
+        } catch is CancellationError {
+            status = "Обработка отменена."
+        } catch {
+            status = "Ошибка: \(error.localizedDescription)"
         }
     }
     func cancel() { operation?.cancel(); status = "Отмена обработки…" }
