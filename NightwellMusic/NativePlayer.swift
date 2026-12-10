@@ -1365,13 +1365,15 @@ final class NativePlayer {
         if (item["_artist_attribution_version"] as? NSNumber)?.intValue == ArtistAttribution.version {
             return (title, artist)
         }
+        let recovered = ArtistAttribution.recoverV2(artist: artist, uploader: item["uploader"] as? String,
+            version: (item["_artist_attribution_version"] as? NSNumber)?.intValue)
         let value = ArtistAttribution.resolve(
-            title: title, artist: artist, source: item["source"] as? String,
+            title: title, artist: recovered.artist, source: item["source"] as? String,
             sourceURL: item["source_url"] as? String, remote: item["is_remote"] as? Bool,
             performer: item["performer"] as? String,
             artistCredit: item["artist_credit"] as? String,
             metadataArtist: item["metadata_artist"] as? String,
-            metadataTitle: item["metadata_title"] as? String, uploader: item["uploader"] as? String
+            metadataTitle: item["metadata_title"] as? String, uploader: recovered.uploader
         )
         return (value.title, value.artist)
     }
