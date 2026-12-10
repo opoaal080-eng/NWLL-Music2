@@ -86,7 +86,7 @@ public partial class MainWindow
   AddDesktopMenuAction(menu,"download","Скачать все треки",()=>_=Guard(()=>Download(artistTracks.ToList())));
   AddDesktopMenuAction(menu,"share","Поделиться",()=>{Clipboard.SetText(name+" · Nightwell Music\n"+origin);Status.Text="Ссылка и имя скопированы";});
   AddDesktopMenuAction(menu,"close",IsArtistBlocked(name)?"Вернуть в рекомендации":"Не нравится",()=>ToggleBlockedArtist(name));
-  AddDesktopMenuAction(menu,"flag","Пожаловаться",()=>{var panel=new StackPanel();panel.Children.Add(Label("Исполнитель: "+name));var reason=new TextBox{AcceptsReturn=true,Height=120,TextWrapping=TextWrapping.Wrap};panel.Children.Add(reason);var copy=new Button{Content="Скопировать обращение в поддержку"};panel.Children.Add(copy);var dialog=Sheet("Пожаловаться",panel,340,false);copy.Click+=(_,_)=>{if(string.IsNullOrWhiteSpace(reason.Text))return;Clipboard.SetText("Nightwell Music\nИсполнитель: "+name+"\n"+reason.Text);dialog.Close();Status.Text="Обращение скопировано"};dialog.Show();});
+  AddDesktopMenuAction(menu,"flag","Пожаловаться",()=>{var panel=new StackPanel();panel.Children.Add(Label("Исполнитель: "+name));var reason=new TextBox{AcceptsReturn=true,Height=120,TextWrapping=TextWrapping.Wrap};panel.Children.Add(reason);var copy=new Button{Content="Скопировать обращение в поддержку"};panel.Children.Add(copy);var dialog=Sheet("Пожаловаться",panel,340,false);copy.Click+=(_,_)=>{if(string.IsNullOrWhiteSpace(reason.Text))return;Clipboard.SetText("Nightwell Music\nИсполнитель: "+name+"\n"+reason.Text);dialog.Close();Status.Text="Обращение скопировано";};dialog.Show();});
   OpenDesktopMenu(menu,owner);
  }
  async Task ArtistRhythm(string name){
