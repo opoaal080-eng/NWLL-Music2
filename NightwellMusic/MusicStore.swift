@@ -56,8 +56,10 @@ import Network
     @Published var id = "" {
         didSet { if id != oldValue { invalidatePresentation() } }
     }
+    private(set) var queueMetadataRevision = 0
     @Published var queue: [Track] = [] {
         didSet {
+            queueMetadataRevision &+= 1
             queueIndexByID.removeAll(keepingCapacity: true)
             queueIndexByID.reserveCapacity(queue.count)
             for (index, track) in queue.enumerated() where queueIndexByID[track.id] == nil {
@@ -217,12 +219,12 @@ struct NightwellAccountDevicesResponse: Decodable {
 @MainActor final class MusicStore: ObservableObject {
     enum Screen: String, CaseIterable { case home = "Главная", search = "Поиск", library = "Медиатека", likes = "Избранное", playlists = "Плейлисты", offline = "Офлайн" }
     @Published var screen: Screen = .home
-    @Published var catalog: [Track] = []
-    @Published var results: [Track] = []
+    @Published var catalog: [Track] = [] { didSet { favoriteDataRevision &+= 1 } }
+    @Published var results: [Track] = [] { didSet { favoriteDataRevision &+= 1 } }
     @Published var artistResults: [ArtistDirectoryItem] = []
     @Published var searchArtistSuggestions: [ArtistDirectoryItem] = []
     @Published var offline: [Track] = [] {
-        didSet { downloadedTrackIDs = Set(offline.map(\.id)); offlineRevision &+= 1 }
+        didSet { downloadedTrackIDs = Set(offline.map(\.id)); offlineRevision &+= 1; favoriteDataRevision &+= 1 }
     }
     private var downloadedTrackIDs = Set<String>()
     private var offlineRevision = 0
@@ -234,9 +236,9 @@ struct NightwellAccountDevicesResponse: Decodable {
     @Published private(set) var damagedOffline: [Track] = []
     @Published var playlists: [Playlist] = []
     @Published private(set) var playlistReplacementRevision = 0
-    @Published var likes: Set<String> = []
-    @Published private(set) var favoriteOrder: [String] = []
-    @Published private(set) var favoriteTrackDetails: [Track] = []
+    @Published var likes: Set<String> = [] { didSet { favoriteDataRevision &+= 1 } }
+    @Published private(set) var favoriteOrder: [String] = [] { didSet { favoriteDataRevision &+= 1 } }
+    @Published private(set) var favoriteTrackDetails: [Track] = [] { didSet { favoriteDataRevision &+= 1 } }
     @Published var account: Account?
     @Published private(set) var accountDevices: [NightwellAccountDevice] = []
     @Published private(set) var accountDeviceLimit = 2
@@ -603,21 +605,32 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
     private var attributionIndex = ArtistAttribution.ReferenceIndex()
     private var attributionScope = ""
+    private var attributionMemo: [String: (input: Track, output: Track)] = [:]
     private func rebuildAttributionIndex(_ tracks: [Track]) -> [Track] {
         let scope = catalogVisibilityScope
         let updates = catalogSyncSnapshot().tracks
         let merged = tracks.map { track in updates[track.id].map { track.catalogUpdated($0) } ?? track }
         let references = (merged + Array(updates.values)).compactMap(\.attributionReference)
         attributionIndex = ArtistAttribution.ReferenceIndex(references)
+        attributionMemo.removeAll(keepingCapacity: true)
         attributionScope = scope
         NativePlayer.shared.setAttributionIndex(attributionIndex, origin: origin, account: account?.id ?? "")
-        return merged.map { $0.reconciled(using: attributionIndex) }
+        return reconcileMetadata(merged)
     }
     private func catalogUpdated(_ tracks:[Track]) -> [Track] {
         let updates = catalogSyncSnapshot().tracks
         let merged = updates.isEmpty ? tracks : tracks.map { track in updates[track.id].map { track.catalogUpdated($0) } ?? track }
         guard attributionScope == catalogVisibilityScope else { return merged }
-        return merged.map { $0.reconciled(using: attributionIndex) }
+        return reconcileMetadata(merged)
+    }
+    private func reconcileMetadata(_ tracks: [Track]) -> [Track] {
+        tracks.map { track in
+            if let cached = attributionMemo[track.id], cached.input == track { return cached.output }
+            let output = track.reconciled(using: attributionIndex)
+            if attributionMemo.count >= 12000 { attributionMemo.removeAll(keepingCapacity: true) }
+            attributionMemo[track.id] = (track, output)
+            return output
+        }
     }
     private func applyCatalogUpdates(_ updates:[String:Track]) {
         guard !updates.isEmpty else { return }
@@ -884,7 +897,45 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
     // A liked track may originate in search, recommendations or a shared link,
     // and therefore not yet exist in the main catalogue.
+    private var favoriteDataRevision = 0
+    private var favoriteCacheRevision = -1
+    private var favoriteCacheQueueRevision = -1
+    private var favoriteCacheScope = ""
+    private var favoriteCache: [Track] = []
+    private var favoriteSortedCache: [String: [Track]] = [:]
     var favoriteDisplayTracks: [Track] {
+        let scope = origin.absoluteString + "|" + (account?.id ?? "device")
+        if favoriteCacheRevision == favoriteDataRevision,
+           favoriteCacheQueueRevision == clock.queueMetadataRevision, favoriteCacheScope == scope {
+            return favoriteCache
+        }
+        favoriteCacheRevision = favoriteDataRevision
+        favoriteCacheQueueRevision = clock.queueMetadataRevision
+        favoriteCacheScope = scope
+        favoriteSortedCache.removeAll(keepingCapacity: true)
+        favoriteCache = buildFavoriteDisplayTracks()
+        return favoriteCache
+    }
+    func sortedFavoriteTracks(_ mode: String) -> [Track] {
+        let entries = favoriteDisplayTracks
+        if let cached = favoriteSortedCache[mode] { return cached }
+        let sorted: [Track]
+        if mode == "title" {
+            sorted = entries.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        } else if mode == "artist" {
+            sorted = entries.sorted { $0.artist.localizedStandardCompare($1.artist) == .orderedAscending }
+        } else {
+            let ordered = Set(favoriteOrder)
+            if let first = entries.firstIndex(where: { !ordered.contains($0.id) }) {
+                sorted = Array(entries[..<first]) + entries[first...].sorted {
+                    $0.title.localizedStandardCompare($1.title) == .orderedAscending
+                }
+            } else { sorted = entries }
+        }
+        favoriteSortedCache[mode] = sorted
+        return sorted
+    }
+    private func buildFavoriteDisplayTracks() -> [Track] {
         guard !likes.isEmpty else { return [] }
         var byID: [String: Track] = [:]
         byID.reserveCapacity(likes.count)
@@ -2951,26 +3002,83 @@ struct NightwellAccountDevicesResponse: Decodable {
         }
     }
 
+    private var playlistMemory: [String: [Track]] = [:]
+    private var playlistMemoryOrder: [String] = []
+    private var playlistDiskRevision: [String: UUID] = [:]
+    private func rememberPlaylist(_ tracks: [Track], key: String) {
+        playlistMemory[key] = tracks
+        playlistMemoryOrder.removeAll { $0 == key }
+        playlistMemoryOrder.append(key)
+        var count = playlistMemory.values.reduce(0) { $0 + $1.count }
+        while playlistMemoryOrder.count > 12 || (count > 12000 && playlistMemoryOrder.count > 1) {
+            let removed = playlistMemoryOrder.removeFirst()
+            count -= playlistMemory.removeValue(forKey: removed)?.count ?? 0
+        }
+    }
+
+    // Decode and normalize the saved snapshot away from the render thread.
+    func loadCachedPlaylistTracks(_ id: String) async -> [Track]? {
+        guard let key = playlistCacheKey(id) else { return nil }
+        let diskKey = origin.absoluteString + "|" + key
+        let generation = sessionGeneration
+        if let memory = playlistMemory[diskKey] {
+            return catalogUpdated(memory)
+        }
+        let revision = playlistDiskRevision[diskKey]
+        let decoded: [Track]? = await withCheckedContinuation { continuation in
+            LocalFirstCache.playlistIO.async {
+                let data = LocalFirstCache.playlists.read(diskKey) ?? UserDefaults.standard.data(forKey: key)
+                let tracks = data.flatMap { try? JSONDecoder().decode([Track].self, from: $0) }
+                continuation.resume(returning: tracks)
+            }
+        }
+        guard !Task.isCancelled, generation == sessionGeneration,
+              playlistCacheKey(id) == key, origin.absoluteString + "|" + key == diskKey else { return nil }
+        if playlistDiskRevision[diskKey] != revision {
+            return playlistMemory[diskKey].map { catalogUpdated($0) }
+        }
+        if let decoded {
+            rememberPlaylist(decoded, key: diskKey)
+            return catalogUpdated(decoded)
+        }
+        return nil
+    }
+
+    // Existing synchronous callers outside the UI can still read a snapshot.
+    // The collection screens and mutation paths use the asynchronous method.
     func cachedPlaylistTracks(_ id: String) -> [Track]? {
-        guard let key = playlistCacheKey(id),
-              let data = LocalFirstCache.playlists.read(origin.absoluteString + "|" + key)
-                  ?? UserDefaults.standard.data(forKey: key) else { return nil }
-        return (try? JSONDecoder().decode([Track].self, from: data)).map { catalogUpdated($0) }
+        guard let key = playlistCacheKey(id) else { return nil }
+        let diskKey = origin.absoluteString + "|" + key
+        if let memory = playlistMemory[diskKey] { return catalogUpdated(memory) }
+        guard let data = LocalFirstCache.playlists.read(diskKey) ?? UserDefaults.standard.data(forKey: key),
+              let tracks = try? JSONDecoder().decode([Track].self, from: data) else { return nil }
+        rememberPlaylist(tracks, key: diskKey)
+        return catalogUpdated(tracks)
     }
 
     private func persistPlaylistTracks(_ tracks: [Track], playlist id: String, fromServer: Bool = false, version: Int? = nil) {
         if fromServer { acceptPlaylistOrderVersion(version, playlist: id) }
-        guard let key = playlistCacheKey(id),
-              let data = try? JSONEncoder().encode(orderedPlaylistTracks(tracks, playlist: id)) else { return }
-        if LocalFirstCache.playlists.write(data, key: origin.absoluteString + "|" + key) {
-            UserDefaults.standard.removeObject(forKey: key)
-        } else {
-            NSLog("Nightwell playlist snapshot exceeded disk cache bounds or could not be saved")
-            return
-        }
-        playlistVerifiedAt.removeValue(forKey: key + "|" + sessionGeneration.uuidString)
+        guard let key = playlistCacheKey(id) else { return }
+        let diskKey = origin.absoluteString + "|" + key
+        let generation = sessionGeneration
+        let ordered = orderedPlaylistTracks(tracks, playlist: id)
+        let revision = UUID()
+        playlistDiskRevision[diskKey] = revision
+        rememberPlaylist(ordered, key: diskKey)
+        playlistVerifiedAt.removeValue(forKey: key + "|" + generation.uuidString)
         librarySearchIndexScope = ""
-        if screen == .search { ensureLibrarySearchIndex() }
+        LocalFirstCache.playlistIO.async { [weak self] in
+            let data = try? JSONEncoder().encode(ordered)
+            let written = data.map { LocalFirstCache.playlists.write($0, key: diskKey) } ?? false
+            if written { UserDefaults.standard.removeObject(forKey: key) }
+            else { NSLog("Nightwell playlist snapshot exceeded disk cache bounds or could not be saved") }
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionGeneration == generation,
+                      self.playlistDiskRevision[diskKey] == revision else { return }
+                self.librarySearchIndexScope = ""
+                if self.screen == .search { self.ensureLibrarySearchIndex() }
+            }
+        }
     }
 
     func playlistTracks(_ id: String, allowFreshCache: Bool = false) async throws -> [Track] {
@@ -2979,7 +3087,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         let verifiedKey = key.map { $0 + "|" + generation.uuidString }
         if allowFreshCache, account != nil, !deviceAccessChecking, let verifiedKey,
            ProcessInfo.processInfo.systemUptime - (playlistVerifiedAt[verifiedKey] ?? -Double.infinity) < 60,
-           let saved = cachedPlaylistTracks(id) { return saved }
+           let saved = await loadCachedPlaylistTracks(id) { return saved }
         do {
             let value: TrackResult = try await client.request("/api/playlists/" + id + "/tracks", timeout: 10)
             guard !Task.isCancelled, generation == sessionGeneration, server == origin,
@@ -2996,7 +3104,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                   key == playlistCacheKey(id) else { throw CancellationError() }
             handleDeviceLimit(error)
             guard !deviceLimitReached else { throw error }
-            if key != nil, let saved = cachedPlaylistTracks(id) {
+            if key != nil, let saved = await loadCachedPlaylistTracks(id) {
                 return saved
             }
             throw error
@@ -3066,8 +3174,14 @@ struct NightwellAccountDevicesResponse: Decodable {
             playlists.removeAll { $0.id == id }
             librarySearchIndexScope = ""
             if let key = playlistCacheKey(id) {
-                UserDefaults.standard.removeObject(forKey: key)
-                LocalFirstCache.playlists.remove(origin.absoluteString + "|" + key)
+                let diskKey = origin.absoluteString + "|" + key
+                playlistDiskRevision[diskKey] = UUID()
+                playlistMemory.removeValue(forKey: diskKey)
+                playlistMemoryOrder.removeAll { $0 == diskKey }
+                LocalFirstCache.playlistIO.async {
+                    UserDefaults.standard.removeObject(forKey: key)
+                    LocalFirstCache.playlists.remove(diskKey)
+                }
             }
             acceptPlaylistOrderVersion(nil, playlist: id)
             saveReplacementOrder([], collection: "playlist|" + id)
@@ -3079,7 +3193,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         let generation = sessionGeneration, server = origin, client = api
         let path = "/api/playlists/" + playlist.id + "/tracks"
         do {
-            var before = cachedPlaylistTracks(playlist.id)
+            var before = await loadCachedPlaylistTracks(playlist.id)
             if !canonicalPlaylistOrder(playlist.id) {
                 let snapshot: TrackResult = try await client.request(path, timeout: 10)
                 guard generation == sessionGeneration, server == origin else { return }
@@ -3209,7 +3323,7 @@ struct NightwellAccountDevicesResponse: Decodable {
                 guard account?.id == owner, origin == server, sessionGeneration == generation else { return [] }
                 persistPlaylistTracks(result.tracks, playlist: item.id, fromServer: true, version: result.playlist_order_version)
                 if result.tracks.contains(where: { $0.id == track.id }) { matches.append(item) }
-            } else if cachedPlaylistTracks(item.id)?.contains(where: { $0.id == track.id }) == true {
+            } else if (await loadCachedPlaylistTracks(item.id))?.contains(where: { $0.id == track.id }) == true {
                 matches.append(item)
             }
         }
@@ -3449,10 +3563,11 @@ struct NightwellAccountDevicesResponse: Decodable {
         return downloadFractions[key] ?? 0
     }
     func playlistDownloadProgress(_ tracks: [Track]) -> Double? {
-        playlistDownloadProgress(trackIDs: tracks.map(\.id))
+        guard !pendingDownloadKeys.isEmpty else { return nil }
+        return playlistDownloadProgress(trackIDs: tracks.map(\.id))
     }
     func playlistDownloadProgress(trackIDs: [String]) -> Double? {
-        guard let account, !trackIDs.isEmpty else { return nil }
+        guard let account, !trackIDs.isEmpty, !pendingDownloadKeys.isEmpty else { return nil }
         let prefix = origin.absoluteString + "|" + account.id + "|"
         // No pending job means the circular ring and playlist progress bar hide.
         guard trackIDs.contains(where: { pendingDownloadKeys.contains(prefix + $0) }) else { return nil }
