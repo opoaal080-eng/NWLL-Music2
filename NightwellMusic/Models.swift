@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import AVFoundation
 import Security
 import UIKit
@@ -324,7 +325,7 @@ actor MusicAPI: LyricsService {
         request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
         request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         if !deviceToken.isEmpty { request.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
-        if method == "GET", (url.path == "/api/likes" || url.path == "/api/me" || url.path == "/api/search/fast" || url.path.hasPrefix("/api/catalog-cms/") || url.path.hasPrefix("/api/lyrics/") || (url.path == "/api/tracks" && url.query != nil)) {
+        if method == "GET", (url.path == "/api/likes" || url.path == "/api/me" || url.path == "/api/search/fast" || url.path.hasPrefix("/api/catalog-cms/") || url.path.hasPrefix("/api/v2/transfer/") || url.path.hasPrefix("/api/lyrics/") || (url.path == "/api/tracks" && url.query != nil)) {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
             request.setValue("no-cache", forHTTPHeaderField: "Pragma")
@@ -487,5 +488,74 @@ extension Track {
         result.performer = fresh.performer; result._artist_checked = fresh._artist_checked
         result.catalog_revision = fresh.catalog_revision
         return result
+    }
+}
+
+
+private struct TransferCatalogRecord: Codable {
+    let id: String
+    let title: String
+    let artist: String
+    let album: String?
+    let duration: Double?
+    let isrc: String?
+    let source: String?
+    let version: String?
+    let metadata_title: String?
+    let metadata_artist: String?
+    let performer: String?
+    let artist_credit: String?
+}
+private struct TransferCatalogDelta: Codable {
+    let schema: Int
+    let revision: String
+    let full: Bool
+    let tracks: [TransferCatalogRecord]
+    let removed: [String]
+}
+private struct TransferCatalogCache: Codable {
+    let revision: String
+    let tracks: [TransferCatalogRecord]
+}
+struct TransferCommitV2: Decodable {
+    let id: String
+    let name: String
+    let saved: Int
+    let track_ids: [String]
+    let rejected: [String]
+}
+extension MusicAPI {
+    func transferCatalogV2(owner: String) async throws -> Data {
+        let scope = origin.absoluteString + "|" + owner
+        let key = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
+        let folder = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("TransferCatalogV2", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(key + ".json")
+        let cached = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(TransferCatalogCache.self, from: $0) }
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
+        let revision = cached?.revision.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        let suffix = revision.isEmpty ? "" : "?since=" + revision
+        let page: TransferCatalogDelta
+        do {
+            page = try await request("/api/v2/transfer/catalog" + suffix, timeout: 60)
+        } catch let error as RequestRetry.HTTPFailure where error.status == 404 {
+            throw APIError(message: "Установи серверное обновление Local-First Transfer 2.0.")
+        }
+        try Task.checkCancellation()
+        guard page.schema == 2, !page.revision.isEmpty, page.full || cached != nil else {
+            throw APIError(message: "Некорректная версия каталога. Повтори перенос.")
+        }
+        var records: [String: TransferCatalogRecord] = [:]
+        if !page.full {
+            for row in cached?.tracks ?? [] { records[row.id] = row }
+        }
+        for id in page.removed { records.removeValue(forKey: id) }
+        for row in page.tracks { records[row.id] = row }
+        let rows = records.values.sorted { $0.id < $1.id }
+        if page.full || page.revision != cached?.revision {
+            let state = TransferCatalogCache(revision: page.revision, tracks: rows)
+            try? JSONEncoder().encode(state).write(to: file, options: .atomic)
+        }
+        return try JSONEncoder().encode(rows)
     }
 }
