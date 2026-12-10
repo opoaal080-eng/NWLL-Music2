@@ -48,7 +48,7 @@ jobs:
     # The new NowPlaying MediaSession API requires the iOS 27 SDK.
     # Xcode 27 is available on the dedicated arm64 hosted runner, not on
     # the macos-26-intel runner used for the legacy regression tests.
-    runs-on: xcode-27-xlarge
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
