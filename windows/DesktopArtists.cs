@@ -133,20 +133,33 @@ public partial class MainWindow
   return null;
  }
  async Task<BitmapSource?> LoadDesktopArtistPhoto(string name,string? raw,CancellationToken token=default){
-  string key=origin+"|"+ArtistKey(name);if(artistPhotos.TryGetValue(key,out var cached))return cached;
   try{await artistPhotoGate.WaitAsync(token);}catch(OperationCanceledException){return null;}
   try{
-   if(artistPhotos.TryGetValue(key,out cached))return cached;
-   var client=api;
-   Uri? known=null;if(!string.IsNullOrWhiteSpace(raw)&&Uri.TryCreate(client.Origin,raw,out var uri)&&uri.Scheme=="https"&&uri.UserInfo.Length==0)known=uri;
-   BitmapSource? art=null;
-   if(known!=null&&known.Authority!=client.Origin.Authority)art=await DeviceArtistPhotos.Image(known,token);
-   if(art==null){var direct=await DeviceArtistPhotos.Find(name,token);if(direct!=null)art=await DeviceArtistPhotos.Image(direct,token);}
-   if(art==null&&known!=null&&known.Authority==client.Origin.Authority){using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(TimeSpan.FromSeconds(10));art=await DeviceArtistPhotos.Image(known,timeout.Token,client.HTTP);}
+   var client=api;string owner=account;string candidate=raw??"";
+   // Revalidate the server portrait before using the independent provider cache.
+   try{
+    using var lookup=CancellationTokenSource.CreateLinkedTokenSource(token);lookup.CancelAfter(TimeSpan.FromSeconds(4));
+    var reply=await client.Request("api/artists/avatar?name="+Uri.EscapeDataString(name),cancellation:lookup.Token);
+    if(reply.TryGetProperty("image_url",out var value))candidate=value.ValueKind==JsonValueKind.String?value.GetString()??"":"";
+   }catch(OperationCanceledException) when(token.IsCancellationRequested){return null;}catch{}
+   if(token.IsCancellationRequested||!ReferenceEquals(api,client)||owner!=account)return null;
+   Uri? known=null;if(!string.IsNullOrWhiteSpace(candidate)&&Uri.TryCreate(client.Origin,candidate,out var uri)&&uri.Scheme=="https"&&uri.UserInfo.Length==0)known=uri;
+   if(known!=null){
+    string serverKey=client.Origin+"|"+owner+"|"+known.AbsoluteUri;
+    if(artistPhotos.TryGetValue(serverKey,out var cached))return cached;
+    using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(TimeSpan.FromSeconds(8));
+    var approved=await DeviceArtistPhotos.Image(known,timeout.Token,known.Authority==client.Origin.Authority?client.HTTP:null);
+    if(approved!=null){if(artistPhotos.Count>=80)artistPhotos.Clear();artistPhotos[serverKey]=approved;return approved;}
+   }
+   string key="source|"+ArtistKey(name);
+   if(artistPhotos.TryGetValue(key,out var fallback))return fallback;
+   var direct=await DeviceArtistPhotos.Find(name,token);
+   var art=direct==null?null:await DeviceArtistPhotos.Image(direct,token);
    if(art!=null){if(artistPhotos.Count>=80)artistPhotos.Clear();artistPhotos[key]=art;}
    return art;
   }catch{return null;}finally{artistPhotoGate.Release();}
  }
+
  void RenderArtistDirectory(List<string> names){
   if(artistCards==null)return;
   artistCards.Children.Clear();CollectionActions.Visibility=Visibility.Collapsed;LibraryCount.Visibility=Visibility.Collapsed;
