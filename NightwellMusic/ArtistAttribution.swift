@@ -18,9 +18,20 @@ enum ArtistAttribution {
             with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
     }
     private static func key(_ s: String) -> String {
-        s.precomposedStringWithCompatibilityMapping.lowercased()
-            .replacingOccurrences(of: "ё", with: "е")
-            .replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: "", options: .regularExpression)
+        // Preserve Unicode letter/number filtering without repeated regex scans.
+        let normalized = s.precomposedStringWithCompatibilityMapping.lowercased()
+        var result = ""
+        result.reserveCapacity(normalized.utf8.count)
+        for scalar in normalized.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter,
+                 .otherLetter, .decimalNumber, .letterNumber, .otherNumber:
+                if scalar.value == 0x451 { result.append("е") }
+                else { result.unicodeScalars.append(scalar) }
+            default: break
+            }
+        }
+        return result
     }
     private static func same(_ a: String, _ b: String) -> Bool {
         !key(a).isEmpty && key(a) == key(b)
@@ -167,7 +178,9 @@ enum ArtistAttribution {
         private var artistTitles: [String: Set<String>] = [:]
 
         init(_ references: [Reference] = []) {
-            for ref in references {
+            for (offset,ref) in references.enumerated() {
+                if offset.isMultiple(of:64), Task.isCancelled { break }
+                guard ref.title.utf8.count <= 4096,ref.artist.utf8.count <= 2048 else { continue }
                 let title = key(presentation(songName(featured(ref.title).song)).core)
                 guard !title.isEmpty, isKnown(ref.artist) else { continue }
                 let names = creditParts(ref.artist)
@@ -209,6 +222,7 @@ enum ArtistAttribution {
 
         func correct(title: String, artist: String, id: String = "",
                      isrc: String? = nil, duration: Double? = nil) -> (title: String, artist: String)? {
+            guard title.utf8.count <= 4096,artist.utf8.count <= 2048 else { return nil }
             let parts = creditParts(artist)
             guard let primary = parts.first, isKnown(primary),
                   !versionTag(primary), !versionTag(title) else { return nil }
