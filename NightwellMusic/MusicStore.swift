@@ -3322,9 +3322,42 @@ struct NightwellAccountDevicesResponse: Decodable {
         }
     }
 
-    func deletePlaylist(_ id: String) async {
+    @discardableResult
+    func renamePlaylist(_ id: String, name: String) async -> Bool {
+        guard let owner = account?.id else { authPresented = true; return false }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...80).contains(name.unicodeScalars.count) else {
+            error = "Название должно содержать от 1 до 80 символов"
+            return false
+        }
+        guard playlists.contains(where: { $0.id == id }) else { return false }
+        let client = api, server = origin, generation = sessionGeneration
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
         do {
-            let _: OK = try await api.request("/api/playlists/" + id, method: "DELETE")
+            let updated: Playlist = try await client.request("/api/playlists/" + id, method: "PATCH", body: ["name": name])
+            guard current(), updated.id == id else { return false }
+            if let index = playlists.firstIndex(where: { $0.id == id }) {
+                playlists[index] = updated
+            }
+            librarySearchIndexScope = ""
+            saveSessionSnapshot()
+            await refresh(forceCatalog: false)
+            return current()
+        } catch {
+            if current() { self.error = error.localizedDescription }
+            return false
+        }
+    }
+
+    @discardableResult
+    func deletePlaylist(_ id: String) async -> Bool {
+        guard let owner = account?.id else { authPresented = true; return false }
+        guard playlists.contains(where: { $0.id == id }) else { return false }
+        let client = api, server = origin, generation = sessionGeneration
+        func current() -> Bool { account?.id == owner && origin == server && sessionGeneration == generation }
+        do {
+            let _: OK = try await client.request("/api/playlists/" + id, method: "DELETE")
+            guard current() else { return false }
             playlists.removeAll { $0.id == id }
             librarySearchIndexScope = ""
             if let key = playlistCacheKey(id) {
@@ -3341,7 +3374,11 @@ struct NightwellAccountDevicesResponse: Decodable {
             saveReplacementOrder([], collection: "playlist|" + id)
             saveSessionSnapshot()
             await refresh(forceCatalog: false)
-        } catch { self.error = error.localizedDescription }
+            return current()
+        } catch {
+            if current() { self.error = error.localizedDescription }
+            return false
+        }
     }
     func add(_ track: Track, playlist: Playlist, remove: Bool = false) async {
         let generation = sessionGeneration, server = origin, client = api
