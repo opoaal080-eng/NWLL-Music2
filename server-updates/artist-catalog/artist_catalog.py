@@ -271,7 +271,7 @@ class ArtistDirectory:
         aid = artist_id(name)
         result = self.item({"artist_id": aid, "name": name, "name_key": normalized(name), "cnt": 0}, owner)
         managed = self.portrait_dir / (aid + "-managed.jpg") if self.portrait_dir else None
-        return {"id": aid, "name": name, "image_url": result["image_url"], "avatar_api": 2,
+        return {"id": aid, "name": name, "image_url": result["image_url"], "avatar_api": 2, "avatar_route": 3,
                 "managed": bool(managed and managed.is_file() and not managed.is_symlink())}
 
     def save_avatar(self, name, raw):
@@ -382,6 +382,7 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
                                 portrait_dir=portrait_dir)
 
     avatar_upload_lock = asyncio.Lock()
+    existing_routes = {id(route) for route in app.router.routes}
 
     async def account_for(request):
         account = identity(request)
@@ -456,6 +457,7 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
                     raise HTTPException(status_code=403, detail="Недействительный CSRF-токен")
         return owner
 
+    @app.get("/api/artist-avatars/v3")
     @app.get("/api/artists/avatar")
     async def artist_avatar(request: Request, name: str):
         owner = await account_for(request)
@@ -505,6 +507,7 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
         await asyncio.to_thread(directory.delete_avatar, name)
         return await asyncio.to_thread(directory.avatar, owner, name)
 
+    @app.get("/api/artist-avatars/v3/image/{aid}/{kind}")
     @app.get("/api/artists/image/{aid}/{kind}")
     async def artist_image(request: Request, aid: str, kind: str):
         await account_for(request)
@@ -529,4 +532,13 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
             raise HTTPException(status_code=404, detail="Исполнитель не найден")
         return profile
 
+    # Starlette matches in order. Prioritize only new dedicated avatar routes.
+    avatar_paths = {
+        "/api/artists/avatar", "/api/artists/image/{aid}/{kind}",
+        "/api/artist-avatars/v3", "/api/artist-avatars/v3/image/{aid}/{kind}",
+        "/api/admin/catalog-cms/artist-avatar",
+    }
+    priority = [route for route in app.router.routes
+                if id(route) not in existing_routes and getattr(route, "path", "") in avatar_paths]
+    app.router.routes[:] = priority + [route for route in app.router.routes if route not in priority]
     return directory

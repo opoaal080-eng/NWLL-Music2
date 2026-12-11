@@ -159,13 +159,18 @@ struct Card: Identifiable {
     func artistAvatar(_ name: String, method: String = "GET", jpeg: Data? = nil) async throws -> [String:Any] {
         let result = try await request(prefix + "/artist-avatar", method: method,
                                  query: [.init(name:"name",value:name)], rawImage: jpeg)
-        guard result["avatar_api"] as? Int == 2 else {
+        guard result["avatar_api"] as? Int == 2, result["avatar_route"] as? Int == 3 else {
             throw CatalogError(message:"На сервере установлена старая версия модуля аватарок. Обнови artist_catalog.py и перезапусти сервер.")
         }
         return result
     }
     func verifyAvatar(_ name:String, expected:String) async throws -> UIImage {
-        let reply = try await request("/api/artists/avatar", query:[.init(name:"name",value:name)])
+        let reply: [String:Any]
+        do {
+            reply = try await request("/api/artist-avatars/v3", query:[.init(name:"name",value:name)])
+        } catch {
+            throw CatalogError(message:"Фото записано. Ошибка проверки API аватарок: \(error.localizedDescription). Проверь обновление сервера.")
+        }
         guard reply["image_url"] as? String == expected,
               let url = URL(string:expected,relativeTo:origin)?.absoluteURL,
               url.host == origin.host, url.scheme == "https", url.port == origin.port else {
@@ -920,8 +925,10 @@ struct ArtistEditor: View {
             let value=try await api.artistAvatar(artistName,method:"PUT",jpeg:jpeg)
             guard value["managed"] as? Bool == true else { throw CatalogError(message:"Сервер не подтвердил сохранение") }
             guard let published=value["image_url"] as? String else { throw CatalogError(message:"Сервер не вернул ссылку на аватарку") }
+            await apply(value)
+            message="Аватарка записана. Проверяем выдачу…"
             let verified = try await api.verifyAvatar(artistName, expected:published)
-            await apply(value);currentImage=verified;message="Аватарка сохранена и доступна музыкальным клиентам"
+            currentImage=verified;message="Аватарка сохранена и доступна музыкальным клиентам"
         } catch { message=error.localizedDescription }
     }
     @MainActor private func removeAvatar() async {

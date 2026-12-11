@@ -185,5 +185,67 @@ class ArtistDirectoryTests(unittest.TestCase):
         self.assertIsNone(self.directory.profile(self.owner, "not present"))
 
 
+class AvatarRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_existing_artist_routes_do_not_shadow_avatar_api(self):
+        import io
+        import os
+        from unittest.mock import patch
+        from PIL import Image
+        from fastapi import FastAPI, Request, HTTPException
+        import httpx
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            app = FastAPI()
+
+            @app.get("/api/artists/{name}")
+            def legacy_artist(name: str):
+                raise HTTPException(404, "Исполнитель не найден")
+
+            @app.get("/api/artists/image/{aid}/{kind}")
+            def legacy_image(aid: str, kind: str):
+                raise HTTPException(404, "Старый маршрут")
+
+            @app.get("/api/me")
+            def me(request: Request):
+                return {"user": {"is_admin": request.cookies.get("nw_session") == "admin"}, "csrf": "test-token"}
+
+            @app.get("/api/admin/catalog-cms/tracks")
+            def admin_tracks():
+                return {"items": []}
+
+            def identity(request):
+                return request.cookies.get("nw_session")
+
+            with patch.dict(os.environ, {"NW_ARTIST_PORTRAIT_DIR": str(root / "portraits")}):
+                directory = catalog.install(app, identity, root / "index.sqlite")
+
+            data = io.BytesIO()
+            Image.new("RGB", (1024, 1024), "red").save(data, "JPEG")
+            photo = data.getvalue() + b"\0" * (9 * 1024 * 1024)
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="https://music.nightwell.test") as client:
+                headers = {"cookie": "nw_session=admin", "x-csrf-token": "test-token", "content-type": "image/jpeg"}
+                url = "/api/admin/catalog-cms/artist-avatar?name=NEXTIME"
+                result = await client.put(url, content=photo, headers=headers)
+                self.assertEqual(result.status_code, 200, result.text)
+                saved = result.json()
+                self.assertTrue(saved["managed"])
+                self.assertEqual(saved["avatar_route"], 3)
+                for path in ("/api/artists/avatar", "/api/artist-avatars/v3"):
+                    response = await client.get(path, params={"name": "nextime"}, headers={"cookie": "nw_session=listener"})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["image_url"], saved["image_url"])
+                image = await client.get(saved["image_url"], headers={"cookie": "nw_session=listener"})
+                self.assertEqual(image.status_code, 200)
+                self.assertEqual(Image.open(io.BytesIO(image.content)).size, (1024, 1024))
+                self.assertEqual((await client.put(url, content=photo, headers={"cookie": "nw_session=listener", "x-csrf-token": "test-token", "content-type": "image/jpeg"})).status_code, 403)
+                self.assertEqual((await client.get("/api/artist-avatars/v3?name=NEXTIME")).status_code, 401)
+                self.assertEqual((await client.get("/api/artists/unrelated")).status_code, 404)
+                self.assertEqual((await client.delete(url, headers=headers)).status_code, 200)
+                removed = await client.get("/api/artists/avatar?name=NEXTIME", headers={"cookie": "nw_session=listener"})
+                self.assertFalse(removed.json()["managed"])
+
+
 if __name__ == "__main__":
     unittest.main()
