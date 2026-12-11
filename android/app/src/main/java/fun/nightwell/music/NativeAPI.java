@@ -182,21 +182,26 @@ final class NativeAPI {
 
     static void normalizeTrack(JSONObject track) {
         if(track==null||!track.has("id")||!track.has("title")||!track.has("artist")||
-                track.optBoolean("_artist_checked",false))return;
+                track.optInt("_artist_version",0)>=3)return;
         String source=track.optString("source"),sourceURL=track.optString("source_url");
         boolean remote=ArtistAttribution.isRemote(
             source,sourceURL,track.optBoolean("is_remote",false));
-        if(!remote)return;
+        String originalTitle=track.optString("_raw_title",track.optString("title"));
+        String originalArtist=track.optString("_raw_artist",track.optString("artist"));
+        if(!ArtistAttribution.isKnown(originalArtist)&&ArtistAttribution.isKnown(track.optString("uploader")))originalArtist=track.optString("uploader");
         ArtistAttribution.Result credit=ArtistAttribution.resolve(
-            track.optString("title"),track.optString("artist"),source,sourceURL,remote,
+            originalTitle,originalArtist,source,sourceURL,remote,
             track.optString("metadata_artist").isEmpty()?track.optString("performer"):track.optString("metadata_artist"),
             track.optString("artist_credit"));
         try {
+            track.put("_raw_title",originalTitle);
+            track.put("_raw_artist",originalArtist);
             track.put("title",credit.title);
             track.put("artist",credit.artist);
             if(credit.uploader!=null&&!track.has("uploader"))
                 track.put("uploader",credit.uploader);
             track.put("_artist_checked",true);
+            track.put("_artist_version",3);
         }catch(JSONException ignored){}
     }
 

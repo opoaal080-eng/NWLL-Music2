@@ -29,11 +29,11 @@ final class ArtistAttribution {
 
     static boolean isRemote(String source,String sourceUrl,boolean remote) {
         if(remote)return true;
-        if(source!=null&&source.toLowerCase(Locale.ROOT).contains("soundcloud"))return true;
+        if(source!=null){String provider=source.trim().toLowerCase(Locale.ROOT);if(provider.contains("soundcloud")||provider.equals("cloud")||provider.equals("sc"))return true;}
         try {
             if(sourceUrl==null)return false;
             String host=new URL(sourceUrl).getHost().toLowerCase(Locale.ROOT);
-            return host.equals("soundcloud.com")||host.endsWith(".soundcloud.com");
+            return host.equals("soundcloud.com")||host.endsWith(".soundcloud.com")||host.endsWith(".sndcdn.com");
         }catch(Exception ignored){return false;}
     }
 
@@ -44,7 +44,7 @@ final class ArtistAttribution {
         String name=match.group(1).trim(),song=match.group(2).trim();
         if(name.isEmpty()||song.isEmpty()||!containsLetter(name)||!containsLetter(song))return null;
         String lower=song.toLowerCase(Locale.ROOT);
-        if(NOT_SONGS.contains(lower)||name.toLowerCase(Locale.ROOT).startsWith("prod.")||
+        if(NOT_SONGS.contains(lower)||lower.matches("(?i)^(?:remix|ремикс|live|лайв|acoustic|cover|кавер|sped\\s*up|slowed|reverb|remaster|instrumental|radio\\s+edit|version|версия)(?:\\b.*|$)")||name.toLowerCase(Locale.ROOT).startsWith("prod.")||
                 name.toLowerCase(Locale.ROOT).startsWith("produced by"))return null;
         return new String[]{name,song};
     }
@@ -56,13 +56,11 @@ final class ArtistAttribution {
 
     static Result resolve(String title,String artist,String source,String sourceUrl,
                           boolean remote,String performer,String artistCredit) {
-        title=title==null?"":title.trim();
+        title=title==null?"":title.trim().replaceAll("(?i)(?:\\s*\\.\\s*(?:mp3|m4a|flac|wav|ogg|opus|aac|aiff|alac|wma|mp4))+\\s*$","").trim();
         artist=artist==null?"":artist.trim();
+        String explicit=isKnown(performer)?performer.trim():isKnown(artistCredit)?artistCredit.trim():null;
         if(!isRemote(source,sourceUrl,remote))
-            return new Result(title,artist,null,!artist.isEmpty());
-
-        String explicit=performer!=null&&!performer.trim().isEmpty()?performer.trim():
-            artistCredit!=null&&!artistCredit.trim().isEmpty()?artistCredit.trim():null;
+            return new Result(title,explicit!=null?explicit:artist,null,explicit!=null||isKnown(artist));
         String[] inferred=titleCredit(title);
         if(explicit!=null&&!explicit.equals(UNKNOWN)) {
             return new Result(inferred!=null&&explicit.equalsIgnoreCase(inferred[0])?

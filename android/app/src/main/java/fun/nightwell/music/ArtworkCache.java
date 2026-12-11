@@ -21,7 +21,7 @@ import java.util.concurrent.Executors;
 /** Bounded, single-flight memory/disk artwork cache shared by mini and full player. */
 final class ArtworkCache {
     private final Context context;
-    private final LruCache<String, Bitmap> memory = new LruCache<String, Bitmap>(32 * 1024 * 1024) {
+    private final LruCache<String, Bitmap> memory = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap bitmap) { return bitmap.getByteCount(); }
     };
     private final java.util.concurrent.ThreadPoolExecutor io=new java.util.concurrent.ThreadPoolExecutor(4,4,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(48));
@@ -158,13 +158,15 @@ final class ArtworkCache {
         BitmapFactory.Options options=new BitmapFactory.Options();
         options.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(data,0,data.length,options);
-        if (options.outWidth<=0||options.outHeight<=0)return null;
+        if (options.outWidth<=0||options.outHeight<=0||data.length>5*1024*1024)return null;
         int largest=Math.max(options.outWidth,options.outHeight),sample=1;
         if(largest>32768)return null;
-        while(largest/sample>size&&largest/(sample*2)>=size/2)sample*=2;
+        while(largest/sample>size&&sample<32768)sample*=2;
         options.inJustDecodeBounds=false;
         options.inSampleSize=sample;
-        return BitmapFactory.decodeByteArray(data,0,data.length,options);
+        // A malformed or exceptionally large compressed image must not crash the player.
+        try{return BitmapFactory.decodeByteArray(data,0,data.length,options);}
+        catch(IllegalArgumentException|OutOfMemoryError invalid){return null;}
     }
     private static String digest(String value) {
         try {

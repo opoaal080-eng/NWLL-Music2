@@ -4460,6 +4460,24 @@ public final class MainActivity extends Activity {
         return null;
     }
     private String swipeActiveId(){return playback==null||playback.player==null||playback.player.getCurrentMediaItem()==null?currentID:playback.player.getCurrentMediaItem().mediaId;}
+    private PlayerSwipeUpAction swipeUpAction(){
+        return PlayerSwipeUpAction.resolve(getSharedPreferences("appearance",MODE_PRIVATE)
+            .getString(PlayerSwipeUpAction.KEY,"share"));
+    }
+    private void performPlayerSwipeUp(){
+        if(!full||lyricsOpen||isFinishing()||isDestroyed())return;
+        JSONObject track=current();
+        PlayerSwipeUpAction action=swipeUpAction();
+        switch(action){
+            case SHARE: if(track==null)return;share(origin+"track/"+track.optString("id"));break;
+            case QUEUE: showQueue();break;
+            case LYRICS: togglePlayerLyrics();break;
+            case FAVORITE: if(track==null)return;toggleFavorite(track);break;
+            case SOUND: if(track==null)return;trackSoundPanel(track);break;
+            case DISABLED: return;
+        }
+        if(body!=null)body.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+    }
     private TrackSwipeCarousel newTrackCarousel(boolean expanded,View currentPage,boolean landscape,int radius){
         TrackSwipeCarousel carousel=new TrackSwipeCarousel(this,currentPage,new TrackSwipeCarousel.Source(){
             public String active(){return swipeActiveId();}
@@ -4471,7 +4489,8 @@ public final class MainActivity extends Activity {
                 trackTransitionDirection=direction;cancelMix();playback.selectTrack(to);return true;
             }
             public void tap(){if(!expanded)openPlayer();}
-            public void dismiss(){if(expanded&&full){closePlayer();}}
+            public void dismiss(){if(expanded&&full&&!lyricsOpen){closePlayer();}}
+            public void swipeUp(){if(expanded)performPlayerSwipeUp();}
         },expanded);
         carousel.setContentDescription("Проведи влево или вправо, чтобы выбрать соседний трек");return carousel;
     }
@@ -5797,6 +5816,20 @@ public final class MainActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(panel);
         if("Кастомизация".equals(page)){
+        TextView swipeButton=sheetAction("Свайп вверх в плеере · "+swipeUpAction().title,()->{});
+        swipeButton.setOnClickListener(v->{
+            PlayerSwipeUpAction[] actions=PlayerSwipeUpAction.values();
+            String[] options=new String[actions.length];
+            for(int i=0;i<actions.length;i++)options[i]=(actions[i]==swipeUpAction()?"✓  ":"")+actions[i].title;
+            nightwellOptions("Свайп вверх в плеере",options,index->{
+                if(index<0||index>=actions.length)return;
+                getSharedPreferences("appearance",MODE_PRIVATE).edit().putString(PlayerSwipeUpAction.KEY,actions[index].code).apply();
+                swipeButton.setText("Свайп вверх в плеере · "+actions[index].title);
+            });
+        });
+        panel.addView(swipeButton);
+        TextView swipeHint=text("Действие при свайпе вверх по обложке. Текст песни и перемотка не меняются.",12);
+        swipeHint.setTextColor(NightwellMaterial.secondary(this));panel.addView(swipeHint);
         final String currentCoverStyle=getSharedPreferences("appearance",MODE_PRIVATE)
             .getString("nw-cover-style","immersive");
         TextView coverStyleButton=sheetAction(

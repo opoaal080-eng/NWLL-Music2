@@ -126,7 +126,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Build APK and capture actual native screens
+      - name: Install build SDK for emulator checks
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
+      - name: Resolve and build APK before starting emulator
+        run: bash android/ci-gradle.sh -p android :app:assembleDebug
+      - name: Capture actual native screens
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -136,7 +142,6 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            bash android/ci-gradle.sh -p android :app:assembleDebug
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             mkdir -p android/screenshots
             # Keep each shell compound statement on one line: the runner

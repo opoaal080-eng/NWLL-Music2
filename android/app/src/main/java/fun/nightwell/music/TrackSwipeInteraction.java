@@ -5,7 +5,7 @@ final class TrackSwipeInteraction{
     boolean isTracking(){return tracking;}
     void reset(){tracking=false;}
     Double update(double x,double y,double width,double gap,boolean previous,boolean next){
-        if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(width)||width<=0||!Double.isFinite(gap)||gap<0){reset();return null;}
+        if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(width)||width<=0||!Double.isFinite(gap)||gap<0||!Double.isFinite(width+gap)){reset();return null;}
         if(!tracking){if(Math.abs(x)<=Math.abs(y)*1.12)return null;tracking=true;}
         double offset=Math.max(-width-gap,Math.min(width+gap,x));return (x<0?next:previous)?offset:offset*.16;
     }

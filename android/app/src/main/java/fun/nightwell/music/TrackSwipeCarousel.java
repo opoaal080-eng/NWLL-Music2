@@ -9,7 +9,7 @@ import org.json.JSONObject;
 
 /** Finger-tracked carousel. The committed target is the exact visible adjacent track. */
 final class TrackSwipeCarousel extends FrameLayout{
-    interface Source{String active();JSONObject adjacent(int direction);View page(JSONObject track);boolean commit(String from,String to,int direction);void tap();void dismiss();}
+    interface Source{String active();JSONObject adjacent(int direction);View page(JSONObject track);boolean commit(String from,String to,int direction);void tap();void dismiss();void swipeUp();}
     private final Source source;
     private final View current;
     private final boolean expanded;
@@ -48,14 +48,19 @@ final class TrackSwipeCarousel extends FrameLayout{
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:if(!down)begin(e);return true;
             case MotionEvent.ACTION_MOVE:if(velocity!=null)velocity.addMovement(e);track(e);return true;
-            case MotionEvent.ACTION_POINTER_UP:if(e.getPointerId(e.getActionIndex())==pointer){ignore=true;interaction.reset();settleBack();}return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_POINTER_UP:ignore=true;interaction.reset();settleBack();return true;
             case MotionEvent.ACTION_CANCEL:down=false;interaction.reset();recycleVelocity();settleBack();return true;
             case MotionEvent.ACTION_UP:
                 int index=e.findPointerIndex(pointer);float dx=index<0?0:e.getX(index)-downX,dy=index<0?0:e.getY(index)-downY;
                 boolean tracked=interaction.isTracking();float vx=0;if(velocity!=null){velocity.addMovement(e);velocity.computeCurrentVelocity(1000);vx=velocity.getXVelocity(pointer);}recycleVelocity();down=false;
                 int direction=ignore||!from.equals(source.active())?0:interaction.finish(dx/density,(dx+vx*.18f)/density,getWidth()/density,previous!=null,next!=null);
                 if(direction!=0){String target=direction>0?nextId:previousId;committing=true;int token=++generation;animateTo(-direction*(getWidth()+gap),240,()->{if(token!=generation)return;if(!source.commit(from,target,direction)){committing=false;settleBack();return;}postDelayed(()->{if(token==generation&&committing){committing=false;settleBack();}},8000);});}
-                else{interaction.reset();settleBack();if(!tracked&&!ignore){if(expanded&&dy>90*density&&dy>Math.abs(dx)*1.35)source.dismiss();else if(Math.abs(dx)<12*density&&Math.abs(dy)<12*density)performClick();}}return true;
+                else{interaction.reset();settleBack();if(!tracked&&!ignore&&index>=0&&from.equals(source.active())){
+                    int vertical=expanded?PlayerSwipeUpAction.vertical(dx/density,dy/density,false):0;
+                    if(vertical>0)source.dismiss();else if(vertical<0)source.swipeUp();
+                    else if(Math.abs(dx)<12*density&&Math.abs(dy)<12*density)performClick();
+                }}return true;
             default:return true;
         }
     }

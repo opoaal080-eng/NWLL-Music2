@@ -18,7 +18,7 @@ final class LocalAudioMeter implements TeeAudioProcessor.AudioBufferSink {
     private volatile double voiceLevel, bassLevel, midLevel, highLevel;
     private volatile long updated;
     @Override public void flush(int rate,int count,int format) {
-        channels=Math.max(1,count);encoding=format;window=Math.max(1,rate/20);
+        channels=count>=1&&count<=32?count:0;encoding=format;rate=Math.max(1,Math.min(384000,rate));window=Math.max(1,rate/20);
         lowAlpha=1-Math.exp(-2*Math.PI*220/rate);
         dcAlpha=1-Math.exp(-2*Math.PI*30/rate);
         midLowAlpha=1-Math.exp(-2*Math.PI*300/rate);
@@ -30,12 +30,12 @@ final class LocalAudioMeter implements TeeAudioProcessor.AudioBufferSink {
     @Override public void handleBuffer(ByteBuffer input) {
         ByteBuffer b=input.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         int bytes=encoding==C.ENCODING_PCM_FLOAT?4:encoding==C.ENCODING_PCM_16BIT?2:0;
-        if(bytes==0)return;
+        if(bytes==0||channels==0)return;
         while(b.remaining()>=bytes*channels){
             double mono=0,power=0;
             for(int c=0;c<channels;c++){
                 double value=bytes==4?b.getFloat():b.getShort()/32768.0;
-                if(!Double.isFinite(value))value=0;
+                if(!Double.isFinite(value))value=0;else value=Math.max(-1,Math.min(1,value));
                 mono+=value/channels;power+=value*value/channels;
             }
             dc+=dcAlpha*(mono-dc);low+=lowAlpha*(mono-dc-low);
