@@ -43,7 +43,7 @@ struct Card: Identifiable {
     @Published var loggedIn = false
     @Published var challenge: String?
     let prefix = "/api/admin/catalog-cms"
-    func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, query: [URLQueryItem] = [], upload: Data? = nil, allowDeviceRecovery: Bool = true) async throws -> [String: Any] {
+    func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, query: [URLQueryItem] = [], upload: Data? = nil, rawImage: Data? = nil, allowDeviceRecovery: Bool = true) async throws -> [String: Any] {
         var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
         components.path = path; components.queryItems = query.isEmpty ? nil : query
         guard let url = components.url else { throw CatalogError(message: "Некорректный адрес") }
@@ -52,7 +52,10 @@ struct Card: Identifiable {
         r.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token")
         if !deviceToken.isEmpty { r.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
         r.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
-        if let upload {
+        if let rawImage {
+            r.setValue("image/jpeg", forHTTPHeaderField:"Content-Type")
+            r.httpBody = rawImage
+        } else if let upload {
             let boundary = UUID().uuidString
             r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
             var data = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"image\"; filename=\"photo.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)
@@ -66,9 +69,9 @@ struct Card: Identifiable {
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         guard (200..<300).contains(http.statusCode) else {
             let code = json?["code"] as? String ?? ""
-            if http.statusCode == 401 && code == "device_required" && loggedIn && method == "GET" && allowDeviceRecovery {
+            if http.statusCode == 401 && code == "device_required" && loggedIn && (method == "GET" || path == prefix + "/artist-avatar") && allowDeviceRecovery {
                 try await confirmDevice()
-                return try await self.request(path, method:method, body:body, query:query, upload:upload, allowDeviceRecovery:false)
+                return try await self.request(path, method:method, body:body, query:query, upload:upload, rawImage:rawImage, allowDeviceRecovery:false)
             }
             if http.statusCode == 401 && loggedIn && (code.isEmpty || code == "session_revoked") { loggedIn = false; csrf = ""; accountID = ""; deviceToken = "" }
             if code == "device_limit" { throw CatalogError(message:"Лимит устройств исчерпан. Освободи место в настройках аккаунта Nightwell Music и повтори поиск.",status:409) }
@@ -154,9 +157,31 @@ struct Card: Identifiable {
         _ = try? await request("/api/logout", method: "POST", body: [:]); session.invalidateAndCancel(); session = URLSession(configuration: .ephemeral); csrf = ""; loggedIn = false; challenge = nil; accountID = ""; deviceToken = ""; registration?.cancel(); registration = nil; artworkCache.removeAllObjects()
     }
     func artistAvatar(_ name: String, method: String = "GET", jpeg: Data? = nil) async throws -> [String:Any] {
-        let body: [String:Any]? = jpeg.map { ["jpeg": $0.base64EncodedString()] }
-        return try await request(prefix + "/artist-avatar", method: method, body: body,
-                                 query: [.init(name:"name",value:name)])
+        let result = try await request(prefix + "/artist-avatar", method: method,
+                                 query: [.init(name:"name",value:name)], rawImage: jpeg)
+        guard result["avatar_api"] as? Int == 2 else {
+            throw CatalogError(message:"На сервере установлена старая версия модуля аватарок. Обнови artist_catalog.py и перезапусти сервер.")
+        }
+        return result
+    }
+    func verifyAvatar(_ name:String, expected:String) async throws -> UIImage {
+        let reply = try await request("/api/artists/avatar", query:[.init(name:"name",value:name)])
+        guard reply["image_url"] as? String == expected,
+              let url = URL(string:expected,relativeTo:origin)?.absoluteURL,
+              url.host == origin.host, url.scheme == "https", url.port == origin.port else {
+            throw CatalogError(message:"Аватарка сохранена, но API слушателей не подтвердил её публикацию.")
+        }
+        var r = URLRequest(url:url); r.cachePolicy = .reloadIgnoringLocalCacheData
+        r.setValue("no-cache",forHTTPHeaderField:"Cache-Control")
+        if !deviceToken.isEmpty { r.setValue(deviceToken,forHTTPHeaderField:"X-NW-Device-Token") }
+        r.setValue("ios",forHTTPHeaderField:"X-NW-Device-Platform")
+        let (data,response) = try await session.data(for:r)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let image = UIImage(data:data) else {
+            throw CatalogError(message:"Аватарка сохранена, но сервер не отдаёт изображение (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+        }
+        artworkCache.setObject(image,forKey:url.absoluteString as NSString)
+        return image
     }
     func image(_ item: PhotosPickerItem) async throws -> String {
         guard let data = try await item.loadTransferable(type: Data.self), let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { throw CatalogError(message: "Не удалось открыть фото") }
@@ -452,7 +477,7 @@ struct Editor: View {
     @State private var flags: [String: Int] = [:]
     @State private var initialFlags: [String: Int] = [:]
     @State private var photo: PhotosPickerItem?
-    @State private var artistPhoto: PhotosPickerItem?
+    @State private var artistAvatarEditor = false
     @State private var error = ""
     @State private var preview = ""
     @State private var publishedMessage = ""
@@ -479,7 +504,7 @@ struct Editor: View {
                 if !error.isEmpty { Text(error).font(.subheadline).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading).catalogSurface() }
                 CatalogGroup(title:"Оригинал · \(card.original["source"] as? String ?? "local")") { Text(card.original["title"] as? String ?? ""); Text(card.original["artist"] as? String ?? "").foregroundStyle(.secondary); Text(card.id).font(.caption).textSelection(.enabled) }
                 CatalogGroup(title: "Метаданные") { input("Название", "title"); input("Исполнитель", "artist"); input("Альбом", "album"); input("Жанр", "genre"); input("Год", "year").keyboardType(.numberPad); flag("Explicit", "explicit") }
-                CatalogGroup(title: "Изображения") { PhotosPicker("Загрузить обложку", selection: $photo, matching: .images); if !(fields["cover_url"] ?? "").isEmpty { Text(fields["cover_url"] ?? "").font(.caption); Button("Сбросить обложку") { fields["cover_url"] = "" } }; PhotosPicker("Фото исполнителя", selection: $artistPhoto, matching: .images); if !(fields["artist_image_url"] ?? "").isEmpty { Button("Сбросить фото") { fields["artist_image_url"] = "" } } }
+                CatalogGroup(title: "Изображения") { PhotosPicker("Загрузить обложку", selection: $photo, matching: .images); if !(fields["cover_url"] ?? "").isEmpty { Text(fields["cover_url"] ?? "").font(.caption); Button("Сбросить обложку") { fields["cover_url"] = "" } }; Button("Изменить аватарку исполнителя") { artistAvatarEditor = true }.disabled(busy); Text("Аватарка общая для всех треков артиста.").font(.caption).foregroundStyle(.secondary) }
                 lyricsEditor
                 CatalogGroup(title: "Видимость и дубликаты") { flag("Скрыть из поиска", "hidden_search"); flag("Скрыть из рекомендаций", "hidden_recommendations"); input("ID основной версии", "duplicate_of").textInputAutocapitalization(.never); Button("Найти основную запись") { candidateQuery = card.artist + " " + card.title; targetPicker = "duplicate_of" }; if card.overrides["duplicate_of"] is String { Button("Объединить избранное и плейлисты") { Task { await previewMerge() } }.disabled(busy) }; Text("После публикации связи можно перенести ссылки из избранного и плейлистов. Исходная запись и аудиофайл сохраняются.").font(.caption).foregroundStyle(.secondary) }
                 CatalogGroup(title: "Аудиоисточник") { input("ID записи с нужным аудио", "audio_track_id").textInputAutocapitalization(.never); Button("Выбрать запись") { candidateQuery = card.artist + " " + card.title; targetPicker = "audio_track_id" }; Text("Выбирай ту же композицию из опубликованного каталога. Пустое поле возвращает исходное аудио. Ранее скачанные копии нужно обновить.").font(.caption).foregroundStyle(.secondary) }
@@ -490,7 +515,7 @@ struct Editor: View {
                 .overlay { if confirm { confirmationPanel } }
                 .background(catalogBackground.ignoresSafeArea()).navigationTitle("Редактирование").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() }.disabled(busy || confirm) }; ToolbarItem(placement: .confirmationAction) { Button("Проверить") { beginReview() }.disabled(busy || confirm) } }
-                .onAppear { if !initialized { reset(); initialized = true } }.onChange(of: photo) { _, item in if let item { Task { await upload(item,"cover_url") } } }.onChange(of: artistPhoto) { _, item in if let item { Task { await upload(item,"artist_image_url") } } }
+                .onAppear { if !initialized { reset(); initialized = true } }.onChange(of: photo) { _, item in if let item { Task { await upload(item,"cover_url") } } }.sheet(isPresented:$artistAvatarEditor) { ArtistEditor(initialArtist: (fields["artist"] ?? "").isEmpty ? card.artist : (fields["artist"] ?? card.artist)).environmentObject(api) }
                 .confirmationDialog("Объединение записей", isPresented: $mergeConfirm, titleVisibility: .visible) { Button("Перенести ссылки", role: .destructive) { Task { await mergeRecords() } }; Button("Отмена", role: .cancel) {} } message: { Text(mergeMessage) }
                 .sheet(isPresented: Binding(get: { targetPicker != nil }, set: { if !$0 { targetPicker = nil } })) { candidateSheet }
                 .sheet(isPresented: $history) { historySheet }
@@ -751,11 +776,7 @@ private enum AvatarPreparation {
                 let w=image.size.width*scale,h=image.size.height*scale
                 image.draw(in:CGRect(x:(out-w)/2,y:(out-h)/2,width:w,height:h))
             }
-            for quality in [0.94, 0.88, 0.80, 0.70, 0.58] {
-                if let data = square.jpegData(compressionQuality:quality), data.count <= 600_000 {
-                    return data
-                }
-            }
+            if let data = square.jpegData(compressionQuality:0.96), !data.isEmpty { return data }
             out = max(64, floor(out * 0.75))
         }
         throw CatalogError(message:"Не удалось обработать фото")
@@ -780,6 +801,9 @@ struct ArtistEditor: View {
     @State private var busy = false
     @State private var confirmRemove = false
     private var artistName: String { selected.trimmingCharacters(in:.whitespacesAndNewlines) }
+    init(initialArtist: String = "") {
+        _selected = State(initialValue:initialArtist)
+    }
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -837,6 +861,7 @@ struct ArtistEditor: View {
                 Button("Отмена",role:.cancel) {}
             }
             .onChange(of:photo) { _,item in if let item { Task { await prepare(item) } } }
+            .task { if !artistName.isEmpty && !loaded { await loadAvatar() } }
         }
     }
     @MainActor private func searchArtists() async {
@@ -864,7 +889,7 @@ struct ArtistEditor: View {
         message="Подготавливаем фото…"
         do {
             let bytes: Data
-            if let original = try await item.loadTransferable(type: AvatarOriginalFile.self) {
+            if let original = try? await item.loadTransferable(type: AvatarOriginalFile.self) {
                 let url = original.url
                 defer { try? FileManager.default.removeItem(at:url.deletingLastPathComponent()) }
                 bytes = try await Task.detached(priority:.userInitiated) {
@@ -894,7 +919,9 @@ struct ArtistEditor: View {
         do {
             let value=try await api.artistAvatar(artistName,method:"PUT",jpeg:jpeg)
             guard value["managed"] as? Bool == true else { throw CatalogError(message:"Сервер не подтвердил сохранение") }
-            await apply(value);message="Аватарка сохранена на сервере"
+            guard let published=value["image_url"] as? String else { throw CatalogError(message:"Сервер не вернул ссылку на аватарку") }
+            let verified = try await api.verifyAvatar(artistName, expected:published)
+            await apply(value);currentImage=verified;message="Аватарка сохранена и доступна музыкальным клиентам"
         } catch { message=error.localizedDescription }
     }
     @MainActor private func removeAvatar() async {

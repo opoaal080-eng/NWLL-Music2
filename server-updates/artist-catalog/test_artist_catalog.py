@@ -134,6 +134,21 @@ class ArtistDirectoryTests(unittest.TestCase):
         self.assertFalse(directory.avatar(self.owner, "Первый")["managed"])
         self.assertEqual(directory.avatar(self.owner, "Первый")["image_url"], "https://cdn.nightwell.test/first.jpg")
 
+    def test_avatar_large_encoded_file_has_no_fixed_weight_limit(self):
+        import io
+        from PIL import Image
+        photos = Path(self.temp.name) / "large"
+        photos.mkdir()
+        directory = catalog.ArtistDirectory(self.db, self.images, {"cdn.nightwell.test"}, photos)
+        data = io.BytesIO()
+        Image.new("RGB", (1024, 1024), "blue").save(data, "JPEG")
+        raw = data.getvalue() + b"\0" * (9 * 1024 * 1024)
+        directory.save_avatar_file("Первый", io.BytesIO(raw))
+        result = directory.avatar(self.owner, "Первый")
+        self.assertTrue(result["managed"])
+        self.assertEqual(result["avatar_api"], 2)
+        self.assertLess((photos / (catalog.artist_id("Первый") + "-managed.jpg")).stat().st_size, len(raw))
+
     def test_insecure_metadata_not_reindexed(self):
         self.directory.record(self.owner, [dict(
             self.tracks[0], email="private@example.com", api_key="super-secret")])

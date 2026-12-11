@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from artist_metadata import clean_track, has_performer
 
 MAX_TRACKS_PER_RESPONSE = 3000
@@ -271,15 +271,18 @@ class ArtistDirectory:
         aid = artist_id(name)
         result = self.item({"artist_id": aid, "name": name, "name_key": normalized(name), "cnt": 0}, owner)
         managed = self.portrait_dir / (aid + "-managed.jpg") if self.portrait_dir else None
-        return {"id": aid, "name": name, "image_url": result["image_url"],
+        return {"id": aid, "name": name, "image_url": result["image_url"], "avatar_api": 2,
                 "managed": bool(managed and managed.is_file() and not managed.is_symlink())}
 
     def save_avatar(self, name, raw):
+        return self.save_avatar_file(name, io.BytesIO(raw))
+
+    def save_avatar_file(self, name, source):
         from PIL import Image, ImageOps, UnidentifiedImageError
-        if not self.portrait_dir or not 0 < len(raw) <= 5 * 1024 * 1024:
-            raise ValueError("Недопустимый размер фото")
+        if not self.portrait_dir:
+            raise ValueError("Папка портретов не настроена")
         try:
-            with Image.open(io.BytesIO(raw)) as image:
+            with Image.open(source) as image:
                 if image.format not in ("JPEG", "PNG", "WEBP") or image.width * image.height > 20_000_000:
                     raise ValueError("Неподдерживаемое или слишком большое фото")
                 image = ImageOps.exif_transpose(image).convert("RGB")
@@ -378,6 +381,8 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
     directory = ArtistDirectory(db_path, image_map=image_map, image_hosts=image_hosts,
                                 portrait_dir=portrait_dir)
 
+    avatar_upload_lock = asyncio.Lock()
+
     async def account_for(request):
         account = identity(request)
         if inspect.isawaitable(account):
@@ -454,7 +459,8 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
     @app.get("/api/artists/avatar")
     async def artist_avatar(request: Request, name: str):
         owner = await account_for(request)
-        return await asyncio.to_thread(directory.avatar, owner, valid_name(name))
+        result = await asyncio.to_thread(directory.avatar, owner, valid_name(name))
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
     @app.get("/api/admin/catalog-cms/artist-avatar")
     async def admin_avatar(request: Request, name: str):
@@ -465,20 +471,31 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
     async def update_avatar(request: Request, name: str):
         owner = await require_admin(request, write=True)
         name = valid_name(name)
-        # Limit the streamed body before allocation. JSON avoids multipart dependencies.
-        data = bytearray()
-        async for part in request.stream():
-            if len(data) + len(part) > 7_000_000:
-                raise HTTPException(status_code=413, detail="Фото слишком большое")
-            data.extend(part)
+        content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
         try:
-            payload = json.loads(data)
-            raw = base64.b64decode(payload["jpeg"], validate=True)
-            await asyncio.to_thread(directory.save_avatar, name, raw)
+            async with avatar_upload_lock:
+                if content_type in ("image/jpeg", "image/png", "image/webp", "application/octet-stream"):
+                    with tempfile.TemporaryFile(dir=directory.portrait_dir) as temporary:
+                        async for part in request.stream():
+                            await asyncio.to_thread(temporary.write, part)
+                        await asyncio.to_thread(temporary.seek, 0)
+                        await asyncio.to_thread(directory.save_avatar_file, name, temporary)
+                else:
+                    # Legacy base64 transport; modern clients stream raw images.
+                    data = bytearray()
+                    async for part in request.stream():
+                        if len(data) + len(part) > 7_000_000:
+                            raise HTTPException(status_code=413, detail="Обнови Nightwell Catalog для загрузки больших фотографий")
+                        data.extend(part)
+                    payload = json.loads(data)
+                    raw = base64.b64decode(payload["jpeg"], validate=True)
+                    await asyncio.to_thread(directory.save_avatar, name, raw)
         except (ValueError, KeyError, TypeError, binascii.Error) as error:
-            raise HTTPException(status_code=422, detail="Не удалось сохранить фото") from error
+            raise HTTPException(status_code=422, detail=str(error) if isinstance(error, ValueError) else "Не удалось сохранить фото") from error
         except ImportError as error:
             raise HTTPException(status_code=503, detail="На сервере требуется Pillow") from error
+        except OSError as error:
+            raise HTTPException(status_code=507, detail="Не удалось записать фото на диск сервера") from error
         return await asyncio.to_thread(directory.avatar, owner, name)
 
     @app.delete("/api/admin/catalog-cms/artist-avatar")
@@ -497,7 +514,7 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
         media = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                  ".webp": "image/webp"}[path.suffix.lower()]
         return FileResponse(path, media_type=media,
-                            headers={"Cache-Control": "private, max-age=3600",
+                            headers={"Cache-Control": "private, no-cache",
                                      "X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/artists/profile")
