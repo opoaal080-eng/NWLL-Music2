@@ -1,5 +1,8 @@
 import SwiftUI
 import PhotosUI
+import CoreTransferable
+import UniformTypeIdentifiers
+import ImageIO
 import UIKit
 import Security
 
@@ -699,6 +702,66 @@ struct Editor: View {
     func loadHistory() async { do { let j = try await api.request(api.prefix + "/history/" + card.id); events = j["events"] as? [[String: Any]] ?? []; history = true } catch { self.error = error.localizedDescription } }
     func rollback(_ event: [String: Any]) async { guard let rev = event["revision"] as? Int else { return }; busy = true; defer { busy = false }; do { card = Card(try await api.request(api.prefix + "/rollback", method: "POST", body: ["id":card.id,"revision":card.revision,"event_revision":rev])); reset(); history = false } catch { self.error = error.localizedDescription; history = false } }
 }
+/// File-based import avoids loading the entire original photograph into memory.
+private struct AvatarOriginalFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("NightwellAvatar-" + UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let destination = directory.appendingPathComponent("original")
+            do {
+                try FileManager.default.copyItem(at: received.file, to: destination)
+                return Self(url: destination)
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                throw error
+            }
+        }
+    }
+}
+
+private enum AvatarPreparation {
+    static func jpeg(from url: URL) throws -> Data {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL,
+            [kCGImageSourceShouldCache: false] as CFDictionary),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2048,
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else {
+            throw CatalogError(message:"Не удалось открыть фото")
+        }
+
+        let image = UIImage(cgImage: thumbnail)
+        let side = min(image.size.width, image.size.height)
+        guard side.isFinite, side > 0 else { throw CatalogError(message:"Некорректное фото") }
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        // No size check on the original. Encode a compact portrait for the
+        // existing server protocol and avoid proxy request-size failures.
+        var out = min(1024, side)
+        for _ in 0..<4 {
+            let scale = out / side
+            let square = UIGraphicsImageRenderer(size:CGSize(width:out,height:out),format:format).image { context in
+                UIColor.black.setFill()
+                context.fill(CGRect(x:0,y:0,width:out,height:out))
+                let w=image.size.width*scale,h=image.size.height*scale
+                image.draw(in:CGRect(x:(out-w)/2,y:(out-h)/2,width:w,height:h))
+            }
+            for quality in [0.94, 0.88, 0.80, 0.70, 0.58] {
+                if let data = square.jpegData(compressionQuality:quality), data.count <= 600_000 {
+                    return data
+                }
+            }
+            out = max(64, floor(out * 0.75))
+        }
+        throw CatalogError(message:"Не удалось обработать фото")
+    }
+}
+
 struct ArtistEditor: View {
     @EnvironmentObject var api: CatalogAPI
     @Environment(\.dismiss) var dismiss
@@ -797,18 +860,32 @@ struct ArtistEditor: View {
     }
     @MainActor private func prepare(_ item:PhotosPickerItem) async {
         busy=true; defer { busy=false; photo=nil }
+        picked=nil; jpeg=nil
+        message="Подготавливаем фото…"
         do {
-            guard let data=try await item.loadTransferable(type:Data.self),let source=UIImage(data:data),
-                  source.size.width>0,source.size.height>0 else { throw CatalogError(message:"Не удалось открыть фото") }
-            let side=min(source.size.width,source.size.height)
-            let out=min(1024,side), scale=out/side
-            let format=UIGraphicsImageRendererFormat();format.scale=1;format.opaque=true
-            let image=UIGraphicsImageRenderer(size:CGSize(width:out,height:out),format:format).image { _ in
-                let w=source.size.width*scale,h=source.size.height*scale
-                source.draw(in:CGRect(x:(out-w)/2,y:(out-h)/2,width:w,height:h))
+            let bytes: Data
+            if let original = try await item.loadTransferable(type: AvatarOriginalFile.self) {
+                let url = original.url
+                defer { try? FileManager.default.removeItem(at:url.deletingLastPathComponent()) }
+                bytes = try await Task.detached(priority:.userInitiated) {
+                    try AvatarPreparation.jpeg(from:url)
+                }.value
+            } else {
+                // Some Photos providers only export a data representation.
+                guard let data=try await item.loadTransferable(type:Data.self) else {
+                    throw CatalogError(message:"Не удалось получить фото из галереи")
+                }
+                let folder=FileManager.default.temporaryDirectory.appendingPathComponent("NightwellAvatar-"+UUID().uuidString,isDirectory:true)
+                try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+                defer { try? FileManager.default.removeItem(at:folder) }
+                let url=folder.appendingPathComponent("original")
+                try data.write(to:url,options:.atomic)
+                bytes = try await Task.detached(priority:.userInitiated) {
+                    try AvatarPreparation.jpeg(from:url)
+                }.value
             }
-            guard let bytes=image.jpegData(compressionQuality:0.9) else { throw CatalogError(message:"Не удалось подготовить фото") }
-            picked=image;jpeg=bytes;message="Проверь фото и нажми «Сохранить аватарку»"
+            guard let preview=UIImage(data:bytes) else { throw CatalogError(message:"Не удалось подготовить фото") }
+            picked=preview; jpeg=bytes; message="Проверь фото и нажми «Сохранить аватарку»"
         } catch { message=error.localizedDescription }
     }
     @MainActor private func saveAvatar() async {
