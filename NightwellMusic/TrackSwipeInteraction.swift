@@ -48,3 +48,52 @@ struct TrackSwipeInteraction {
         isTracking = false
     }
 }
+
+
+/// Stored in both the settings and full player; unknown legacy values fall back
+/// to sharing rather than leaving the gesture in a broken state.
+enum PlayerSwipeUpAction: String, CaseIterable, Identifiable {
+    case share, queue, lyrics, favorite, sound, sleepTimer, disabled
+
+    static let storageKey = "nw-player-swipe-up-action"
+    static let defaultAction = Self.share
+    var id: String { rawValue }
+
+    static func resolve(_ value: String) -> Self {
+        Self(rawValue: value) ?? defaultAction
+    }
+
+    var title: String {
+        switch self {
+        case .share: return "Поделиться"
+        case .queue: return "Очередь"
+        case .lyrics: return "Текст песни"
+        case .favorite: return "В избранное / убрать"
+        case .sound: return "Звук трека"
+        case .sleepTimer: return "Таймер сна"
+        case .disabled: return "Ничего не делать"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .share: return "square.and.arrow.up"
+        case .queue: return "list.bullet"
+        case .lyrics: return "text.bubble"
+        case .favorite: return "heart"
+        case .sound: return "slider.vertical.3"
+        case .sleepTimer: return "moon.zzz"
+        case .disabled: return "nosign"
+        }
+    }
+}
+
+enum PlayerVerticalSwipe {
+    case up, down
+
+    static func resolve(x: Double, y: Double, blocked: Bool) -> Self? {
+        guard !blocked, x.isFinite, y.isFinite,
+              abs(y) > 95, abs(y) > abs(x) * 1.45 else { return nil }
+        return y < 0 ? .up : .down
+    }
+}

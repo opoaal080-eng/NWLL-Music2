@@ -145,4 +145,22 @@ final class TrackSwipeInteractionTests: XCTestCase {
             XCTAssertFalse(swipe.isTracking)
         }
     }
+
+    func testPlayerSwipeUpDefaultsToShareAndAllActionsRoundTrip() {
+        XCTAssertEqual(PlayerSwipeUpAction.defaultAction, .share)
+        XCTAssertEqual(PlayerSwipeUpAction.resolve("invalid"), .share)
+        for action in PlayerSwipeUpAction.allCases {
+            XCTAssertEqual(PlayerSwipeUpAction.resolve(action.rawValue), action)
+        }
+    }
+
+    func testPlayerVerticalSwipeProtectsHorizontalAndBlockedGestures() {
+        XCTAssertEqual(PlayerVerticalSwipe.resolve(x: 12, y: -110, blocked: false), .up)
+        XCTAssertEqual(PlayerVerticalSwipe.resolve(x: -12, y: 110, blocked: false), .down)
+        XCTAssertNil(PlayerVerticalSwipe.resolve(x: 180, y: -110, blocked: false))
+        XCTAssertNil(PlayerVerticalSwipe.resolve(x: 5, y: -70, blocked: false))
+        XCTAssertNil(PlayerVerticalSwipe.resolve(x: 0, y: -150, blocked: true))
+        XCTAssertNil(PlayerVerticalSwipe.resolve(x: .nan, y: -150, blocked: false))
+        XCTAssertNil(PlayerVerticalSwipe.resolve(x: 0, y: .infinity, blocked: false))
+    }
 }
