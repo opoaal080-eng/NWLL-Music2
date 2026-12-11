@@ -61,14 +61,14 @@ final class NativeAPI {
             c.setFixedLengthStreamingMode(head.length+data.length+tail.length);
             try(OutputStream out=c.getOutputStream()){out.write(head);out.write(data);out.write(tail);}
             return response(c);
-        }finally{c.disconnect();}
+        }finally{disconnect(c);}
     }
     byte[] downloadSupportAttachment(String ticketId,String attachmentId) throws Exception {
         HttpURLConnection c=connection("api/support/tickets/"+ticketId+"/attachments/"+attachmentId);
         try {
             if(c.getResponseCode()!=200)throw new IOException("Файл недоступен: HTTP "+c.getResponseCode());
             return read(c.getInputStream(),10*1024*1024+1);
-        } finally { c.disconnect(); }
+        } finally { disconnect(c); }
     }
     JSONObject request(String path) throws Exception{return request(path,"GET",null);}
     void close(){
@@ -95,9 +95,9 @@ final class NativeAPI {
         synchronized(this){generation=searchGeneration;}
         return NetworkRetry.run(true,()->searchCancelled(generation),()->{
             HttpURLConnection c=connection(path);
-            synchronized(this){if(closed||searchGeneration!=generation){c.disconnect();throw new InterruptedIOException("Поиск отменён");}activeSearch=c;}
+            synchronized(this){if(closed||searchGeneration!=generation){disconnect(c);throw new InterruptedIOException("Поиск отменён");}activeSearch=c;}
             try{return response(c);}
-            finally{synchronized(this){if(activeSearch==c)activeSearch=null;}c.disconnect();}
+            finally{synchronized(this){if(activeSearch==c)activeSearch=null;}disconnect(c);}
         });
     }
     JSONObject fastSearch(String path)throws Exception {
@@ -105,14 +105,14 @@ final class NativeAPI {
         synchronized(this){generation=searchGeneration;}
         HttpURLConnection c=connection(path);
         c.setConnectTimeout(1800);c.setReadTimeout(1800);
-        synchronized(this){if(closed||searchGeneration!=generation){c.disconnect();throw new InterruptedIOException("Поиск отменён");}activeSearch=c;}
+        synchronized(this){if(closed||searchGeneration!=generation){disconnect(c);throw new InterruptedIOException("Поиск отменён");}activeSearch=c;}
         try{return response(c);}
-        finally{synchronized(this){if(activeSearch==c)activeSearch=null;}c.disconnect();}
+        finally{synchronized(this){if(activeSearch==c)activeSearch=null;}disconnect(c);}
     }
     JSONObject seasonalSearch(String path,int timeout)throws Exception {
         HttpURLConnection c=connection(path);
         c.setConnectTimeout(timeout);c.setReadTimeout(timeout);
-        try{return response(c);}finally{c.disconnect();}
+        try{return response(c);}finally{disconnect(c);}
     }
     JSONObject request(String path,String method,JSONObject body) throws Exception {
         return NetworkRetry.run(method.equals("GET"),()->closed,()->requestOnce(path,method,body));
@@ -138,7 +138,7 @@ final class NativeAPI {
                 if(cookie(context,origin).isEmpty())throw new IOException("Cookie получен, но Android не сохранил сессию. Проверь Android Keystore.");
             }
             return value;
-        }finally{c.disconnect();}
+        }finally{disconnect(c);}
     }
     private JSONObject response(HttpURLConnection c)throws Exception {
         int code=c.getResponseCode();
@@ -182,7 +182,7 @@ final class NativeAPI {
 
     static void normalizeTrack(JSONObject track) {
         if(track==null||!track.has("id")||!track.has("title")||!track.has("artist")||
-                track.optInt("_artist_version",0)>=3)return;
+                track.optInt("_artist_version",0)>=4)return;
         String source=track.optString("source"),sourceURL=track.optString("source_url");
         boolean remote=ArtistAttribution.isRemote(
             source,sourceURL,track.optBoolean("is_remote",false));
@@ -191,8 +191,8 @@ final class NativeAPI {
         if(!ArtistAttribution.isKnown(originalArtist)&&ArtistAttribution.isKnown(track.optString("uploader")))originalArtist=track.optString("uploader");
         ArtistAttribution.Result credit=ArtistAttribution.resolve(
             originalTitle,originalArtist,source,sourceURL,remote,
-            track.optString("metadata_artist").isEmpty()?track.optString("performer"):track.optString("metadata_artist"),
-            track.optString("artist_credit"));
+            track.optString("performer"),track.optString("artist_credit"),
+            track.optString("metadata_artist"),track.optString("metadata_title"),track.optString("uploader"));
         try {
             track.put("_raw_title",originalTitle);
             track.put("_raw_artist",originalArtist);
@@ -201,18 +201,23 @@ final class NativeAPI {
             if(credit.uploader!=null&&!track.has("uploader"))
                 track.put("uploader",credit.uploader);
             track.put("_artist_checked",true);
-            track.put("_artist_version",3);
+            track.put("_artist_version",4);
         }catch(JSONException ignored){}
+    }
+
+    private void disconnect(HttpURLConnection c){
+        synchronized(activeConnections){activeConnections.remove(c);}
+        c.disconnect();
     }
 
     HttpURLConnection connection(String path) throws Exception {
         if(closed)throw new InterruptedIOException("Запрос отменён");
         URL url=new URL(new URL(origin),path);if(!ServerAddress.sameOrigin(origin,url.toString()))throw new IOException("Некорректный адрес");
         HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setRequestProperty("Cookie",cookie(context,origin));c.setRequestProperty("X-NW-Device-ID",deviceID(context));c.setRequestProperty("X-NW-Device-Platform","android");
-        synchronized(activeConnections){if(closed){c.disconnect();throw new InterruptedIOException("Запрос отменён");}activeConnections.add(c);}
+        synchronized(activeConnections){if(closed){disconnect(c);throw new InterruptedIOException("Запрос отменён");}activeConnections.add(c);}
         return c;
     }
-    byte[] export(String id)throws Exception{HttpURLConnection c=connection("api/offline-export/"+id);c.setReadTimeout(180000);try{if(c.getResponseCode()!=200)throw new IOException("Не удалось скачать трек");return read(c.getInputStream(),OfflineStore.LIMIT);}finally{c.disconnect();}}
+    byte[] export(String id)throws Exception{HttpURLConnection c=connection("api/offline-export/"+id);c.setReadTimeout(180000);try{if(c.getResponseCode()!=200)throw new IOException("Не удалось скачать трек");return read(c.getInputStream(),OfflineStore.LIMIT);}finally{disconnect(c);}}
     static byte[] read(InputStream input,int limit)throws Exception{if(input==null)throw new IOException("Пустой ответ сервера");try(InputStream in=input;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[16384];int count;while((count=in.read(b))!=-1){if(out.size()+count>limit)throw new IOException("Слишком большой файл");out.write(b,0,count);}return out.toByteArray();}}
 }
 

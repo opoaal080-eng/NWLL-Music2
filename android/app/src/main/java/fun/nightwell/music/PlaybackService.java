@@ -960,6 +960,28 @@ public final class PlaybackService extends MediaSessionService {
         if(player.getPlaybackState()==Player.STATE_IDLE&&player.getMediaItemCount()>0)player.prepare();
         player.play();refillWave();
     }
+    private long sleepTimerDeadline;
+    private final Runnable sleepTimerStop=()->{
+        if(sleepTimerDeadline==0)return;
+        long remaining=sleepTimerRemainingMs();
+        if(remaining>0){scheduleSleepTimerCheck(remaining);return;}
+        finishSleepTimer();
+    };
+    private void scheduleSleepTimerCheck(long remaining){waveHandler.postDelayed(sleepTimerStop,remaining);}
+    private void finishSleepTimer(){
+        if(sleepTimerDeadline==0)return;
+        sleepTimerDeadline=0;
+        if(player!=null)pause();
+    }
+    long sleepTimerRemainingMs(){return Math.max(0,sleepTimerDeadline-android.os.SystemClock.elapsedRealtime());}
+    void setSleepTimerMinutes(int minutes){
+        waveHandler.removeCallbacks(sleepTimerStop);
+        sleepTimerDeadline=0;
+        if(minutes<=0)return;
+        long duration=Math.min(180,minutes)*60000L;
+        sleepTimerDeadline=android.os.SystemClock.elapsedRealtime()+duration;
+        waveHandler.postDelayed(sleepTimerStop,duration);
+    }
     void pause() { pausedBufferRequested=true;networkResume.cancel();cancelQueueBuild();cancelPreparedNext(); cancelStreamRetry(); capturePausePosition(); player.pause();scheduleNextFilePrefetch(); }
     void stop() { pausedBufferRequested=false;networkResume.cancel();cancelQueueBuild();clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
         // The account-scoped LRU cache remains available for fast replay.
@@ -1340,6 +1362,7 @@ public final class PlaybackService extends MediaSessionService {
         } catch(Exception ex) { return new JSONObject(); }
     }
     @Override public void onDestroy() {
+        setSleepTimerMinutes(0);
         networkResume.cancel();if(connectivity!=null&&connectivityCallback!=null)try{connectivity.unregisterNetworkCallback(connectivityCallback);}catch(RuntimeException ignored){}connectivityCallback=null;
         cancelQueueBuild();queueIO.shutdownNow();cancelPreparedNext();
         cancelStreamRetry();

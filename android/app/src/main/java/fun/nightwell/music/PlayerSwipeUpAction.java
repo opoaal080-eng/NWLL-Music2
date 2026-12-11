@@ -2,7 +2,7 @@ package fun.nightwell.music;
 /** Persistent, platform-native actions shared by settings and the cover gesture. */
 enum PlayerSwipeUpAction {
     SHARE("share","Поделиться"), QUEUE("queue","Очередь"), LYRICS("lyrics","Текст песни"),
-    FAVORITE("favorite","В избранное / убрать"), SOUND("sound","Звук трека"), DISABLED("disabled","Ничего не делать");
+    FAVORITE("favorite","В избранное / убрать"), SOUND("sound","Звук трека"), SLEEP_TIMER("sleepTimer","Таймер сна"), DISABLED("disabled","Ничего не делать");
     static final String KEY="nw-player-swipe-up-action";
     final String code,title;
     PlayerSwipeUpAction(String code,String title){this.code=code;this.title=title;}

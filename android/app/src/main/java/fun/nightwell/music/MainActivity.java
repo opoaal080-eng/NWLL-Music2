@@ -609,7 +609,7 @@ public final class MainActivity extends Activity {
     };
     private final ServiceConnection connection=new ServiceConnection(){public void onServiceConnected(ComponentName n,IBinder b){playback=((PlaybackService.LocalBinder)b).getService();playback.player.addListener(playbackIntentObserver);if(smokeMode&&"playback-soak".equals(getIntent().getStringExtra("screen")))DebugPlaybackSoak.start(playback);if(!smokeMode&&pendingDeepLinkTrack.isEmpty())playback.restorePlayback(origin,user);updatePlayback();openPendingTrack();}public void onServiceDisconnected(ComponentName n){playback=null;}};
     @Override public void onCreate(Bundle saved){super.onCreate(saved);if(saved!=null)homeCoachStep=saved.getInt("home.coach.step",0);if(!getSharedPreferences("nw-first-run",MODE_PRIVATE).getBoolean("done-v1",false)&&!getIntent().getBooleanExtra("nativeSmoke",false)&&getIntent().getData()==null){redirectedToFirstRun=true;startActivity(new Intent(this,FirstRunActivity.class));finish();return;}ArtistTaste.load(this);artworkCache=new ArtworkCache(this);smokeMode=(getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0&&getIntent().getBooleanExtra("nativeSmoke",false);origin="https://music.nightwell.fun/";user=getSharedPreferences("native-api",MODE_PRIVATE).getString("account","");api=new NativeAPI(this,origin);restoreRecent();if(!smokeMode&&!user.isEmpty()){restoreFavoriteIndex(user);restoreLibrarySnapshot(user);}if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);if(Build.VERSION.SDK_INT>=28){WindowManager.LayoutParams windowParams=getWindow().getAttributes();windowParams.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;getWindow().setAttributes(windowParams);}getWindow().setStatusBarColor(Color.TRANSPARENT);getWindow().setNavigationBarColor(Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29)getWindow().setNavigationBarContrastEnforced(false);getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);bindingRegistered=bindService(new Intent(this,PlaybackService.class).setAction("nightwell.local"),connection,BIND_AUTO_CREATE);build();if(smokeMode){smokeFixture(getIntent().getStringExtra("screen"));}else{acceptDeepLink(getIntent());load();}
-        if(saved!=null&&saved.getBoolean("transfer.open",false)){nativeTransfer();transferTitle.setText(saved.getString("transfer.title","Перенос музыки"));transferInput.setText(getSharedPreferences("transfer-draft",MODE_PRIVATE).getString("text",""));transferMode.setSelection(saved.getInt("transfer.mode",2));transferMethod.setSelection(saved.getInt("transfer.method",0));}
+        if(saved!=null&&saved.getBoolean("transfer.open",false)){nativeTransfer();transferTitle.setText(saved.getString("transfer.title","Перенос музыки"));transferInput.setText(getSharedPreferences("transfer-draft",MODE_PRIVATE).getString(transferDraftKey()+"|text",""));transferMode.setSelection(saved.getInt("transfer.mode",2));transferMethod.setSelection(saved.getInt("transfer.method",0));}
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration config){
         super.onConfigurationChanged(config);
@@ -624,7 +624,7 @@ public final class MainActivity extends Activity {
         if(transferDialog!=null&&transferDialog.isShowing()){
             saved.putBoolean("transfer.open",true);saved.putString("transfer.title",transferTitle.getText().toString());saved.putInt("transfer.mode",transferMode.getSelectedItemPosition());saved.putInt("transfer.method",transferMethod.getSelectedItemPosition());
             // Keep a potentially 1 MB document out of the Activity/Binder state bundle.
-            getSharedPreferences("transfer-draft",MODE_PRIVATE).edit().putString("text",transferInput.getText().toString()).apply();
+            saveTransferDraft(transferTitle,transferInput,transferDraftKey());
         }
         super.onSaveInstanceState(saved);
     }
@@ -4474,6 +4474,7 @@ public final class MainActivity extends Activity {
             case LYRICS: togglePlayerLyrics();break;
             case FAVORITE: if(track==null)return;toggleFavorite(track);break;
             case SOUND: if(track==null)return;trackSoundPanel(track);break;
+            case SLEEP_TIMER: showSleepTimer();break;
             case DISABLED: return;
         }
         if(body!=null)body.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
@@ -5217,6 +5218,18 @@ public final class MainActivity extends Activity {
             });
         });
     }
+    private void showSleepTimer(){
+        if(playback==null)return;
+        long remaining=playback.sleepTimerRemainingMs();
+        String title=remaining>0?"Таймер сна · осталось "+((remaining+59999)/60000)+" мин":"Таймер сна";
+        String[] options={"15 минут","30 минут","45 минут","1 час","1,5 часа","Выключить"};
+        int[] minutes={15,30,45,60,90,0};
+        nightwellOptions(title,options,index->{
+            if(playback==null||index<0||index>=minutes.length)return;
+            playback.setSleepTimerMinutes(minutes[index]);
+            if(status!=null)status.setText(minutes[index]==0?"Таймер сна выключен":"Таймер сна: "+minutes[index]+" мин");
+        });
+    }
     void fullPlayerMenu(JSONObject track){
         boolean video=foundClip(track)!=null;
         boolean classic="classic".equals(getSharedPreferences("appearance",MODE_PRIVATE)
@@ -5226,7 +5239,7 @@ public final class MainActivity extends Activity {
         java.util.List<String> options=new java.util.ArrayList<>();
         options.add("Твой ритм по треку");
         options.add(video?"Клип":"Найти клип");
-        options.add("Качество звука");options.add("Моменты");options.add("Найти замену");
+        options.add("Качество звука");options.add("Таймер сна");options.add("Поделиться");options.add("Моменты");options.add("Найти замену");
         
         if(!classic)options.add(animate?"Отключить анимацию обложки":"Включить анимацию обложки");
         options.add("Действия с треком");
@@ -5235,6 +5248,8 @@ public final class MainActivity extends Activity {
             if(item.equals("Твой ритм по треку"))seededRhythmByTrack(track);
             else if(item.equals("Клип")||item.equals("Найти клип"))openClip(track);
             else if(item.equals("Качество звука"))qualityPlayerMenu();
+            else if(item.equals("Таймер сна"))showSleepTimer();
+            else if(item.equals("Поделиться"))share(origin+"track/"+track.optString("id"));
             else if(item.equals("Моменты"))trackMomentsPanel(track);
             else if(item.equals("Найти замену"))replacementPanel(track);
             
@@ -6468,12 +6483,21 @@ public final class MainActivity extends Activity {
     private JSONObject transferCommitPayload;
     private final java.util.Set<String> transferSavedIDs=new java.util.HashSet<>();
 
+    private String transferDraftKey(){return origin+"|"+user;}
+    private void saveTransferDraft(EditText title,EditText input,String key){
+        if(title==null||input==null)return;
+        String raw=input.getText().toString();
+        if(raw.length()>1024*1024)return;
+        getSharedPreferences("transfer-draft",MODE_PRIVATE).edit().putString(key+"|text",raw)
+            .putString(key+"|title",title.getText().toString()).apply();
+    }
     void nativeTransfer(){
         if(transferDialog!=null&&transferDialog.isShowing())transferDialog.dismiss();
+        final String draftKey=transferDraftKey();
         transferGeneration++;transferBusy=false;transferMissingReport="";
         transferMatches=new JSONArray();transferSavedIDs.clear();transferPlaylistID="";transferRequestID=java.util.UUID.randomUUID().toString();transferCommitPayload=null;
         LinearLayout panel=column();panel.setPadding(dp(16),dp(10),dp(16),dp(8));
-        EditText title=new EditText(this);title.setSingleLine(true);title.setText("Перенос музыки");title.setHint("Название плейлиста");title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});styleField(title);panel.addView(title);transferTitle=title;
+        EditText title=new EditText(this);title.setSingleLine(true);title.setText(getSharedPreferences("transfer-draft",MODE_PRIVATE).getString(draftKey+"|title","Перенос музыки"));title.setHint("Название плейлиста");title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});styleField(title);panel.addView(title);transferTitle=title;
         TextView methodLabel=text("Способ переноса",14);methodLabel.setPadding(0,dp(12),0,dp(4));panel.addView(methodLabel);
         Spinner method=new NightwellPicker(this);
         method.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,
@@ -6492,7 +6516,7 @@ public final class MainActivity extends Activity {
         Spinner modes=new NightwellPicker(this);String[] modeNames={"Точный","Умный","Максимальный"};modes.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,modeNames));modes.setSelection(1);panel.addView(modes);transferMode=modes;
         TextView info=text("JSON, CSV или TXT до 1 МБ. Каталог и сопоставление на устройстве. Сервер сохраняет плейлист одним запросом.",12);
         info.setPadding(0,dp(8),0,dp(8));panel.addView(info);panel.addView(sheetAction("Выбрать файл",this::choosePlaylistDocument));
-        EditText input=new EditText(this);input.setMinLines(3);input.setMaxLines(5);input.setGravity(Gravity.TOP);input.setHint("Список треков");styleField(input);input.setSaveEnabled(false);panel.addView(input);transferInput=input;
+        EditText input=new EditText(this);input.setMinLines(3);input.setMaxLines(5);input.setGravity(Gravity.TOP);input.setHint("Список треков");styleField(input);input.setSaveEnabled(false);input.setText(getSharedPreferences("transfer-draft",MODE_PRIVATE).getString(draftKey+"|text",""));panel.addView(input);transferInput=input;
         android.widget.CheckBox extraSearch=new android.widget.CheckBox(this);extraSearch.setText("Дополнительный поиск в источниках (до 10 треков)");extraSearch.setChecked(false);panel.addView(extraSearch);
         TextView result=text("Разбор и сопоставление выполняются на Android.",13);panel.addView(result);transferNote=result;
         Button missing=new Button(this);missing.setAllCaps(false);missing.setText("Показать ненайденные треки");missing.setVisibility(View.GONE);
@@ -6509,11 +6533,14 @@ public final class MainActivity extends Activity {
                 }).show();
         });
         transferMissingButton=missing;panel.addView(missing);
+        TextView resolveMissing=sheetAction("Исправить ненайденные треки вручную",()->editMissingTransferTrack());
+        resolveMissing.setVisibility(View.GONE);panel.addView(resolveMissing);
         ScrollView form=new ScrollView(this);form.addView(panel);
         NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Перенести музыку").setView(form)
             .setNegativeButton("Закрыть",null).setNeutralButton("Найти треки",null).setPositiveButton("Добавить",null).create();
         transferDialog=dialog;
         dialog.setOnDismissListener(ignored->{
+            if(transferPlaylistID.isEmpty())saveTransferDraft(title,input,draftKey);
             transferGeneration++;
             if(transferDialog==dialog){transferReadGeneration++;transferDialog=null;transferInput=null;transferTitle=null;transferMode=null;transferNote=null;}
         });
@@ -6523,7 +6550,9 @@ public final class MainActivity extends Activity {
             if(transferBusy)return;
             String raw=input.getText().toString(),titleText=title.getText().toString().trim();
             if(raw.trim().isEmpty()||titleText.isEmpty()){result.setText("Укажи название плейлиста и список треков");return;}
+            saveTransferDraft(title,input,draftKey);
             transferBusy=true;final int ticket=++transferGeneration;
+            resolveMissing.setVisibility(View.GONE);missing.setVisibility(View.GONE);
             transferRequestID=java.util.UUID.randomUUID().toString();transferCommitPayload=null;
             final boolean remoteEnabled=extraSearch.isChecked();
             final String mode=new String[]{"safe","balanced","wide"}[modes.getSelectedItemPosition()];
@@ -6588,6 +6617,7 @@ public final class MainActivity extends Activity {
                         transferBusy=false;transferMatches=rows;transferMissingReport=report;
                         missing.setText("Не найдено: "+missingTotal+" · Показать список");
                         missing.setVisibility(missingTotal>0?View.VISIBLE:View.GONE);
+                        resolveMissing.setVisibility(missingTotal>0?View.VISIBLE:View.GONE);
                         result.setText("Найдено "+ready+" из "+rows.length()+" · "+(neural?"нейросеть":"обычный поиск")+" на телефоне");
                         dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(true);
                         dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(ready>0);
@@ -6629,6 +6659,8 @@ public final class MainActivity extends Activity {
                     ui.post(()->{
                         if(ticket!=transferGeneration||transferDialog!=dialog||!dialog.isShowing()||client!=api||!owner.equals(user))return;
                         transferBusy=false;
+                        getSharedPreferences("transfer-draft",MODE_PRIVATE).edit().remove(draftKey+"|text").remove(draftKey+"|title").apply();
+                        resolveMissing.setVisibility(View.GONE);missing.setVisibility(View.GONE);
                         result.setText("Плейлист готов: "+count+" треков. Недоступно: "+rejected.length());
                         dialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(false);
                         dialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(false);
@@ -6645,6 +6677,83 @@ public final class MainActivity extends Activity {
         });
     }
 
+
+    private void editMissingTransferTrack(){
+        if(transferBusy||transferDialog==null||!transferDialog.isShowing()||!transferPlaylistID.isEmpty()||transferCommitPayload!=null)return;
+        final NightwellDialog parent=transferDialog;
+        final int generation=transferGeneration;
+        final NativeAPI client=api;final String owner=user;
+        java.util.ArrayList<Integer> positions=new java.util.ArrayList<>();
+        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+        for(int i=0;i<transferMatches.length()&&positions.size()<40;i++){
+            JSONObject row=transferMatches.optJSONObject(i);
+            if(row!=null&&row.isNull("track_id")){
+                positions.add(i);labels.add(row.optString("artist")+" — "+row.optString("title"));
+            }
+        }
+        if(positions.isEmpty()){if(transferNote!=null)transferNote.setText("Все треки найдены");return;}
+        nightwellOptions("Выбрать ненайденный трек",labels.toArray(new String[0]),choice->{
+            if(transferDialog!=parent||generation!=transferGeneration||client!=api||!owner.equals(user)||transferBusy)return;
+            final int index=positions.get(choice);
+            final EditText query=new EditText(this);
+            styleField(query);query.setSingleLine(true);query.setText(labels.get(choice));
+            new NightwellDialog.Builder(this).setTitle("Изменить поисковый запрос").setView(query)
+                .setNegativeButton("Отмена",null).setPositiveButton("Найти",(d,w)->{
+                    String term=query.getText().toString().trim();
+                    if(term.isEmpty()||transferDialog!=parent||generation!=transferGeneration||client!=api||!owner.equals(user)||transferBusy)return;
+                    transferBusy=true;parent.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(false);
+                    parent.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(false);
+                    if(transferNote!=null)transferNote.setText("Ищем варианты…");
+                    io.execute(()->{
+                        JSONArray found=new JSONArray();String error="";
+                        try{
+                            JSONObject response=client.request("api/tracks?q="+java.net.URLEncoder.encode(term,"UTF-8"));
+                            JSONArray tracks=response.optJSONArray("tracks");
+                            if(tracks!=null)for(int j=0;j<tracks.length()&&found.length()<30;j++){
+                                JSONObject item=tracks.optJSONObject(j);
+                                if(item!=null&&!item.optString("id").isEmpty())found.put(item);
+                            }
+                        }catch(Exception e){error=friendly(e);}
+                        final JSONArray candidates=found;final String failure=error;
+                        ui.post(()->{
+                            if(isDestroyed()||transferDialog!=parent||!parent.isShowing()||generation!=transferGeneration||client!=api||!owner.equals(user))return;
+                            transferBusy=false;refreshTransferResolution();
+                            if(!failure.isEmpty()||candidates.length()==0){
+                                if(transferNote!=null)transferNote.setText(failure.isEmpty()?"Ничего не найдено. Измени запрос.":failure);
+                                return;
+                            }
+                            String[] options=new String[candidates.length()];
+                            for(int j=0;j<options.length;j++){JSONObject item=candidates.optJSONObject(j);options[j]=item.optString("artist")+" — "+item.optString("title");}
+                            nightwellOptions("Выбрать нужную запись",options,selected->{
+                                if(transferBusy||transferDialog!=parent||generation!=transferGeneration||client!=api||!owner.equals(user)||transferCommitPayload!=null)return;
+                                JSONObject row=transferMatches.optJSONObject(index),item=candidates.optJSONObject(selected);
+                                if(row==null||item==null||!row.isNull("track_id"))return;
+                                try{row.put("track_id",item.optString("id"));row.put("found_title",item.optString("title"));
+                                    row.put("found_artist",item.optString("artist"));row.put("match_ambiguous",false);row.put("reason","");
+                                }catch(Exception ignored){}
+                                refreshTransferResolution();
+                            });
+                        });
+                    });
+                }).show();
+        });
+    }
+    private void refreshTransferResolution(){
+        if(transferDialog==null||!transferDialog.isShowing())return;
+        int ready=0,missing=0;
+        StringBuilder report=new StringBuilder();
+        for(int i=0;i<transferMatches.length();i++){
+            JSONObject row=transferMatches.optJSONObject(i);
+            if(row==null)continue;
+            if(row.isNull("track_id"))report.append(++missing).append(". ").append(row.optString("artist")).append(" — ").append(row.optString("title")).append(" (").append(row.optString("reason","Не найден")).append(")\n");
+            else if(!row.optString("track_id").isEmpty())ready++;
+        }
+        transferMissingReport=report.toString();
+        if(transferMissingButton!=null){transferMissingButton.setText("Не найдено: "+missing+" · Показать список");transferMissingButton.setVisibility(missing>0?View.VISIBLE:View.GONE);}
+        if(transferNote!=null)transferNote.setText("Найдено "+ready+" из "+transferMatches.length());
+        transferDialog.getButton(NightwellDialog.BUTTON_NEUTRAL).setEnabled(!transferBusy);
+        transferDialog.getButton(NightwellDialog.BUTTON_POSITIVE).setEnabled(!transferBusy&&ready>0);
+    }
 
     private static String catalogDisplayTitle(JSONObject track, String fallback) {
         String title = track.optString("title", fallback);
