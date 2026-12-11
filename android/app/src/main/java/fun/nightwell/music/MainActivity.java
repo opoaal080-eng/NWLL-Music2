@@ -1777,7 +1777,7 @@ public final class MainActivity extends Activity {
         else if(tab.equals("Профиль"))profile();
         else if(tab.equals("Только фон")||tab.equals("Показать интерфейс"))toggleBackgroundOnly();
         else if(tab.equals("Войти"))auth();
-        else if(tab.equals("Выйти")){cancelMix();accountRequest.cancel();task(()->{api.request("api/logout","POST",null);new SessionStore(this).clear();clearLibrarySnapshot();return new JSONObject();},v->{libraryGeneration++;clearDeviceLimit();user="";searchCache.clear();playlists=new JSONArray();selectedPlaylist="";sessionReady=true;api.updateCSRF("");getSharedPreferences("native-api",MODE_PRIVATE).edit().putString("account","").apply();catalog=new JSONArray();shown=new JSONArray();likes.clear();if(playback!=null)playback.stop();navigate("Главная");});}
+        else if(tab.equals("Выйти")){cancelMix();accountRequest.cancel();task(()->{api.request("api/logout","POST",null);new SessionStore(this).clear();clearLibrarySnapshot();return new JSONObject();},v->{libraryGeneration++;clearDeviceLimit();user="";if(artworkCache!=null)artworkCache.resetArtists();searchCache.clear();playlists=new JSONArray();selectedPlaylist="";sessionReady=true;api.updateCSRF("");getSharedPreferences("native-api",MODE_PRIVATE).edit().putString("account","").apply();catalog=new JSONArray();shown=new JSONArray();likes.clear();if(playback!=null)playback.stop();navigate("Главная");});}
         else navigate(tab);
     }
 
@@ -2629,21 +2629,36 @@ public final class MainActivity extends Activity {
         }catch(Exception ignored){}
     }
 
+    private static final ExecutorService favoriteSnapshotIO=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"NightwellFavoriteSnapshot");t.setDaemon(true);return t;});
+    private static final java.util.concurrent.ConcurrentHashMap<String,Long> favoriteSnapshotVersions=new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.atomic.AtomicLong favoriteSnapshotSequence=new java.util.concurrent.atomic.AtomicLong();
     private void saveFavoriteIndex() {
         if(user.isEmpty()||smokeMode)return;
-        String payload=favoriteTracks.snapshot(1500).toString();
+        final String key=favoriteIndexKey(user);
+        // Snapshot containers on UI; their private record copies are never mutated.
+        final JSONObject snapshot=favoriteTracks.snapshot(1500);
+        final long version=favoriteSnapshotSequence.incrementAndGet();
+        favoriteSnapshotVersions.put(key,version);
+        final android.content.SharedPreferences prefs=getSharedPreferences("favorite-tracks-v1",MODE_PRIVATE);
+        favoriteSnapshotIO.execute(()->{
+        if(!java.util.Objects.equals(favoriteSnapshotVersions.get(key),version))return;
+        String payload=snapshot.toString();
         // Keep the complete ID order even when thousands of cached track
         // records make the metadata index too large for SharedPreferences.
         for(int cap:new int[]{1000,700,400,200,100,0}){
             if(payload.length()<=1900000)break;
-            payload=favoriteTracks.snapshot(cap).toString();
+            JSONArray source=snapshot.optJSONArray("tracks"), trimmed=new JSONArray();
+            if(source!=null)for(int i=0;i<Math.min(cap,source.length());i++)trimmed.put(source.opt(i));
+            try{snapshot.put("tracks",trimmed);}catch(Exception ignored){}
+            payload=snapshot.toString();
         }
         if(payload.length()>1900000){
             android.util.Log.w("NightwellMusic","Favorite ID index exceeds storage bound");
             return;
         }
-        getSharedPreferences("favorite-tracks-v1",MODE_PRIVATE).edit()
-            .putString(favoriteIndexKey(user),payload).apply();
+        if(java.util.Objects.equals(favoriteSnapshotVersions.get(key),version))
+            prefs.edit().putString(key,payload).apply();
+        });
     }
 
     // Fill missing titles/artists from local playlists, offline files and
@@ -2939,7 +2954,7 @@ public final class MainActivity extends Activity {
                     if(registrationLimit)markDeviceLimit(deviceRegistrationError);
                     if(wasLimited&&!deviceLimitReached&&status!=null)status.setText("");
                     if(!nextAccount.equals(getSharedPreferences("native-api",MODE_PRIVATE).getString("account","")))searchCache.clear();
-                    if(accountChanged){restoreRecent();if(!user.isEmpty())restoreFavoriteIndex(user);}
+                    if(accountChanged){if(artworkCache!=null)artworkCache.resetArtists();restoreRecent();if(!user.isEmpty())restoreFavoriteIndex(user);}
                     getSharedPreferences("native-api",MODE_PRIVATE).edit().putString("account",user).apply();
                     sessionReady=true;
                     if(!user.isEmpty()&&deviceRegistrationError.isEmpty())BackgroundDownloads.resumePreparation(this);
@@ -3004,9 +3019,12 @@ public final class MainActivity extends Activity {
             try{
                 JSONObject value=client.request("api/tracks");
                 JSONArray tracks=value.optJSONArray("tracks");
-                ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)&&tracks!=null){
-                    catalog=CatalogSyncCache.merge(tracks,currentCatalogRecords());lastCatalogRefreshScope=scope;lastCatalogRefreshAt=SystemClock.elapsedRealtime();
-                    favoriteTracks.rememberLiked(tracks,likes);saveFavoriteIndex();saveLibrarySnapshot();checkAutoFavoriteDownloads();if(!full&&!screen.equals("Поиск"))showScreen();
+                final JSONObject records=currentCatalogRecords();
+                final JSONArray prepared=tracks==null?null:CatalogSyncCache.reconciled(tracks,records);
+                ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)&&prepared!=null){
+                    if(records!=currentCatalogRecords()){loadLibrary(account,true);return;}
+                    catalog=prepared;lastCatalogRefreshScope=scope;lastCatalogRefreshAt=SystemClock.elapsedRealtime();
+                    favoriteTracks.rememberLiked(prepared,likes);saveFavoriteIndex();saveLibrarySnapshot();checkAutoFavoriteDownloads();if(!full&&!screen.equals("Поиск"))showScreen();
                 }});
             }catch(Exception ex){ui.post(()->{if(!isDestroyed()&&client==api&&revision==libraryGeneration&&account.equals(user)){
                 if(deviceLimitError(ex))markDeviceLimit(friendly(ex));else status.setText(friendly(ex));
@@ -3214,6 +3232,9 @@ public final class MainActivity extends Activity {
         final JSONObject previous=catalogSyncSnapshot;
         if(previous.optLong("cursor",0)==announced)return;
         final NativeAPI client=api;
+        final JSONArray beforeCatalog=catalog,beforeShown=shown,beforeIndex=ownedSearchIndex;
+        final long beforeLibrary=libraryGeneration;
+        final int beforeSearch=generation;
         catalogSyncBusy=true;
         io.execute(()->{
             try{
@@ -3222,17 +3243,23 @@ public final class MainActivity extends Activity {
                 long cursor=snapshot.optLong("cursor",0),aliasRevision=snapshot.optLong("alias_revision",0);
                 boolean aliasChanged=false,changed=false;
                 Set<String> lyricsChanged=new HashSet<>();
+                JSONObject delta=new JSONObject();
                 JSONArray hiddenSearch=null,hiddenRecommendations=null;
                 for(int pageNumber=0;pageNumber<12;pageNumber++){
                     JSONObject page=client.seasonalSearch("api/catalog-cms/sync?after="+cursor,10000);
                     JSONArray entries=page.optJSONArray("changes");
                     if(entries==null)throw new java.io.IOException("Invalid catalog sync response");
-                    if(page.optBoolean("reset")){records=new JSONObject();aliasChanged=true;}
+                    if(page.optBoolean("reset")){records=new JSONObject();delta=new JSONObject();aliasChanged=true;}
                     if(page.optLong("alias_revision")!=aliasRevision){aliasRevision=page.optLong("alias_revision");aliasChanged=true;}
                     for(int i=0;i<entries.length();i++){
                         JSONObject entry=entries.getJSONObject(i);String id=entry.optString("id");if(id.isEmpty())continue;
                         JSONObject row=entry.optJSONObject("track");
-                        if(row==null)records.remove(id);else {row.put("catalog_revision",entry.optLong("revision"));records.put(id,row);}
+                        if(row==null){records.remove(id);delta.remove(id);}
+                        else {
+                            row.put("catalog_revision",entry.optLong("revision"));
+                            JSONObject old=records.optJSONObject(id);
+                            if(old==null||!old.toString().equals(row.toString())){records.put(id,row);delta.put(id,row);}
+                        }
                         long lyricRevision=entry.optLong("lyrics_revision");
                         if(lyricRevision>CatalogSyncCache.lyricRevision(this,base,id)){
                             CatalogSyncCache.markLyrics(this,base,id,lyricRevision);lyricsChanged.add(id);
@@ -3244,24 +3271,33 @@ public final class MainActivity extends Activity {
                     snapshot.put("cursor",cursor).put("alias_revision",aliasRevision).put("records",records);
                     if(!page.optBoolean("has_more"))break;
                 }
-                final JSONObject delivered=snapshot,updated=records;
+                final JSONObject delivered=snapshot,updated=records,changedRecords=delta;
                 final boolean aliases=aliasChanged,edited=changed;
+                final boolean hasEdits=edited||aliases;
+                // All JSON copying and reference-based artist reconciliation off UI.
+                final JSONArray preparedCatalog=hasEdits?CatalogSyncCache.reconciled(beforeCatalog,updated):beforeCatalog;
+                final JSONArray preparedShown=hasEdits?CatalogSyncCache.merge(beforeShown,updated):beforeShown;
+                final JSONArray preparedIndex=hasEdits&&beforeIndex!=null?CatalogSyncCache.merge(beforeIndex,updated):beforeIndex;
                 final JSONArray deniedSearch=hiddenSearch,deniedRecommendations=hiddenRecommendations;
                 ui.post(()->{
                     catalogSyncBusy=false;
                     if(isDestroyed()||client!=api||!base.equals(origin)||!owner.equals(user))return;
-                    catalogSyncSnapshot=delivered;catalogSyncScope=scope;
+                    // A search or library reload during preparation must never be replaced
+                    // with an old snapshot. Retry from the previous cursor on the next probe.
+                    if(hasEdits&&(catalog!=beforeCatalog||shown!=beforeShown||ownedSearchIndex!=beforeIndex||
+                        beforeLibrary!=libraryGeneration||beforeSearch!=generation))return;
+                    synchronized(this){catalogSyncSnapshot=delivered;catalogSyncScope=scope;}
                     Set<String> a=new HashSet<>(),b=new HashSet<>();
                     if(deniedSearch!=null)for(int i=0;i<deniedSearch.length();i++)a.add(deniedSearch.optString(i));
                     if(deniedRecommendations!=null)for(int i=0;i<deniedRecommendations.length();i++)b.add(deniedRecommendations.optString(i));
                     boolean visibilityChanged=!a.equals(catalogHidden("search"))||!b.equals(catalogHidden("recommendations"));
                     getSharedPreferences("catalog-visibility",MODE_PRIVATE).edit().putStringSet(scope+"|search",a).putStringSet(scope+"|recommendations",b).apply();
                     if(edited||aliases||visibilityChanged){
-                        catalog=CatalogSyncCache.merge(catalog,updated);
-                        shown=CatalogSyncCache.merge(shown,updated);
-                        if(ownedSearchIndex!=null)ownedSearchIndex=CatalogSyncCache.merge(ownedSearchIndex,updated);
-                        java.util.Iterator<String> ids=updated.keys();
-                        while(ids.hasNext()){String id=ids.next();JSONObject row=updated.optJSONObject(id);if(row!=null&&likes.contains(id))favoriteTracks.remember(row);}
+                        catalog=preparedCatalog;
+                        shown=preparedShown;
+                        ownedSearchIndex=preparedIndex;
+                        java.util.Iterator<String> ids=changedRecords.keys();
+                        while(ids.hasNext()){String id=ids.next();JSONObject row=changedRecords.optJSONObject(id);if(row!=null&&likes.contains(id))favoriteTracks.remember(row);}
                         searchCache.clear();searchCompletedAt.clear();cancelMix();
                         if(playback!=null){playback.applyCatalogMetadata(base,owner,updated);updatePlayback();}
                         saveFavoriteIndex();saveLibrarySnapshot();
@@ -3653,7 +3689,7 @@ public final class MainActivity extends Activity {
                 ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 avatar.addView(image,new FrameLayout.LayoutParams(-1,-1));
                 chip.addView(avatar,new LinearLayout.LayoutParams(dp(30),dp(30)));
-                artworkCache.loadArtistByName(image,name,url);
+                artworkCache.loadArtistByName(image,name,url,api,user);
             }
             TextView label=marqueeText(name,13);label.setMaxWidth(dp(145));
             LinearLayout labels=column();labels.setPadding(dp(8),0,0,0);labels.addView(label);if(item.has("track_count")&&!item.isNull("track_count")){TextView count=text(item.optInt("track_count")+" треков",10);count.setTextColor(0x99ffffff);labels.addView(count);}chip.addView(labels);
@@ -3721,7 +3757,7 @@ public final class MainActivity extends Activity {
                 card.setOnLongClickListener(v->{new NightwellDialog.Builder(this).setTitle(name).setPositiveButton("Убрать из коллекции",(d,w)->{
                     toggleSavedArtist(name);if(content.getParent() instanceof ScrollView){View parent=(View)content.getParent();if(parent.getParent() instanceof ViewGroup){card.setVisibility(View.GONE);}}
                 }).setNegativeButton("Отмена",null).show();return true;});
-                if(artworkCache!=null)image.post(()->artworkCache.loadArtistByName(image,name,""));
+                if(artworkCache!=null)image.post(()->artworkCache.loadArtistByName(image,name,"",api,user));
             }
             if(i+1==values.size())pair.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
             content.addView(pair,new LinearLayout.LayoutParams(-1,-2));
@@ -3955,7 +3991,7 @@ public final class MainActivity extends Activity {
         dialog.show();
         if(window!=null){window.setLayout(-1,-1);if(Build.VERSION.SDK_INT>=30&&window.getInsetsController()!=null)window.getInsetsController().setSystemBarsAppearance(0,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);}
         root.requestFocus();root.requestApplyInsets();
-        if(artworkCache!=null)photo.post(()->{if(dialog.isShowing())artworkCache.loadArtistByName(photo,artistName,"");});
+        if(artworkCache!=null)photo.post(()->{if(dialog.isShowing())artworkCache.loadArtistByName(photo,artistName,"",client,owner);});
         if(smokeMode){info.setText(libraryCount(current[0].length(),"трек","трека","треков"));return;}
         io.execute(()->{
             JSONObject profile=null;JSONArray candidates=null;Exception failure=null;
@@ -3980,7 +4016,7 @@ public final class MainActivity extends Activity {
                 if(!dialog.isShowing()||isDestroyed()||!owner.equals(user)||!server.equals(origin)||client!=api)return;
                 if(error!=null&&deviceLimitError(error)){dialog.dismiss();markDeviceLimit(friendly(error));showDeviceLimitDialog();return;}
                 JSONObject artist=finalProfile==null?null:finalProfile.optJSONObject("artist");
-                if(artist!=null&&artworkCache!=null)artworkCache.loadArtistByName(photo,artistName,artist.optString("image_url"));
+                if(artist!=null&&artworkCache!=null)artworkCache.loadArtistByName(photo,artistName,artist.optString("image_url"),client,owner);
                 current[0]=finalTracks;
                 info.setText(libraryCount(finalTracks.length(),"трек","трека","треков"));
                 render.run();

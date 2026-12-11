@@ -20,7 +20,7 @@ final class ArtistReferenceIndex {
         return ArtistAttribution.isKnown(row.optString("metadata_artist"))||ArtistAttribution.isKnown(row.optString("performer"))
             ||ArtistAttribution.isKnown(row.optString("artist_credit"))||!row.optString("metadata_title").trim().isEmpty();
     }
-    private static boolean track(JSONObject row){return row!=null&&!row.optString("id").isEmpty()&&row.has("title")&&row.has("artist");}
+    private static boolean track(JSONObject row){return row!=null&&!row.optString("id").isEmpty()&&row.has("title")&&row.has("artist")&&row.optString("title").length()<=2048&&row.optString("artist").length()<=1024;}
     private static double duration(JSONObject row){double value=row.optDouble("duration",0);if(value<=0)value=row.optDouble("duration_ms",0)/1000;return Double.isFinite(value)&&value>0&&value<86400?value:0;}
     private static String isrc(JSONObject row){return row.optString("isrc","").trim().toUpperCase(Locale.ROOT);}
     private static String pair(String title,String artist){return key(presentation(title)[0])+"|"+key(artist);}
@@ -60,6 +60,7 @@ final class ArtistReferenceIndex {
         Map<String,List<JSONObject>> refs=new HashMap<>();
         Map<String,Set<String>> artistTitles=new HashMap<>();
         for(int i=0;i<count;i++){
+            if((i&63)==0&&Thread.currentThread().isInterrupted())return;
             JSONObject row=rows.optJSONObject(i);if(!track(row))continue;
             String[] parts=artists(row.optString("artist"));if(parts.length==0)continue;
             String artist=parts[0],title=key(presentation(row.optString("title"))[0]),ak=key(artist);
@@ -71,6 +72,7 @@ final class ArtistReferenceIndex {
         // Score against immutable decisions: apply changes only after every row is checked.
         List<Runnable> decisions=new ArrayList<>();
         for(int i=0;i<count;i++){
+            if((i&63)==0&&Thread.currentThread().isInterrupted())return;
             JSONObject row=rows.optJSONObject(i);if(!track(row)||direct(row))continue;
             String title=row.optString("title");String[] parts=artists(row.optString("artist"));if(parts.length==0)continue;
             String primary=parts[0];String[] candidate=presentation(title);

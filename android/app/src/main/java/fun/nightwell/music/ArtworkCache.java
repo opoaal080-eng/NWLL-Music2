@@ -184,43 +184,59 @@ final class ArtworkCache {
         Arrays.sort(files,Comparator.comparingLong(File::lastModified));
         for(int i=0;i<files.length&&(files.length-i>100||bytes>128L*1024*1024);i++){long length=files[i].length();if(files[i].delete())bytes-=length;}
     }
-    /** Independent artist lookup and bounded on-device image cache. */
-    void loadArtistByName(ImageView target,String name,String knownUrl) {
-        loadArtistByName(target,name,knownUrl,null);
+    private final java.util.concurrent.ThreadPoolExecutor artistIO=new java.util.concurrent.ThreadPoolExecutor(2,2,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(16));
+    private final java.util.concurrent.atomic.AtomicLong artistGeneration=new java.util.concurrent.atomic.AtomicLong();
+    private static final class ArtistURL {
+        final String url;final long expires;
+        ArtistURL(String url){this.url=url;expires=android.os.SystemClock.elapsedRealtime()+10000;}
     }
-    void loadArtistByName(ImageView target,String name,String knownUrl,java.util.function.Consumer<Bitmap> callback) {
-        if(closed||name==null||name.trim().isEmpty())return;
-        int size=sizeFor(target);
-        final String origin="https://music.nightwell.fun/";
-        final String owner=context.getSharedPreferences("native-api",Context.MODE_PRIVATE).getString("account","");
-        String identity="artist-name-v3|"+origin+"|"+owner+"|"+RecommendationOrder.key(name)+"|"+size;
+    private final ConcurrentHashMap<String,ArtistURL> artistURLs=new ConcurrentHashMap<>();
+    void resetArtists(){artistGeneration.incrementAndGet();artistURLs.clear();memory.evictAll();}
+    private CompletableFuture<Bitmap> submitArtist(java.util.function.Supplier<Bitmap> work){
+        try{return CompletableFuture.supplyAsync(work,artistIO);}
+        catch(java.util.concurrent.RejectedExecutionException e){return CompletableFuture.completedFuture(null);}
+    }
+    /** Server overrides first, separately bounded from audio cover work. */
+    void loadArtistByName(ImageView target,String name,String knownUrl,NativeAPI client,String owner) {
+        if(closed||name==null||name.trim().isEmpty()||client==null)return;
+        int size=sizeFor(target);String origin=client.origin;
+        long generation=artistGeneration.get();
+        String scope=origin+"|"+owner+"|"+generation+"|"+RecommendationOrder.key(name);
+        String identity="artist-name-v4|"+scope+"|"+size;
         if(!identity.equals(target.getTag()))target.setImageDrawable(null);
         target.setTag(identity);
-        CompletableFuture<Bitmap> job=inFlight.computeIfAbsent(identity,k->submit(()->{
-            // Always ask the server first; a deleted override must not be revived
-            // from the old artist-name disk cache.
+        if(temporarilyUnavailable(identity))return;
+        CompletableFuture<Bitmap> job=inFlight.computeIfAbsent(identity,k->submitArtist(()->{
+            if(closed||artistGeneration.get()!=generation)return null;
             String candidate=knownUrl;
-            if(!owner.isEmpty()){
-                NativeAPI client=new NativeAPI(context,origin);
+            ArtistURL found=artistURLs.get(scope);
+            if(found!=null&&found.expires>android.os.SystemClock.elapsedRealtime())candidate=found.url;
+            else if(!owner.isEmpty()){
                 try{
-                    org.json.JSONObject response=client.request("api/artists/avatar?name="+java.net.URLEncoder.encode(name,"UTF-8"));
-                    if(response.has("image_url"))candidate=response.isNull("image_url")?"":response.optString("image_url","");
-                }catch(Exception ignored){}finally{client.close();}
+                    org.json.JSONObject response=client.artistAvatar(name);
+                    if(response.has("image_url")){
+                        candidate=response.isNull("image_url")?"":response.optString("image_url","");
+                        if(artistGeneration.get()!=generation)return null;
+                        if(artistURLs.size()>=128)artistURLs.clear();
+                        artistURLs.put(scope,new ArtistURL(candidate));
+                    }
+                }catch(Exception ignored){}
             }
+            if(closed||artistGeneration.get()!=generation)return null;
             if(candidate!=null&&!candidate.trim().isEmpty()){
                 try{
                     URL resolved=new URL(new URL(origin),candidate);
                     String address=resolved.toString();
-                    String imageKey="artist-server-v3|"+origin+"|"+owner+"|"+address+"|"+size;
+                    String imageKey="artist-server-v4|"+scope+"|"+address+"|"+size;
                     Bitmap bitmap=memory.get(imageKey);
                     if(bitmap==null)bitmap=fetchArtistImage(address,size,imageKey,origin);
                     if(bitmap!=null)return bitmap;
                 }catch(Exception ignored){}
             }
-            String fallbackKey="artist-source-v3|"+RecommendationOrder.key(name)+"|"+size;
+            String fallbackKey="artist-source-v4|"+RecommendationOrder.key(name)+"|"+size;
             Bitmap cached=memory.get(fallbackKey);
             if(cached!=null)return cached;
-            File folder=new File(context.getCacheDir(),"nightwell-artist-photos-v3");
+            File folder=new File(context.getCacheDir(),"nightwell-artist-photos-v4");
             File saved=new File(folder,digest(fallbackKey)+".image");
             try{
                 if(saved.isFile()&&saved.length()<=5*1024*1024){
@@ -228,6 +244,7 @@ final class ArtworkCache {
                     if(bitmap!=null){memory.put(fallbackKey,bitmap);return bitmap;}
                 }
             }catch(Exception ignored){}
+            if(closed||artistGeneration.get()!=generation)return null;
             String direct=DeviceArtistPhotos.lookup(name);
             Bitmap bitmap=direct.isEmpty()?null:fetchArtistImage(direct,size,fallbackKey);
             if(bitmap!=null&&!closed&&(folder.exists()||folder.mkdirs())){
@@ -241,11 +258,10 @@ final class ArtworkCache {
         java.lang.ref.WeakReference<ImageView> ref=new java.lang.ref.WeakReference<>(target);
         job.whenComplete((bitmap,error)->{
             inFlight.remove(identity,job);
-            if(bitmap==null||error!=null){if(!closed)markUnavailable(identity);return;}
+            if(closed||artistGeneration.get()!=generation)return;
+            if(bitmap==null||error!=null){markUnavailable(identity);return;}
             retryAfter.remove(identity);
-            main.post(()->{ImageView view=ref.get();if(!closed&&view!=null&&identity.equals(view.getTag())){
-                view.setImageBitmap(bitmap);if(callback!=null)callback.accept(bitmap);
-            }});
+            main.post(()->{ImageView view=ref.get();if(!closed&&artistGeneration.get()==generation&&view!=null&&identity.equals(view.getTag()))view.setImageBitmap(bitmap);});
         });
     }
 
@@ -308,5 +324,5 @@ final class ArtworkCache {
         } catch (Exception ignored) { return null; }
         finally { if (connection != null) connection.disconnect(); }
     }
-    void close() { closed=true;main.removeCallbacksAndMessages(null);io.shutdownNow(); inFlight.clear(); retryAfter.clear(); memory.evictAll(); }
+    void close() { closed=true;main.removeCallbacksAndMessages(null);io.shutdownNow(); artistIO.shutdownNow(); artistURLs.clear(); inFlight.clear(); retryAfter.clear(); memory.evictAll(); }
 }

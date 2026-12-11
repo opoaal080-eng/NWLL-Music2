@@ -24,7 +24,16 @@ final class ArtistAttribution {
     }
     private static String clean(String s){return s==null?"":s.trim();}
     private static String songName(String s){return FILE.matcher(clean(s)).replaceAll("").trim();}
-    static String key(String s){return Normalizer.normalize(clean(s),Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace('ё','е').replaceAll("[^\\p{L}\\p{N}]+","");}
+    static String key(String s){
+        String value=Normalizer.normalize(clean(s),Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+        StringBuilder out=new StringBuilder(value.length());
+        for(int i=0;i<value.length();){int cp=value.codePointAt(i);i+=Character.charCount(cp);
+            int type=Character.getType(cp);
+            if(Character.isLetter(cp)||type==Character.DECIMAL_DIGIT_NUMBER||type==Character.LETTER_NUMBER||type==Character.OTHER_NUMBER)
+                out.appendCodePoint(cp==0x451?0x435:cp);
+        }
+        return out.toString();
+    }
     private static boolean same(String a,String b){String k=key(a);return !k.isEmpty()&&k.equals(key(b));}
     static boolean isKnown(String s){return !clean(s).isEmpty()&&!UNKNOWN.equals(clean(s));}
     static boolean version(String s){return VERSION.matcher(clean(s)).find()||clean(s).matches("(?iu).*\\b(?:remix|ремикс|remaster\\w*|slowed|reverb|instrumental|karaoke|cover|кавер)\\s*[\\])]?$");}

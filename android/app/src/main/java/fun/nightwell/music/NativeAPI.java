@@ -71,6 +71,21 @@ final class NativeAPI {
         } finally { disconnect(c); }
     }
     JSONObject request(String path) throws Exception{return request(path,"GET",null);}
+    JSONObject artistAvatar(String name)throws Exception{
+        String encoded=java.net.URLEncoder.encode(name,"UTF-8");
+        HttpURLConnection c=connection("api/artist-avatars/v3?name="+encoded);
+        try{
+            c.setConnectTimeout(4000);c.setReadTimeout(6000);c.setUseCaches(false);
+            c.setRequestProperty("Cache-Control","no-cache");
+            try{return response(c);}
+            catch(NetworkRetry.HttpFailure ex){
+                if(c.getResponseCode()!=404)throw ex;
+            }
+        }finally{disconnect(c);}
+        HttpURLConnection legacy=connection("api/artists/avatar?name="+encoded);
+        try{legacy.setConnectTimeout(4000);legacy.setReadTimeout(6000);legacy.setUseCaches(false);return response(legacy);}
+        finally{disconnect(legacy);}
+    }
     void close(){
         HttpURLConnection[] pending;
         synchronized(activeConnections){closed=true;pending=activeConnections.toArray(new HttpURLConnection[0]);activeConnections.clear();}

@@ -36,6 +36,17 @@ final class CatalogSyncCache {
             return result;
         }catch(Exception ignored){return row;}
     }
+    /** Independent copy for a background attribution pass; do not mutate a UI list. */
+    static JSONArray reconciled(JSONArray rows,JSONObject records) {
+        JSONArray merged=merge(rows,records), result=new JSONArray();
+        for(int i=0;i<merged.length();i++){
+            if(Thread.currentThread().isInterrupted())return merged;
+            JSONObject row=merged.optJSONObject(i);
+            if(row!=null)try{result.put(new JSONObject(row.toString()));}catch(Exception ignored){result.put(row);}
+        }
+        ArtistReferenceIndex.correct(result);
+        return result;
+    }
     static JSONArray merge(JSONArray rows,JSONObject records) {
         if(rows==null)return new JSONArray();
         if(records==null||records.length()==0)return rows;
