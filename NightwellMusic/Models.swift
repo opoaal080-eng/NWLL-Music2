@@ -287,6 +287,23 @@ actor MusicAPI: LyricsService {
     private var waveAudioCache: [WaveStartupAudio] = []
     private var audioCacheOwner = ""
     private var audioCacheGeneration = UUID()
+    struct AvatarReply: Decodable, Sendable { let image_url: String? }
+    private var avatarGeneration = UUID()
+    private var avatarLookupCache: [String: (value: AvatarReply, expiry: Date)] = [:]
+    private var avatarLookups: [String: Task<AvatarReply, Error>] = [:]
+    private var portraitDownloads: [URL: Task<Data, Error>] = [:]
+    private let portraitBytes = NSCache<NSURL, NSData>()
+
+    private func resetArtistImages() {
+        avatarGeneration = UUID()
+        for task in avatarLookups.values { task.cancel() }
+        for task in portraitDownloads.values { task.cancel() }
+        avatarLookups.removeAll()
+        portraitDownloads.removeAll()
+        avatarLookupCache.removeAll()
+        portraitBytes.removeAllObjects()
+    }
+
     init(origin: URL) {
         self.origin = origin
         let config = URLSessionConfiguration.default
@@ -295,14 +312,18 @@ actor MusicAPI: LyricsService {
         config.timeoutIntervalForRequest = 25
         config.urlCache = URLCache(memoryCapacity: 16 * 1024 * 1024, diskCapacity: 40 * 1024 * 1024, diskPath: "native-api")
         session = URLSession(configuration: config)
+        portraitBytes.totalCostLimit = 12 * 1024 * 1024
+        portraitBytes.countLimit = 32
     }
     func setCSRF(_ value: String?) { csrf = value ?? "" }
     func clearDeviceSession() {
+        resetArtistImages()
         deviceToken = ""; audioCacheOwner = ""; audioCacheGeneration = UUID(); waveAudioCache.removeAll()
     }
 
     func bindDevice(account: String) async throws {
         if audioCacheOwner != account {
+            resetArtistImages()
             audioCacheOwner = account; audioCacheGeneration = UUID(); waveAudioCache.removeAll()
         }
         deviceToken = ""
@@ -366,7 +387,48 @@ actor MusicAPI: LyricsService {
             return try JSONDecoder().decode(T.self, from: data)
         }
     }
+    func artistAvatar(_ name: String) async throws -> AvatarReply {
+        try Task.checkCancellation()
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let cached = avatarLookupCache[key], cached.expiry > Date() { return cached.value }
+        if let pending = avatarLookups[key] { return try await pending.value }
+        // Avoid unbounded requests when scrolling a large artist directory.
+        guard avatarLookups.count < 8 else { throw URLError(.resourceUnavailable) }
+        let generation = avatarGeneration
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn:"&+=?#"))) ?? ""
+        guard !encoded.isEmpty else { throw URLError(.badURL) }
+        let task = Task<AvatarReply, Error> {
+            try await self.request("/api/artists/avatar?name=" + encoded, timeout: 6, retry: false)
+        }
+        avatarLookups[key] = task
+        defer { if generation == avatarGeneration { avatarLookups[key] = nil } }
+        let value = try await task.value
+        guard generation == avatarGeneration else { throw CancellationError() }
+        if avatarLookupCache.count >= 128 { avatarLookupCache.removeAll() }
+        avatarLookupCache[key] = (value, Date().addingTimeInterval(10))
+        return value
+    }
+
     func artistPortraitData(_ url: URL) async throws -> Data {
+        try Task.checkCancellation()
+        guard url.scheme == "https", url.host == origin.host, url.port == origin.port,
+              url.user == nil, url.password == nil else { throw URLError(.badURL) }
+        // Only versioned portrait URLs are stable enough to cache across lookups.
+        let versioned = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.contains(where: { $0.name == "v" }) == true
+        if versioned, let cached = portraitBytes.object(forKey:url as NSURL) { return cached as Data }
+        if let pending = portraitDownloads[url] { return try await pending.value }
+        guard portraitDownloads.count < 6 else { throw URLError(.resourceUnavailable) }
+        let generation = avatarGeneration
+        let task = Task<Data, Error> { try await self.downloadArtistPortrait(url) }
+        portraitDownloads[url] = task
+        defer { if generation == avatarGeneration { portraitDownloads[url] = nil } }
+        let data = try await task.value
+        guard generation == avatarGeneration else { throw CancellationError() }
+        if versioned { portraitBytes.setObject(data as NSData,forKey:url as NSURL,cost:data.count) }
+        return data
+    }
+
+    private func downloadArtistPortrait(_ url: URL) async throws -> Data {
         guard url.scheme == "https", url.host == origin.host, url.port == origin.port,
               url.user == nil, url.password == nil else { throw URLError(.badURL) }
         var request = URLRequest(url:url)
@@ -382,7 +444,7 @@ actor MusicAPI: LyricsService {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               let length = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
               length > 0, length <= 8 * 1024 * 1024 else { throw URLError(.badServerResponse) }
-        return try Data(contentsOf:file)
+        return try await Task.detached(priority: .utility) { try Data(contentsOf:file) }.value
     }
     func downloadSupportAttachment(ticketID: String, attachmentID: String) async throws -> URL {
         guard let url = URL(string: "api/support/tickets/" + ticketID + "/attachments/" + attachmentID, relativeTo: origin) else { throw URLError(.badURL) }

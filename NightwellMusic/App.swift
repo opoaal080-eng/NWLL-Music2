@@ -3050,13 +3050,11 @@ actor DeviceArtistPhotoDirectory {
 }
 
 enum ArtistPhotoLoader {
-    private struct ServerAvatar: Decodable { let image_url: String? }
     static func image(name: String, raw: String?, origin: URL, api: MusicAPI, maxPixel: Int) async -> UIImage? {
         var candidate = raw
         // Query the artist-level override even for locally generated artist cards.
         // On an old or unreachable server the existing metadata remains usable.
-        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? ""
-        if !encoded.isEmpty, let reply: ServerAvatar = try? await api.request("/api/artists/avatar?name=" + encoded, timeout: 8, retry: false) {
+        if let reply = try? await api.artistAvatar(name) {
             candidate = reply.image_url
         }
         guard !Task.isCancelled else { return nil }
@@ -3786,7 +3784,9 @@ private struct TrackDownloadMenuProgress: View {
     @ObservedObject var progress: DownloadProgressPresentation
     let trackID: String
     var body: some View {
-        Text("Скачивание \(Int((store.downloadProgress(trackID) ?? 0) * 100))%")
+        let raw = store.downloadProgress(trackID) ?? 0
+        let safe = raw.isFinite ? min(1,max(0,raw)) : 0
+        Text("Скачивание \(Int(safe * 100))%")
     }
 }
 
@@ -4267,7 +4267,7 @@ struct NightwellNativeTransfer: View {
                                     Text("Найдено").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                            Text(job.total > 0 ? "Обработано \(Int(Double(job.progress) / Double(job.total) * 100))% списка" : "Подготовка поиска")
+                            Text(job.total > 0 ? "Обработано \(Int(min(100,max(0,Double(job.progress) / Double(job.total) * 100))))% списка" : "Подготовка поиска")
                                 .font(.caption).foregroundStyle(.secondary)
                             if !etaText.isEmpty { Text(etaText).font(.caption).foregroundStyle(.secondary) }
                             let missing = (job.items ?? []).filter { $0.track_id == nil }
