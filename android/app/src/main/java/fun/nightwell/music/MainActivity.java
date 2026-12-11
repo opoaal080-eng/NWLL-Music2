@@ -3980,7 +3980,7 @@ public final class MainActivity extends Activity {
                 if(!dialog.isShowing()||isDestroyed()||!owner.equals(user)||!server.equals(origin)||client!=api)return;
                 if(error!=null&&deviceLimitError(error)){dialog.dismiss();markDeviceLimit(friendly(error));showDeviceLimitDialog();return;}
                 JSONObject artist=finalProfile==null?null:finalProfile.optJSONObject("artist");
-                if(artist!=null&&photo.getDrawable()==null&&artworkCache!=null)artworkCache.loadArtistByName(photo,artistName,artist.optString("image_url"));
+                if(artist!=null&&artworkCache!=null)artworkCache.loadArtistByName(photo,artistName,artist.optString("image_url"));
                 current[0]=finalTracks;
                 info.setText(libraryCount(finalTracks.length(),"трек","трека","треков"));
                 render.run();

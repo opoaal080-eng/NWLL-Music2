@@ -191,26 +191,47 @@ final class ArtworkCache {
     void loadArtistByName(ImageView target,String name,String knownUrl,java.util.function.Consumer<Bitmap> callback) {
         if(closed||name==null||name.trim().isEmpty())return;
         int size=sizeFor(target);
-        String identity="artist-name-v2|"+RecommendationOrder.key(name)+"|"+size;
+        final String origin="https://music.nightwell.fun/";
+        final String owner=context.getSharedPreferences("native-api",Context.MODE_PRIVATE).getString("account","");
+        String identity="artist-name-v3|"+origin+"|"+owner+"|"+RecommendationOrder.key(name)+"|"+size;
         if(!identity.equals(target.getTag()))target.setImageDrawable(null);
         target.setTag(identity);
-        Bitmap cached=memory.get(identity);
-        if(cached!=null){target.setImageBitmap(cached);if(callback!=null)callback.accept(cached);return;}
-        if(temporarilyUnavailable(identity))return;
         CompletableFuture<Bitmap> job=inFlight.computeIfAbsent(identity,k->submit(()->{
-            File folder=new File(context.getCacheDir(),"nightwell-artist-photos-v2");
-            File saved=new File(folder,digest(identity)+".image");
+            // Always ask the server first; a deleted override must not be revived
+            // from the old artist-name disk cache.
+            String candidate=knownUrl;
+            if(!owner.isEmpty()){
+                NativeAPI client=new NativeAPI(context,origin);
+                try{
+                    org.json.JSONObject response=client.fastSearch("api/artists/avatar?name="+java.net.URLEncoder.encode(name,"UTF-8"));
+                    if(response.has("image_url"))candidate=response.isNull("image_url")?"":response.optString("image_url","");
+                }catch(Exception ignored){}finally{client.close();}
+            }
+            if(candidate!=null&&!candidate.trim().isEmpty()){
+                try{
+                    URL resolved=new URL(new URL(origin),candidate);
+                    String address=resolved.toString();
+                    String imageKey="artist-server-v3|"+origin+"|"+owner+"|"+address+"|"+size;
+                    Bitmap bitmap=memory.get(imageKey);
+                    if(bitmap==null)bitmap=fetchArtistImage(address,size,imageKey,origin);
+                    if(bitmap!=null)return bitmap;
+                }catch(Exception ignored){}
+            }
+            String fallbackKey="artist-source-v3|"+RecommendationOrder.key(name)+"|"+size;
+            Bitmap cached=memory.get(fallbackKey);
+            if(cached!=null)return cached;
+            File folder=new File(context.getCacheDir(),"nightwell-artist-photos-v3");
+            File saved=new File(folder,digest(fallbackKey)+".image");
             try{
                 if(saved.isFile()&&saved.length()<=5*1024*1024){
                     Bitmap bitmap=decode(java.nio.file.Files.readAllBytes(saved.toPath()),size);
-                    if(bitmap!=null){memory.put(identity,bitmap);return bitmap;}
+                    if(bitmap!=null){memory.put(fallbackKey,bitmap);return bitmap;}
                 }
             }catch(Exception ignored){}
             String direct=DeviceArtistPhotos.lookup(name);
-            Bitmap bitmap=direct.isEmpty()?null:fetchArtistImage(direct,size,identity);
-            if(bitmap==null&&knownUrl!=null&&knownUrl.startsWith("https://"))bitmap=fetchArtistImage(knownUrl,size,identity);
+            Bitmap bitmap=direct.isEmpty()?null:fetchArtistImage(direct,size,fallbackKey);
             if(bitmap!=null&&!closed&&(folder.exists()||folder.mkdirs())){
-                File temp=new File(folder,digest(identity)+"."+java.util.UUID.randomUUID()+".tmp");
+                File temp=new File(folder,digest(fallbackKey)+"."+java.util.UUID.randomUUID()+".tmp");
                 try{try(FileOutputStream out=new FileOutputStream(temp)){bitmap.compress(Bitmap.CompressFormat.JPEG,90,out);}temp.renameTo(saved);}
                 catch(Exception ignored){}finally{temp.delete();}
                 if(savedCount.incrementAndGet()%10==0)prune(folder);
@@ -259,6 +280,9 @@ final class ArtworkCache {
         deliver(target,identity,job);
     }
     private Bitmap fetchArtistImage(String address,int size,String identity) {
+        return fetchArtistImage(address,size,identity,null);
+    }
+    private Bitmap fetchArtistImage(String address,int size,String identity,String origin) {
         HttpURLConnection connection = null;
         try {
             URL url = new URL(address);
@@ -267,6 +291,11 @@ final class ArtworkCache {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(6000);
             connection.setReadTimeout(8000);
+            if(origin!=null&&ServerAddress.sameOrigin(origin,address)){
+                connection.setRequestProperty("Cookie",NativeAPI.cookie(context,origin));
+                connection.setRequestProperty("X-NW-Device-ID",NativeAPI.deviceID(context));
+                connection.setRequestProperty("X-NW-Device-Platform","android");
+            }
             if (connection.getResponseCode() != 200 ||
                     connection.getContentLengthLong() > 5 * 1024 * 1024) return null;
             String type = connection.getContentType();

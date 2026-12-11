@@ -3049,10 +3049,17 @@ actor DeviceArtistPhotoDirectory {
 }
 
 enum ArtistPhotoLoader {
-    static func image(name: String, raw: String?, origin: URL, maxPixel: Int) async -> UIImage? {
-        let known = ArtistImageURL.resolve(raw, origin: origin)
-        // Direct provider metadata, when available, does not need our server either.
-        if let known, known.host?.lowercased() != origin.host?.lowercased(),
+    private struct ServerAvatar: Decodable { let image_url: String? }
+    static func image(name: String, raw: String?, origin: URL, api: MusicAPI, maxPixel: Int) async -> UIImage? {
+        var candidate = raw
+        // Query the artist-level override even for locally generated artist cards.
+        // On an old or unreachable server the existing metadata remains usable.
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? ""
+        if !encoded.isEmpty, let reply: ServerAvatar = try? await api.request("/api/artists/avatar?name=" + encoded, timeout: 4) {
+            candidate = reply.image_url
+        }
+        guard !Task.isCancelled else { return nil }
+        if let known = ArtistImageURL.resolve(candidate, origin: origin),
            let image = await CoverImagePipeline.shared.image(for: known, maxPixel: maxPixel) {
             return image
         }
@@ -3060,11 +3067,6 @@ enum ArtistPhotoLoader {
         if let direct = await DeviceArtistPhotoDirectory.shared.photoURL(for: name) {
             if let image = await CoverImagePipeline.shared.image(for: direct, maxPixel: maxPixel) { return image }
             if !Task.isCancelled { await DeviceArtistPhotoDirectory.shared.forgetPhoto(for: name, url: direct) }
-        }
-        guard !Task.isCancelled else { return nil }
-        // Compatibility with old server metadata, never required for independent search.
-        if let known, known.host?.lowercased() == origin.host?.lowercased() {
-            return await CoverImagePipeline.shared.image(for: known, maxPixel: maxPixel)
         }
         return nil
     }
@@ -3095,7 +3097,7 @@ struct ArtistPortrait: View {
         .task(id: name + "|" + (imageURL ?? "") + "|" + String(Int(size))) {
             portrait = nil
             let picture = await ArtistPhotoLoader.image(name: name, raw: imageURL,
-                                                        origin: store.origin, maxPixel: Int(size * 3))
+                                                        origin: store.origin, api: store.api, maxPixel: Int(size * 3))
             if !Task.isCancelled { portrait = picture }
         }
     }
@@ -3261,7 +3263,7 @@ struct ArtistProfileView: View {
             if usesPreviewTracks { return }
             #endif
             let image = await ArtistPhotoLoader.image(name: name, raw: profileImageURL,
-                                                      origin: store.origin, maxPixel: 1200)
+                                                      origin: store.origin, api: store.api, maxPixel: 1200)
             if !Task.isCancelled, let image { portrait = image }
         }
         .task(id: bannerURL ?? "") {
