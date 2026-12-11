@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService waveIO=Executors.newSingleThreadExecutor();
     private final ExecutorService prefetch=Executors.newSingleThreadExecutor();
     private final ExecutorService playlistIndexer=Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ThreadPoolExecutor playlistCoverIO=new java.util.concurrent.ThreadPoolExecutor(2,2,0L,java.util.concurrent.TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(48),new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
     private TextView liveHandoff, compactHandoff;
     private boolean handoffCollapsed = false;
     private Runnable handoffCollapseTask;
@@ -632,7 +633,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(redirectedToFirstRun)return;restoreRecent();visible=true;scheduleHomeCoach();ui.removeCallbacks(nightwellProbe);ui.post(nightwellProbe);if(!smokeMode&&sessionReady&&SystemClock.elapsedRealtime()-lastResumeRefresh>30000)load();if(premiumRefresh!=null)premiumRefresh.run();if(!smokeMode){BackgroundDownloads.reconcile(this);BackgroundDownloads.resumePreparation(this);}if(artworkGlow!=null)artworkGlow.running(!smokeMode);ui.removeCallbacks(tick);if(!smokeMode)ui.post(tick);ui.removeCallbacks(homeKineticTicker);if(!smokeMode)ui.post(homeKineticTicker);if(!smokeMode&&lyricsText!=null){ui.removeCallbacks(lyricTicker);ui.post(lyricTicker);}}
     @Override protected void onPause(){super.onPause();detachHomeCoach();if(redirectedToFirstRun)return;if(childEditingDialog!=null){childEditingDialog.dismiss();childEditingDialog=null;}ui.removeCallbacks(nightwellProbe);ui.removeCallbacks(connectionRecovery);if(navigationPopup!=null)navigationPopup.dismiss();if(playback!=null)playback.persistPlayback(true);visible=false;if(artworkGlow!=null)artworkGlow.running(false);ui.removeCallbacks(tick);ui.removeCallbacks(homeKineticTicker);ui.removeCallbacks(lyricTicker);}
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(artworkCache!=null)artworkCache.trimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)searchCache.clear();}
-    @Override protected void onDestroy(){if(artistProfileWindow!=null)artistProfileWindow.dismiss();detachHomeCoach();if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();searchIO.shutdownNow();artistSearchIO.shutdownNow();playlistMutationIO.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
+    @Override protected void onDestroy(){if(artistProfileWindow!=null)artistProfileWindow.dismiss();detachHomeCoach();if(redirectedToFirstRun){super.onDestroy();return;}ui.removeCallbacks(nightwellProbe);generation++;cancelMix();accountRequest.cancel();if(api!=null)api.close();ui.removeCallbacksAndMessages(null);if(artworkCache!=null)artworkCache.close();favoriteRecoveryGeneration++;favoriteLookup.shutdownNow();searchIO.shutdownNow();artistSearchIO.shutdownNow();playlistMutationIO.shutdownNow();io.shutdownNow();waveIO.shutdownNow();prefetch.shutdownNow();playlistIndexer.shutdownNow();playlistCoverIO.shutdownNow();if(playback!=null)playback.player.removeListener(playbackIntentObserver);if(bindingRegistered){unbindService(connection);bindingRegistered=false;}super.onDestroy();}
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     boolean isLandscapeLayout(){
         android.content.res.Configuration c=getResources().getConfiguration();
@@ -2340,19 +2341,8 @@ public final class MainActivity extends Activity {
                 playlistCoverParams.rightMargin=dp(9);
                 item.addView(playlistCover,playlistCoverParams);
                 String playlistArt=p.optString("cover_url","");
-                if(playlistArt.isEmpty()){
-                    String raw=PlaylistSnapshotCache.read(this,playlistSnapshotKey(p.optString("id")),"");
-                    if(!raw.isEmpty())try{
-                        JSONArray savedTracks=new JSONArray(raw);
-                        for(int artIndex=0;artIndex<Math.min(8,savedTracks.length());artIndex++){
-                            JSONObject savedTrack=savedTracks.optJSONObject(artIndex);
-                            if(savedTrack!=null&&!savedTrack.optString("cover_url").isEmpty()){
-                                playlistArt=savedTrack.optString("cover_url");break;
-                            }
-                        }
-                    }catch(JSONException ignored){}
-                }
-                if(artworkCache!=null)artworkCache.load(playlistCover,origin,playlistArt);
+                if(playlistArt.isEmpty())loadPlaylistCoverFromSnapshot(playlistCover,p.optString("id"));
+                else if(artworkCache!=null)artworkCache.load(playlistCover,origin,playlistArt);
                 playlistCover.setOnClickListener(v->openPlaylist(p));
                 TextView title=action(p.optString("name"),()->openPlaylist(p));
                 title.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
@@ -3121,11 +3111,7 @@ public final class MainActivity extends Activity {
                                 }
                             }
                             if(!"Поиск".equals(screen)||query.trim().length()<2)return;
-                            String text=query.trim();
-                            JSONArray owned=cachedOwnedTracks();
-                            JSONArray local=matchingOwnTracks(text,owned);
-                            shown=rankOwnedSearch(concatTracks(local,shown),text,owned);
-                            updateList();
+                            search(query.trim());
                         });
                     }catch(Exception ignored){}
                     try{Thread.sleep(450);}catch(InterruptedException interrupted){
@@ -4897,12 +4883,12 @@ public final class MainActivity extends Activity {
         final String owner=user;
         final WaveSettings preferences=WaveSettings.read(this,origin,user);
         final Set<String> hidden=hiddenRecommendations(),blocked=hiddenArtists();
-        final JSONArray playlistCopies=cachedOwnedTracks();
         final java.util.List<String> artists=SeededRhythm.artists(seeds);
         mixing=true;status.setText("Подбираем похожую музыку…");
         io.execute(()->{
             try{
                 if(!waveRequest.pending(ticket))return;
+                final JSONArray playlistCopies=cachedOwnedTracks();
                 refreshCatalogVisibility(client,true);
                 if(!waveRequest.pending(ticket)||!owner.equals(user))return;
                 hidden.addAll(catalogHidden("recommendations"));
@@ -5384,6 +5370,25 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    private void loadPlaylistCoverFromSnapshot(ImageView target,String id){
+        final String key=playlistSnapshotKey(id),server=origin,owner=user;
+        final java.lang.ref.WeakReference<ImageView> ref=new java.lang.ref.WeakReference<>(target);
+        if(playlistCoverIO.isShutdown())return;
+        playlistCoverIO.execute(()->{
+            String cover="";
+            try{
+                JSONArray tracks=new JSONArray(PlaylistSnapshotCache.read(this,key,"[]"));
+                for(int i=0;i<Math.min(8,tracks.length());i++){
+                    JSONObject t=tracks.optJSONObject(i);
+                    if(t!=null&&!t.optString("cover_url").isEmpty()){cover=t.optString("cover_url");break;}
+                }
+            }catch(Exception ignored){}
+            if(cover.isEmpty())return;
+            final String result=cover;
+            ui.post(()->{ImageView view=ref.get();if(!isDestroyed()&&view!=null&&view.isAttachedToWindow()
+                &&server.equals(origin)&&owner.equals(user)&&artworkCache!=null)artworkCache.load(view,server,result);});
+        });
+    }
     private String playlistSnapshotKey(String id){return "playlist|"+origin+"|"+user+"|"+id;}
     void openPlaylist(JSONObject p){
         if(showDeviceLimitDialog())return;
@@ -5392,17 +5397,42 @@ public final class MainActivity extends Activity {
         final String id=p.optString("id");
         screenTransitionDirection=1;screen=p.optString("name");selectedPlaylist=id;
         if(smokeMode){shown=catalog;showScreen();updateList();return;}
-        String cached=PlaylistSnapshotCache.read(this,playlistSnapshotKey(id),null);
-        try{shown=cached==null?new JSONArray():CatalogSyncCache.merge(orderedPlaylistReplacement(new JSONArray(cached),id),currentCatalogRecords());}catch(Exception ignored){shown=new JSONArray();}
-        showScreen();updateList();
+        final String cacheKey=playlistSnapshotKey(id),owner=user,server=origin;
+        final NativeAPI client=api;
         final long revision=playlistMutationRevision;
-        task(()->api.request("api/playlists/"+id+"/tracks"),v->{
-            if(gen!=generation||!id.equals(selectedPlaylist)||revision!=playlistMutationRevision)return;
-            JSONArray tracks=v.optJSONArray("tracks");if(tracks==null)return;
-            acceptPlaylistOrderVersion(id,v.optInt("playlist_order_version"));
-            shown=CatalogSyncCache.merge(orderedPlaylistReplacement(tracks,id),currentCatalogRecords());updateList();
-            PlaylistSnapshotCache.write(this,playlistSnapshotKey(id),shown.toString());
-            ownedSearchIndex=null;
+        final String legacyOrder=getSharedPreferences("nw-replacement-order",MODE_PRIVATE).getString(replacementOrderKey(id),"[]");
+        final boolean canonical=canonicalPlaylistOrder(id);
+        final JSONObject records=currentCatalogRecords();
+        shown=new JSONArray();showScreen();updateList();
+        if(io.isShutdown())return;
+        io.execute(()->{
+            try{
+                String cached=PlaylistSnapshotCache.read(this,cacheKey,null);
+                if(cached!=null){
+                    JSONArray tracks=new JSONArray(cached);
+                    if(!canonical)tracks=ReplacementOrder.mergeTracks(tracks,new JSONArray(legacyOrder),true);
+                    final JSONArray prepared=CatalogSyncCache.merge(tracks,records);
+                    for(int i=0;i<prepared.length();i++)NativeAPI.normalizeTrack(prepared.optJSONObject(i));
+                    ui.post(()->{
+                        if(isDestroyed()||gen!=generation||revision!=playlistMutationRevision||client!=api||!id.equals(selectedPlaylist)||!owner.equals(user)||!server.equals(origin))return;
+                        shown=prepared;updateList();
+                    });
+                }
+            }catch(Exception ignored){}
+            try{
+                JSONObject response=client.request("api/playlists/"+android.net.Uri.encode(id)+"/tracks");
+                JSONArray tracks=response.optJSONArray("tracks");if(tracks==null)return;
+                int version=response.optInt("playlist_order_version");
+                if(version<2)try{tracks=ReplacementOrder.mergeTracks(tracks,new JSONArray(legacyOrder),true);}catch(Exception ignored){}
+                final JSONArray prepared=CatalogSyncCache.merge(tracks,records);
+                final String payload=prepared.toString();
+                ui.post(()->{
+                    if(isDestroyed()||gen!=generation||revision!=playlistMutationRevision||client!=api||!id.equals(selectedPlaylist)||!owner.equals(user)||!server.equals(origin))return;
+                    acceptPlaylistOrderVersion(id,version);
+                    shown=prepared;updateList();ownedSearchIndex=null;
+                    if(!playlistMutationIO.isShutdown())playlistMutationIO.execute(()->PlaylistSnapshotCache.write(this,cacheKey,payload));
+                });
+            }catch(Exception failed){ui.post(()->{if(!isDestroyed()&&gen==generation&&client==api&&id.equals(selectedPlaylist)&&status!=null)status.setText(friendly(failed));});}
         });
     }
     void nightwellOptions(String title,String[] options,java.util.function.IntConsumer selected){

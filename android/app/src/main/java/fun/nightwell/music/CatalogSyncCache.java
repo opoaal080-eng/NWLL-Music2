@@ -30,7 +30,7 @@ final class CatalogSyncCache {
         if(fresh==null||row.optLong("catalog_revision",0)>fresh.optLong("catalog_revision",0))return row;
         try {
             JSONObject result=new JSONObject(row.toString());
-            for(String key:new String[]{"title","artist","album","explicit","cover_url","artist_image_url","metadata_artist","performer","artist_credit","_artist_checked","catalog_revision"}){
+            for(String key:new String[]{"title","artist","album","explicit","cover_url","artist_image_url","metadata_artist","metadata_title","performer","artist_credit","uploader","_raw_title","_raw_artist","_artist_checked","_artist_version","catalog_revision"}){
                 if(fresh.has(key))result.put(key,fresh.opt(key));else result.remove(key);
             }
             return result;

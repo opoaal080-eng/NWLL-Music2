@@ -983,7 +983,7 @@ public final class PlaybackService extends MediaSessionService {
         waveHandler.postDelayed(sleepTimerStop,duration);
     }
     void pause() { pausedBufferRequested=true;networkResume.cancel();cancelQueueBuild();cancelPreparedNext(); cancelStreamRetry(); capturePausePosition(); player.pause();scheduleNextFilePrefetch(); }
-    void stop() { pausedBufferRequested=false;networkResume.cancel();cancelQueueBuild();clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
+    void stop() { setSleepTimerMinutes(0);pausedBufferRequested=false;networkResume.cancel();cancelQueueBuild();clearMoment(momentID);clearSmartRepeat();cancelBufferingWatchdog(); cancelPreparedNext(); audioPrefetchGeneration++; pausedPositionMs=-1; lastGoodPositionMs=0; cancelStreamRetry(); retriedTrackId = ""; streamRetryCount = 0; waveActive=false;cancelWaveRequest();waveSeen.clear();player.stop();player.clearMediaItems();
         // The account-scoped LRU cache remains available for fast replay.
     }
     void seek(double seconds) {

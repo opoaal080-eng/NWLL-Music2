@@ -188,7 +188,7 @@ final class NativeAPI {
             source,sourceURL,track.optBoolean("is_remote",false));
         String originalTitle=track.optString("_raw_title",track.optString("title"));
         String originalArtist=track.optString("_raw_artist",track.optString("artist"));
-        if(!ArtistAttribution.isKnown(originalArtist)&&ArtistAttribution.isKnown(track.optString("uploader")))originalArtist=track.optString("uploader");
+        if(track.optBoolean("_artist_checked",false)&&track.optInt("_artist_version",0)<3&&!ArtistAttribution.isKnown(originalArtist)&&ArtistAttribution.isKnown(track.optString("uploader")))originalArtist=track.optString("uploader");
         ArtistAttribution.Result credit=ArtistAttribution.resolve(
             originalTitle,originalArtist,source,sourceURL,remote,
             track.optString("performer"),track.optString("artist_credit"),
