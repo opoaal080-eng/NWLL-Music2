@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import QuartzCore
+import ImageIO
 import UniformTypeIdentifiers
 
 @main struct NightwellMusicApp: App {
@@ -3055,13 +3056,30 @@ enum ArtistPhotoLoader {
         // Query the artist-level override even for locally generated artist cards.
         // On an old or unreachable server the existing metadata remains usable.
         let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? ""
-        if !encoded.isEmpty, let reply: ServerAvatar = try? await api.request("/api/artists/avatar?name=" + encoded, timeout: 4) {
+        if !encoded.isEmpty, let reply: ServerAvatar = try? await api.request("/api/artists/avatar?name=" + encoded, timeout: 8, retry: false) {
             candidate = reply.image_url
         }
         guard !Task.isCancelled else { return nil }
-        if let known = ArtistImageURL.resolve(candidate, origin: origin),
-           let image = await CoverImagePipeline.shared.image(for: known, maxPixel: maxPixel) {
-            return image
+        if let known = ArtistImageURL.resolve(candidate, origin: origin) {
+            if known.host?.lowercased() == origin.host?.lowercased(), known.port == origin.port {
+                // Use the active authenticated API session, not a separate cover
+                // downloader with possibly stale device credentials.
+                if let data = try? await api.artistPortraitData(known) {
+                    let image = await Task.detached(priority: .utility) { () -> UIImage? in
+                        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                kCGImageSourceCreateThumbnailWithTransform: true,
+                                kCGImageSourceThumbnailMaxPixelSize: min(1200,max(96,maxPixel)),
+                                kCGImageSourceShouldCacheImmediately: true
+                              ] as CFDictionary) else { return nil }
+                        return UIImage(cgImage: thumbnail)
+                    }.value
+                    if let image, !Task.isCancelled { return image }
+                }
+            } else if let image = await CoverImagePipeline.shared.image(for: known, maxPixel: maxPixel) {
+                return image
+            }
         }
         guard !Task.isCancelled else { return nil }
         if let direct = await DeviceArtistPhotoDirectory.shared.photoURL(for: name) {
@@ -3258,13 +3276,13 @@ struct ArtistProfileView: View {
             #endif
             await load()
         }
-        .task(id: name + "|" + (profileImageURL ?? "")) {
+        .task(id: name + "|" + (profileImageURL ?? "") + "|" + String(reloadRevision)) {
             #if DEBUG
             if usesPreviewTracks { return }
             #endif
             let image = await ArtistPhotoLoader.image(name: name, raw: profileImageURL,
                                                       origin: store.origin, api: store.api, maxPixel: 1200)
-            if !Task.isCancelled, let image { portrait = image }
+            if !Task.isCancelled { portrait = image }
         }
         .task(id: bannerURL ?? "") {
             banner = nil
@@ -3425,7 +3443,7 @@ struct ArtistProfileView: View {
                 guard !Task.isCancelled else { return }
                 let confirmed = profile.tracks.filter { ArtistNames.track($0, includes: name) }
                 if ArtistNames.normalized(profile.artist.name) == ArtistNames.normalized(name) {
-                    profileImageURL = profile.artist.image_url ?? profileImageURL
+                    profileImageURL = profile.artist.image_url
                     bannerURL = profile.artist.banner_url ?? bannerURL
                     followers = profile.artist.followers_count ?? followers
                     totalTracks = profile.total

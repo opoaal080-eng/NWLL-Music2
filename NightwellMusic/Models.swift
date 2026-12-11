@@ -340,7 +340,7 @@ actor MusicAPI: LyricsService {
         request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
         request.setValue("ios", forHTTPHeaderField: "X-NW-Device-Platform")
         if !deviceToken.isEmpty { request.setValue(deviceToken, forHTTPHeaderField: "X-NW-Device-Token") }
-        if method == "GET", (url.path == "/api/likes" || url.path == "/api/me" || url.path == "/api/search/fast" || url.path.hasPrefix("/api/catalog-cms/") || url.path.hasPrefix("/api/v2/transfer/") || url.path.hasPrefix("/api/lyrics/") || (url.path == "/api/tracks" && url.query != nil)) {
+        if method == "GET", (url.path == "/api/likes" || url.path == "/api/me" || url.path == "/api/search/fast" || url.path.hasPrefix("/api/artists") || url.path.hasPrefix("/api/catalog-cms/") || url.path.hasPrefix("/api/v2/transfer/") || url.path.hasPrefix("/api/lyrics/") || (url.path == "/api/tracks" && url.query != nil)) {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
             request.setValue("no-cache", forHTTPHeaderField: "Pragma")
@@ -365,6 +365,24 @@ actor MusicAPI: LyricsService {
             if data.isEmpty, method != "GET", let empty = OK(ok: true) as? T { return empty }
             return try JSONDecoder().decode(T.self, from: data)
         }
+    }
+    func artistPortraitData(_ url: URL) async throws -> Data {
+        guard url.scheme == "https", url.host == origin.host, url.port == origin.port,
+              url.user == nil, url.password == nil else { throw URLError(.badURL) }
+        var request = URLRequest(url:url)
+        request.timeoutInterval = 10
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("no-cache",forHTTPHeaderField:"Cache-Control")
+        request.setValue(NightwellClientDevice.id, forHTTPHeaderField:"X-NW-Device-ID")
+        request.setValue("ios",forHTTPHeaderField:"X-NW-Device-Platform")
+        if !deviceToken.isEmpty { request.setValue(deviceToken,forHTTPHeaderField:"X-NW-Device-Token") }
+        let (file,response) = try await session.download(for:request)
+        defer { try? FileManager.default.removeItem(at:file) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let length = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              length > 0, length <= 8 * 1024 * 1024 else { throw URLError(.badServerResponse) }
+        return try Data(contentsOf:file)
     }
     func downloadSupportAttachment(ticketID: String, attachmentID: String) async throws -> URL {
         guard let url = URL(string: "api/support/tickets/" + ticketID + "/attachments/" + attachmentID, relativeTo: origin) else { throw URLError(.badURL) }
