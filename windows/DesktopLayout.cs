@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -352,6 +353,16 @@ public partial class MainWindow
         {
             if (e.ClickCount==1&&DesktopMotion.ClickedItem(playlistDirectory,e.OriginalSource) is Playlist chosen) await OpenPlaylistAsync(chosen);
         };
+        playlistDirectory.PreviewMouseRightButtonUp += (_, e) =>
+        {
+            if (DesktopMotion.ClickedItem(playlistDirectory,e.OriginalSource) is not Playlist chosen) return;
+            var menu = new ContextMenu();
+            AddPlaylistManagementActions(menu,chosen);
+            menu.PlacementTarget=playlistDirectory;
+            menu.Placement=System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+            menu.IsOpen=true;
+            e.Handled=true;
+        };
         Panel.SetZIndex(playlistDirectory, 5);
         tracksArea.Children.Add(playlistDirectory);
 
@@ -436,6 +447,99 @@ public partial class MainWindow
             CollectionActions.ToolTip = "Действия с коллекцией";
         }
         UpdateSidebarSelection();
+    }
+
+    void AddPlaylistManagementActions(ContextMenu menu, Playlist chosen)
+    {
+        if (string.IsNullOrEmpty(account) || !playlists.Any(p => p.id == chosen.id)) return;
+        var rename = new MenuItem { Header = "Переименовать" };
+        rename.Click += (_, _) => ManagePlaylist(chosen, false);
+        menu.Items.Add(rename);
+        var delete = new MenuItem { Header = "Удалить плейлист" };
+        delete.Click += (_, _) => ManagePlaylist(chosen, true);
+        menu.Items.Add(delete);
+    }
+
+    readonly HashSet<string> playlistManagementPending = new();
+    void ManagePlaylist(Playlist chosen, bool delete)
+    {
+        var client = api;
+        string owner = account, id = chosen.id;
+        string key = client.Origin.AbsoluteUri + "|" + owner + "|" + id;
+        bool CurrentAccount() => account == owner && ReferenceEquals(api, client) && owner.Length > 0;
+        if (!CurrentAccount() || playlistManagementPending.Contains(key) || !playlists.Any(p => p.id == id)) return;
+
+        string title = delete ? "Удалить плейлист?" : "Переименовать плейлист";
+        var panel = new StackPanel();
+        panel.Children.Add(Label(title));
+        var input = new TextBox { Text = chosen.name, Margin = new Thickness(0, 10, 0, 10), MaxLength = 160 };
+        if (delete) panel.Children.Add(new TextBlock {
+            Text = "Плейлист «" + chosen.name + "» будет удалён из аккаунта.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 12)
+        });
+        else {
+            panel.Children.Add(input);
+            input.SelectAll();
+        }
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8) };
+        panel.Children.Add(error);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = new Button { Content = "Отмена", Margin = new Thickness(0, 0, 10, 0), Padding = new Thickness(12, 8, 12, 8) };
+        var save = new Button { Content = delete ? "Удалить" : "Сохранить", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(12, 8, 12, 8) };
+        actions.Children.Add(cancel); actions.Children.Add(save); panel.Children.Add(actions);
+        var window = Sheet(title, panel, 370);
+        cancel.Click += (_, _) => window.Close();
+        save.Click += async (_, _) =>
+        {
+            if (!CurrentAccount()) { window.Close(); return; }
+            string name = input.Text.Trim();
+            if (!delete) {
+                int count = 0;
+                foreach (var rune in name.EnumerateRunes()) count++;
+                if (count < 1 || count > 80) {
+                    error.Text = "Название должно содержать от 1 до 80 символов";
+                    return;
+                }
+            }
+            if (!playlistManagementPending.Add(key)) return;
+            save.IsEnabled = false; cancel.IsEnabled = false; error.Text = "";
+            try
+            {
+                string path = "api/playlists/" + Uri.EscapeDataString(id);
+                var result = await client.Request(path, delete ? "DELETE" : "PATCH", delete ? null : new { name });
+                if (!CurrentAccount()) { window.Close(); return; }
+                if (!delete && (!result.TryGetProperty("id", out var returnedId) || returnedId.GetString() != id ||
+                    !result.TryGetProperty("name", out var returnedName) || string.IsNullOrWhiteSpace(returnedName.GetString())))
+                    throw new System.IO.IOException("Сервер не подтвердил переименование");
+                libraryLoadGeneration++;
+                bool wasOpen = playlist == id;
+                if (delete) playlists.RemoveAll(p => p.id == id);
+                else {
+                    string confirmedName = result.GetProperty("name").GetString()!;
+                    playlists = playlists.Select(p => p.id == id ? p with { name = confirmedName } : p).ToList();
+                }
+                if (wasOpen && delete) Show("Плейлисты");
+                else if (wasOpen) {
+                    var updated = playlists.FirstOrDefault(p => p.id == id);
+                    if (updated != null) {
+                        screen = updated.name;
+                        Heading.Text = updated.name;
+                        AnimateNavigation(updated.name);
+                    }
+                }
+                else if (screen == "Плейлисты" && playlistDirectory != null) playlistDirectory.ItemsSource = playlists.ToList();
+                var snapshot = new LibrarySnapshot(LibraryScope(owner), DateTimeOffset.UtcNow, catalog.ToList(), likeOrder.ToList(), playlists.ToList());
+                await Task.Run(() => WriteLibrarySnapshot(snapshot));
+                window.Close();
+                Status.Text = delete ? "Плейлист удалён" : "Название обновлено";
+            }
+            catch (Exception ex) { if (CurrentAccount()) error.Text = ex.Message; }
+            finally {
+                playlistManagementPending.Remove(key);
+                save.IsEnabled = true; cancel.IsEnabled = true;
+            }
+        };
+        if (!delete) input.Focus();
     }
 
     void CreatePlaylistFromDirectory()
