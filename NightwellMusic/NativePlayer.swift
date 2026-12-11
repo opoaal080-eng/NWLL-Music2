@@ -123,7 +123,9 @@ enum PlaybackSleepTimer {
     }
     static func remaining(_ deadline: Date?, now: Date = Date()) -> Int {
         guard let deadline else { return 0 }
-        return Int(max(0, min(10800, ceil(deadline.timeIntervalSince(now)))))
+        let seconds = deadline.timeIntervalSince(now)
+        guard seconds.isFinite else { return 0 }
+        return Int(max(0, min(10800, ceil(seconds))))
     }
 }
 
@@ -3115,7 +3117,9 @@ final class NativePlayer {
                 DisplayedSystemArtwork.key(origin: origin, id: track.id, cover: track.cover),
               image.size.width.isFinite, image.size.height.isFinite,
               image.size.width > 0, image.size.height > 0 else { return false }
-        let resolution = Int(min(8192, max(image.size.width, image.size.height) * image.scale))
+        let pixels = max(image.size.width, image.size.height) * image.scale
+        guard pixels.isFinite, pixels > 0 else { return false }
+        let resolution = Int(min(8192, pixels))
         guard systemArtwork == nil || resolution > artworkResolution else { return false }
         artworkImage = image
         artwork = makeArtwork(image)

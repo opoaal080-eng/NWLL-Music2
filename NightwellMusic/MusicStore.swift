@@ -1008,11 +1008,20 @@ struct NightwellAccountDevicesResponse: Decodable {
         favoriteTrackDetails = catalogUpdated(Array(decoded.prefix(1200)))
     }
 
+    private let favoriteSnapshotIO = DispatchQueue(label: "nightwell.favorites.snapshot", qos: .utility)
+    private var favoriteSnapshotWrite: DispatchWorkItem?
+    private var favoriteSnapshotWriteKey = ""
     private func persistFavoriteTrackDetails() {
         guard let key = favoriteDetailCacheKey else { return }
         let items = Array(favoriteTrackDetails.prefix(1200))
-        guard let data = try? JSONEncoder().encode(items), data.count < 1_900_000 else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        if favoriteSnapshotWriteKey == key { favoriteSnapshotWrite?.cancel() }
+        favoriteSnapshotWriteKey = key
+        let work = DispatchWorkItem {
+            guard let data = try? JSONEncoder().encode(items), data.count < 1_900_000 else { return }
+            UserDefaults.standard.set(data, forKey: key)
+        }
+        favoriteSnapshotWrite = work
+        favoriteSnapshotIO.asyncAfter(deadline:.now()+0.12,execute:work)
     }
 
     private func rememberFavoriteTrack(_ track: Track) {
