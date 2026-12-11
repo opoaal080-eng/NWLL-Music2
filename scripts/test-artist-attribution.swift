@@ -81,6 +81,15 @@ ensure(spatial?.title == "New song (8D audio)" && spatial?.artist == "Luna, Gues
 ensure(index.correct(title: "Northern Lights", artist: "Luna", id: "correct") == nil, "correct metadata stays correct")
 ensure(index.correct(title: "Unknown one", artist: "Unknown two", id: "unknown") == nil, "no guessing arbitrary reversed fields")
 ensure(index.correct(title: "Luna", artist: "Northern Lights", id: "wrong", duration: 40) == nil, "different recording duration rejected")
+let unicodeIndex = ArtistAttribution.ReferenceIndex([
+    .init(id:"ref-unicode",title:"Ёлка １２",artist:"Луна!",isrc:"TST123",duration:180,authoritative:true)
+])
+let unicodeMatch = unicodeIndex.correct(title:"Луна",artist:"елка 12",id:"wrong",isrc:"TST123",duration:180)
+ensure(unicodeMatch?.title == "елка 12" && unicodeMatch?.artist == "Луна", "Unicode key compatibility and ё normalization")
+ensure(unicodeIndex.correct(title:String(repeating:"A",count:5000),artist:"Artist") == nil, "oversized metadata skips expensive matching")
+let many = (0..<3000).map { ArtistAttribution.Reference(id:"stress-\($0)",title:"Track \($0)",artist:"Artist \($0 % 100)",isrc:nil,duration:180,authoritative:true) }
+let largeIndex = ArtistAttribution.ReferenceIndex(many)
+ensure(largeIndex.correct(title:"Artist 1",artist:"Track 1",id:"reversed",duration:180)?.artist == "Artist 1", "large catalogue reference matching")
 print("Artist attribution regression tests passed")
 
 

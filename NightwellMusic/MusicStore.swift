@@ -607,17 +607,81 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var attributionScope = ""
     private var attributionRevision = 0
     private var attributionMemo: [String: (input: Track, output: Track)] = [:]
-    private func rebuildAttributionIndex(_ tracks: [Track]) -> [Track] {
-        let scope = catalogVisibilityScope
-        let updates = catalogSyncSnapshot().tracks
-        let merged = tracks.map { track in updates[track.id].map { track.catalogUpdated($0) } ?? track }
-        let references = (merged + Array(updates.values)).compactMap(\.attributionReference)
-        attributionIndex = ArtistAttribution.ReferenceIndex(references)
+    private var attributionRestoreTask: Task<Void,Never>?
+    private var attributionBuildTicket = UUID()
+    private struct AttributionBatch: Sendable {
+        let index: ArtistAttribution.ReferenceIndex
+        let lists: [[Track]]
+    }
+
+    // Keep expensive Unicode matching and index construction off MainActor.
+    nonisolated private static func prepareAttribution(_ lists: [[Track]], updates: [String:Track]) -> AttributionBatch? {
+        guard !Task.isCancelled, let first = lists.first else { return nil }
+        var merged: [[Track]] = []
+        for list in lists {
+            var values: [Track] = []
+            values.reserveCapacity(list.count)
+            for (offset, track) in list.enumerated() {
+                if offset.isMultiple(of:64), Task.isCancelled { return nil }
+                values.append(updates[track.id].map { track.catalogUpdated($0) } ?? track)
+            }
+            merged.append(values)
+        }
+        var references: [ArtistAttribution.Reference] = []
+        references.reserveCapacity(first.count + updates.count)
+        for (offset, track) in (merged[0] + Array(updates.values)).enumerated() {
+            if offset.isMultiple(of:64), Task.isCancelled { return nil }
+            if let ref = track.attributionReference { references.append(ref) }
+        }
+        let index = ArtistAttribution.ReferenceIndex(references)
+        guard !Task.isCancelled else { return nil }
+        var memo: [String:(Track,Track)] = [:]
+        var corrected: [[Track]] = []
+        for list in merged {
+            var values: [Track] = []
+            values.reserveCapacity(list.count)
+            for (offset, track) in list.enumerated() {
+                if offset.isMultiple(of:64), Task.isCancelled { return nil }
+                if let cached = memo[track.id], cached.0 == track {
+                    values.append(cached.1)
+                } else {
+                    let output = track.reconciled(using:index)
+                    if memo.count < 12000 { memo[track.id] = (track,output) }
+                    values.append(output)
+                }
+            }
+            corrected.append(values)
+        }
+        return AttributionBatch(index:index,lists:corrected)
+    }
+
+    private func installAttribution(_ index: ArtistAttribution.ReferenceIndex, scope: String) {
+        attributionIndex = index
         attributionRevision &+= 1
-        attributionMemo.removeAll(keepingCapacity: true)
+        attributionMemo.removeAll(keepingCapacity:true)
         attributionScope = scope
-        NativePlayer.shared.setAttributionIndex(attributionIndex, origin: origin, account: account?.id ?? "")
-        return reconcileMetadata(merged)
+        NativePlayer.shared.setAttributionIndex(index,origin:origin,account:account?.id ?? "")
+    }
+
+    private func rebuildAttributionIndex(_ tracks: [Track], expectedCatalog: [Track]? = nil) async -> [Track]? {
+        let scope = catalogVisibilityScope, generation = sessionGeneration
+        let ticket = UUID()
+        attributionBuildTicket = ticket
+        while !Task.isCancelled {
+            guard generation == sessionGeneration, scope == catalogVisibilityScope,
+                  attributionBuildTicket == ticket,
+                  expectedCatalog.map({ $0 == catalog }) ?? true else { return nil }
+            let updates = catalogSyncSnapshot().tracks, revision = attributionRevision
+            let worker = Task.detached(priority:.utility) { Self.prepareAttribution([tracks],updates:updates) }
+            let batch = await withTaskCancellationHandler(operation:{ await worker.value },onCancel:{ worker.cancel() })
+            guard !Task.isCancelled, generation == sessionGeneration, scope == catalogVisibilityScope,
+                  attributionBuildTicket == ticket,
+                  expectedCatalog.map({ $0 == catalog }) ?? true, let batch else { return nil }
+            if revision != attributionRevision { continue }
+            installAttribution(batch.index,scope:scope)
+            return batch.lists.first
+        }
+        return nil
     }
     private func catalogUpdated(_ tracks:[Track]) -> [Track] {
         let updates = catalogSyncSnapshot().tracks
@@ -645,7 +709,10 @@ struct NightwellAccountDevicesResponse: Decodable {
         let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
         guard !Task.isCancelled, sessionGeneration == generation, catalogVisibilityScope == scope else { return [] }
         // A catalog edit during the worker invalidates the old evidence.
-        if attributionRevision != revision { return catalogUpdated(tracks) }
+        if attributionRevision != revision {
+            guard !Task.isCancelled else { return [] }
+            return await catalogUpdatedOffMain(tracks)
+        }
         return result
     }
 
@@ -658,20 +725,40 @@ struct NightwellAccountDevicesResponse: Decodable {
             return output
         }
     }
-    private func applyCatalogUpdates(_ updates:[String:Track]) {
-        guard !updates.isEmpty else { return }
-        func map(_ items:[Track])->[Track] {
-            items.map { item in updates[item.id].map { item.catalogUpdated($0) } ?? item }
+    private func applyCatalogUpdates(_ updates:[String:Track], snapshot:CatalogSyncState,
+                                     scope:String,generation:UUID) async -> Bool {
+        guard !Task.isCancelled,sessionGeneration == generation,catalogVisibilityScope == scope else { return false }
+        if updates.isEmpty && snapshot.tracks == catalogSyncState.tracks && snapshot.aliasRevision == catalogSyncState.aliasRevision {
+            catalogSyncState = snapshot
+            return true
         }
-        let a=rebuildAttributionIndex(map(catalog)), b=catalogUpdated(map(results)), c=catalogUpdated(map(favoriteTrackDetails)), d=catalogUpdated(map(offline))
-        if a != catalog { catalog=a }
-        if b != results { results=b }
-        if c != favoriteTrackDetails { favoriteTrackDetails=c; persistFavoriteTrackDetails() }
-        if d != offline { offline=d }
-        indexedPlaylistTracks=map(indexedPlaylistTracks)
-        lastWave=map(lastWave)
-        NativePlayer.shared.applyCatalogMetadata(updates)
-        saveSessionSnapshot()
+        // Never overwrite a collection changed while the worker was running.
+        // Leave the cursor untouched if the library is busy; the next probe retries.
+        for _ in 0..<3 {
+            guard !Task.isCancelled,sessionGeneration == generation,catalogVisibilityScope == scope else { return false }
+            let before = [catalog,results,favoriteTrackDetails,offline,indexedPlaylistTracks,lastWave]
+            let revision = attributionRevision
+            let dataRevision = favoriteDataRevision
+            let worker = Task.detached(priority:.utility) { Self.prepareAttribution(before,updates:snapshot.tracks) }
+            let batch = await withTaskCancellationHandler(operation:{ await worker.value },onCancel:{ worker.cancel() })
+            guard !Task.isCancelled,sessionGeneration == generation,catalogVisibilityScope == scope,
+                  let batch else { return false }
+            guard revision == attributionRevision, dataRevision == favoriteDataRevision,
+                  indexedPlaylistTracks == before[4], lastWave == before[5] else { continue }
+            catalogSyncState = snapshot
+            installAttribution(batch.index,scope:scope)
+            let lists = batch.lists
+            if lists[0] != catalog { catalog = lists[0] }
+            if lists[1] != results { results = lists[1] }
+            if lists[2] != favoriteTrackDetails { favoriteTrackDetails = lists[2]; persistFavoriteTrackDetails() }
+            if lists[3] != offline { offline = lists[3] }
+            if lists[4] != indexedPlaylistTracks { indexedPlaylistTracks = lists[4] }
+            if lists[5] != lastWave { lastWave = lists[5] }
+            NativePlayer.shared.applyCatalogMetadata(updates)
+            saveSessionSnapshot()
+            return true
+        }
+        return false
     }
     private func syncPublishedCatalog(_ revision:Int?) {
         guard let revision, revision >= 0, account != nil, hasNetworkPath, !deviceLimitReached else { return }
@@ -687,20 +774,26 @@ struct NightwellAccountDevicesResponse: Decodable {
             var cursor=state.cursor
             var snapshot=state
             var didChange=false, aliasesChanged=false
+            var accumulated:[String:Track]=[:]
+            var refreshLyrics=false
             do {
                 for _ in 0..<12 {
                     let page:CatalogSyncPage=try await self.api.request("/api/catalog-cms/sync?after="+String(cursor),timeout:10,retry:false)
                     guard !Task.isCancelled,self.sessionGeneration==generation,self.catalogVisibilityScope==scope else { return }
                     if page.reset { snapshot=CatalogSyncState(); aliasesChanged=true }
                     if page.alias_revision != snapshot.aliasRevision { aliasesChanged=true; snapshot.aliasRevision=page.alias_revision }
-                    var updates:[String:Track]=[:]
-                    var refreshLyrics=false
+                    if page.reset { accumulated.removeAll() }
                     for entry in page.changes {
                         if var track=entry.track {
                             track.catalog_revision=entry.revision
-                            snapshot.tracks[entry.id]=track
-                            updates[entry.id]=track
-                        } else { snapshot.tracks.removeValue(forKey:entry.id) }
+                            if snapshot.tracks[entry.id] != track {
+                                accumulated[entry.id]=track
+                                snapshot.tracks[entry.id]=track
+                            }
+                        } else {
+                            snapshot.tracks.removeValue(forKey:entry.id)
+                            accumulated.removeValue(forKey:entry.id)
+                        }
                         if entry.lyrics_revision > 0 {
                             let old=await LyricsDisk.shared.requiredRevision(self.origin,entry.id)
                             await LyricsDisk.shared.markRevision(entry.lyrics_revision,self.origin,entry.id)
@@ -714,13 +807,20 @@ struct NightwellAccountDevicesResponse: Decodable {
                     UserDefaults.standard.set(Array(recs),forKey:"nw-catalog-visibility|"+scope+"|recommendations")
                     self.visibilityCheckedAt[scope] = ProcessInfo.processInfo.systemUptime
                     snapshot.cursor=page.cursor
-                    self.catalogSyncState=snapshot
-                    self.applyCatalogUpdates(updates)
-                    if refreshLyrics { self.lyrics.select(self.clock.current,api:self.api,origin:self.origin,online:true) }
-                    if let data=try? JSONEncoder().encode(snapshot) { _ = LocalFirstCache.shared.write(data,key:"catalog-sync|"+scope) }
                     cursor=page.cursor
                     if !page.has_more { break }
                 }
+                guard !Task.isCancelled,self.sessionGeneration==generation,self.catalogVisibilityScope==scope else { return }
+                guard await self.applyCatalogUpdates(accumulated,snapshot:snapshot,scope:scope,generation:generation),
+                      !Task.isCancelled,self.sessionGeneration==generation,self.catalogVisibilityScope==scope else { return }
+                if refreshLyrics { self.lyrics.select(self.clock.current,api:self.api,origin:self.origin,online:true) }
+                let persisted = snapshot
+                let save = Task.detached(priority:.utility) {
+                    if !Task.isCancelled, let data=try? JSONEncoder().encode(persisted), !Task.isCancelled {
+                        _ = LocalFirstCache.shared.write(data,key:"catalog-sync|"+scope)
+                    }
+                }
+                await withTaskCancellationHandler(operation:{ await save.value },onCancel:{ save.cancel() })
                 guard !Task.isCancelled,self.sessionGeneration==generation,self.catalogVisibilityScope==scope else { return }
                 if didChange || aliasesChanged {
                     self.searchCache.removeAll(); self.searchCompletedAt.removeAll()
@@ -1129,7 +1229,15 @@ struct NightwellAccountDevicesResponse: Decodable {
         if legacy != nil, LocalFirstCache.shared.write(data, key: key) {
             UserDefaults.standard.removeObject(forKey: legacyKey)
         }
-        catalog = rebuildAttributionIndex(cache.tracks)
+        catalog = cache.tracks
+        attributionRestoreTask?.cancel()
+        let cachedTracks = cache.tracks
+        attributionRestoreTask = Task(priority:.utility) { [weak self] in
+            guard let self, !Task.isCancelled,
+                  let corrected = await self.rebuildAttributionIndex(cachedTracks,expectedCatalog:cachedTracks),
+                  !Task.isCancelled,self.catalog == cachedTracks else { return }
+            if corrected != self.catalog { self.catalog = corrected }
+        }
         likes = Set(cache.likes)
         if account?.id == owner {
             // Session snapshots already preserve the displayed newest-first order.
@@ -1148,7 +1256,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
         }
         playlists = cache.playlists
-        lastWave = catalogUpdated(cache.wave)
+        lastWave = cache.wave
     }
     private var snapshotSaveTask: Task<Void, Never>?
     private func saveSessionSnapshot() {
@@ -1808,8 +1916,10 @@ struct NightwellAccountDevicesResponse: Decodable {
                 do {
                     let value: TrackResult = try await client.request("/api/tracks", timeout: 15)
                     guard current() else { return }
+                    self.attributionRestoreTask?.cancel()
+                    guard let corrected = await self.rebuildAttributionIndex(value.tracks), current() else { return }
                     let previous = self.favoriteDisplayTracks
-                    self.catalog = self.rebuildAttributionIndex(value.tracks)
+                    self.catalog = corrected
                     self.lastCatalogRefreshScope = scope
                     self.lastCatalogRefreshUptime = ProcessInfo.processInfo.systemUptime
                     // Keep liked tracks that temporarily disappear from the catalog.
@@ -2041,7 +2151,9 @@ struct NightwellAccountDevicesResponse: Decodable {
             }.value
             guard !Task.isCancelled, librarySearchIndexScope == scope else { return }
             indexedPlaylistIDs = Set(loaded.map(\.id))
-            indexedPlaylistTracks = catalogUpdated(loaded)
+            let corrected = await catalogUpdatedOffMain(loaded)
+            guard !Task.isCancelled, librarySearchIndexScope == scope else { return }
+            indexedPlaylistTracks = corrected
             if screen == .search && query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
                 // A disk index finishing must not cancel an in-flight provider request.
                 if searchTask != nil { searchIndexRefreshPending = true }
