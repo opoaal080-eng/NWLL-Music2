@@ -115,14 +115,65 @@ struct Card: Identifiable {
         defer { registration=nil }
         try await job.value
     }
-    private let artworkCache = NSCache<NSString, UIImage>()
+    private let artworkCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 20 * 1024 * 1024
+        cache.countLimit = 80
+        return cache
+    }()
+    private var coverTasks: [URL: Task<UIImage?, Never>] = [:]
+    private var coverGeneration = UUID()
+
+    private func cacheArtwork(_ image: UIImage, url: URL) {
+        let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+        artworkCache.setObject(image, forKey:url.absoluteString as NSString,cost:cost)
+    }
+    private func clearArtwork() {
+        coverGeneration = UUID()
+        for task in coverTasks.values { task.cancel() }
+        coverTasks.removeAll()
+        artworkCache.removeAllObjects()
+    }
+    nonisolated private static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache:false] as CFDictionary),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true,
+                kCGImageSourceThumbnailMaxPixelSize:maxPixel,
+                kCGImageSourceShouldCacheImmediately:true
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage:image)
+    }
     func cover(_ path: String) async -> UIImage? {
-        guard let url = URL(string: path, relativeTo: origin)?.absoluteURL, url.scheme == "https", url.host == origin.host else { return nil }
-        if let image = artworkCache.object(forKey: url.absoluteString as NSString) { return image }
+        guard !Task.isCancelled,let url = URL(string:path,relativeTo:origin)?.absoluteURL,
+              url.scheme == "https",url.host == origin.host,url.port == origin.port,
+              url.user == nil,url.password == nil else { return nil }
+        if let image = artworkCache.object(forKey:url.absoluteString as NSString) { return image }
+        if let pending = coverTasks[url] { return await pending.value }
+        guard coverTasks.count < 6 else { return nil }
+        let generation = coverGeneration
+        let client = session
         var request=URLRequest(url:url)
+        request.timeoutInterval=10
         if !deviceToken.isEmpty { request.setValue(deviceToken,forHTTPHeaderField:"X-NW-Device-Token") }
-        guard let (data, response) = try? await session.data(for:request), (response as? HTTPURLResponse)?.statusCode == 200, data.count < 8_000_000, let image = UIImage(data: data) else { return nil }
-        artworkCache.setObject(image, forKey: url.absoluteString as NSString); return image
+        request.setValue("ios",forHTTPHeaderField:"X-NW-Device-Platform")
+        let task = Task<UIImage?,Never> {
+            guard let (file,response) = try? await client.download(for:request) else { return nil }
+            defer { try? FileManager.default.removeItem(at:file) }
+            guard !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200,
+                  let length=try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+                  length>0,length<=8*1024*1024 else { return nil }
+            return await Task.detached(priority:.utility) {
+                guard let data=try? Data(contentsOf:file) else { return nil as UIImage? }
+                return Self.thumbnail(data,maxPixel:512)
+            }.value
+        }
+        coverTasks[url]=task
+        let image=await task.value
+        guard generation==coverGeneration else { return nil }
+        coverTasks[url]=nil
+        if let image { cacheArtwork(image,url:url) }
+        return Task.isCancelled ? nil : image
     }
     func page(_ query: String, offset: Int = 0) async throws -> ([Card], Bool, Int) {
         let j = try await request(prefix + "/tracks", query: [.init(name:"q",value:query),.init(name:"offset",value:String(offset)),.init(name:"limit",value:"50")])
@@ -154,7 +205,7 @@ struct Card: Identifiable {
         accountID=owner; deviceToken=loadToken(owner); csrf = token; challenge = nil; loggedIn = true
     }
     func logout() async {
-        _ = try? await request("/api/logout", method: "POST", body: [:]); session.invalidateAndCancel(); session = URLSession(configuration: .ephemeral); csrf = ""; loggedIn = false; challenge = nil; accountID = ""; deviceToken = ""; registration?.cancel(); registration = nil; artworkCache.removeAllObjects()
+        _ = try? await request("/api/logout", method: "POST", body: [:]); session.invalidateAndCancel(); session = URLSession(configuration: .ephemeral); csrf = ""; loggedIn = false; challenge = nil; accountID = ""; deviceToken = ""; registration?.cancel(); registration = nil; clearArtwork()
     }
     func artistAvatar(_ name: String, method: String = "GET", jpeg: Data? = nil) async throws -> [String:Any] {
         let result = try await request(prefix + "/artist-avatar", method: method,
@@ -180,12 +231,18 @@ struct Card: Identifiable {
         r.setValue("no-cache",forHTTPHeaderField:"Cache-Control")
         if !deviceToken.isEmpty { r.setValue(deviceToken,forHTTPHeaderField:"X-NW-Device-Token") }
         r.setValue("ios",forHTTPHeaderField:"X-NW-Device-Platform")
-        let (data,response) = try await session.data(for:r)
+        let (file,response) = try await session.download(for:r)
+        defer { try? FileManager.default.removeItem(at:file) }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let image = UIImage(data:data) else {
+              let length = try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              length > 0, length <= 8*1024*1024,
+              let image = await Task.detached(priority:.utility,operation: {
+                  guard let data = try? Data(contentsOf:file) else { return nil as UIImage? }
+                  return Self.thumbnail(data,maxPixel:512)
+              }).value else {
             throw CatalogError(message:"Аватарка сохранена, но сервер не отдаёт изображение (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
         }
-        artworkCache.setObject(image,forKey:url.absoluteString as NSString)
+        cacheArtwork(image,url:url)
         return image
     }
     func image(_ item: PhotosPickerItem) async throws -> String {
