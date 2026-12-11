@@ -203,7 +203,7 @@ final class ArtworkCache {
             if(!owner.isEmpty()){
                 NativeAPI client=new NativeAPI(context,origin);
                 try{
-                    org.json.JSONObject response=client.fastSearch("api/artists/avatar?name="+java.net.URLEncoder.encode(name,"UTF-8"));
+                    org.json.JSONObject response=client.request("api/artists/avatar?name="+java.net.URLEncoder.encode(name,"UTF-8"));
                     if(response.has("image_url"))candidate=response.isNull("image_url")?"":response.optString("image_url","");
                 }catch(Exception ignored){}finally{client.close();}
             }
@@ -292,6 +292,8 @@ final class ArtworkCache {
             connection.setConnectTimeout(6000);
             connection.setReadTimeout(8000);
             if(origin!=null&&ServerAddress.sameOrigin(origin,address)){
+                connection.setUseCaches(false);
+                connection.setRequestProperty("Cache-Control","no-cache");
                 connection.setRequestProperty("Cookie",NativeAPI.cookie(context,origin));
                 connection.setRequestProperty("X-NW-Device-ID",NativeAPI.deviceID(context));
                 connection.setRequestProperty("X-NW-Device-Platform","android");
