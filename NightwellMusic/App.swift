@@ -485,6 +485,11 @@ struct NativeRoot: View {
     @State private var playlistDetailScrolled = false
     @State private var playlistName = ""
     @State private var createPlaylist = false
+    @State private var playlistRenameTarget: Playlist?
+    @State private var playlistDeleteTarget: Playlist?
+    @State private var playlistNewName = ""
+    @State private var playlistRenamePresented = false
+    @State private var playlistDeletePresented = false
     @State private var shareText: String?
     @State private var showShare = false
     @State private var searchScrollCollapsed = false
@@ -1120,6 +1125,27 @@ struct NativeRoot: View {
         }
         .fileImporter(isPresented: $importFiles, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             if case let .success(urls) = result { Task { await store.importFiles(urls) } }
+        }
+        .alert("Переименовать плейлист", isPresented: $playlistRenamePresented, presenting: playlistRenameTarget) { target in
+            TextField("Название", text: $playlistNewName)
+            Button("Сохранить") {
+                let name = playlistNewName
+                Task { await store.renamePlaylist(target.id, name: name) }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { _ in Text("Треки и порядок сохранятся.") }
+        .alert("Удалить плейлист?", isPresented: $playlistDeletePresented, presenting: playlistDeleteTarget) { target in
+            Button("Удалить", role: .destructive) {
+                Task { await store.deletePlaylist(target.id) }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { target in Text("Плейлист «\(target.name)» будет удалён из аккаунта.") }
+        .onChange(of: store.playlists.map { $0.id + "|" + $0.name }) { _, _ in
+            if let selected = selectedPlaylist,
+               let updated = store.playlists.first(where: { $0.id == selected.id }),
+               updated.name != selected.name {
+                selectedPlaylist = updated
+            }
         }
         .alert("Новый плейлист", isPresented: $createPlaylist) { TextField("Название", text: $playlistName); Button("Создать") { Task { await store.createPlaylist(playlistName); playlistName = "" } }; Button("Отмена", role: .cancel) {} }
         .alert("Nightwell Music", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) { Button("Понятно") { store.error = nil } } message: { Text(store.error ?? "") }
@@ -1994,8 +2020,14 @@ struct NativeRoot: View {
                                             showShare = shareText != nil
                                         }
                                     }
-                                    Button("Удалить", role: .destructive) {
-                                        Task { await store.deletePlaylist(playlist.id) }
+                                    Button("Переименовать", systemImage: "pencil") {
+                                        playlistRenameTarget = playlist
+                                        playlistNewName = playlist.name
+                                        playlistRenamePresented = true
+                                    }
+                                    Button("Удалить плейлист", systemImage: "trash", role: .destructive) {
+                                        playlistDeleteTarget = playlist
+                                        playlistDeletePresented = true
                                     }
                                 } label: {
                                     Image(systemName: "ellipsis")
@@ -3865,6 +3897,12 @@ struct PlaylistScreen: View {
     @State private var tracks: [Track] = []
     @State private var isLoading = true
     @State private var loadFailed = false
+    @State private var renamePresented = false
+    @State private var deletePresented = false
+    @State private var newName = ""
+    private var ownsPlaylist: Bool {
+        previewTracks == nil && store.playlists.contains(where: { $0.id == playlist.id })
+    }
 
     init(close: @escaping () -> Void, playlist: Playlist, previewTracks: [Track]? = nil,
          embedded: Bool = false, bottomInset: CGFloat = 0, collapsed: Binding<Bool> = .constant(false)) {
@@ -3979,6 +4017,15 @@ struct PlaylistScreen: View {
                             .disabled(tracks.isEmpty || store.loading).accessibilityLabel("Твой ритм")
                         Spacer(minLength: 0)
                             Menu {
+                                if ownsPlaylist {
+                                    Button("Переименовать", systemImage: "pencil") {
+                                        newName = playlist.name
+                                        renamePresented = true
+                                    }
+                                    Button("Удалить плейлист", systemImage: "trash", role: .destructive) {
+                                        deletePresented = true
+                                    }
+                                }
                                 Button(allDownloaded ? "Удалить загрузки" : "Скачать всё",
                                        systemImage: allDownloaded ? "trash" : "arrow.down.to.line") {
                                     Task { await toggleDownloads() }
@@ -4047,6 +4094,20 @@ struct PlaylistScreen: View {
         .sheet(isPresented: $sharing) {
             if let shareURL { ShareSheet(items: [shareURL]) }
         }
+        .alert("Переименовать плейлист", isPresented: $renamePresented) {
+            TextField("Название", text: $newName)
+            Button("Сохранить") {
+                let name = newName
+                Task { await store.renamePlaylist(playlist.id, name: name) }
+            }
+            Button("Отмена", role: .cancel) {}
+        }
+        .alert("Удалить плейлист?", isPresented: $deletePresented) {
+            Button("Удалить", role: .destructive) {
+                Task { if await store.deletePlaylist(playlist.id) { close() } }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { Text("Плейлист «\(playlist.name)» будет удалён из аккаунта.") }
         .task(id: playlist.id + "|" + String(store.playlistReplacementRevision)) { await refreshPlaylist() }
     }
 
