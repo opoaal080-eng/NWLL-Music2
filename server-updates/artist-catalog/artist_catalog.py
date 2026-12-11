@@ -271,7 +271,7 @@ class ArtistDirectory:
         aid = artist_id(name)
         result = self.item({"artist_id": aid, "name": name, "name_key": normalized(name), "cnt": 0}, owner)
         managed = self.portrait_dir / (aid + "-managed.jpg") if self.portrait_dir else None
-        return {"id": aid, "name": name, "image_url": result["image_url"], "avatar_api": 2, "avatar_route": 3,
+        return {"id": aid, "name": name, "image_url": result["image_url"], "avatar_api": 2, "avatar_route": 3, "avatar_chunks": True,
                 "managed": bool(managed and managed.is_file() and not managed.is_symlink())}
 
     def save_avatar(self, name, raw):
@@ -382,6 +382,19 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
                                 portrait_dir=portrait_dir)
 
     avatar_upload_lock = asyncio.Lock()
+    # Temporary files are anonymous and disappear on restart. Only a few
+    # administrator uploads can coexist; the original photo is resized on
+    # the device, so the staging budget does not constrain original file size.
+    avatar_staging = {}
+    def discard_upload(token):
+        entry = avatar_staging.pop(token, None)
+        if entry:
+            entry["file"].close()
+    def expire_uploads():
+        now = time.monotonic()
+        for token, entry in list(avatar_staging.items()):
+            if now - entry["updated"] > 300:
+                discard_upload(token)
     existing_routes = {id(route) for route in app.router.routes}
 
     async def account_for(request):
@@ -500,6 +513,66 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
             raise HTTPException(status_code=507, detail="Не удалось записать фото на диск сервера") from error
         return await asyncio.to_thread(directory.avatar, owner, name)
 
+    @app.post("/api/admin/catalog-cms/artist-avatar/chunk")
+    async def avatar_chunk(request: Request, name: str, upload_id: str, offset: int = 0, finish: bool = False):
+        owner = await require_admin(request, write=True)
+        name = valid_name(name)
+        if not re.fullmatch(r"[a-f0-9]{32}", upload_id) or offset < 0:
+            raise HTTPException(400, "Некорректный идентификатор или позиция загрузки")
+        aid = artist_id(name)
+        # Bound each incoming request, not the original photograph.
+        part = bytearray()
+        async for piece in request.stream():
+            if len(part) + len(piece) > 65536:
+                raise HTTPException(413, "Уменьши размер части загрузки")
+            part.extend(piece)
+        async with avatar_upload_lock:
+            expire_uploads()
+            entry = avatar_staging.get(upload_id)
+            if entry is None:
+                if offset != 0 or finish or not part:
+                    raise HTTPException(409, "Загрузка не начата или истекла")
+                if len(avatar_staging) >= 4:
+                    raise HTTPException(429, "Слишком много загрузок, повтори позже")
+                entry = {"owner": owner, "artist": aid, "file": tempfile.TemporaryFile(dir=directory.portrait_dir),
+                         "offset": 0, "updated": time.monotonic()}
+                avatar_staging[upload_id] = entry
+            if entry["owner"] != owner or entry["artist"] != aid:
+                raise HTTPException(403, "Загрузка принадлежит другому исполнителю или аккаунту")
+            if offset != entry["offset"]:
+                raise HTTPException(409, "Неверная позиция части загрузки")
+            # Resource protection for staged, already resized 1024px JPEGs.
+            # Not a limit on the weight of the user's selected original.
+            if offset + len(part) > 16 * 1024 * 1024:
+                discard_upload(upload_id)
+                raise HTTPException(422, "Некорректный размер подготовленного изображения")
+            try:
+                if part:
+                    await asyncio.to_thread(entry["file"].write, part)
+                    entry["offset"] += len(part)
+                entry["updated"] = time.monotonic()
+                if not finish:
+                    return {"offset": entry["offset"]}
+                await asyncio.to_thread(entry["file"].seek, 0)
+                await asyncio.to_thread(directory.save_avatar_file, name, entry["file"])
+            except (OSError, ValueError, ImportError) as error:
+                discard_upload(upload_id)
+                raise HTTPException(422, "Не удалось записать или обработать аватарку: " + str(error)) from error
+            discard_upload(upload_id)
+        return await asyncio.to_thread(directory.avatar, owner, name)
+
+    @app.delete("/api/admin/catalog-cms/artist-avatar/chunk")
+    async def cancel_avatar_chunk(request: Request, upload_id: str):
+        owner = await require_admin(request, write=True)
+        async with avatar_upload_lock:
+            expire_uploads()
+            entry = avatar_staging.get(upload_id)
+            if entry is not None:
+                if entry["owner"] != owner:
+                    raise HTTPException(403, "Чужая загрузка")
+                discard_upload(upload_id)
+        return {"ok": True}
+
     @app.delete("/api/admin/catalog-cms/artist-avatar")
     async def remove_avatar(request: Request, name: str):
         owner = await require_admin(request, write=True)
@@ -537,6 +610,7 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
         "/api/artists/avatar", "/api/artists/image/{aid}/{kind}",
         "/api/artist-avatars/v3", "/api/artist-avatars/v3/image/{aid}/{kind}",
         "/api/admin/catalog-cms/artist-avatar",
+        "/api/admin/catalog-cms/artist-avatar/chunk",
     }
     priority = [route for route in app.router.routes
                 if id(route) not in existing_routes and getattr(route, "path", "") in avatar_paths]

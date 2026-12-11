@@ -246,6 +246,30 @@ class AvatarRouteTests(unittest.IsolatedAsyncioTestCase):
                 removed = await client.get("/api/artists/avatar?name=NEXTIME", headers={"cookie": "nw_session=listener"})
                 self.assertFalse(removed.json()["managed"])
 
+                # Simulate the transport of a 1000x1000 high-quality photo:
+                # the individual HTTP bodies remain below 32 KiB.
+                import random
+                pixels = random.Random(12).randbytes(1000 * 1000 * 3)
+                original = Image.frombytes("RGB", (1000, 1000), pixels)
+                encoded = io.BytesIO()
+                original.save(encoded, "JPEG", quality=96)
+                jpeg = encoded.getvalue()
+                self.assertGreater(len(jpeg), 426 * 1024)
+                token = "a" * 32
+                chunk_url = "/api/admin/catalog-cms/artist-avatar/chunk"
+                for offset in range(0, len(jpeg), 24 * 1024):
+                    part = jpeg[offset:offset+24*1024]
+                    response = await client.post(chunk_url, params={"name":"NEXTIME","upload_id":token,"offset":offset},content=part,headers=headers)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["offset"], offset + len(part))
+                response = await client.post(chunk_url, params={"name":"NEXTIME","upload_id":token,"offset":len(jpeg),"finish":"true"},content=b"",headers=headers)
+                self.assertEqual(response.status_code,200,response.text)
+                self.assertTrue(response.json()["managed"])
+                self.assertTrue(response.json()["avatar_chunks"])
+                published = await client.get(response.json()["image_url"],headers={"cookie":"nw_session=listener"})
+                self.assertEqual(published.status_code,200)
+                self.assertEqual(Image.open(io.BytesIO(published.content)).size,(1000,1000))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -69,7 +69,7 @@ struct Card: Identifiable {
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         guard (200..<300).contains(http.statusCode) else {
             let code = json?["code"] as? String ?? ""
-            if http.statusCode == 401 && code == "device_required" && loggedIn && (method == "GET" || path == prefix + "/artist-avatar") && allowDeviceRecovery {
+            if http.statusCode == 401 && code == "device_required" && loggedIn && (method == "GET" || path == prefix + "/artist-avatar" || path == prefix + "/artist-avatar/chunk") && allowDeviceRecovery {
                 try await confirmDevice()
                 return try await self.request(path, method:method, body:body, query:query, upload:upload, rawImage:rawImage, allowDeviceRecovery:false)
             }
@@ -208,12 +208,63 @@ struct Card: Identifiable {
         _ = try? await request("/api/logout", method: "POST", body: [:]); session.invalidateAndCancel(); session = URLSession(configuration: .ephemeral); csrf = ""; loggedIn = false; challenge = nil; accountID = ""; deviceToken = ""; registration?.cancel(); registration = nil; clearArtwork()
     }
     func artistAvatar(_ name: String, method: String = "GET", jpeg: Data? = nil) async throws -> [String:Any] {
-        let result = try await request(prefix + "/artist-avatar", method: method,
-                                 query: [.init(name:"name",value:name)], rawImage: jpeg)
+        let result: [String:Any]
+        if method == "PUT", let jpeg {
+            let capability = try await request(prefix + "/artist-avatar",query:[.init(name:"name",value:name)])
+            guard capability["avatar_chunks"] as? Bool == true else {
+                throw CatalogError(message:"Для загрузки аватарок без ограничения исходного веса установи серверный модуль 2.4.2 и перезапусти сервер.")
+            }
+            result = try await uploadAvatarChunks(name, jpeg:jpeg)
+        } else {
+            result = try await request(prefix + "/artist-avatar", method: method,
+                                       query: [.init(name:"name",value:name)])
+        }
         guard result["avatar_api"] as? Int == 2, result["avatar_route"] as? Int == 3 else {
             throw CatalogError(message:"На сервере установлена старая версия модуля аватарок. Обнови artist_catalog.py и перезапусти сервер.")
         }
         return result
+    }
+    private func uploadAvatarChunks(_ name:String, jpeg:Data) async throws -> [String:Any] {
+        let path = prefix + "/artist-avatar/chunk"
+        let token = UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()
+        let owner = accountID
+        let base: [URLQueryItem] = [.init(name:"name",value:name),.init(name:"upload_id",value:token)]
+        var offset = 0
+        var chunkSize = 24 * 1024
+        do {
+            while offset < jpeg.count {
+                try Task.checkCancellation()
+                guard loggedIn, accountID == owner else { throw CancellationError() }
+                let end = min(jpeg.count,offset+chunkSize)
+                let chunk = jpeg.subdata(in:offset..<end)
+                do {
+                    let result = try await request(path,method:"POST",query:base+[.init(name:"offset",value:String(offset))],rawImage:chunk)
+                    guard result["offset"] as? Int == end else {
+                        throw CatalogError(message:"Сервер не подтвердил часть аватарки")
+                    }
+                    offset = end
+                } catch let error as CatalogError {
+                    let reason = error.message.lowercased()
+                    if chunkSize > 2048 && (error.status == 413 || reason.contains("лимит веса") || reason.contains("слишком больш") || reason.contains("payload too large")) {
+                        chunkSize = max(2048,chunkSize/2)
+                        continue
+                    }
+                    throw error
+                }
+            }
+            try Task.checkCancellation()
+            guard loggedIn, accountID == owner else { throw CancellationError() }
+            return try await request(path,method:"POST",query:base+[
+                .init(name:"offset",value:String(offset)),.init(name:"finish",value:"true")],rawImage:Data())
+        } catch {
+            if loggedIn, accountID == owner {
+                _ = try? await request(path,method:"DELETE",query:[.init(name:"upload_id",value:token)])
+            }
+            if let error = error as? CatalogError {
+                throw CatalogError(message:"Загрузка аватарки: \(error.message) (HTTP \(error.status), отправлено \(offset) из \(jpeg.count) байт)",status:error.status)
+            }
+            throw error
+        }
     }
     func verifyAvatar(_ name:String, expected:String) async throws -> UIImage {
         let reply: [String:Any]
@@ -827,8 +878,8 @@ private enum AvatarPreparation {
         let side = min(image.size.width, image.size.height)
         guard side.isFinite, side > 0 else { throw CatalogError(message:"Некорректное фото") }
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
-        // No size check on the original. Encode a compact portrait for the
-        // existing server protocol and avoid proxy request-size failures.
+        // No size check on the original. Preserve the selected resolution up
+        // to 1024px; the upload protocol splits the encoded JPEG into parts.
         var out = min(1024, side)
         for _ in 0..<4 {
             let scale = out / side
