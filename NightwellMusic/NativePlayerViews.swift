@@ -843,6 +843,11 @@ private struct FullPlayerProgress: View {
     }
 }
 
+private struct PlayerShareSelection: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 struct FullPlayer: View {
     @Environment(\.nightwellAppearance) private var appearance
     @Environment(\.terminalPalette) private var terminalPalette
@@ -853,6 +858,9 @@ struct FullPlayer: View {
     @ObservedObject private var presentation: PlaybackPresentation
     @Environment(\.dismiss) private var dismiss
     @State private var lyricsFrame = CGRect.zero
+    @State private var progressFrame = CGRect.zero
+    @State private var swipeShare: PlayerShareSelection?
+    @AppStorage(PlayerSwipeUpAction.storageKey) private var swipeUpAction = PlayerSwipeUpAction.defaultAction.rawValue
     @State private var showLyrics = false
     @State private var nativeMenuSnapshot: NightwellPlayerActionSnapshot?
     @State private var availableClipURL: URL?
@@ -981,6 +989,9 @@ struct FullPlayer: View {
 
     private var playerWithSheets: some View {
         playerLifecycle
+        .sheet(item: $swipeShare) { selection in
+            ShareSheet(items: [selection.url])
+        }
         .sheet(isPresented: $showLyricSearch) {
             LyricSearchSheet(track: clock.current, lyrics: store.lyrics.value) { trackID, position in
                 guard clock.id == trackID else { return }
@@ -1028,17 +1039,47 @@ struct FullPlayer: View {
     private var playerGesture: some View {
         playerBase
         .simultaneousGesture(DragGesture(minimumDistance: 24, coordinateSpace: .global).onEnded { value in
-            // Keep scrubbing, horizontal track changes and lyric scrolling independent.
-            // When lyrics are visible all vertical gestures belong to
-            // the lyrics view. Only the explicit chevron can close the player.
-            guard !showLyrics, !seeking, !showQueue else { return }
-            let dx = value.translation.width
-            let dy = value.translation.height
-            guard dy > 95, dy > abs(dx) * 1.45 else { return }
-            // A swipe beginning in synchronized lyrics belongs to the lyrics scroller.
-            if showLyrics && lyricsFrame.contains(value.startLocation) { return }
-            withAnimation(.easeOut(duration: 0.24)) { dismiss() }
+            // Protect lyric scrolling, horizontal track changes, and scrubbing.
+            // The start frame still excludes a slider drag after seeking resets.
+            let blocked = showLyrics || seeking || showQueue || showSmartRepeat
+                || showSleepTimer || showLyricSearch || personalTool != nil
+                || presentedClip != nil || selectedArtist != nil || swipeShare != nil
+                || progressFrame.contains(value.startLocation)
+            guard let direction = PlayerVerticalSwipe.resolve(
+                x: Double(value.translation.width), y: Double(value.translation.height),
+                blocked: blocked) else { return }
+            switch direction {
+            case .down:
+                withAnimation(.easeOut(duration: 0.24)) { dismiss() }
+            case .up:
+                performSwipeUp()
+            }
         })
+    }
+
+    private func performSwipeUp() {
+        let action = PlayerSwipeUpAction.resolve(swipeUpAction)
+        switch action {
+        case .share:
+            guard let track = clock.displayCurrent ?? clock.current else { return }
+            swipeShare = PlayerShareSelection(url: store.origin.appendingPathComponent("track/" + track.id))
+        case .queue:
+            showQueue = true
+        case .lyrics:
+            withAnimation(.easeInOut(duration: 0.24)) { showLyrics = true }
+            refreshNativeMenu()
+        case .favorite:
+            guard let track = clock.displayCurrent ?? clock.current else { return }
+            Task { await store.like(track) }
+        case .sound:
+            guard let track = clock.displayCurrent ?? clock.current else { return }
+            personalTool = TrackToolSelection(track: track, tool: .sound)
+        case .sleepTimer:
+            showSleepTimer = true
+        case .disabled:
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     private var playerBase: some View {
@@ -1051,6 +1092,7 @@ struct FullPlayer: View {
             artworkTextColors = colors.isEmpty ? [.white, .white] : colors
         }
         .onPreferenceChange(PlayerLyricsFramePreference.self) { lyricsFrame = $0 }
+        .onPreferenceChange(PlayerProgressFramePreference.self) { progressFrame = $0 }
     }
 
     @ViewBuilder private var playerBackdrop: some View {
@@ -1308,6 +1350,11 @@ struct FullPlayer: View {
     @ViewBuilder private func playerTransport(compact: Bool) -> some View {
         VStack(spacing: compact ? 10 : 16) {
             FullPlayerProgress(clock: clock, seeking: $seeking, compact: compact, active: !showQueue)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: PlayerProgressFramePreference.self, value: proxy.frame(in: .global))
+                    }
+                }
             HStack(spacing: 0) {
                 // Both side groups receive exactly the same flexible width.
                 // The center button never shifts when the repeat badge or
@@ -1923,6 +1970,11 @@ struct PlaybackQueue: View {
     }
 }
 
+private struct PlayerProgressFramePreference: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
 private struct PlayerLyricsFramePreference: PreferenceKey {
     static var defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
@@ -2298,6 +2350,7 @@ struct NativeSettings: View {
     @AppStorage("nw-player-inline-lyrics") private var playerInlineLyrics = true
     @AppStorage("nw-cover-style") private var coverStyle = "classic"
     @AppStorage("nw-depth-queue") private var depthQueue = true
+    @AppStorage(PlayerSwipeUpAction.storageKey) private var swipeUpAction = PlayerSwipeUpAction.defaultAction.rawValue
     @AppStorage("nw-kinetic-lyrics") private var kineticLyrics = true
     @AppStorage(NightwellAppearance.storageKey) private var themeID = NightwellAppearance.standard.rawValue
     @AppStorage(NavigationLayout.storageKey) private var navigationLayout = NavigationLayout.belowPlayer
@@ -2324,7 +2377,7 @@ struct NativeSettings: View {
         var subtitle: String {
             switch self {
             case .themes: return "Стандартная, Vice Nights, Winter Edition и Terminal"
-            case .customization: return "Вкладки, обложки, очередь и текст"
+            case .customization: return "Вкладки, обложки, жесты, очередь и текст"
             case .playback: return "Звук, буфер, громкость и офлайн"
             case .about: return "Версия и сведения о сборке"
             }
@@ -2429,6 +2482,30 @@ struct NativeSettings: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     sectionHeading("Плеер и медиатека", icon: "square.stack")
+                    Menu {
+                        ForEach(PlayerSwipeUpAction.allCases) { action in
+                            Button { swipeUpAction = action.rawValue } label: {
+                                Label(action.title, systemImage: PlayerSwipeUpAction.resolve(swipeUpAction) == action ? "checkmark" : action.symbol)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.up")
+                                .foregroundStyle(appearance.accent)
+                            Text("Свайп вверх в плеере").foregroundStyle(.white)
+                            Spacer(minLength: 4)
+                            Text(PlayerSwipeUpAction.resolve(swipeUpAction).title)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                            Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Свайп вверх в плеере: " + PlayerSwipeUpAction.resolve(swipeUpAction).title)
+                    Text("Действие при свайпе вверх в полноэкранном плеере. Прокрутка текста песни и перемотка не меняются.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Text("Стиль обложки в плеере")
                         .font(.subheadline.weight(.medium))
                     NightwellFeatureSegments(selection: $coverStyle, options: [("Во весь экран", "immersive"), ("Классическая", "classic")])
