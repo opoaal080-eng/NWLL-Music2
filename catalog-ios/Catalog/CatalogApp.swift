@@ -150,6 +150,11 @@ struct Card: Identifiable {
     func logout() async {
         _ = try? await request("/api/logout", method: "POST", body: [:]); session.invalidateAndCancel(); session = URLSession(configuration: .ephemeral); csrf = ""; loggedIn = false; challenge = nil; accountID = ""; deviceToken = ""; registration?.cancel(); registration = nil; artworkCache.removeAllObjects()
     }
+    func artistAvatar(_ name: String, method: String = "GET", jpeg: Data? = nil) async throws -> [String:Any] {
+        let body: [String:Any]? = jpeg.map { ["jpeg": $0.base64EncodedString()] }
+        return try await request(prefix + "/artist-avatar", method: method, body: body,
+                                 query: [.init(name:"name",value:name)])
+    }
     func image(_ item: PhotosPickerItem) async throws -> String {
         guard let data = try await item.loadTransferable(type: Data.self), let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { throw CatalogError(message: "Не удалось открыть фото") }
         let scale = min(1, 1500 / max(image.size.width, image.size.height))
@@ -699,9 +704,133 @@ struct ArtistEditor: View {
     @Environment(\.dismiss) var dismiss
     @State private var original = ""
     @State private var name = ""
-    @State private var image = ""
-    @State private var error = ""
+    @State private var selected = ""
+    @State private var matches: [String] = []
+    @State private var imageURL: String?
+    @State private var currentImage: UIImage?
+    @State private var picked: UIImage?
+    @State private var jpeg: Data?
+    @State private var managed = false
+    @State private var loaded = false
+    @State private var message = ""
     @State private var photo: PhotosPickerItem?
     @State private var busy = false
-    var body: some View { NavigationStack { Form { Section("Объединение страниц") { TextField("Старое имя", text: $original); TextField("Основное имя", text: $name); PhotosPicker("Фото исполнителя", selection: $photo, matching: .images); if !image.isEmpty { Text("Фото загружено").foregroundStyle(.secondary) }; Text("Меняется отображаемое имя; ID треков остаются прежними.").font(.caption) }; Text(error).foregroundStyle(.red) }.navigationTitle("Исполнитель").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { Task { busy = true; defer { busy = false }; do { var p = ["original":original,"name":name]; if !image.isEmpty { p["artist_image_url"] = image }; _ = try await api.request(api.prefix + "/artist", method: "POST", body: p); dismiss() } catch { self.error = error.localizedDescription } } }.disabled(busy || original.isEmpty || name.isEmpty) } }.onChange(of: photo) { _, item in if let item { Task { busy = true; defer { busy = false }; do { image = try await api.image(item) } catch { self.error = error.localizedDescription } } } } } }
+    @State private var confirmRemove = false
+    private var artistName: String { selected.trimmingCharacters(in:.whitespacesAndNewlines) }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing:16) {
+                    CatalogGroup(title:"Аватарка исполнителя") {
+                        TextField("Имя исполнителя",text:$selected).textFieldStyle(.roundedBorder)
+                            .disabled(busy)
+                            .onChange(of:selected) { _,_ in loaded=false; managed=false; currentImage=nil; imageURL=nil; picked=nil; jpeg=nil; matches=[]; message="" }
+                        CatalogAction(title:"Найти исполнителя",icon:"magnifyingglass") { Task { await searchArtists() } }.disabled(busy || artistName.count < 2)
+                        ForEach(matches,id:\.self) { value in
+                            Button(value) { selected=value; Task { await loadAvatar() } }.disabled(busy)
+                        }
+                        CatalogAction(title:"Открыть по точному имени",icon:"person.crop.circle") { Task { await loadAvatar() } }.disabled(busy || artistName.isEmpty)
+                        if loaded {
+                            HStack {
+                                Spacer()
+                                ZStack {
+                                    Circle().fill(Color.white.opacity(0.06))
+                                    if let image = picked ?? currentImage {
+                                        Image(uiImage:image).resizable().scaledToFill()
+                                    } else if let imageURL,let url=URL(string:imageURL),url.scheme=="https" {
+                                        AsyncImage(url:url) { phase in
+                                            if let image=phase.image { image.resizable().scaledToFill() }
+                                            else { Image(systemName:"person.crop.circle").font(.system(size:44)).foregroundStyle(.secondary) }
+                                        }
+                                    } else {
+                                        Image(systemName:"person.crop.circle").font(.system(size:44)).foregroundStyle(.secondary)
+                                    }
+                                }.frame(width:144,height:144).clipShape(Circle())
+                                Spacer()
+                            }
+                            Text(picked != nil ? "Новое фото · предпросмотр" : managed ? "Фото хранится на сервере" : "Фото из источника или не задано")
+                                .font(.caption).foregroundStyle(.secondary)
+                            PhotosPicker(selection:$photo,matching:.images) { Label("Выбрать новое фото",systemImage:"photo.on.rectangle") }.disabled(busy)
+                            CatalogAction(title:"Сохранить аватарку",icon:"checkmark",prominent:true) { Task { await saveAvatar() } }.disabled(busy || jpeg == nil)
+                            if managed {
+                                Button("Вернуть фото из источника",role:.destructive) { confirmRemove=true }.disabled(busy)
+                            }
+                        }
+                    }
+                    if busy { ProgressView() }
+                    if !message.isEmpty { Text(message).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading) }
+                    CatalogGroup(title:"Объединение страниц") {
+                        TextField("Старое имя",text:$original).textFieldStyle(.roundedBorder)
+                        TextField("Основное имя",text:$name).textFieldStyle(.roundedBorder)
+                        Text("Меняется отображаемое имя; ID треков остаются прежними. Аватарка редактируется отдельно.").font(.caption).foregroundStyle(.secondary)
+                        CatalogAction(title:"Объединить страницы",icon:"arrow.triangle.merge") { Task { await mergeArtist() } }.disabled(busy || original.isEmpty || name.isEmpty)
+                    }
+                }.padding(18)
+            }.background(catalogBackground.ignoresSafeArea())
+            .navigationTitle("Исполнители")
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Готово") { dismiss() }.disabled(busy) } }
+            .confirmationDialog("Удалить серверную замену?",isPresented:$confirmRemove,titleVisibility:.visible) {
+                Button("Вернуть фото из источника",role:.destructive) { Task { await removeAvatar() } }
+                Button("Отмена",role:.cancel) {}
+            }
+            .onChange(of:photo) { _,item in if let item { Task { await prepare(item) } } }
+        }
+    }
+    @MainActor private func searchArtists() async {
+        busy=true; defer { busy=false }; message=""
+        do {
+            let value=try await api.request("/api/artists",query:[.init(name:"q",value:artistName),.init(name:"limit",value:"30")])
+            matches=(value["artists"] as? [[String:Any]] ?? []).compactMap { $0["name"] as? String }
+            if matches.isEmpty { message="Не найдено. Можно открыть по точному имени." }
+        } catch { message=error.localizedDescription }
+    }
+    @MainActor private func apply(_ value:[String:Any]) async {
+        imageURL=value["image_url"] as? String
+        managed=value["managed"] as? Bool == true
+        currentImage=nil; picked=nil; jpeg=nil; loaded=true
+        if let imageURL { currentImage=await api.cover(imageURL) }
+    }
+    @MainActor private func loadAvatar() async {
+        busy=true; defer { busy=false }; message=""
+        do { await apply(try await api.artistAvatar(artistName)) }
+        catch { message=error.localizedDescription }
+    }
+    @MainActor private func prepare(_ item:PhotosPickerItem) async {
+        busy=true; defer { busy=false; photo=nil }
+        do {
+            guard let data=try await item.loadTransferable(type:Data.self),let source=UIImage(data:data),
+                  source.size.width>0,source.size.height>0 else { throw CatalogError(message:"Не удалось открыть фото") }
+            let side=min(source.size.width,source.size.height)
+            let out=min(1024,side), scale=out/side
+            let format=UIGraphicsImageRendererFormat();format.scale=1;format.opaque=true
+            let image=UIGraphicsImageRenderer(size:CGSize(width:out,height:out),format:format).image { _ in
+                let w=source.size.width*scale,h=source.size.height*scale
+                source.draw(in:CGRect(x:(out-w)/2,y:(out-h)/2,width:w,height:h))
+            }
+            guard let bytes=image.jpegData(compressionQuality:0.9) else { throw CatalogError(message:"Не удалось подготовить фото") }
+            picked=image;jpeg=bytes;message="Проверь фото и нажми «Сохранить аватарку»"
+        } catch { message=error.localizedDescription }
+    }
+    @MainActor private func saveAvatar() async {
+        guard let jpeg else { return }
+        busy=true;defer { busy=false }
+        do {
+            let value=try await api.artistAvatar(artistName,method:"PUT",jpeg:jpeg)
+            guard value["managed"] as? Bool == true else { throw CatalogError(message:"Сервер не подтвердил сохранение") }
+            await apply(value);message="Аватарка сохранена на сервере"
+        } catch { message=error.localizedDescription }
+    }
+    @MainActor private func removeAvatar() async {
+        busy=true;defer { busy=false }
+        do {
+            let value=try await api.artistAvatar(artistName,method:"DELETE")
+            guard value["managed"] as? Bool == false else { throw CatalogError(message:"Сервер не подтвердил удаление") }
+            await apply(value);message="Серверная замена удалена"
+        } catch { message=error.localizedDescription }
+    }
+    @MainActor private func mergeArtist() async {
+        busy=true;defer { busy=false }
+        do { _ = try await api.request(api.prefix+"/artist",method:"POST",body:["original":original,"name":name]);message="Страницы объединены";original="";name="" }
+        catch { message=error.localizedDescription }
+    }
 }

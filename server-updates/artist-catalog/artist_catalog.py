@@ -5,6 +5,11 @@ Artist photographs come only from the operator's authorized cloud-image mapping.
 No SoundCloud scraping, API calls or reuse of track cover art.
 """
 import asyncio
+import base64
+import binascii
+import hmac
+import io
+import tempfile
 import hashlib
 import inspect
 import json
@@ -220,8 +225,10 @@ class ArtistDirectory:
                 not re.fullmatch(r"[a-f0-9]{24}", aid) or kind not in ("portrait", "banner")):
             return None
         stem = aid + ("-banner" if kind == "banner" else "")
-        for suffix in (".jpg", ".jpeg", ".png", ".webp"):
-            path = self.portrait_dir / (stem + suffix)
+        names = ([aid + "-managed.jpg"] if kind == "portrait" else []) + [
+            stem + suffix for suffix in (".jpg", ".jpeg", ".png", ".webp")]
+        for filename in names:
+            path = self.portrait_dir / filename
             try:
                 if path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 8 * 1024 * 1024:
                     return path
@@ -242,7 +249,7 @@ class ArtistDirectory:
         self.refresh_image_map()
         key = row["name_key"]
         configured = self._images.get(key, {})
-        photo = configured.get("image_url") or self.portrait_url(row["artist_id"], "portrait")
+        photo = self.portrait_url(row["artist_id"], "portrait") or configured.get("image_url")
         if not photo:
             photo = safe_image_url(self._metadata_images.get((owner, key)), self.image_hosts)
         if not photo and owner:
@@ -259,6 +266,45 @@ class ArtistDirectory:
             "followers_count": configured.get("followers_count"),
             "track_count": int(row["cnt"]), "source": "nightwell"
         }
+
+    def avatar(self, owner, name):
+        aid = artist_id(name)
+        result = self.item({"artist_id": aid, "name": name, "name_key": normalized(name), "cnt": 0}, owner)
+        managed = self.portrait_dir / (aid + "-managed.jpg") if self.portrait_dir else None
+        return {"id": aid, "name": name, "image_url": result["image_url"],
+                "managed": bool(managed and managed.is_file() and not managed.is_symlink())}
+
+    def save_avatar(self, name, raw):
+        from PIL import Image, ImageOps, UnidentifiedImageError
+        if not self.portrait_dir or not 0 < len(raw) <= 5 * 1024 * 1024:
+            raise ValueError("Недопустимый размер фото")
+        try:
+            with Image.open(io.BytesIO(raw)) as image:
+                if image.format not in ("JPEG", "PNG", "WEBP") or image.width * image.height > 20_000_000:
+                    raise ValueError("Неподдерживаемое или слишком большое фото")
+                image = ImageOps.exif_transpose(image).convert("RGB")
+                image.thumbnail((1024, 1024))
+                # Atomic replacement; a failed write preserves the previous portrait.
+                with tempfile.NamedTemporaryFile(dir=self.portrait_dir, suffix=".tmp", delete=False) as out:
+                    temporary = Path(out.name)
+                    try:
+                        image.save(out, format="JPEG", quality=90, optimize=True)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    except Exception:
+                        out.close()
+                        temporary.unlink(missing_ok=True)
+                        raise
+                try:
+                    os.replace(temporary, self.portrait_dir / (artist_id(name) + "-managed.jpg"))
+                finally:
+                    temporary.unlink(missing_ok=True)
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+            raise ValueError("Не удалось обработать фото") from error
+
+    def delete_avatar(self, name):
+        if self.portrait_dir:
+            (self.portrait_dir / (artist_id(name) + "-managed.jpg")).unlink(missing_ok=True)
 
     def search(self, owner, q, limit=16):
         key = normalized(q)
@@ -347,7 +393,7 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
         # never fetching an arbitrary remote URL or touching private files.
         import httpx
         headers = {k: v for k, v in request.headers.items()
-                   if k.lower() in ("cookie", "x-csrf-token", "origin")}
+                   if k.lower() in ("cookie", "x-csrf-token", "origin", "x-nw-device-token", "x-nw-device-id", "x-nw-device-platform")}
         try:
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url=str(request.base_url),
@@ -373,6 +419,74 @@ def install(app, identity, db_path, image_map=None, image_hosts=None):
         else:
             await ingest(request, owner, q)
         return {"artists": await asyncio.to_thread(directory.search, owner, q, limit)}
+
+    def valid_name(name):
+        name = name.strip()
+        if not 1 <= len(name) <= 160 or not normalized(name):
+            raise HTTPException(status_code=400, detail="Укажи исполнителя")
+        return name
+
+    async def require_admin(request, write=False):
+        owner = await account_for(request)
+        # Reuse the deployed CMS authorization and device checks, not a client-supplied role.
+        import httpx
+        headers = {k: v for k, v in request.headers.items()
+                   if k.lower() in ("cookie", "x-csrf-token", "origin", "x-nw-device-token", "x-nw-device-id", "x-nw-device-platform")}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                    base_url=str(request.base_url), headers=headers) as client:
+            response = await client.get("/api/me")
+            if response.status_code != 200:
+                raise HTTPException(status_code=401, detail="Войди в Nightwell Music")
+            identity_json = response.json()
+            user = identity_json.get("user") or {}
+            if user.get("is_admin") is not True:
+                raise HTTPException(status_code=403, detail="Нужны права администратора")
+            gate = await client.get("/api/admin/catalog-cms/tracks", params={"limit": 1})
+            if gate.status_code != 200:
+                raise HTTPException(status_code=403, detail="Доступ к каталогу не подтверждён")
+            if write:
+                expected = identity_json.get("csrf")
+                actual = request.headers.get("x-csrf-token", "")
+                if not isinstance(expected, str) or not expected or not hmac.compare_digest(expected.encode(), actual.encode()):
+                    raise HTTPException(status_code=403, detail="Недействительный CSRF-токен")
+        return owner
+
+    @app.get("/api/artists/avatar")
+    async def artist_avatar(request: Request, name: str):
+        owner = await account_for(request)
+        return await asyncio.to_thread(directory.avatar, owner, valid_name(name))
+
+    @app.get("/api/admin/catalog-cms/artist-avatar")
+    async def admin_avatar(request: Request, name: str):
+        owner = await require_admin(request)
+        return await asyncio.to_thread(directory.avatar, owner, valid_name(name))
+
+    @app.put("/api/admin/catalog-cms/artist-avatar")
+    async def update_avatar(request: Request, name: str):
+        owner = await require_admin(request, write=True)
+        name = valid_name(name)
+        # Limit the streamed body before allocation. JSON avoids multipart dependencies.
+        data = bytearray()
+        async for part in request.stream():
+            if len(data) + len(part) > 7_000_000:
+                raise HTTPException(status_code=413, detail="Фото слишком большое")
+            data.extend(part)
+        try:
+            payload = json.loads(data)
+            raw = base64.b64decode(payload["jpeg"], validate=True)
+            await asyncio.to_thread(directory.save_avatar, name, raw)
+        except (ValueError, KeyError, TypeError, binascii.Error) as error:
+            raise HTTPException(status_code=422, detail="Не удалось сохранить фото") from error
+        except ImportError as error:
+            raise HTTPException(status_code=503, detail="На сервере требуется Pillow") from error
+        return await asyncio.to_thread(directory.avatar, owner, name)
+
+    @app.delete("/api/admin/catalog-cms/artist-avatar")
+    async def remove_avatar(request: Request, name: str):
+        owner = await require_admin(request, write=True)
+        name = valid_name(name)
+        await asyncio.to_thread(directory.delete_avatar, name)
+        return await asyncio.to_thread(directory.avatar, owner, name)
 
     @app.get("/api/artists/image/{aid}/{kind}")
     async def artist_image(request: Request, aid: str, kind: str):

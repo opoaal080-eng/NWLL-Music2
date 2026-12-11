@@ -15,6 +15,7 @@ jobs:
       - name: Build unsigned Catalog IPA
         working-directory: catalog-ios
         run: |
+          python3 make-icon.py
           xcodegen generate
           xcodebuild -project NightwellCatalog.xcodeproj -scheme NightwellCatalog -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
           mkdir -p Payload

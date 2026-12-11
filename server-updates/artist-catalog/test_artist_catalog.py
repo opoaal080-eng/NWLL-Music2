@@ -113,6 +113,27 @@ class ArtistDirectoryTests(unittest.TestCase):
         self.assertIsNone(directory.portrait_file(aid, "../private"))
         self.assertIsNone(directory.profile(self.owner, "Второй")["artist"]["followers_count"])
 
+    def test_managed_avatar_priority_and_fallback(self):
+        import io
+        from PIL import Image
+        photos = Path(self.temp.name) / "managed"
+        photos.mkdir()
+        directory = catalog.ArtistDirectory(self.db, self.images, {"cdn.nightwell.test"}, photos)
+        self.images.write_text(json.dumps({"Первый": "https://cdn.nightwell.test/first.jpg"}), encoding="utf-8")
+        data = io.BytesIO()
+        Image.new("RGB", (1200, 800), "red").save(data, "JPEG")
+        directory.save_avatar("Первый", data.getvalue())
+        first = directory.avatar(self.owner, "Первый")
+        self.assertTrue(first["managed"])
+        self.assertTrue(first["image_url"].startswith("/api/artists/image/"))
+        self.assertEqual(directory.avatar(self.other, "Первый")["image_url"], first["image_url"])
+        with self.assertRaises(ValueError):
+            directory.save_avatar("Первый", b"invalid")
+        self.assertEqual(directory.avatar(self.owner, "Первый")["image_url"], first["image_url"])
+        directory.delete_avatar("Первый")
+        self.assertFalse(directory.avatar(self.owner, "Первый")["managed"])
+        self.assertEqual(directory.avatar(self.owner, "Первый")["image_url"], "https://cdn.nightwell.test/first.jpg")
+
     def test_insecure_metadata_not_reindexed(self):
         self.directory.record(self.owner, [dict(
             self.tracks[0], email="private@example.com", api_key="super-secret")])
