@@ -3110,8 +3110,8 @@ public final class MainActivity extends Activity {
                                     updateList();
                                 }
                             }
-                            if(!"Поиск".equals(screen)||query.trim().length()<2)return;
-                            search(query.trim());
+                            // The next query reads the refreshed local index.
+                            // Do not cancel or restart an active global search on every warmed playlist.
                         });
                     }catch(Exception ignored){}
                     try{Thread.sleep(450);}catch(InterruptedException interrupted){
@@ -5206,15 +5206,38 @@ public final class MainActivity extends Activity {
     }
     private void showSleepTimer(){
         if(playback==null)return;
-        long remaining=playback.sleepTimerRemainingMs();
-        String title=remaining>0?"Таймер сна · осталось "+((remaining+59999)/60000)+" мин":"Таймер сна";
-        String[] options={"15 минут","30 минут","45 минут","1 час","1,5 часа","Выключить"};
-        int[] minutes={15,30,45,60,90,0};
-        nightwellOptions(title,options,index->{
-            if(playback==null||index<0||index>=minutes.length)return;
-            playback.setSleepTimerMinutes(minutes[index]);
-            if(status!=null)status.setText(minutes[index]==0?"Таймер сна выключен":"Таймер сна: "+minutes[index]+" мин");
-        });
+        LinearLayout panel=column();panel.setPadding(dp(8),dp(8),dp(8),dp(8));
+        TextView countdown=text("Выключен",32);countdown.setGravity(Gravity.CENTER);panel.addView(countdown);
+        TextView hint=text("До автоматической паузы",13);hint.setGravity(Gravity.CENTER);panel.addView(hint);
+        EditText minutes=new EditText(this);styleField(minutes);minutes.setSingleLine(true);
+        minutes.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        minutes.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});
+        minutes.setText("30");minutes.setHint("Минуты, от 1 до 180");
+        LinearLayout presets=row();
+        for(int value:new int[]{15,30,45,60}){
+            TextView choice=sheetAction(value+" мин",()->minutes.setText(String.valueOf(value)));
+            choice.setGravity(Gravity.CENTER);choice.setPadding(dp(4),dp(6),dp(4),dp(6));
+            presets.addView(choice,new LinearLayout.LayoutParams(0,dp(44),1));
+        }
+        panel.addView(presets);panel.addView(minutes);
+        panel.addView(sheetAction("Запустить таймер",()->{
+            if(playback==null)return;
+            int value;
+            try{value=Integer.parseInt(minutes.getText().toString());}catch(Exception invalid){minutes.setError("От 1 до 180 минут");return;}
+            if(value<1||value>180){minutes.setError("От 1 до 180 минут");return;}
+            minutes.setError(null);playback.setSleepTimerMinutes(value);
+        }));
+        panel.addView(sheetAction("Выключить таймер",()->{if(playback!=null)playback.setSleepTimerMinutes(0);}));
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Таймер сна").setView(panel).setNegativeButton("Готово",null).create();
+        styleSheet(dialog);dialog.show();
+        Runnable refresh=new Runnable(){@Override public void run(){
+            if(isDestroyed()||!dialog.isShowing())return;
+            long left=playback==null?0:(playback.sleepTimerRemainingMs()+999)/1000;
+            countdown.setText(left==0?"Выключен":String.format(java.util.Locale.ROOT,"%d:%02d",left/60,left%60));
+            hint.setText(left==0?"Музыка остановится через выбранное время":"До автоматической паузы");
+            ui.postDelayed(this,1000);
+        }};
+        ui.post(refresh);
     }
     void fullPlayerMenu(JSONObject track){
         boolean video=foundClip(track)!=null;

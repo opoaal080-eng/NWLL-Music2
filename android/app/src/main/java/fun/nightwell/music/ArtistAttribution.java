@@ -24,11 +24,11 @@ final class ArtistAttribution {
     }
     private static String clean(String s){return s==null?"":s.trim();}
     private static String songName(String s){return FILE.matcher(clean(s)).replaceAll("").trim();}
-    private static String key(String s){return Normalizer.normalize(clean(s),Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace('ё','е').replaceAll("[^\\p{L}\\p{N}]+","");}
+    static String key(String s){return Normalizer.normalize(clean(s),Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace('ё','е').replaceAll("[^\\p{L}\\p{N}]+","");}
     private static boolean same(String a,String b){String k=key(a);return !k.isEmpty()&&k.equals(key(b));}
     static boolean isKnown(String s){return !clean(s).isEmpty()&&!UNKNOWN.equals(clean(s));}
-    private static boolean version(String s){return VERSION.matcher(clean(s)).find()||clean(s).matches("(?iu).*\\b(?:remix|ремикс|remaster\\w*|slowed|reverb|instrumental|karaoke|cover|кавер)\\s*[\\])]?$");}
-    private static boolean plausible(String s){return s.length()>0&&s.length()<=160&&s.codePoints().anyMatch(Character::isLetter)&&!version(s)&&!s.matches("(?iu)^(?:(?:8d|9d|10d|16d)\\s*(?:audio|sound)?|(?:360|spatial|binaural)\\s+audio)$");}
+    static boolean version(String s){return VERSION.matcher(clean(s)).find()||clean(s).matches("(?iu).*\\b(?:remix|ремикс|remaster\\w*|slowed|reverb|instrumental|karaoke|cover|кавер)\\s*[\\])]?$");}
+    static boolean plausible(String s){return s.length()>0&&s.length()<=160&&s.codePoints().anyMatch(Character::isLetter)&&!version(s)&&!s.matches("(?iu)^(?:(?:8d|9d|10d|16d)\\s*(?:audio|sound)?|(?:360|spatial|binaural)\\s+audio)$");}
     static boolean isRemote(String source,String sourceUrl,boolean remote){
         if(remote)return true;
         String provider=clean(source).toLowerCase(Locale.ROOT);

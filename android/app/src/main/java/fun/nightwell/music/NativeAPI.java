@@ -172,6 +172,7 @@ final class NativeAPI {
                 JSONObject item=list.optJSONObject(i);
                 if(item!=null)normalizeArtistCredits(item);
             }
+            ArtistReferenceIndex.correct(list);
         }
         String[] objects={"track","current","playlist"};
         for(String key:objects){
@@ -202,6 +203,7 @@ final class NativeAPI {
                 track.put("uploader",credit.uploader);
             track.put("_artist_checked",true);
             track.put("_artist_version",4);
+            ArtistReferenceIndex.correctConfirmed(track);
         }catch(JSONException ignored){}
     }
 
