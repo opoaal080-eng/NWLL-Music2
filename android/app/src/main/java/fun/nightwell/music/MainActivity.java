@@ -2368,6 +2368,15 @@ public final class MainActivity extends Activity {
             }
             return;
         }
+        else if(!selectedPlaylist.isEmpty()){
+            final String opened=selectedPlaylist;
+            LinearLayout actionsRow=row();actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+            View spacer=new View(this);actionsRow.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
+            TextView more=plainIconButton("⋯",()->collectionMenu("playlist",opened));
+            more.setContentDescription("Действия с плейлистом");more.setTextSize(18);
+            actionsRow.addView(more,new LinearLayout.LayoutParams(dp(42),dp(44)));
+            collectionActions=actionsRow;
+        }
         else if(screen.equals("Офлайн")){
             offlineActions=column();
             addSpacedAction(offlineActions,sheetAction("＋  Добавить аудиофайлы",this::importFiles),10);
@@ -5509,16 +5518,92 @@ public final class MainActivity extends Activity {
         }
         styleNavigationSheet(dialog);dialog.show();
     }
+    private final java.util.Set<String> managingPlaylists=new java.util.HashSet<>();
+    private JSONObject ownedPlaylist(String id){
+        for(int i=0;i<playlists.length();i++){
+            JSONObject p=playlists.optJSONObject(i);
+            if(p!=null&&id.equals(p.optString("id")))return p;
+        }
+        return null;
+    }
+    private void renameOwnedPlaylist(String id){
+        JSONObject playlist=ownedPlaylist(id);
+        if(playlist==null||user.isEmpty())return;
+        EditText field=new EditText(this);
+        field.setText(playlist.optString("name"));field.setSingleLine(true);field.setSelectAllOnFocus(true);
+        NightwellDialog dialog=new NightwellDialog.Builder(this).setTitle("Переименовать плейлист")
+            .setView(field).setPositiveButton("Сохранить",(d,n)->{
+                String name=field.getText().toString().trim();
+                if(name.isEmpty()||name.codePointCount(0,name.length())>80){
+                    android.widget.Toast.makeText(this,"Название должно содержать от 1 до 80 символов",android.widget.Toast.LENGTH_LONG).show();
+                    return;
+                }
+                mutateOwnedPlaylist(id,name);
+            }).setNegativeButton("Отмена",null).create();
+        styleSheet(dialog);dialog.show();
+    }
+    private void deleteOwnedPlaylist(String id){
+        JSONObject playlist=ownedPlaylist(id);
+        if(playlist==null||user.isEmpty())return;
+        NightwellDialog confirm=new NightwellDialog.Builder(this)
+            .setMessage("Удалить плейлист «"+playlist.optString("name")+"» из аккаунта?")
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Удалить",(d,b)->mutateOwnedPlaylist(id,null)).create();
+        styleSheet(confirm);confirm.show();
+    }
+    private void mutateOwnedPlaylist(String id,String name){
+        if(user.isEmpty()||ownedPlaylist(id)==null||playlistMutationIO.isShutdown())return;
+        final NativeAPI client=api;
+        final String owner=user,server=origin,cacheKey=playlistSnapshotKey(id);
+        final String pendingKey=server+"|"+owner+"|"+id;
+        if(!managingPlaylists.add(pendingKey))return;
+        playlistMutationIO.execute(()->{
+            try{
+                JSONObject response=client.request("api/playlists/"+android.net.Uri.encode(id),
+                    name==null?"DELETE":"PATCH",name==null?null:new JSONObject().put("name",name));
+                if(name!=null&&(!id.equals(response.optString("id"))||response.optString("name").isEmpty()))
+                    throw new java.io.IOException("Сервер не подтвердил переименование");
+                if(name==null)PlaylistSnapshotCache.remove(this,cacheKey);
+                ui.post(()->{
+                    managingPlaylists.remove(pendingKey);
+                    if(isDestroyed()||client!=api||!owner.equals(user)||!server.equals(origin))return;
+                    libraryGeneration++;playlistMutationRevision++;ownedSearchIndex=null;
+                    JSONArray next=new JSONArray();
+                    JSONObject updated=null;
+                    for(int i=0;i<playlists.length();i++){
+                        JSONObject p=playlists.optJSONObject(i);if(p==null)continue;
+                        if(id.equals(p.optString("id"))){
+                            if(name==null)continue;
+                            try{p=new JSONObject(p.toString()).put("name",response.optString("name"));}catch(JSONException ignored){}
+                            updated=p;
+                        }
+                        next.put(p);
+                    }
+                    playlists=next;saveLibrarySnapshot();
+                    if(id.equals(selectedPlaylist)){
+                        if(name==null)navigate("Плейлисты");
+                        else if(updated!=null){screen=updated.optString("name");showScreen();updateList();}
+                    }else if(!full&&(screen.equals("Плейлисты")||screen.equals("Медиатека")))showScreen();
+                    loadLibrary(owner,false);
+                });
+            }catch(Exception ex){ui.post(()->{
+                managingPlaylists.remove(pendingKey);
+                if(!isDestroyed()&&client==api&&owner.equals(user)&&server.equals(origin))
+                    android.widget.Toast.makeText(this,friendly(ex),android.widget.Toast.LENGTH_LONG).show();
+            });}
+        });
+    }
     void collectionMenu(String kind,String id){
         String[] options=kind.equals("playlist")
-            ?new String[]{"Твой ритм по плейлисту","Скачать всё","Поделиться","Удалить"}
+            ?new String[]{"Твой ритм по плейлисту","Скачать всё","Поделиться","Переименовать","Удалить плейлист"}
             :new String[]{"Скачать всё","Поделиться"};
         nightwellOptions("Действия",options,selected->{
             if(kind.equals("playlist")&&selected==0){seededRhythmByPlaylist(id);return;}
             int n=selected-(kind.equals("playlist")?1:0);
             if(n==0){if(kind.equals("likes"))download(shown);else task(()->api.request("api/playlists/"+id+"/tracks"),v->download(v.optJSONArray("tracks")));}
             else if(n==1)shareCollection(kind,id);
-            else {NightwellDialog confirm=new NightwellDialog.Builder(this).setMessage("Удалить плейлист?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,b)->task(()->api.request("api/playlists/"+id,"DELETE",null),v->load())).create();styleSheet(confirm);confirm.show();}
+            else if(n==2)renameOwnedPlaylist(id);
+            else if(n==3)deleteOwnedPlaylist(id);
         });
     }
     void shareCollection(String kind,String playlistID){
