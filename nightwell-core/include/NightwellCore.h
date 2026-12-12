@@ -278,6 +278,9 @@ void *nw_sound_cache_new(void);
 void nw_sound_cache_set(void *cache, const char *key, bool enabled, const double *values, size_t count);
 bool nw_sound_cache_get(void *cache, const char *key, bool *enabled, double *values, size_t count);
 int64_t nw_queue_ids_next(void *queue, const uint8_t *ids, size_t count, int64_t index);
+double nw_audio_initial_buffer(bool fast, double normal);
+bool nw_audio_clock_started(double progress);
+bool nw_audio_restore_buffer(double progress);
 #ifdef __cplusplus
 }
 #endif

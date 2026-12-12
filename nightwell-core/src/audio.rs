@@ -91,6 +91,16 @@ pub extern "C" fn nw_audio_queue_start(count: usize, selected: usize, limit: usi
     playing && !local && !recovering && position.is_finite() && position<=0.0 && online
 }
 
+/// Zero is the AVFoundation automatic setting, not a zero-second target.
+#[no_mangle]pub extern "C" fn nw_audio_initial_buffer(fast:bool,normal:f64)->f64{
+    if fast{0.5}else{nw_audio_buffer_seconds(normal)}
+}
+#[no_mangle]pub extern "C" fn nw_audio_clock_started(progress:f64)->bool{
+    progress.is_finite()&&progress>=0.05
+}
+#[no_mangle]pub extern "C" fn nw_audio_restore_buffer(progress:f64)->bool{
+    progress.is_finite()&&progress>=1.0
+}
 #[cfg(target_os = "ios")]
 mod apple {
     use std::ffi::{c_char, c_void};
@@ -174,6 +184,16 @@ mod tests {
         for (source, ready, attempted) in [("audius", true, false), ("soundcloud", false, false), ("soundcloud", true, true)] {
             assert_eq!(stream_path("abc", source, 2, ready, attempted), "api/stream/abc?cache=1&format=file");
         }
+    }
+    #[test]
+    fn small_buffer_survives_until_media_progress(){
+        assert_eq!(nw_audio_initial_buffer(true,8.0),0.5);
+        assert_eq!(nw_audio_initial_buffer(false,8.0),8.0);
+        assert!(!nw_audio_clock_started(0.0));
+        assert!(nw_audio_clock_started(0.05));
+        assert!(!nw_audio_restore_buffer(0.99));
+        assert!(nw_audio_restore_buffer(1.0));
+        assert!(!nw_audio_restore_buffer(f64::NAN));
     }
     #[test]
     fn fast_start_only_for_new_online_streams(){
