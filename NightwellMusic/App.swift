@@ -979,6 +979,10 @@ struct NativeRoot: View {
     }
 
     var body: some View {
+        playlistPresentationScene
+    }
+
+    private var startupScene: some View {
         navigationSheetsScene
         .task(id: homeCoachCanPresent && homeCoachPending) {
             guard homeCoachCanPresent, homeCoachPending else { return }
@@ -1037,6 +1041,10 @@ struct NativeRoot: View {
             }
             #endif
         }
+    }
+
+    private var navigationLifecycleScene: some View {
+        startupScene
         // Native-style leading-edge Back: interactive, reversible, and only
         // on navigable screens. The full player owns horizontal track swipes.
         .nightwellEdgeBack(enabled: canEdgeNavigateBack,
@@ -1064,6 +1072,10 @@ struct NativeRoot: View {
             if oldScreen == .search { store.leaveSearch(); searchScrollCollapsed = false }
             if newScreen == .search { store.scheduleSearch() }
         }
+    }
+
+    private var externalNavigationScene: some View {
+        navigationLifecycleScene
         .onOpenURL { url in
             if openWidgetURL(url) {
                 // Widget navigation handled
@@ -1101,6 +1113,10 @@ struct NativeRoot: View {
                 api: store.api,
                 origin: store.origin)
         }
+    }
+
+    private var playbackPresentationScene: some View {
+        externalNavigationScene
         .fullScreenCover(isPresented: $fullPlayer) {
             FullPlayer(clock: store.clock)
                 .environmentObject(togetherSession)
@@ -1126,6 +1142,10 @@ struct NativeRoot: View {
         .fileImporter(isPresented: $importFiles, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             if case let .success(urls) = result { Task { await store.importFiles(urls) } }
         }
+    }
+
+    private var playlistPresentationScene: some View {
+        playbackPresentationScene
         .alert("Переименовать плейлист", isPresented: $playlistRenamePresented, presenting: playlistRenameTarget) { target in
             TextField("Название", text: $playlistNewName)
             Button("Сохранить") {
@@ -1148,7 +1168,7 @@ struct NativeRoot: View {
             }
         }
         .alert("Новый плейлист", isPresented: $createPlaylist) { TextField("Название", text: $playlistName); Button("Создать") { Task { await store.createPlaylist(playlistName); playlistName = "" } }; Button("Отмена", role: .cancel) {} }
-        .alert("Nightwell Music", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) { Button("Понятно") { store.error = nil } } message: { Text(store.error ?? "") }
+        .alert("Nightwell Music", isPresented: Binding<Bool>(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) { Button("Понятно") { store.error = nil } } message: { Text(store.error ?? "") }
     }
     private func openNavigation(_ action: StableNavigationAction) {
         switch action {
