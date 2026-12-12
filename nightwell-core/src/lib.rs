@@ -1,3 +1,4 @@
+mod dsp;
 mod logic;
 mod audio;
 use std::cmp::Ordering;

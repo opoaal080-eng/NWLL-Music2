@@ -51,6 +51,19 @@ bool nw_http_transient(int64_t status);
 bool nw_network_transient(int64_t code, bool playback);
 bool nw_should_retry(bool read_only, int64_t attempt, bool transient);
 
+/* PCM filter instances are owned by one serialized audio callback. */
+void *nw_eq_new(void);
+void nw_eq_free(void *instance);
+void nw_eq_prepare(void *instance, const double *values, size_t count, double rate, size_t channels);
+bool nw_eq_active(void *instance);
+double nw_eq_sample(void *instance, double input, size_t channel);
+void *nw_room_new(void);
+void nw_room_free(void *instance);
+void nw_room_configure(void *instance, double rate, size_t channels);
+void nw_room_wet(void *instance, float wet);
+bool nw_room_active(void *instance);
+double nw_room_sample(void *instance, double input, size_t channel);
+
 #ifdef __cplusplus
 }
 #endif

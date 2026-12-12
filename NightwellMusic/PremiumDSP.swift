@@ -1,4 +1,54 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+
+// Native tap callbacks own the filter history; UI only publishes settings.
+final class PremiumDSP {
+    private let core = nw_eq_new()
+    private let lock = NSLock()
+    private var requested = [Double](repeating: 0, count: 5)
+    private var deadline = 0.0
+    deinit { nw_eq_free(core) }
+    func set(_ values: [Double], until: Double) {
+        lock.lock(); requested = values.count == 5 ? values : [0,0,0,0,0]; deadline = until; lock.unlock()
+    }
+    var processing: Bool { nw_eq_active(core) }
+    func prepare(rate: Double, channels: Int) {
+        guard channels > 0, lock.try() else { return }
+        let values = Date().timeIntervalSince1970 < deadline ? requested : [0,0,0,0,0]
+        lock.unlock()
+        values.withUnsafeBufferPointer { nw_eq_prepare(core, $0.baseAddress, $0.count, rate, channels) }
+    }
+    func sample(_ input: Double, channel: Int) -> Double {
+        guard channel >= 0 else { return input }
+        return nw_eq_sample(core, input, channel)
+    }
+}
+
+final class StreamRoomDSP {
+    private let core = nw_room_new()
+    private let lock = NSLock()
+    private var requested: Float = 0
+    deinit { nw_room_free(core) }
+    func set(_ amount: Double) {
+        lock.lock(); requested = Float(amount.isFinite ? min(70, max(0, amount)) / 100 : 0); lock.unlock()
+    }
+    func configure(rate: Double, channels: Int) {
+        nw_room_configure(core, rate, max(0, channels))
+    }
+    func prepare() {
+        guard lock.try() else { return }
+        let amount = requested
+        lock.unlock()
+        nw_room_wet(core, amount)
+    }
+    var processing: Bool { nw_room_active(core) }
+    func sample(_ input: Double, channel: Int) -> Double {
+        guard channel >= 0 else { return input }
+        return nw_room_sample(core, input, channel)
+    }
+}
+#else
 
 // Peaking biquads, independent state per channel. Uses only the existing player's PCM tap.
 final class PremiumDSP {
@@ -92,3 +142,5 @@ final class StreamRoomDSP {
         return Double(min(1, max(-1, value)))
     }
 }
+
+#endif
