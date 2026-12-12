@@ -1,3 +1,4 @@
+mod audio;
 use std::cmp::Ordering;
 
 #[repr(C)]
