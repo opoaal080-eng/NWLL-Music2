@@ -84,6 +84,7 @@ struct App {
     session: Owned,
     public_session: Owned,
     device: String,
+    live_stream: Option<Owned>,
     account: String,
     email: String,
     csrf: String,
@@ -135,7 +136,7 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
         sel!(window),
         window as extern "C" fn(&'static AnyObject, Sel) -> Obj,
     );
-    for proto in [c"UIApplicationDelegate", c"NSURLSessionTaskDelegate"] {
+    for proto in [c"UIApplicationDelegate", c"NSURLSessionTaskDelegate", c"NSURLSessionDataDelegate"] {
         if let Some(proto) = objc2::runtime::AnyProtocol::get(proto) {
             builder.add_protocol(proto);
         }
@@ -143,6 +144,18 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
     builder.add_method(
         sel!(URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:),
         network::redirect as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj, Obj, Obj),
+    );
+    builder.add_method(
+        sel!(URLSession:dataTask:didReceiveResponse:completionHandler:),
+        network::live_response as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj, Obj),
+    );
+    builder.add_method(
+        sel!(URLSession:dataTask:didReceiveData:),
+        network::live_data as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj),
+    );
+    builder.add_method(
+        sel!(URLSession:task:didCompleteWithError:),
+        network::live_complete as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj),
     );
     builder.add_method(
         sel!(parameter:),
@@ -393,6 +406,7 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
                 msg_send![class!(NSURLSession),sessionWithConfiguration:config,delegate:delegate,delegateQueue:null_mut::<AnyObject>()]
             },
             device,
+            live_stream: None,
             account: String::new(),
             email: String::new(),
             csrf: String::new(),
@@ -438,6 +452,7 @@ impl App {
     }
     unsafe fn clear(&mut self) {
         self.stop_audio();
+        if let Some(task) = self.live_stream.take() { let _: () = msg_send![&*task, cancel]; }
         self.positions.clear();
         self.stack.clear();
         self.artist_tracks.clear();
@@ -633,6 +648,9 @@ impl App {
             retry_after,
             ..
         } = reply;
+        if matches!(request.job, Job::LiveEvent | Job::LiveEnd) {
+            return self.receive_live(request.job, status, v);
+        }
         if let Job::Search(query) = &request.job {
             if query != &self.query || status != 200 {
                 return false;
@@ -1247,7 +1265,7 @@ impl App {
                     self.db.playlist_snapshot(&id, rows, version);
                 }
             }
-            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel | Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_) => unreachable!(),
+            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel | Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_) | Job::LiveEvent | Job::LiveEnd => unreachable!(),
             Job::CopySource(id) => {
                 if let (Ok(rows), Some(p)) = (tracks(), self.db.lists.iter().find(|p| p.id == id)) {
                     let name = crate::browse::copy_name(&p.name, &self.db.lists);

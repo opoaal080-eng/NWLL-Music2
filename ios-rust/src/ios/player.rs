@@ -185,6 +185,11 @@ impl App {
         self.dirty = true;
     }
     pub(super) unsafe fn toggle(&mut self) {
+        if self.db.session.live.shadow && self.connected && !self.player.playing {
+            self.request_live_handoff();
+            return;
+        }
+        self.db.session.live.shadow = false;
         self.player.interrupted = false;
         if let Some(engine) = &mut self.player.engine {
             self.player.playing ^= true;

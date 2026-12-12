@@ -181,7 +181,6 @@ impl App {
             self.db.session.browse.rhythm = None;
         }
         match action {
-            ContinueHere => self.request_live_handoff(),
             RefreshPremium => self.refresh_premium(false),
             PremiumFeatures => self.db.session.premium.features = !self.db.session.premium.features,
             PremiumTerms => self.db.session.premium.terms = !self.db.session.premium.terms,

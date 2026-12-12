@@ -36,6 +36,15 @@ pub struct Session {
     pub fetching: Option<State>,
     pub prepared: Option<Prepared>,
     pub next_poll: u64,
+    pub stream_retry: u64,
+    pub stream_ready: bool,
+    pub revision: Option<u64>,
+    pub pending_event: Option<State>,
+    pub last_publish: Option<(State, std::time::Instant)>,
+    pub shadow: bool,
+    pub remote_at: Option<std::time::Instant>,
+    pub mirrored_queue: Vec<String>,
+    pub fetch_takeover: bool,
 }
 pub struct Prepared {
     pub state: State,
@@ -61,6 +70,11 @@ impl State {
     pub fn other(&self, device: &str) -> bool {
         !self.device_id.is_empty() && self.device_id != device && usable(&self.track_id)
             && self.queue.iter().any(|id| id == &self.track_id)
+    }
+    pub fn changed(&self, last: &State, elapsed: f64) -> bool {
+        self.track_id != last.track_id || self.queue != last.queue || self.playing != last.playing
+            || self.repeat != last.repeat || self.shuffle != last.shuffle || self.wave != last.wave
+            || (self.position - (last.position + if last.playing {elapsed} else {0.})).abs() > 1.25
     }
     pub fn body(&self, device: &str, takeover: bool) -> Value {
         json!({"device_id":device,"revision":self.revision,"takeover":takeover,
@@ -90,10 +104,49 @@ impl Prepared {
         }
     }
 }
+/// Bounded parser for one JSON state per SSE data line, independent of packet boundaries.
+#[derive(Default)]
+pub struct Events {
+    buffer: Vec<u8>,
+    discard: bool,
+}
+impl Events {
+    pub fn push(&mut self, data: &[u8]) -> Vec<Value> {
+        let mut result = Vec::new();
+        for &byte in data {
+            if byte == b'\n' {
+                if !self.discard {
+                    let line = self.buffer.strip_suffix(b"\r").unwrap_or(&self.buffer);
+                    if let Some(value) = line.strip_prefix(b"data:") {
+                        if let Ok(value) = serde_json::from_slice::<Value>(value) {
+                            if serde_json::from_value::<State>(value.clone()).is_ok() { result.push(value); }
+                        }
+                    }
+                }
+                self.buffer.clear();
+                self.discard = false;
+            } else if !self.discard {
+                if self.buffer.len() >= 1024 * 1024 { self.buffer.clear(); self.discard = true; }
+                else { self.buffer.push(byte); }
+            }
+        }
+        result
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::{Job, Request, ORIGIN};
+    #[test]
+    fn event_stream_accepts_fragmented_records_and_heartbeats() {
+        let mut p = Events::default();
+        assert!(p.push(b": keepalive\n\ndata: {\"rev").is_empty());
+        let v = p.push(b"ision\":7,\"track_id\":\"a\"}\r\n\ndata: {\"revision\":8}\n\n");
+        assert_eq!(v.len(),2);
+        assert_eq!(v[0]["revision"],7);
+        assert_eq!(v[1]["revision"],8);
+        assert!(p.push(b"data: not json\n\n").is_empty());
+    }
     #[test]
     fn bounded_queue_preserves_current_track_and_excludes_local() {
         let ids: Vec<_> = (0..1000).map(|i|format!("track-{i}")).collect();

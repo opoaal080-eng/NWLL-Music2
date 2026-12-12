@@ -105,7 +105,6 @@ pub enum Action {
     CancelFamily,
     ShareFamilyInvite,
     RefreshSupport,
-    ContinueHere,
     RefreshPremium,
     PremiumFeatures,
     PremiumTerms,
@@ -803,17 +802,6 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
     if !m.notice.is_empty() && !full {
         d.center([14., d.y, w - 28., 32.], m.notice, 13., 0.15, 0xffcfbaff);
         d.y += 34.;
-    }
-    if m.signed_in && m.connected && matches!(m.page, Home | Search) && m.db.session.live.remote.is_some() {
-        let y = d.y;
-        let f = [20., y + 4., w - 40., 52.];
-        d.panel(f, 18., 0xffffff19, 0);
-        d.symbol([24., y + 4., 38., 52.], "iphone.and.arrow.forward", 18., WHITE);
-        d.text([67., y + 7., w - 118., 20.], "Музыка играет на другом устройстве", 12., 0.15, SOFT);
-        d.text([67., y + 28., w - 118., 22.], "Продолжить здесь", 15., 0.28, WHITE);
-        d.symbol([w - 55., y + 4., 30., 52.], "chevron.right", 12., SOFT);
-        d.tap(f, ContinueHere, "Продолжить здесь");
-        d.y += 64.;
     }
     d.body();
     m.db.theme.apply(&mut d.n);

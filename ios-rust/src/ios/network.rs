@@ -203,3 +203,78 @@ pub(super) extern "C" fn redirect(
         block.call((if accept { request } else { null_mut() },));
     }
 }
+
+/* SSE uses a URLSession data-task delegate, not a download completion buffer.
+ * All callbacks may run off-main. The registry holds only Rust-owned values. */
+struct LiveStream {
+    epoch: u64,
+    tx: Sender<Reply>,
+    parser: crate::live::Events,
+    status: isize,
+}
+fn live_streams() -> &'static std::sync::Mutex<std::collections::HashMap<usize, LiveStream>> {
+    static STREAMS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<usize, LiveStream>>> = std::sync::OnceLock::new();
+    STREAMS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+impl LiveStream {
+    fn emit(&self, job: Job, status: isize, value: Value) {
+        let _ = self.tx.send(Reply { effect:None, epoch:self.epoch, request:Request::new(job,Value::Null), attempt:0,status,value,retry_after:0. });
+    }
+}
+pub(super) unsafe fn start_live_stream(app: &App) -> Option<Owned> {
+    let path = format!("{ORIGIN}/api/playback/events");
+    let url: Obj = msg_send![class!(NSURL),URLWithString:&*ns(&path)];
+    if url.is_null() { return None; }
+    let r: Obj = msg_send![class!(NSMutableURLRequest),requestWithURL:url];
+    let _: () = msg_send![r,setCachePolicy:1usize];
+    let _: () = msg_send![r,setTimeoutInterval:45f64];
+    for (name,value) in [("Accept","text/event-stream"),("X-NW-Device-ID",app.device.as_str()),("X-NW-Device-Platform","ios"),("X-NW-Device-Token",app.token.as_str())] {
+        if !value.is_empty() {
+            let _: () = msg_send![r,setValue:&*ns(value),forHTTPHeaderField:&*ns(name)];
+        }
+    }
+    let task: Owned = msg_send![&*app.session,dataTaskWithRequest:r];
+    let key = Retained::as_ptr(&task) as usize;
+    live_streams().lock().ok()?.insert(key,LiveStream{epoch:app.epoch,tx:app.tx.clone(),parser:Default::default(),status:0});
+    let _: () = msg_send![&*task,resume];
+    Some(task)
+}
+pub(super) extern "C" fn live_response(_: &AnyObject, _: Sel, _: Obj, task: Obj, response: Obj, completion: Obj) {
+    unsafe {
+        let mut allow = false;
+        if let Ok(mut streams) = live_streams().lock() {
+            if let Some(stream) = streams.get_mut(&(task as usize)) {
+                let status: isize = msg_send![response,statusCode];
+                let content = string(msg_send![response,valueForHTTPHeaderField:&*ns("Content-Type")]);
+                allow = status == 200 && content.to_ascii_lowercase().starts_with("text/event-stream");
+                stream.status = if status == 200 && !allow { 415 } else { status };
+            }
+        }
+        if !completion.is_null() {
+            let block = &*(completion as *const block2::Block<dyn Fn(isize)>);
+            block.call((if allow {1isize} else {0isize},));
+        }
+    }
+}
+pub(super) extern "C" fn live_data(_: &AnyObject, _: Sel, _: Obj, task: Obj, data: Obj) {
+    unsafe {
+        if data.is_null() { return; }
+        let count: usize = msg_send![data,length];
+        let bytes: *const u8 = msg_send![data,bytes];
+        if bytes.is_null() || count == 0 { return; }
+        if let Ok(mut streams) = live_streams().lock() {
+            if let Some(stream) = streams.get_mut(&(task as usize)) {
+                for value in stream.parser.push(std::slice::from_raw_parts(bytes,count)) {
+                    stream.emit(Job::LiveEvent,200,value);
+                }
+            }
+        }
+    }
+}
+pub(super) extern "C" fn live_complete(_: &AnyObject, _: Sel, _: Obj, task: Obj, _: Obj) {
+    if let Ok(mut streams) = live_streams().lock() {
+        if let Some(stream) = streams.remove(&(task as usize)) {
+            stream.emit(Job::LiveEnd,stream.status,Value::Null);
+        }
+    }
+}
