@@ -269,6 +269,7 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
             redraw |= a.poll_files();
             redraw |= a.poll_replacements();
             redraw |= a.poll_transfer();
+            redraw |= a.tick_transfer();
             if matches!(
                 a.db.session.identity.remote,
                 crate::identity::Remote::Ready(_)
@@ -731,6 +732,7 @@ impl App {
             self.finish_art(id, status == 200, &request.path);
             return false;
         }
+        if matches!(&request.job,Job::TransferProvider(..))&&status!=401{return self.transfer_provider_reply(request.job,status,v);}
         if request.retry(status, attempt) {
             self.delayed.push((
                 Instant::now() + Duration::from_millis(500),
@@ -1272,7 +1274,7 @@ impl App {
                     self.db.playlist_snapshot(&id, rows, version);
                 }
             }
-            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel | Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_) | Job::LiveEvent | Job::LiveEnd | Job::TogetherCreate | Job::TogetherJoin(_) | Job::TogetherRead(_) | Job::TogetherCommand(_) | Job::TogetherAdd(_) | Job::TogetherSettings(_) | Job::TogetherLeave(_) | Job::TogetherRhythm(..) | Job::TogetherBatchAdd(_) | Job::TransferCatalog(_) | Job::TransferCommit(_) => unreachable!(),
+            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel | Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_) | Job::LiveEvent | Job::LiveEnd | Job::TogetherCreate | Job::TogetherJoin(_) | Job::TogetherRead(_) | Job::TogetherCommand(_) | Job::TogetherAdd(_) | Job::TogetherSettings(_) | Job::TogetherLeave(_) | Job::TogetherRhythm(..) | Job::TogetherBatchAdd(_) | Job::TransferCatalog(_) | Job::TransferCommit(_) | Job::TransferProvider(..) => unreachable!(),
             Job::CopySource(id) => {
                 if let (Ok(rows), Some(p)) = (tracks(), self.db.lists.iter().find(|p| p.id == id)) {
                     let name = crate::browse::copy_name(&p.name, &self.db.lists);

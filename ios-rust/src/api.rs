@@ -134,6 +134,7 @@ pub enum Job {
     TogetherBatchAdd(String),
     TransferCatalog(u64),
     TransferCommit(u64),
+    TransferProvider(u64,usize,usize,usize,String),
 
     Statistics,
     Access,
@@ -232,6 +233,7 @@ impl Request {
             TogetherBatchAdd(code) => ("POST",format!("together/rooms/{}/queue",encode(code))),
             TransferCatalog(_) => ("GET","v2/transfer/catalog".into()),
             TransferCommit(_) => ("POST","v2/transfer/commit".into()),
+            TransferProvider(_,_,provider,_,query) => ("GET",format!("tracks?q={}&provider={}",encode(query),if *provider==0{"soundcloud"}else{"audius"})),
             Access => ("GET", "account/access".into()),
             Rename(id) => ("PATCH", format!("playlists/{}", encode(id))),
             DeleteList(id) => ("DELETE", format!("playlists/{}", encode(id))),

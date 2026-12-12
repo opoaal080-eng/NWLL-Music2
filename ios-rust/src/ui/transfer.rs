@@ -22,10 +22,21 @@ impl Draw<'_>{
    let count=s.results.iter().filter(|r|r.found.is_some()).count();
    self.heading(&format!("Найдено {count} из {}",s.results.len()));
    if count>0&&self.m.connected&&s.saved.is_none(){self.primary(if s.commit.is_some(){"Повторить сохранение"}else{"Сохранить плейлист"},TransferSave);}
-   for r in s.results.iter().skip(self.m.offset).take(25){
+   if s.commit.is_none() && self.m.connected && s.results.iter().any(|r|r.found.is_none()&&r.method!="skipped"){self.primary("Повторить ненайденные",TransferRetry);}
+   for (index,r) in s.results.iter().enumerate().skip(self.m.offset).take(25){
     self.heading(&r.source.title);self.caption(&r.source.artist);
     if let Some(t)=&r.found{self.caption(&format!("✓ {} · {} · {}",t.title,t.artist,r.method));}
-    else{self.caption(if r.ambiguous{"Нужно уточнить запись"}else{"Не найдено"});}
+    else{
+     self.caption(if r.method=="skipped"{"Пропущено вручную"}else if r.ambiguous{"Нужно уточнить запись"}else{"Не найдено"});
+     if s.commit.is_none()&&self.m.connected{
+      self.entry("magnifyingglass","Выбрать трек вручную","",TransferManual(index));
+      self.entry("forward.end","Пропустить","",TransferSkip(index));
+      if s.manual==Some(index){
+       for t in s.options.iter().take(20){self.entry("music.note",&t.title,&t.artist,TransferChoose(index,t.id.clone()));}
+       if s.options.is_empty(){self.caption("Варианты не найдены");}
+      }
+     }
+    }
    }
    if self.m.offset>0{self.primary("Предыдущие",More(self.m.offset.saturating_sub(25)));}
    if self.m.offset+25<s.results.len(){self.primary("Следующие",More(self.m.offset+25));}

@@ -226,6 +226,10 @@ impl App {
             TransferStart=>{let s=&mut self.db.session.transfer;if !s.initialized{s.neural=true;s.initialized=true;}self.offset=0;self.transfer_start();},
             TransferCancel=>self.transfer_cancel(),
             TransferSave=>self.transfer_commit(),
+            TransferRetry=>self.transfer_retry(None),
+            TransferManual(i)=>self.transfer_retry(Some(i)),
+            TransferChoose(i,id)=>self.transfer_choose(i,id),
+            TransferSkip(i)=>{let s=&mut self.db.session.transfer;if !s.busy&&s.commit.is_none(){if let Some(r)=s.results.get_mut(i).filter(|r|r.found.is_none()){r.method="skipped";r.ambiguous=false;}}},
             TransferReset=>{if !self.db.session.transfer.busy{let serial=self.db.session.transfer.serial.wrapping_add(1);self.db.session.transfer=Default::default();self.db.session.transfer.serial=serial;self.offset=0;}},
             TogetherRhythmMenu=>{if self.db.session.together.joined(){self.db.session.together.rhythm_open=!self.db.session.together.rhythm_open;}}
             TogetherTastePreview=>self.together_taste_preview(),

@@ -1,5 +1,6 @@
 //! Device-local transfer: conservative metadata guards plus the trained v2 MLP.
 pub mod model;
+pub mod remote;
 use crate::{library::Track,search::key,offline::local};
 use serde::Deserialize;
 use serde_json::{Value,json};
@@ -16,8 +17,9 @@ pub struct Session{
  pub name:String,pub input:String,pub mode:Mode,pub neural:bool,pub initialized:bool,pub busy:bool,pub serial:u64,pub request_id:String,
  pub results:Vec<Match>,pub progress:usize,pub total:usize,pub worker:Option<Receiver<Update>>,pub cancel:Option<Arc<AtomicBool>>,
  pub message:String,pub commit:Option<Value>,pub saved:Option<String>,
+ pub remote:Option<remote::Batch>,pub attempted:HashSet<usize>,pub manual:Option<usize>,pub options:Vec<Track>,
 }
-pub enum Update{Progress(usize,usize),Done(Vec<Match>),Error(String)}
+pub enum Update{Progress(usize,usize),Done(Vec<Match>),Error(String),Remote(usize,Match,bool)}
 #[derive(Deserialize)]
 pub struct Catalog{pub schema:u8,pub revision:String,pub full:bool,pub tracks:Vec<Track>}
 #[derive(Deserialize)]
