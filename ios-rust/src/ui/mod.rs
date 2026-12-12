@@ -18,6 +18,8 @@ pub enum Page {
     Themes,
     Timer,
     Menu,
+    Services,
+    Widgets,
     Likes,
     Lists,
     Editor(Option<String>, bool),
@@ -64,6 +66,8 @@ impl Page {
             || matches!(
                 self,
                 Account
+                    | Services
+                    | Widgets
                     | Devices
                     | Support
                     | Premium
@@ -90,6 +94,7 @@ impl Page {
                     | Queue
             )
     }
+    pub fn overlay(&self)->bool { self.settings() || *self==Self::Services }
     pub fn is_player(&self) -> bool {
         matches!(self, Self::Full | Self::Karaoke)
     }
@@ -420,18 +425,9 @@ impl Draw<'_> {
         }
         if matches!(self.m.page, Home | Search) {
             self.logo(y);
-            for (x, name, action, title) in [
-                (w - 108., "gearshape", Go(Menu), "Настройки"),
-                (w - 58., "person.crop.circle", Go(Account), "Профиль"),
-            ] {
-                self.panel([x + 2., y + 2., 40., 40.], 20., GLASS, 0xffffff14);
-                if matches!(action, Go(Account)) && self.m.db.avatar.is_some() {
-                    self.node([x + 2., y + 2., 40., 40.], Item::Avatar);
-                    self.tap([x, y, 44., 44.], action, title);
-                } else {
-                    self.icon([x, y, 44., 44.], name, 21., WHITE, action, title)
-                }
-            }
+            let x=w-64.;
+            self.node([x,y,44.,44.],Item::Avatar);
+            self.tap([x,y,44.,44.],Go(Account),"Профиль");
         } else if self.m.page.is_player() {
             self.panel([20., y, 44., 44.], 22., GLASS, 0xffffff20);
             self.icon(
@@ -489,6 +485,8 @@ impl Draw<'_> {
                 Lyrics(_) => "Текст песни",
                 Add(_) => "В плейлист",
                 Account => "Профиль",
+                Widgets => "Виджеты",
+                Services => "",
                 Devices => "Устройства и семья",
                 Support => "Поддержка",
                 Premium => "Nightwell Premium",
@@ -557,6 +555,10 @@ impl Draw<'_> {
                 self.icon([w - 60., y, 44., 44.], "xmark", 18., WHITE, Back, "Закрыть");
                 return;
             }
+            if *self.m.page==Services {
+                self.panel([w/2.-28.,y-4.,56.,4.],2.,0xffffff66,0);
+                return;
+            }
             if self.m.page.settings() {
                 let x = if *self.m.page == Menu {
                     20.
@@ -602,7 +604,7 @@ impl Draw<'_> {
             }
             if matches!(
                 self.m.page,
-                Account | Daily | Artists | Smart | Timer | Identity
+                Account | Widgets | Daily | Artists | Smart | Timer | Identity
             ) {
                 if w < 390. && !matches!(self.m.page, Account | Daily) {
                     self.text([18., y, w - 128., 44.], title, 18., 0.3, WHITE);
@@ -617,7 +619,7 @@ impl Draw<'_> {
             }
             if *self.m.page == Library {
                 self.icon(
-                    [10., y, 44., 44.],
+                    [18., y, 44., 44.],
                     "gearshape",
                     21.,
                     WHITE,
@@ -665,12 +667,12 @@ impl Draw<'_> {
                 );
             } else if *self.m.page == Library {
                 self.icon(
-                    [w - 54., y, 44., 44.],
-                    "person.crop.circle",
-                    22.,
+                    [w - 64., y, 44., 44.],
+                    "line.3.horizontal",
+                    24.,
                     WHITE,
-                    Go(Account),
-                    "Профиль",
+                    Go(Services),
+                    "Меню",
                 );
             } else if !self.m.page.modal() {
                 self.icon(
@@ -678,7 +680,7 @@ impl Draw<'_> {
                     "line.3.horizontal",
                     21.,
                     WHITE,
-                    Go(Menu),
+                    Go(Services),
                     "Меню",
                 )
             }
@@ -787,10 +789,20 @@ pub fn track_names(db: &MusicDb, id: &str) -> (String, String) {
         artist.into(),
     )
 }
+pub fn overlay_frame(page:&Page,width:f64,height:f64,top:f64,bottom:f64)->Option<Frame>{
+ if !page.overlay(){return None;}
+ let compact=height<510.;let w=(width-if *page==Services{16.}else{40.}).min(660.);let x=(width-w)/2.;
+ let y=if compact{top+8.}else if *page==Services{height*0.47}else{top+64.};
+ let end=if *page==Services{height-8.}else if compact{height-bottom-8.}else{height-bottom-70.};
+ Some([x,y,w,(end-y).max(100.)])
+}
 pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> Scene {
     let compact = height < 510.;
-    let w = width.min(700.);
-    let x = (width - w) / 2.;
+    let overlay=overlay_frame(m.page,width,height,top,bottom);
+    let w=overlay.map_or(width.min(700.),|f|f[2]);
+    let x=(width-w)/2.;
+    let top=overlay.map_or(top,|f|f[1]+12.);
+    let bottom=overlay.map_or(bottom,|f|height-f[1]-f[3]+12.);
     let mut d = Draw {
         m,
         n: vec![],
@@ -818,7 +830,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
     let start = top
         + if !m.signed_in {
             0.
-        } else if compact {
+        } else if *m.page==Services {20.} else if compact {
             46.
         } else {
             56.

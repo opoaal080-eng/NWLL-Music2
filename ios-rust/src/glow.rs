@@ -90,8 +90,35 @@ pub fn lights(place:Placement,w:f64,h:f64,phase:f64,strength:f64,reduced:bool)->
  }
  out
 }
+/// Procedural RGBA light field: explicit source-over compositing, independent of
+/// platform gradient-layer behavior. Opaque background is not part of the field.
+pub fn raster(p:Palette,place:Placement,w:f64,h:f64,phase:f64,strength:f64,reduced:bool,nx:usize,ny:usize)->Vec<u8>{
+ let lights=lights(place,w,h,phase,strength,reduced);
+ let mut out=vec![0;nx*ny*4];
+ for y in 0..ny{for x in 0..nx{
+  let px=(x as f64+0.5)*w/nx as f64;let py=(y as f64+0.5)*h/ny as f64;
+  let(mut r,mut g,mut b,mut a)=(0.,0.,0.,0.);
+  for l in &lights{
+   let d=(px-l.x).hypot(py-l.y)/l.radius;
+   if d>=1.{continue;}
+   let mut fall=0.;
+   for seg in STOPS.windows(2){let(x0,y0)=seg[0];let(x1,y1)=seg[1];if d>=x0&&d<=x1{fall=y0+(y1-y0)*(d-x0)/(x1-x0);break;}}
+   let alpha=(fall*l.opacity).clamp(0.,1.);let c=if l.alternate{p.secondary}else{p.primary};
+   r=c.0*alpha+r*(1.-alpha);g=c.1*alpha+g*(1.-alpha);b=c.2*alpha+b*(1.-alpha);a=alpha+a*(1.-alpha);
+  }
+  let i=(y*nx+x)*4;
+  for(j,v)in [r,g,b,a].into_iter().enumerate(){out[i+j]=(v.clamp(0.,1.)*255.).round() as u8;}
+ }}
+ out
+}
 #[cfg(test)]
 mod tests{
+ #[test]fn procedural_field_is_visible_and_color_accurate(){
+  let p=Palette{primary:Rgb(0.9,0.07,0.04),secondary:Rgb(0.6,0.04,0.02)};
+  let v=raster(p,Placement::FullScreen,390.,844.,0.,1.8,true,40,86);
+  assert!(v.chunks_exact(4).all(|c|c[3]>8&&c[0]>c[2]));
+  assert!(v.chunks_exact(4).any(|c|c[0]>80));
+ }
  use super::*;
  #[test]fn cover_colors_not_fixed(){
   for p in [[200,30,20,255],[20,30,200,255],[120,120,120,255]]{

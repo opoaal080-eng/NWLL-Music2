@@ -58,6 +58,7 @@ struct App {
     window: Owned,
     root: Owned,
     scroll: Option<Owned>,
+    overlay_backdrop: Option<Owned>,
     visible: Option<(Page, usize, Obj)>,
     positions: std::collections::HashMap<(Page, usize), f64>,
     sleep_until: Option<Instant>,
@@ -381,6 +382,7 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             window,
             root,
             scroll: None,
+            overlay_backdrop: None,
             visible: None,
             positions: Default::default(),
             sleep_until: None,
@@ -475,6 +477,7 @@ impl App {
         self.autoplay_wave = false;
         self.art = Default::default();
         self.edge = Default::default();
+        self.overlay_backdrop=None;
         self.files = Default::default();
         self.visible = None;
         self.sleep_until = None;

@@ -19,6 +19,7 @@ struct Slot {
     filled: bool,
 }
 impl Artwork {
+    pub(super) fn displayed_image(&self,id:&str)->Option<Obj>{self.cache.get(&(id.to_owned(),false)).or_else(||self.cache.get(&(id.to_owned(),true))).map(|img|Retained::as_ptr(img) as Obj)}
     pub fn len(&self) -> usize {
         self.slots.len()
     }
@@ -152,5 +153,6 @@ impl App {
             self.art.failed.insert(id.into(), Instant::now());
         }
         self.art.pending.remove(id);
+        if self.db.queue.current()==Some(id){self.update_edge_glow();}
     }
 }

@@ -341,6 +341,8 @@ impl Draw<'_> {
     pub(super) fn body(&mut self) {
         match self.m.page {
             Account => return self.auth(),
+            Services => return self.services(),
+            Widgets => {self.heading("Виджеты");self.caption("В этой Rust-сборке расширение WidgetKit ещё не подключено.");return;},
             Home => return self.home(),
             Library => return self.library(),
             Full | Karaoke => return self.full(),

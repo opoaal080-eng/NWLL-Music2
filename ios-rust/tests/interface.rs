@@ -409,6 +409,14 @@ fn overview_uses_daily_and_saved_artists_only() {
         .any(|(_, i)| matches!(i,Item::Tap(Action::SaveSelection(id),_) if id=="d")));
 }
 #[test]
+fn swift_navigation_matches_reference(){
+ let h=build(Page::Home,393.,852.,63.,34.);assert!(!h.fixed.iter().any(|(_,i)|matches!(i,Item::Tap(Action::Go(Page::Menu),_))));
+ assert!(h.fixed.iter().any(|(f,i)|f[0]>300.&&matches!(i,Item::Tap(Action::Go(Page::Account),_))));
+ let l=build(Page::Library,393.,852.,63.,34.);assert!(l.fixed.iter().any(|(f,i)|f[0]<50.&&matches!(i,Item::Tap(Action::Go(Page::Menu),_))));assert!(l.fixed.iter().any(|(f,i)|f[0]>300.&&matches!(i,Item::Tap(Action::Go(Page::Services),_))));
+ let s=build(Page::Services,393.,852.,63.,34.);assert!(s.viewport[1]>400.);for p in [Page::Together,Page::Transfer,Page::Support]{assert!(s.content.iter().any(|(_,i)|matches!(i,Item::Tap(Action::Go(q),_) if q==&p)));}
+ let p=build(Page::Account,393.,852.,63.,34.);assert!(!p.content.iter().any(|(_,i)|matches!(i,Item::Tap(Action::Go(Page::Transfer|Page::Together|Page::Support),_))));
+}
+#[test]
 fn fullscreen_profile_and_settings_have_no_dock() {
     let settings = build(Page::Menu, 393., 852., 63., 34.);
     let pages: Vec<_> = settings

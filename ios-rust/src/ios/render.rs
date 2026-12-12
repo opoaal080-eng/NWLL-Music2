@@ -375,7 +375,7 @@ impl App {
         self.edge.detach();
         if theme!=Theme::Terminal&&!neutral&&current.is_some()&&!self.account.is_empty(){
             let placement=if self.page.is_player(){Placement::Bottom}else if self.page==Page::Home{Placement::FullScreen}else{Placement::Top};
-            self.edge.attach(parent,f,placement,if theme==Theme::Winter{0.67}else{1.});
+            self.edge.attach(parent,f,placement,if theme==Theme::Winter{1.15}else{1.8});
             self.edge.update(current,&self.dir);
         }
         if theme==Theme::Winter{
@@ -417,6 +417,7 @@ impl App {
                         (parent, f)
                     };
                     let v = label(p, local, size, weight, c, center as isize);
+                    if s.contains('\n') || self.page.settings() && f[3]>=34. && size<=15. {let _:()=msg_send![v,setNumberOfLines:0isize];}
                     if self.db.theme == Theme::Terminal {
                         let font: Obj =
                             msg_send![class!(UIFont),monospacedSystemFontOfSize:size,weight:weight];
@@ -1003,6 +1004,14 @@ impl App {
             scene.ambient,
             scene.background.as_deref(),
         );
+        if matches!(self.page,Page::Library|Page::Home|Page::Search){self.overlay_backdrop=None;}
+        if let Some(frame)=ui::overlay_frame(&self.page,w,h,top,bottom){
+            if self.overlay_backdrop.is_none(){if let Some(old)=&self.scroll{let snapshot:Option<Owned>=msg_send![&**old,snapshotViewAfterScreenUpdates:false];self.overlay_backdrop=snapshot;}}
+            if let Some(snapshot)=&self.overlay_backdrop{let _:()=msg_send![&**snapshot,setFrame:bounds];let _:()=msg_send![&**snapshot,setUserInteractionEnabled:false];let _:()=msg_send![parent,addSubview:&**snapshot];}
+            let veil=add(parent,msg_send![class!(UIButton),new],[0.,0.,w,h]);let _:()=msg_send![veil,setBackgroundColor:color(if self.page==Page::Services{0x00000088}else{0x00000038})];let i=self.buttons.len();self.buttons.push(if self.page.settings(){Action::CloseSettings}else{Action::Back});let _:()=msg_send![veil,setTag:i as isize];let _:()=msg_send![veil,addTarget:self.delegate,action:sel!(tap:),forControlEvents:64usize];
+            let card=add(parent,msg_send![class!(UIView),new],frame);style(card,32.,0x171719dd,0xffffff42);
+            let effect:Obj=msg_send![class!(UIBlurEffect),effectWithStyle:14isize];let raw:Obj=msg_send![class!(UIVisualEffectView),alloc];let blur:Owned=Retained::from_raw(msg_send![raw,initWithEffect:effect]).unwrap();let bv=add(card,blur,[0.,0.,frame[2],frame[3]]);let _:()=msg_send![bv,setUserInteractionEnabled:false];
+        }
         let s = if self.page.is_player() {
             add(parent, msg_send![class!(UIView), new], scene.viewport)
         } else {
@@ -1065,6 +1074,7 @@ impl App {
         self.progress();
         self.sleep_clock();
         self.load_art();
+        self.update_edge_glow();
         self.now_playing();
     }
 }

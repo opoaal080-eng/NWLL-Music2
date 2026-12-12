@@ -238,7 +238,7 @@ impl Draw<'_> {
                 }
                 self.center(
                     [14., self.y + 18., w - 28., 22.],
-                    "Nightwell Music 1.3.11 (125)",
+                    "Nightwell Music 1.3.11 (126)",
                     12.,
                     0.12,
                     DIM,
@@ -315,22 +315,39 @@ impl Draw<'_> {
             }
             _ => {
                 self.heading("Nightwell Music");
-                self.caption("Nightwell Music 1.3.11 (125) · Rust · iOS 17+");
+                self.caption("Nightwell Music 1.3.11 (126) · Rust · iOS 17+");
             }
         }
+    }
+    fn glass_row(&mut self,icon:&'static str,title:&str,action:Action,height:f64){
+        let y=self.y;let w=self.w;let f=[18.,y,w-36.,height];
+        self.panel(f,18.,0xffffff26,0xffffff38);
+        self.symbol([32.,y,32.,height],icon,20.,WHITE);
+        self.text([70.,y+4.,w-120.,height-8.],title,15.,0.22,WHITE);
+        if !matches!(action,Logout){self.symbol([w-48.,y,23.,height],"chevron.right",15.,SOFT);}
+        self.tap(f,action,title);self.y+=height+10.;
+    }
+    pub(super) fn services(&mut self){
+        let w=self.w;let y=self.y;
+        self.symbol([18.,y,32.,36.],"wifi",20.,if self.m.connected{0x52ed88ff}else{DIM});
+        self.text([52.,y,w-72.,36.],if self.m.connected{"API доступен. Подключено"}else{"Нет подключения к API"},14.,0.2,SOFT);
+        self.y+=48.;
+        self.glass_row("person.2.wave.2","Слушать вместе",Go(Together),48.);
+        self.glass_row("square.and.arrow.down","Перенос плейлистов",Go(Transfer),48.);
+        self.glass_row("envelope","Обращения и поддержка",Go(Support),48.);
     }
     pub(super) fn profile(&mut self) {
         let w = self.w;
         let y = self.y + 8.;
-        self.panel([18., y, w - 36., 246.], 25., PANEL, 0xffffff22);
+        self.panel([18., y, w - 36., 226.], 25., 0xffffff26, 0xffffff38);
         self.symbol([34., y + 12., 25., 26.], "person.crop.circle", 19., WHITE);
         self.text([68., y + 12., w - 110., 26.], "Профиль", 18., 0.3, WHITE);
         self.node([35., y + 50., 58., 58.], Item::Avatar);
-        let f = [105., y + 56., (w - 140.).min(193.), 46.];
+        let f = [105., y + 56., (w - 140.).min(193.), 36.];
         self.panel(f, 15., GLASS, 0xffffff1c);
-        self.symbol([110., y + 56., 31., 46.], "photo.badge.plus", 16., WHITE);
+        self.symbol([110., y + 56., 31., 36.], "photo.badge.plus", 16., WHITE);
         self.text(
-            [145., y + 56., f[2] - 46., 46.],
+            [145., y + 56., f[2] - 46., 36.],
             "Изменить аватар",
             14.,
             0.2,
@@ -346,26 +363,17 @@ impl Draw<'_> {
                 false,
             ),
         );
-        let f = [35., y + 181., 152., 46.];
+        let f = [35., y + 174., 152., 36.];
         self.panel(f, 15., GLASS, 0xffffff18);
         self.center(f, "Сохранить ник", 15., 0.3, WHITE);
         self.tap(f, SaveNickname, "Сохранить ник");
-        self.y = y + 256.;
-        self.entry("square.and.arrow.down", "Перенос плейлистов", "", Go(Transfer));
-        self.entry("person.2.wave.2", "Слушать вместе", "", Go(Together));
-        self.entry("person.2", "Устройства и семья", "", Go(Devices));
-        self.entry("chart.bar", "Music Identity", "", Go(Identity));
-        self.entry("star", "Nightwell Premium", "", Go(Premium));
-        self.entry("bubble.left.and.bubble.right", "Поддержка", "", Go(Support));
-        if !self.m.busy {
-            self.entry(
-                "rectangle.portrait.and.arrow.right",
-                "Выйти из аккаунта",
-                "",
-                Logout,
-            )
-        }
-        self.caption(self.m.email);
+        self.y=y+236.;
+        self.glass_row("person.2","Устройства и семья",Go(Devices),44.);
+        self.glass_row("square.grid.2x2","Виджеты",Go(Widgets),44.);
+        self.glass_row("chart.bar","Music Identity",Go(Identity),44.);
+        let active=self.m.db.session.browse.premium_until.max(self.m.db.session.browse.family_until)>std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        self.glass_row("star.fill",if active{"Nightwell Premium ·\nПодписка активна"}else{"Nightwell Premium"},Go(Premium),62.);
+        if !self.m.busy{self.glass_row("rectangle.portrait.and.arrow.right","Выйти из аккаунта",Logout,44.);}
     }
     pub(super) fn account_details(&mut self) {
         let db = self.m.db;
