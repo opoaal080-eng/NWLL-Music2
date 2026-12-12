@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 struct TrackSoundProfile: Codable, Equatable {
     var enabled = false
@@ -44,7 +47,13 @@ struct TrackMoment: Codable, Identifiable, Equatable {
     var name: String
     var start: Double
     var end: Double
-    var valid: Bool { start.isFinite && end.isFinite && start >= 0 && end - start >= 1 }
+    var valid: Bool {
+        #if NW_RUST_CORE
+        return nw_moment_valid(start, end)
+        #else
+        return start.isFinite && end.isFinite && start >= 0 && end - start >= 1
+        #endif
+    }
 }
 
 enum TrackPersonalization {
@@ -110,6 +119,28 @@ enum ListeningLibrary {
     static func ranked(_ entries: [MusicIdentityEntry], days: Int?, now: Date = Date(),
                        calendar: Calendar = .current) -> [MusicIdentityEntry] {
         let start = days.flatMap { calendar.date(byAdding: .day, value: 1 - max(1, $0), to: calendar.startOfDay(for: now)) }
+        #if NW_RUST_CORE
+        var tokens = RustLogicTokens(Array(Set(entries.map(\.trackID) + entries.map(\.id))).sorted())
+        let rows = entries.enumerated().map { entry -> NWListeningRow in
+            let item = entry.element
+            return NWListeningRow(track: tokens.token(item.trackID), id: tokens.token(item.id),
+                day: item.day.timeIntervalSince1970, latest: (item.lastPlayed ?? item.day).timeIntervalSince1970,
+                seconds: item.seconds, plays: Int64(item.plays), offset: entry.offset)
+        }
+        var result = [NWListeningRow](repeating: NWListeningRow(), count: rows.count)
+        let count = rows.withUnsafeBufferPointer { input in
+            result.withUnsafeMutableBufferPointer { output in
+                nw_listening_rank(input.baseAddress, input.count, start?.timeIntervalSince1970 ?? 0,
+                    start != nil, now.timeIntervalSince1970, output.baseAddress, output.count)
+            }
+        }
+        return result.prefix(count).map { row in
+            var item = entries[row.offset]
+            item.seconds = row.seconds
+            item.plays = Int(row.plays)
+            return item
+        }
+        #else
         let eligible = entries.filter { entry in
             entry.seconds.isFinite && entry.seconds > 0 &&
             entry.day <= now && (start.map { entry.day >= $0 } ?? true)
@@ -125,6 +156,7 @@ enum ListeningLibrary {
             if $0.plays != $1.plays { return $0.plays > $1.plays }
             return $0.trackID < $1.trackID
         }
+        #endif
     }
 
     static func matches(_ item: MusicIdentityEntry, query: String) -> Bool {

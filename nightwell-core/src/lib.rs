@@ -1,3 +1,4 @@
+mod history;
 mod neural;
 mod neural_weights;
 mod rhythm;

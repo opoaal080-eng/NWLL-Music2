@@ -81,6 +81,15 @@ size_t nw_rhythm_rank(const NWRhythmRow *rows, size_t count, size_t limit, size_
 int64_t nw_skip_next(int64_t count, double previous, double now, bool exists);
 bool nw_skip_blocked(int64_t count, double previous, double now);
 
+typedef struct NWListeningRow {
+    uint64_t track, id;
+    double day, latest, seconds;
+    int64_t plays;
+    size_t offset;
+} NWListeningRow;
+size_t nw_listening_rank(const NWListeningRow *rows, size_t count, double start, bool has_start, double now, NWListeningRow *out, size_t capacity);
+bool nw_moment_valid(double start, double end);
+
 #ifdef __cplusplus
 }
 #endif

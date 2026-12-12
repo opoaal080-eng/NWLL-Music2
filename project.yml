@@ -19,6 +19,7 @@ targets:
         embed: true
       - framework: build-core/NightwellCore.xcframework
         embed: false
+      - sdk: libsqlite3.tbd
     info:
       path: NightwellMusic/Info.plist
       properties:
