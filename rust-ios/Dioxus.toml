@@ -1,7 +1,0 @@
-[application]
-name = "Nightwell Music Rust"
-default_platform = "ios"
-
-[bundle]
-identifier = "fun.nightwell.music.rust"
-publisher = "Nightwell Studio"

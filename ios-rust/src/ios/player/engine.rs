@@ -1,0 +1,192 @@
+//! The main thread owns the graph. Every scheduled segment has a separate
+//! completion flag, since stopping a node can deliver an old completion.
+use super::*;
+use crate::{
+    dsp::SoundProfile,
+    personal::{frames, BANDS},
+};
+use objc2::encode::{Encode, Encoding};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
+#[repr(C)]
+struct Component {
+    kind: u32,
+    subtype: u32,
+    vendor: u32,
+    flags: u32,
+    mask: u32,
+}
+// SAFETY: AudioComponentDescription consists of five UInt32 fields in C order.
+unsafe impl Encode for Component {
+    const ENCODING: Encoding =
+        Encoding::Struct("AudioComponentDescription", &[const { Encoding::UInt }; 5]);
+}
+
+pub(super) struct Engine {
+    graph: Owned,
+    node: Owned,
+    file: Owned,
+    effects: Vec<Owned>,
+    rate: f64,
+    length: i64,
+    offset: f64,
+    paused: Option<f64>,
+    done: Arc<AtomicBool>,
+}
+impl Engine {
+    pub unsafe fn new(path: &Path, s: SoundProfile) -> Option<Self> {
+        let url: Obj = msg_send![class!(NSURL),fileURLWithPath:&*ns(&path.to_string_lossy())];
+        let raw: Obj = msg_send![class!(AVAudioFile), alloc];
+        let file: Owned =
+            Retained::from_raw(msg_send![raw,initForReading:url,error:null_mut::<Obj>()])?;
+        let format: Obj = msg_send![&*file, processingFormat];
+        if format.is_null() {
+            return None;
+        }
+        let length: i64 = msg_send![&*file, length];
+        let rate: f64 = msg_send![format, sampleRate];
+        let channels: u32 = msg_send![format, channelCount];
+        frames(rate, length, 0., None)?;
+        if !(1..=2).contains(&channels) {
+            return None;
+        }
+        let graph: Owned = msg_send![class!(AVAudioEngine), new];
+        let node: Owned = msg_send![class!(AVAudioPlayerNode), new];
+        let _: () = msg_send![&*graph,attachNode:&*node];
+        let mixer: Obj = msg_send![&*graph, mainMixerNode];
+        let output: Obj = msg_send![&*graph, outputNode];
+        let output_format: Obj = msg_send![output,outputFormatForBus:0usize];
+        let hz: f64 = msg_send![output_format, sampleRate];
+        let count: u32 = msg_send![output_format, channelCount];
+        if hz <= 0. || count == 0 {
+            return None;
+        }
+        let _: () = msg_send![mixer,setOutputVolume:s.volume as f32];
+        let raw: Obj = msg_send![class!(AVAudioUnitEQ), alloc];
+        let eq: Owned = Retained::from_raw(msg_send![raw,initWithNumberOfBands:BANDS.len()])?;
+        let bands: Obj = msg_send![&*eq, bands];
+        for (i, hz) in BANDS.into_iter().enumerate() {
+            let band: Obj = msg_send![bands,objectAtIndex:i];
+            let _: () = msg_send![band,setFilterType:0isize];
+            let _: () = msg_send![band,setFrequency:hz.min(rate*0.45) as f32];
+            let _: () = msg_send![band,setBandwidth:2f32];
+            let _: () = msg_send![band,setGain:s.bands[i] as f32];
+            let _: () = msg_send![band,setBypass:false];
+        }
+        let mut effects = vec![eq];
+        if s.pitch != 0. || s.speed != 1. {
+            let pitch: Owned = msg_send![class!(AVAudioUnitTimePitch), new];
+            let _: () = msg_send![&*pitch,setRate:s.speed as f32];
+            let _: () = msg_send![&*pitch,setPitch:(s.pitch*100.) as f32];
+            effects.push(pitch);
+        }
+        if let Some(depth) = s.acoustic_mix.filter(|d| *d > 0.) {
+            let room: Owned = msg_send![class!(AVAudioUnitReverb), new];
+            let _: () = msg_send![&*room,loadFactoryPreset:8isize];
+            let _: () = msg_send![&*room,setWetDryMix:depth as f32];
+            effects.push(room);
+        }
+        let desc = Component {
+            kind: u32::from_be_bytes(*b"aufx"),
+            subtype: u32::from_be_bytes(*b"lmtr"),
+            vendor: u32::from_be_bytes(*b"appl"),
+            flags: 0,
+            mask: 0,
+        };
+        let raw: Obj = msg_send![class!(AVAudioUnitEffect), alloc];
+        effects.push(Retained::from_raw(
+            msg_send![raw,initWithAudioComponentDescription:desc],
+        )?);
+        let mut from = &*node;
+        for unit in &effects {
+            let _: () = msg_send![&*graph,attachNode:&**unit];
+            let _: () = msg_send![&*graph,connect:from,to:&**unit,format:format];
+            from = unit;
+        }
+        let _: () = msg_send![&*graph,connect:from,to:mixer,format:format];
+        Some(Self {
+            graph,
+            node,
+            file,
+            effects,
+            rate,
+            length,
+            offset: 0.,
+            paused: None,
+            done: Arc::default(),
+        })
+    }
+    pub fn duration(&self) -> f64 {
+        self.length as f64 / self.rate
+    }
+    pub fn ended(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+    pub unsafe fn running(&self) -> bool {
+        msg_send![&*self.graph, isRunning]
+    }
+    pub unsafe fn position(&self) -> f64 {
+        if let Some(t) = self.paused {
+            return t;
+        }
+        let t: Obj = msg_send![&*self.node, lastRenderTime];
+        if t.is_null() {
+            return self.offset;
+        }
+        let time: Obj = msg_send![&*self.node,playerTimeForNodeTime:t];
+        if time.is_null() {
+            return self.offset;
+        }
+        let sample: i64 = msg_send![time, sampleTime];
+        let rate: f64 = msg_send![time, sampleRate];
+        if rate > 0. {
+            (self.offset + sample.max(0) as f64 / rate).min(self.duration())
+        } else {
+            self.offset
+        }
+    }
+    pub unsafe fn seek(&mut self, position: f64, end: Option<f64>, playing: bool) -> bool {
+        let Some((frame, count)) = frames(self.rate, self.length, position, end) else {
+            return false;
+        };
+        let _: () = msg_send![&*self.node, stop];
+        for unit in &self.effects {
+            let _: () = msg_send![&**unit, reset];
+        }
+        self.done = Arc::default();
+        let done = self.done.clone();
+        let cb = block2::RcBlock::new(move |_: isize| done.store(true, Ordering::Release));
+        self.offset = frame as f64 / self.rate;
+        self.paused = Some(self.offset);
+        let _: () = msg_send![&*self.node,scheduleSegment:&*self.file,startingFrame:frame,frameCount:count,atTime:null_mut::<AnyObject>(),completionCallbackType:2isize,completionHandler:&*cb];
+        !playing || self.play()
+    }
+    pub unsafe fn play(&mut self) -> bool {
+        if !self.running() {
+            let _: () = msg_send![&*self.graph, prepare];
+            let ok: bool = msg_send![&*self.graph,startAndReturnError:null_mut::<Obj>()];
+            if !ok {
+                return false;
+            }
+        }
+        let _: () = msg_send![&*self.node, play];
+        self.paused = None;
+        true
+    }
+    pub unsafe fn pause(&mut self) {
+        self.paused = Some(self.position());
+        let _: () = msg_send![&*self.node, pause];
+        let _: () = msg_send![&*self.graph, pause];
+    }
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        unsafe {
+            let _: () = msg_send![&*self.node, stop];
+            let _: () = msg_send![&*self.graph, stop];
+        }
+    }
+}

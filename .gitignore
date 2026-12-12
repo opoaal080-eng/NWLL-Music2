@@ -12,3 +12,5 @@ __pycache__/
 # Reproducible Rust artifacts
 /build-core/
 /nightwell-core/target/
+/ios-rust/target/
+/ios-rust/NightwellRust.xcodeproj/
