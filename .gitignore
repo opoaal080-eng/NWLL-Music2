@@ -8,3 +8,7 @@ windows/client/ai/
 
 __pycache__/
 *.pyc
+
+# Reproducible Rust artifacts
+/build-core/
+/nightwell-core/target/

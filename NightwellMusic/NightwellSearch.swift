@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 /// Search is permissive about typography, but ranks literal recording identities
 /// ahead of ownership, partial words and approximate matches.
@@ -85,6 +88,48 @@ enum NightwellSearch {
         }
     }
 
+    // The Rust ABI receives only fixed-width numeric keys. Swift remains responsible
+    // for Unicode normalization, recording identity and provider behavior.
+    struct RankingKey: Equatable {
+        let score: Int
+        let provider: Int
+        let owned: Bool
+        let offset: Int
+    }
+
+    static var rustRankingAvailable: Bool {
+        #if NW_RUST_CORE
+        return nw_core_abi_version() == 1
+        #else
+        return false
+        #endif
+    }
+
+    static func rankedOffsets(_ keys: [RankingKey], limit: Int, preferRust: Bool = true) -> [Int] {
+        let count = min(max(0, limit), keys.count)
+        guard count > 0 else { return [] }
+        #if NW_RUST_CORE
+        if preferRust && rustRankingAvailable {
+            var rows = keys.map {
+                NWSearchRank(score: Int64($0.score), provider: Int64($0.provider),
+                             owned: $0.owned ? 1 : 0, offset: UInt64($0.offset))
+            }
+            let written = rows.withUnsafeMutableBufferPointer {
+                nw_search_top_k($0.baseAddress, $0.count, count)
+            }
+            if written == count {
+                return rows.prefix(count).map { Int($0.offset) }
+            }
+        }
+        #endif
+        return keys.sorted {
+            if $0.score != $1.score { return $0.score > $1.score }
+            if $0.provider != $1.provider { return $0.provider < $1.provider }
+            if $0.owned != $1.owned { return $0.owned }
+            return $0.offset < $1.offset
+        }.prefix(count).map(\.offset)
+    }
+
     static func ordered<T>(_ values: [T], query: String, priorityIDs: Set<String> = [],
                            providerRanks: [String: Int] = [:],
                            limit: Int = 140, localOnly: Bool = false,
@@ -92,7 +137,7 @@ enum NightwellSearch {
         let wanted = Query(query)
         var seen = Set<String>()
         // Compute each expensive score once, never inside the sort comparator.
-        var ranked: [(value:T,score:Int,provider:Int,owned:Bool,offset:Int)] = []
+        var ranked: [RankingKey] = []
         for (offset,value) in values.enumerated() {
             if offset % 64 == 0 && Task.isCancelled { return [] }
             let identity = id(value)
@@ -100,15 +145,14 @@ enum NightwellSearch {
             let score = wanted.score(title:title(value),artist:artist(value))
             // A broad secondary query must not display unrelated tracks.
             if score > 0 {
-                ranked.append((value,score,providerRanks[identity] ?? Int.max,priorityIDs.contains(identity),offset))
+                ranked.append(RankingKey(score: score, provider: providerRanks[identity] ?? Int.max,
+                                         owned: priorityIDs.contains(identity), offset: offset))
             }
         }
-        return ranked.sorted {
-            if $0.score != $1.score { return $0.score > $1.score }
-            if $0.provider != $1.provider { return $0.provider < $1.provider }
-            if $0.owned != $1.owned { return $0.owned }
-            return $0.offset < $1.offset
-        }.prefix(max(0,limit)).map(\.value)
+        guard !Task.isCancelled else { return [] }
+        let offsets = rankedOffsets(ranked, limit: limit)
+        guard !Task.isCancelled else { return [] }
+        return offsets.map { values[$0] }
     }
 
     /// Keep source snapshots and spelling variants in one result pool.

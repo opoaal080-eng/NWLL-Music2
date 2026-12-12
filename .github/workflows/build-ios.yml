@@ -10,6 +10,8 @@ on:
       - 'source/NightwellMusic/**'
       - 'NativeTests/**'
       - 'project.yml'
+      - 'nightwell-core/**'
+      - 'scripts/build-nightwell-core-ios.sh'
       - 'scripts/verify-native-source.py'
       - 'scripts/test-*.swift'
       - 'scripts/fixtures/**'
@@ -26,6 +28,8 @@ on:
       - 'source/NightwellMusic/**'
       - 'NativeTests/**'
       - 'project.yml'
+      - 'nightwell-core/**'
+      - 'scripts/build-nightwell-core-ios.sh'
       - 'scripts/verify-native-source.py'
       - 'scripts/test-*.swift'
       - 'scripts/fixtures/**'
@@ -103,6 +107,8 @@ jobs:
           /tmp/nw-artist-test
           swiftc NightwellMusic/TransferSimilarity.swift NightwellMusic/TransferPreparation.swift NightwellMusic/DeviceTransferMatcher.swift scripts/test-device-transfer-match.swift -o /tmp/nw-transfer-test
           /tmp/nw-transfer-test
+      - name: Build and verify Nightwell Rust core
+        run: bash scripts/build-nightwell-core-ios.sh
       - name: Generate project
         run: |
           python3 scripts/configure-ios-variant.py --variant "$NW_IOS_VARIANT"
@@ -173,6 +179,8 @@ jobs:
           version, developer = max(candidates)
           subprocess.run(['sudo', 'xcode-select', '-s', developer], check=True)
           PYCODE
+      - name: Build and verify Nightwell Rust core
+        run: bash scripts/build-nightwell-core-ios.sh
       - name: Generate project
         run: xcodegen generate
       - name: Open artist profile and collapse search
@@ -184,7 +192,7 @@ jobs:
           print(phones[0]['udid'])
           PYCODE
           )"
-          xcodebuild -project NightwellMusic.xcodeproj -scheme NightwellMusic -configuration Debug -destination "platform=iOS Simulator,id=$NIGHTWELL_SIMULATOR_ID" -derivedDataPath build-presentation -resultBundlePath artist-presentation.xcresult -only-testing:NightwellMusicTests/ArtistProfilePresentationTests -only-testing:NightwellMusicTests/SearchPresentationTests -only-testing:NightwellMusicTests/LocalFirstCacheTests -only-testing:NightwellMusicTests/AudioStreamPrefetchTests -only-testing:NightwellMusicTests/NativeRegressionTests/testCoverRoundsAllFourCornersAsOneSurface -only-testing:NightwellMusicTests/NativeRegressionTests/testOfflineArtworkPersistsAndIsRemovedWithDownload -only-testing:NightwellMusicTests/NativeRegressionTests/testRoundedCoverCornersShowBackdropWithoutSecondaryArtworkWedges -only-testing:NightwellMusicTests/NativeRegressionTests/testOriginalArtworkPixelsRemainUntouchedInRenderedPlayer -only-testing:NightwellMusicTests/NowPlayingTransportTests/testTrackChangesDoNotCarryPreviousCoverOrLoseLateArtwork -only-testing:NightwellMusicTests/NowPlayingTransportTests/testLockScreenArtworkCacheProvidesCoverWithoutNetwork -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project NightwellMusic.xcodeproj -scheme NightwellMusic -configuration Debug -destination "platform=iOS Simulator,id=$NIGHTWELL_SIMULATOR_ID" -derivedDataPath build-presentation -resultBundlePath artist-presentation.xcresult -only-testing:NightwellMusicTests/ArtistProfilePresentationTests -only-testing:NightwellMusicTests/SearchPresentationTests -only-testing:NightwellMusicTests/NightwellCoreRankingTests -only-testing:NightwellMusicTests/LocalFirstCacheTests -only-testing:NightwellMusicTests/AudioStreamPrefetchTests -only-testing:NightwellMusicTests/NativeRegressionTests/testCoverRoundsAllFourCornersAsOneSurface -only-testing:NightwellMusicTests/NativeRegressionTests/testOfflineArtworkPersistsAndIsRemovedWithDownload -only-testing:NightwellMusicTests/NativeRegressionTests/testRoundedCoverCornersShowBackdropWithoutSecondaryArtworkWedges -only-testing:NightwellMusicTests/NativeRegressionTests/testOriginalArtworkPixelsRemainUntouchedInRenderedPlayer -only-testing:NightwellMusicTests/NowPlayingTransportTests/testTrackChangesDoNotCarryPreviousCoverOrLoseLateArtwork -only-testing:NightwellMusicTests/NowPlayingTransportTests/testLockScreenArtworkCacheProvidesCoverWithoutNetwork -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

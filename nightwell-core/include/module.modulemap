@@ -1,0 +1,4 @@
+module NightwellCore {
+    header "NightwellCore.h"
+    export *
+}
