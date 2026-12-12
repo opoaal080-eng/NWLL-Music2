@@ -23,6 +23,11 @@ enum RustOfflineFiles {
             nw_offline_copy(src, dst, Int64(expected))
         } }
     }
+    static func stage(_ source: URL, to staging: URL, expected: Int, consumeSource: Bool) -> Bool {
+        source.path.withCString { src in staging.path.withCString { dst in
+            nw_offline_stage(src, dst, Int64(expected), consumeSource)
+        } }
+    }
     static func remove(_ dir: URL, id: String) -> Bool {
         dir.path.withCString { path in id.withCString { nw_offline_remove(path, $0) } }
     }

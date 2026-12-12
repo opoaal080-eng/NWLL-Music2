@@ -438,7 +438,9 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
             return
         }
         do {
-            try OfflineStore.saveDownloadedFile(location, track: job.track, origin: job.origin, account: job.account)
+            // URLSession's delegate owns this temporary file. Move it into
+            // staging instead of copying every byte again on the serial queue.
+            try OfflineStore.saveDownloadedFile(location, track: job.track, origin: job.origin, account: job.account, consumeSource: true)
             // Keep cover art permanently with audio. Fetching it after the
             // network is lost is unreliable, so download it while this export
             // session still has connectivity. The player never waits for art.
@@ -453,7 +455,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
             // times, but do not loop on disk-full or other local I/O errors.
             if (error as? URLError)?.code == .cannotDecodeContentData,
                job.attempts < 3, scheduleRetry(downloadTask, reason: "Неполный аудиофайл") { return }
-            finish(downloadTask, success: false, reason: "Ошибка сохранения аудио")
+            finish(downloadTask, success: false, reason: "Ошибка сохранения аудио: \(error.localizedDescription)")
         }
     }
     // A connection may drop while the iPhone is locked or switches networks.

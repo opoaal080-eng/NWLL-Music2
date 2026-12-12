@@ -3958,9 +3958,15 @@ struct NightwellAccountDevicesResponse: Decodable {
         let owner = account.id
         do {
             let state: DownloadAccess = try await api.request("api/premium/me")
-            let family: AccountAccessStatus? = try? await api.request("/api/account/access")
+            // Personal Premium already grants access. Only query family
+            // entitlement if the first response did not grant it.
+            var allowed = state.premium
+            if !allowed {
+                let family: AccountAccessStatus? = try? await api.request("/api/account/access")
+                allowed = family?.premium == true
+            }
             guard self.account?.id == owner else { return }
-            guard state.premium || family?.premium == true else {
+            guard allowed else {
                 error = "Скачивание доступно с личным или семейным Premium."
                 return
             }
@@ -4014,14 +4020,25 @@ struct NightwellAccountDevicesResponse: Decodable {
         downloadedTrackIDs.contains(track.id)
     }
     func removeDownload(_ track: Track) async {
-        let owner = track._offline_account ?? account?.id ?? "device"
-        let server = origin
+        // A playback projection can carry an empty account string. Resolve
+        // the actual saved recording first, never treat an empty scope as a path.
+        let saved = downloadedByID[track.id] ?? damagedOffline.first(where: { $0.id == track.id })
+        let owner = [saved?._offline_account, track._offline_account, account?.id]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? "device"
+        let server = origin, generation = sessionGeneration
         do {
-            _ = try await Task.detached {
-                try OfflineStore.operation(["op": "remove", "account": owner, "id": track.id], origin: server)
+            try await Task.detached(priority: .utility) {
+                try OfflineStore.removeDownload(origin: server, account: owner, id: track.id)
             }.value
+            guard origin == server, sessionGeneration == generation else { return }
+            offline.removeAll { $0.id == track.id && ($0._offline_account ?? owner) == owner }
+            damagedOffline.removeAll { $0.id == track.id && ($0._offline_account ?? owner) == owner }
+            syncPlaybackConnectivity()
             await refreshOffline()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            guard origin == server, sessionGeneration == generation else { return }
+            self.error = "Не удалось удалить скачанный трек: " + error.localizedDescription
+        }
     }
     func importFiles(_ urls: [URL]) async {
         let server = origin

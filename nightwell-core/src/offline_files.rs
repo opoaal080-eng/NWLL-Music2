@@ -57,6 +57,16 @@ fn copy(src:&Path,dst:&Path,expected:u64)->io::Result<()>{
     if result.is_err(){let _=fs::remove_file(dst);}
     result
 }
+fn stage(src:&Path,dst:&Path,expected:u64,consume:bool)->io::Result<()>{
+    if !(257..=AUDIO_LIMIT).contains(&expected){return Err(io::ErrorKind::InvalidData.into());}
+    let meta=fs::symlink_metadata(src)?;
+    if !meta.is_file()||meta.len()!=expected{return Err(io::ErrorKind::InvalidData.into());}
+    if fs::symlink_metadata(dst).is_ok(){return Err(io::ErrorKind::AlreadyExists.into());}
+    // Staging is a private UUID path in the sandbox. Fast rename is atomic
+    // on the same filesystem; the bounded copy handles other volumes.
+    if consume&&fs::rename(src,dst).is_ok(){return Ok(());}
+    copy(src,dst,expected)
+}
 fn remove(dir:&Path,id:&str)->bool{
     if !valid_id(id)||!fs::symlink_metadata(dir).is_ok_and(|m|m.is_dir()){return false;}
     let mut ok=true;
@@ -98,6 +108,10 @@ unsafe fn str_arg<'a>(p:*const c_char)->Option<&'a str>{
     let(Some(src),Some(dst))=(str_arg(src),str_arg(dst))else{return false;};
     expected>0&&copy(Path::new(src),Path::new(dst),expected as u64).is_ok()
 }
+#[no_mangle]pub unsafe extern "C" fn nw_offline_stage(src:*const c_char,dst:*const c_char,expected:i64,consume:bool)->bool{
+    let(Some(src),Some(dst))=(str_arg(src),str_arg(dst))else{return false;};
+    expected>0&&stage(Path::new(src),Path::new(dst),expected as u64,consume).is_ok()
+}
 #[no_mangle]pub unsafe extern "C" fn nw_offline_remove(dir:*const c_char,id:*const c_char)->bool{
     let(Some(dir),Some(id))=(str_arg(dir),str_arg(id))else{return false;};
     remove(Path::new(dir),id)
@@ -115,6 +129,11 @@ unsafe fn str_arg<'a>(p:*const c_char)->Option<&'a str>{
         assert!(copy(&root.join("source"),&dir.join("track.m4a"),300).is_err());
         assert!(!remove(&dir,"../source"));assert!(root.join("source").exists());
         assert!(remove(&dir,"track"));assert!(scan(&root,true).is_empty());
+        assert!(stage(&root.join("source"),&dir.join("moved.m4a"),300,true).is_ok());
+        assert!(!root.join("source").exists());
+        assert_eq!(fs::metadata(dir.join("moved.m4a")).unwrap().len(),300);
+        assert!(stage(&dir.join("moved.m4a"),&dir.join("copied.m4a"),300,false).is_ok());
+        assert!(dir.join("moved.m4a").exists());
         fs::remove_dir_all(root).unwrap();
     }
 }

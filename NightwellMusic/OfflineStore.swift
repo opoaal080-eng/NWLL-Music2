@@ -195,7 +195,10 @@ enum OfflineStore {
             throw URLError(.cannotDecodeContentData)
         }
         lock.lock(); defer { lock.unlock() }
-        let directory = try directory(origin, account)
+        let directory = try directory(origin, account, create: false)
+        // Do not resurrect artwork after the user deleted its audio while a
+        // cover request was in flight.
+        guard FileManager.default.fileExists(atPath: directory.appendingPathComponent(id + ".json").path) else { return }
         let file = directory.appendingPathComponent(id + ".cover-original-v2.jpg")
         try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         // A successful new download removes the old corrupted derivative.
@@ -209,7 +212,8 @@ enum OfflineStore {
 
     /// Called directly from the download delegate while the system temporary file exists.
     /// Copy on disk instead of allocating base64 versions of an entire track in memory.
-    static func saveDownloadedFile(_ file: URL, track: Track, origin: URL, account: String) throws {
+    static func saveDownloadedFile(_ file: URL, track: Track, origin: URL, account: String,
+                                   consumeSource: Bool = false) throws {
         guard valid(track.id) else { throw URLError(.badURL) }
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         #if NW_RUST_CORE
@@ -227,9 +231,12 @@ enum OfflineStore {
         let staging = dir.appendingPathComponent("." + UUID().uuidString + ".m4a")
         defer { try? FileManager.default.removeItem(at: staging) }
         #if NW_RUST_CORE
-        guard RustOfflineFiles.copy(file, to: staging, expected: size) else { throw URLError(.cannotWriteToFile) }
+        guard RustOfflineFiles.stage(file, to: staging, expected: size, consumeSource: consumeSource) else { throw URLError(.cannotWriteToFile) }
         #else
-        try FileManager.default.copyItem(at: file, to: staging)
+        if consumeSource {
+            do { try FileManager.default.moveItem(at: file, to: staging) }
+            catch { try FileManager.default.copyItem(at: file, to: staging) }
+        } else { try FileManager.default.copyItem(at: file, to: staging) }
         #endif
         guard inspectAudio(staging) else { throw URLError(.cannotDecodeContentData) }
         // Store the original M4A without any additional compression.
@@ -257,6 +264,30 @@ enum OfflineStore {
         try saveDownloadedFile(file, track: track, origin: origin, account: "device")
     }
 
+    static func removeDownload(origin: URL, account: String, id: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard valid(id), valid(account) else {
+            throw APIError(message: "Некорректный идентификатор скачанного файла.")
+        }
+        let dir = try directory(origin, account, create: false)
+        guard FileManager.default.fileExists(atPath: dir.path) else { return }
+        let target = dir.appendingPathComponent(id + ".m4a")
+        let meta = dir.appendingPathComponent(id + ".json")
+        let archive = target.deletingPathExtension().appendingPathExtension("nwz")
+        #if NW_RUST_CORE
+        guard RustOfflineFiles.remove(dir, id: id) else {
+            throw APIError(message: "Не удалось удалить файл из локального хранилища.")
+        }
+        #else
+        for file in [target, meta, archive, dir.appendingPathComponent(id + ".cover-original-v2.jpg"), dir.appendingPathComponent(id + ".cover.jpg")] {
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        }
+        #endif
+        metadataSizes.removeValue(forKey: meta.path)
+        archiveValidation.removeValue(forKey: archive.path)
+        validated.removeValue(forKey: target.path)
+    }
+
     static func operation(_ body: [String: Any], origin: URL) throws -> [String: Any] {
         guard let op = body["op"] as? String else { throw URLError(.badURL) }
         if op == "listAll" {
@@ -264,7 +295,13 @@ enum OfflineStore {
             return ["tracks": scan.tracks, "damaged": scan.damaged]
         }
         lock.lock(); defer { lock.unlock() }
-        let account = body["account"] as? String ?? "device"
+        let rawAccount = body["account"] as? String ?? "device"
+        let account = rawAccount.isEmpty ? "device" : rawAccount
+        if op == "remove" {
+            guard let id = body["id"] as? String else { throw APIError(message: "Нет идентификатора трека.") }
+            try removeDownload(origin: origin, account: account, id: id)
+            return ["ok": true]
+        }
         let dir = try directory(origin, account)
         if op == "list" {
             #if NW_RUST_CORE
@@ -286,22 +323,6 @@ enum OfflineStore {
         }
         guard let id = body["id"] as? String, valid(id) else { throw URLError(.badURL) }
         let target = dir.appendingPathComponent(id + ".m4a"), meta = dir.appendingPathComponent(id + ".json")
-        if op == "remove" {
-            let archive = target.deletingPathExtension().appendingPathExtension("nwz")
-            #if NW_RUST_CORE
-            guard RustOfflineFiles.remove(dir, id: id) else { throw URLError(.cannotRemoveFile) }
-            #else
-            try? FileManager.default.removeItem(at: meta)
-            try? FileManager.default.removeItem(at: target)
-            try? FileManager.default.removeItem(at: archive)
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent(id + ".cover-original-v2.jpg"))
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent(id + ".cover.jpg"))
-            #endif
-            metadataSizes.removeValue(forKey: meta.path)
-            archiveValidation.removeValue(forKey: archive.path)
-            validated.removeValue(forKey: target.path)
-            return ["ok": true]
-        }
         guard op == "save", let encoded = body["audio"] as? String, encoded.count <= limit * 4 / 3 + 4,
               let bytes = Data(base64Encoded: encoded), bytes.count > 256, bytes.count <= limit,
               String(data: bytes.subdata(in: 4..<8), encoding: .ascii) == "ftyp",

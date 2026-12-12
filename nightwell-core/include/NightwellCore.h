@@ -281,6 +281,7 @@ int64_t nw_queue_ids_next(void *queue, const uint8_t *ids, size_t count, int64_t
 double nw_audio_initial_buffer(bool fast, double normal);
 bool nw_audio_clock_started(double progress);
 bool nw_audio_restore_buffer(double progress);
+bool nw_offline_stage(const char *source, const char *destination, int64_t expected, bool consume_source);
 #ifdef __cplusplus
 }
 #endif
