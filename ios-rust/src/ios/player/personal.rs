@@ -2,6 +2,7 @@ use super::*;
 use crate::{offline::Staging, personal::ActiveClip};
 impl App {
     pub(crate) unsafe fn play_segment(&mut self, id: &str, start: f64, active: Option<ActiveClip>) {
+        if self.db.session.together.joined(){self.notice="Моменты доступны вне комнаты".into();return;}
         if self.db.queue.current() != Some(id) || self.player.av.is_none() {
             self.report(true);
             if let Some(i) = self.db.queue.ids.iter().position(|v| v == id) {

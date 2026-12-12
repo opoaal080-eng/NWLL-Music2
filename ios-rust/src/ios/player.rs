@@ -102,6 +102,7 @@ impl App {
         active: Option<crate::personal::ActiveClip>,
         playing: bool,
     ) {
+        if self.db.session.together.joined() && !self.db.session.together.applying {return;}
         self.db.session.browse.rhythm = None;
         self.autoplay_wave = false;
         self.stop_audio();
@@ -185,6 +186,11 @@ impl App {
         self.dirty = true;
     }
     pub(super) unsafe fn toggle(&mut self) {
+        if self.db.session.together.joined() && !self.db.session.together.applying {
+            let playing=self.db.session.together.room.as_ref().is_some_and(|r|r.playing);
+            self.together_command(if playing{crate::together::Command::Pause}else{crate::together::Command::Play});
+            return;
+        }
         if self.db.session.live.shadow && self.connected && !self.player.playing {
             self.request_live_handoff();
             return;
@@ -224,6 +230,7 @@ impl App {
         }
     }
     pub(super) unsafe fn seek(&mut self, delta: f64) {
+        if self.db.session.together.joined() && !self.db.session.together.applying {self.together_command(crate::together::Command::Seek(self.db.queue.position+delta));return;}
         let duration = self.duration();
         let mut position = (self.db.queue.position + delta).max(0.);
         if duration > 0. {
@@ -266,6 +273,11 @@ impl App {
         }
     }
     pub(super) unsafe fn next(&mut self, automatic: bool) {
+        if self.db.session.together.joined() && !self.db.session.together.applying {
+            if automatic {self.report(false);self.stop_audio();self.db.session.together.at_end=true;}
+            else {self.together_command(crate::together::Command::Next);}
+            return;
+        }
         self.report(!automatic);
         if self.db.queue.advance(automatic, self.player.seed) {
             self.start()

@@ -37,6 +37,7 @@ pub enum Page {
     Devices,
     Support,
     Premium,
+    Together,
     SupportCompose,
     SupportTicket(String),
     Identity,
@@ -65,6 +66,7 @@ impl Page {
                     | Devices
                     | Support
                     | Premium
+                    | Together
                     | SupportCompose
                     | SupportTicket(_)
                     | Identity
@@ -105,6 +107,14 @@ pub enum Action {
     CancelFamily,
     ShareFamilyInvite,
     RefreshSupport,
+    TogetherCreate,
+    TogetherJoin,
+    TogetherLeave,
+    TogetherShare,
+    TogetherCopy,
+    TogetherCommand(crate::together::Command),
+    TogetherAdd(String),
+    TogetherSettings(bool),
     RefreshPremium,
     PremiumFeatures,
     PremiumTerms,
@@ -241,6 +251,7 @@ pub use player::page_stride;
 mod screens;
 mod support;
 mod premium;
+mod together;
 
 // All geometry is in iOS points. The scroll view and persistent chrome
 // have independent coordinate spaces and hit targets.
@@ -463,6 +474,7 @@ impl Draw<'_> {
                 Devices => "Устройства и семья",
                 Support => "Поддержка",
                 Premium => "Nightwell Premium",
+                Together => "Слушать вместе",
                 SupportCompose => "Новое обращение",
                 SupportTicket(_) => "Обращение",
                 Identity | Stories(_) => "Music Identity",

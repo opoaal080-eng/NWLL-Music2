@@ -3,7 +3,7 @@ use crate::live::{Prepared, State};
 
 impl App {
     pub(super) fn claim_live_playback(&mut self) {
-        if !self.player.playing { return; }
+        if self.db.session.together.joined() || !self.player.playing { return; }
         let s = &mut self.db.session.live;
         s.shadow = false;
         s.requested = false;
@@ -23,7 +23,7 @@ impl App {
         }
     }
     pub(super) unsafe fn tick_live(&mut self) {
-        if !self.connected || self.account.is_empty() { return; }
+        if self.db.session.together.joined() || !self.connected || self.account.is_empty() { return; }
         let application: Obj = msg_send![class!(UIApplication), sharedApplication];
         let application_state: isize = msg_send![application, applicationState];
         if application_state != 0 && !self.player.playing { return; }
@@ -142,6 +142,7 @@ impl App {
         changed
     }
     pub(super) unsafe fn receive_live(&mut self, job: Job, status: isize, v: Value) -> bool {
+        if self.db.session.together.joined() { return false; }
         if job == Job::LiveEnd {
             self.live_stream = None;
             let s = &mut self.db.session.live;

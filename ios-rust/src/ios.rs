@@ -3,6 +3,7 @@
 mod artwork;
 mod files;
 mod live;
+mod together;
 mod network;
 mod player;
 mod profile;
@@ -310,6 +311,7 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
                 redraw |= a.commit_page()
             }
             redraw |= a.update_player();
+            a.tick_together();
             a.tick_live();
             let bounds: NSRect = msg_send![&*a.root, bounds];
             let editing = a.inputs.iter().any(|field| {
@@ -763,6 +765,7 @@ impl App {
             return false;
         }
         let job = request.job;
+        if matches!(&job,Job::TogetherCreate|Job::TogetherJoin(_)|Job::TogetherRead(_)|Job::TogetherCommand(_)|Job::TogetherAdd(_)|Job::TogetherSettings(_)|Job::TogetherLeave(_)) && status!=401 {return self.receive_together(job,status,v);}
         if matches!(&job, Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_)) && status != 401 {
             return self.receive_live(job, status, v);
         }
@@ -1265,7 +1268,7 @@ impl App {
                     self.db.playlist_snapshot(&id, rows, version);
                 }
             }
-            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel | Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_) | Job::LiveEvent | Job::LiveEnd => unreachable!(),
+            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel | Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_) | Job::LiveEvent | Job::LiveEnd | Job::TogetherCreate | Job::TogetherJoin(_) | Job::TogetherRead(_) | Job::TogetherCommand(_) | Job::TogetherAdd(_) | Job::TogetherSettings(_) | Job::TogetherLeave(_) => unreachable!(),
             Job::CopySource(id) => {
                 if let (Ok(rows), Some(p)) = (tracks(), self.db.lists.iter().find(|p| p.id == id)) {
                     let name = crate::browse::copy_name(&p.name, &self.db.lists);

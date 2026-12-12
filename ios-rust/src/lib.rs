@@ -16,5 +16,6 @@ pub mod playback;
 pub mod replacement;
 pub mod search;
 pub mod support;
+pub mod together;
 pub mod ui;
 pub mod wave;

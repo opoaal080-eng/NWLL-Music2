@@ -164,6 +164,7 @@ impl App {
     pub(super) unsafe fn act(&mut self, action: Action) {
         self.notice.clear();
         self.capture_support_draft();
+        if self.page==Page::Together && !self.inputs.is_empty() {self.db.session.together.invite=self.input(0);}
         if let Some(c) = &self.db.session.replacement.pending {
             use crate::replacement::Target;
             if match (&action, &c.target) {
@@ -180,7 +181,53 @@ impl App {
             self.autoplay_wave = false;
             self.db.session.browse.rhythm = None;
         }
+        if self.db.session.together.joined() {
+            match &action {
+                Play(i) => {
+                    let id=if self.page==Page::Queue {self.db.queue.ids.get(*i)}else{self.db.session.browse.shown.get(*i)}.cloned();
+                    if let Some(id)=id{self.together_command(crate::together::Command::Track(id));}
+                    return;
+                }
+                PlayOne(id)=>{self.together_command(crate::together::Command::Track(id.clone()));return;}
+                Insert(id,_)=>{self.together_add(id.clone());return;}
+                Prev=>{self.together_command(crate::together::Command::Previous);return;}
+                StartWave|ShuffleAll|Rhythm(_)|Audition(_)|PlayMoment(..)|StartClip(_)|LoopClip|Repeat|Shuffle|SetCount(_)|Remove(_)=>{
+                    self.notice="В комнате используется общая очередь. Выйди из комнаты для личного воспроизведения.".into();return;
+                }
+                _=>{}
+            }
+        }
         match action {
+            TogetherCreate=>{
+                let s=&mut self.db.session.together;
+                if self.connected && self.page==Page::Together && !s.joined()&&!s.busy{
+                    s.initial_track=self.db.queue.current().filter(|id|crate::together::track_ok(id)).map(str::to_owned);
+                    s.busy=true;s.error.clear();self.send(Job::TogetherCreate,json!({}));
+                }
+            }
+            TogetherJoin=>{
+                let s=&mut self.db.session.together;
+                if self.connected && self.page==Page::Together && !s.joined()&&!s.busy{
+                    if let Some(code)=crate::together::invitation(&s.invite){
+                        s.busy=true;s.error.clear();self.send(Job::TogetherJoin(code),json!({}));
+                    }else{s.error="Вставь ссылку или код комнаты из 24 символов".into();}
+                }
+            }
+            TogetherLeave=>{if self.db.session.together.joined(){self.leave_together();}}
+            TogetherShare|TogetherCopy=>{
+                if let Some(url)=self.db.session.together.code().and_then(crate::together::link){
+                    if matches!(action,TogetherShare){self.share_item(&*ns(&url) as *const _ as Obj);}
+                    else{let paste:Obj=msg_send![class!(UIPasteboard),generalPasteboard];let _:()=msg_send![paste,setString:&*ns(&url)];self.notice="Приглашение скопировано".into();}
+                }
+            }
+            TogetherCommand(cmd)=>self.together_command(cmd),
+            TogetherAdd(id)=>self.together_add(id),
+            TogetherSettings(enabled)=>{
+                let s=&mut self.db.session.together;
+                if self.connected&&!s.busy{
+                    if let Some(code)=s.code().map(str::to_owned){s.busy=true;self.send(Job::TogetherSettings(code),json!({"allow_control":enabled}));}
+                }
+            }
             RefreshPremium => self.refresh_premium(false),
             PremiumFeatures => self.db.session.premium.features = !self.db.session.premium.features,
             PremiumTerms => self.db.session.premium.terms = !self.db.session.premium.terms,
