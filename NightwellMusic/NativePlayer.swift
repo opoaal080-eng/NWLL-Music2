@@ -853,17 +853,20 @@ final class NativePlayer {
     private var streamBufferSeconds = UserDefaults.standard.object(forKey: "nw-stream-buffer-seconds") == nil
         ? 0.0 : min(12.0, max(0.0, UserDefaults.standard.double(forKey: "nw-stream-buffer-seconds")))
     private var startupUptime = 0.0
+    private var userSelectionUptime: Double?
+    private var selectionPreparationSeconds: Double?
     private var readyAfterSeconds: Double?
     private var audibleAfterSeconds: Double?
     private var streamStalls = 0
     private var lastAdaptiveBufferCheck = 0.0
     var startupDiagnostics: String {
+        let preparation = selectionPreparationSeconds.map { String(format: "%.2f с", $0) } ?? "…"
         let ready = readyAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
         let sound = audibleAfterSeconds.map { String(format: "%.2f с", $0) } ?? "…"
         let observed = player.currentItem?.accessLog()?.events.last?.observedBitrate ?? 0
         let throughput = observed.isFinite && observed > 0 ? String(format: "%.2f Мбит/с", observed / 1_000_000) : "нет замера"
         let state = compatibilityDownload != nil ? "загрузка" : (audible ? "воспроизводится" : (wantsPlay ? "загрузка" : "пауза"))
-        let audio = "NAS · API: \(connectionOnline ? "доступен" : "нет связи") · Аудио: \(state)\nПодготовка: \(ready) · Звук: \(sound) · Остановки: \(streamStalls)\nСкорость аудио: \(throughput) · Буфер: \(String(format: "%.1f с", bufferedAudioSeconds()))" + (lastAudioFailure.isEmpty ? "" : "\nПоследний сбой: " + lastAudioFailure)
+        let audio = "NAS · API: \(connectionOnline ? "доступен" : "нет связи") · Аудио: \(state)\nОчередь: \(preparation) · Готовность: \(ready) · Звук: \(sound) · Остановки: \(streamStalls)\nСкорость аудио: \(throughput) · Буфер: \(String(format: "%.1f с", bufferedAudioSeconds()))" + (lastAudioFailure.isEmpty ? "" : "\nПоследний сбой: " + lastAudioFailure)
         #if canImport(NowPlaying)
         if #available(iOS 27.0, *) {
             let nowPlaying = MainActor.assumeIsolated {
@@ -1089,11 +1092,18 @@ final class NativePlayer {
     }
 
     func prepare(_ data: [String: Any], origin: URL, cookies: [HTTPCookie],
-                 typedQueue: [Track]? = nil, waveAudio: WaveStartupAudio? = nil) {
+                 typedQueue: [Track]? = nil, waveAudio: WaveStartupAudio? = nil,
+                 startPlaying: Bool = false, selectionUptime: Double? = nil) {
         guard let selected = data["id"] as? String else { return }
         let incoming: [NativeTrack]
         if let typedQueue {
-            incoming = typedQueue.prefix(1000).compactMap { nativeTrack(from: $0) }
+            // The input is already normalized by the store. No JSON round trip
+            // or reference-index correction for every item on the tap path.
+            let selectedOffset = typedQueue.firstIndex(where: { $0.id == selected }) ?? 0
+            let start = Int(nw_audio_queue_start(typedQueue.count, selectedOffset, 1000))
+            incoming = typedQueue.dropFirst(start).prefix(1000).compactMap {
+                nativeTrack(from: $0, preparedMetadata: startPlaying)
+            }
         } else {
             guard let raw = data["queue"] as? [[String: Any]] else { return }
             incoming = raw.prefix(1000).compactMap { nativeTrack(from: $0) }
@@ -1151,20 +1161,44 @@ final class NativePlayer {
         tracks = queue; queueRevision += 1; index = selectedIndex; wantsPlay = false
         queuedIDs = Set(data["queued_ids"] as? [String] ?? [])
             .intersection(queue.dropFirst(selectedIndex + 1).map { $0.id })
-        load(position: max(0, ((data["position"] as? NSNumber)?.doubleValue ?? 0) / 1000))
+        let position = max(0, ((data["position"] as? NSNumber)?.doubleValue ?? 0) / 1000)
+        // New selection is not a resume from pause. Activate the session once
+        // and submit playback as part of replacing the item, before publishing.
+        userSelectionUptime = selectionUptime
+        if startPlaying && !checkSleepTimer() {
+            do {
+                let session = AVAudioSession.sharedInstance()
+                if session.category != .playback || session.mode != .default || session.routeSharingPolicy != .longFormAudio {
+                    try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+                }
+                try session.setActive(true)
+                wantsPlay = true
+                playbackRequested = true
+                pausedBufferRequested = false
+            } catch {
+                wantsPlay = false
+                playbackRequested = false
+                self.error = "Не удалось включить аудиосессию."
+                publish()
+                userSelectionUptime = nil
+                return
+            }
+        }
+        load(position: position)
         if !connectionOnline { scheduleOfflineQueue() }
     }
 
-    private func nativeTrack(from track: Track) -> NativeTrack? {
-        // Preserve the existing normalization for any unverified metadata.
-        if track._artist_attribution_version != ArtistAttribution.version { return nativeTrack(from: track.dictionary) }
+    private func nativeTrack(from track: Track, preparedMetadata: Bool = false) -> NativeTrack? {
+        // Preserve legacy callers, but the store's displayed tracks already
+        // carry presentation metadata and need no repeated index lookup.
+        if !preparedMetadata && track._artist_attribution_version != ArtistAttribution.version { return nativeTrack(from: track.dictionary) }
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
         guard !track.id.isEmpty, track.id.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
         var lyrics: [String: Any]?
         if let value = track._offline_lyrics, let data = try? JSONEncoder().encode(value) {
             lyrics = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         }
-        let credit = artistCredit(for: track.dictionary)
+        let credit = preparedMetadata ? (title: track.title, artist: track.artist) : artistCredit(for: track.dictionary)
         return NativeTrack(id: track.id, title: credit.title, artist: credit.artist,
             album: track.album ?? "", duration: track.duration ?? 0, cover: track.cover_url,
             source: track.source, sourceURL: track.source_url, remote: track.is_remote ?? false,
@@ -1473,7 +1507,11 @@ final class NativePlayer {
         warmupGeneration = UUID()
         nextAssetWarmup?.cancel(); nextAssetWarmup = nil
         cancelNextFileDownload()
-        startupUptime = ProcessInfo.processInfo.systemUptime
+        let loadingUptime = ProcessInfo.processInfo.systemUptime
+        let selection = userSelectionUptime
+        userSelectionUptime = nil
+        startupUptime = selection ?? loadingUptime
+        selectionPreparationSeconds = selection.map { max(0, loadingUptime - $0) }
         lastAdaptiveBufferCheck = 0; nextWarmAttempt = 0
         readyAfterSeconds = nil; audibleAfterSeconds = nil
         if !recovering { streamStalls = 0; recovery.cancel(resetBudget: true); independentMeter.cancel(); resumeAfterInterruption = false }
@@ -1505,17 +1543,7 @@ final class NativePlayer {
         if systemArtwork == nil {
             artwork = nil; artworkImage = nil; artworkTrackID = nil; artworkIdentity = nil; artworkResolution = 0
         }
-        if let image = DisplayedSystemArtwork.image(origin: origin, id: current.id, cover: current.cover),
-           installSystemArtwork(image, track: current, origin: origin, notify: false) {
-            let track = current
-            let owner = track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount
-            Task.detached(priority: .utility) {
-                LockScreenArtworkCache.save(image, origin: origin, track: track)
-                if track.offline {
-                    try? OfflineStore.saveCover(image, origin: origin, account: owner, id: track.id)
-                }
-            }
-        }
+        // Artwork work begins after the native item has been installed.
         if attemptedTrackID != current.id {
             attemptedTrackID = current.id
             attemptedTrackLoads = 0
@@ -1573,7 +1601,10 @@ final class NativePlayer {
         configureStreamSound()
         liveMeterStartUptime = ProcessInfo.processInfo.systemUptime
         // Attach optional audio analysis only after audible playback starts.
-        player.replaceCurrentItem(with: item)
+        // Rust owns the initial native transport submission. The current
+        // item is installed before play, including on fresh queue selection.
+        nw_audio_install_item(Unmanaged.passUnretained(player).toOpaque(),
+            Unmanaged.passUnretained(item).toOpaque(), wantsPlay && requestedPosition <= 0)
         activeWaveAudio = cached
         // Keep the retired file alive until its AVPlayerItem is detached.
         withExtendedLifetime(previousWaveAudio) {
@@ -1639,12 +1670,16 @@ final class NativePlayer {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: check)
             }
         if wantsPlay {
-            if requestedPosition <= 0 { player.play() }
             monitorStartup(generation: generation)
         }
-        // Offline EQ can start immediately; remote EQ export is delayed
-        // until the normal stream starts playing.
-        prepareEqualizerPlayback(); fetchArtwork(current, generation: generation, preferOffline: saved != nil); publish()
+        // Submit the audio request and publish the selection first. Expensive
+        // artwork decoding and optional local DSP setup run on the next turn.
+        publish()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.itemGeneration == generation, self.current?.id == current.id else { return }
+            self.prepareEqualizerPlayback()
+            self.fetchArtwork(current, generation: generation, preferOffline: saved != nil)
+        }
     }
 
     private func playbackFailed(_ failure: Error?, generation: UUID) {

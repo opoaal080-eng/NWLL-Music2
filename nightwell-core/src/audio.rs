@@ -51,6 +51,13 @@ pub extern "C" fn nw_audio_buffer_seconds(seconds: f64) -> f64 {
     if seconds.is_finite() { seconds.max(0.0) } else { 0.0 }
 }
 
+/// Keep the selected track inside the bounded presentation queue.
+#[no_mangle]
+pub extern "C" fn nw_audio_queue_start(count: usize, selected: usize, limit: usize) -> usize {
+    if count == 0 || limit == 0 || selected >= count { return 0; }
+    selected.saturating_sub(limit - 1)
+}
+
 #[cfg(target_os = "ios")]
 mod apple {
     use std::ffi::{c_char, c_void};
@@ -68,6 +75,19 @@ mod apple {
     }
     unsafe fn class(name: &std::ffi::CStr) -> Obj { objc_getClass(name.as_ptr()) }
     unsafe fn sel(name: &std::ffi::CStr) -> Sel { sel_registerName(name.as_ptr()) }
+
+    /// Called on the main thread with live AVPlayer and AVPlayerItem objects.
+    /// No synchronous probing or seek is performed for a new zero-position item.
+    #[no_mangle]
+    pub unsafe extern "C" fn nw_audio_install_item(player: Obj, item: Obj, start: bool) {
+        if player.is_null() || item.is_null() { return; }
+        let set: unsafe extern "C" fn(Obj, Sel, Obj) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let call: unsafe extern "C" fn(Obj, Sel) =
+            std::mem::transmute(objc_msgSend as *const ());
+        set(player, sel(c"replaceCurrentItemWithPlayerItem:"), item);
+        if start { call(player, sel(c"play")); }
+    }
 
     /// The caller holds strong references to NSURL and NSArray<NSHTTPCookie>.
     /// Returns an owned (+1) AVURLAsset, transferred to Swift.
@@ -100,6 +120,14 @@ mod tests {
         for (source, ready, attempted) in [("audius", true, false), ("soundcloud", false, false), ("soundcloud", true, true)] {
             assert_eq!(stream_path("abc", source, 2, ready, attempted), "api/stream/abc?cache=1&format=file");
         }
+    }
+    #[test]
+    fn selected_track_stays_inside_queue_window() {
+        assert_eq!(nw_audio_queue_start(2500, 0, 1000), 0);
+        assert_eq!(nw_audio_queue_start(2500, 999, 1000), 0);
+        assert_eq!(nw_audio_queue_start(2500, 1000, 1000), 1);
+        assert_eq!(nw_audio_queue_start(2500, 2499, 1000), 1500);
+        assert_eq!(nw_audio_queue_start(1, 0, 0), 0);
     }
     #[test]
     fn buffer_is_native_preference() {

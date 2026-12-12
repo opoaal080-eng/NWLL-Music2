@@ -247,6 +247,8 @@ const uint8_t *nw_lyrics_wire_word(const void *lyrics, size_t row, size_t index,
 bool nw_lyrics_wire_word_time(const void *lyrics, size_t row, size_t index, uint32_t field, double *out);
 
 size_t nw_favorite_missing(const uint64_t *order, size_t count, const uint64_t *known, size_t known_count, const uint64_t *members, size_t member_count, uint64_t *out, size_t capacity);
+size_t nw_audio_queue_start(size_t count, size_t selected, size_t limit);
+void nw_audio_install_item(void *player, void *item, bool start);
 #ifdef __cplusplus
 }
 #endif

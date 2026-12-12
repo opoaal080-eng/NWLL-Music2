@@ -2726,6 +2726,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     func play(_ track: Track, in queue: [Track], wave: Bool = false,
               seedArtists: [String] = [], waveAudio: WaveStartupAudio? = nil,
               holidayWave: Bool = false) {
+        let selectionUptime = ProcessInfo.processInfo.systemUptime
         // Reuse the downloaded audio for tracks listed in favorites or playlists.
         let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard let selected = playbackSelection(track, downloaded: downloaded) else { return }
@@ -2736,19 +2737,35 @@ struct NightwellAccountDevicesResponse: Decodable {
         // Old restored queues may contain an _offline marker for a file that no
         // longer exists. Fall back to the online source instead of silence.
         let permittedQueue = deviceLimitReached ? queue.filter { downloaded[$0.id] != nil } : queue
+        let correctedSelection = catalogUpdated([selected]).first ?? selected
+        let updates = catalogSyncSnapshot().tracks
         let localQueue = permittedQueue.map { item -> Track in
-            if item.id == selected.id { return selected }
-            if let local = downloaded[item.id] { return local }
+            if item.id == selected.id { return correctedSelection }
+            if let local = downloaded[item.id] { return updates[local.id].map { local.catalogUpdated($0) } ?? local }
             // The verified library snapshot is enough for upcoming entries;
             // the player validates the actual file when that entry is opened.
             var remote = item
             if remote._offline == true && !remote.id.hasPrefix("local_") {
                 remote._offline = false; remote._offline_account = nil
             }
-            return remote
+            return updates[remote.id].map { remote.catalogUpdated($0) } ?? remote
         }
-        NativePlayer.shared.prepare(["id": selected.id, "account": account?.id ?? "device", "wave": wave, "holiday_wave": holidayWave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [], typedQueue: catalogUpdated(localQueue), waveAudio: waveAudio)
-        NativePlayer.shared.play()
+        let player = NativePlayer.shared
+        player.prepare(["id": selected.id, "account": account?.id ?? "device", "wave": wave, "holiday_wave": holidayWave, "wave_seed_artists": seedArtists, "wave_preferences": WaveSettings.read(origin, account?.id ?? "device").dictionary], origin: origin, cookies: HTTPCookieStorage.shared.cookies(for: origin) ?? [], typedQueue: localQueue, waveAudio: waveAudio, startPlaying: true, selectionUptime: selectionUptime)
+        // Apply reference-index corrections away from the tap path, without
+        // replacing the audio item or disturbing subsequent queue edits.
+        let revision = player.queueRevision, scope = catalogVisibilityScope
+        let selectedOffset = localQueue.firstIndex(where: { $0.id == selected.id }) ?? 0
+        let windowStart = max(0, selectedOffset - 999)
+        let selectedQueue = Array(localQueue.dropFirst(windowStart).prefix(1000))
+        Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            let corrected = await self.catalogUpdatedOffMain(selectedQueue)
+            guard !Task.isCancelled, self.catalogVisibilityScope == scope,
+                  player.queueRevision == revision, !corrected.isEmpty else { return }
+            let changes = zip(selectedQueue, corrected).filter { $0.0 != $0.1 }.map { ($0.1.id, $0.1) }
+            player.applyCatalogMetadata(Dictionary(changes, uniquingKeysWith: { first, _ in first }))
+        }
         Task { await publishLiveSync(takeover: true) }
     }
     func rhythm(around track: Track) async {
