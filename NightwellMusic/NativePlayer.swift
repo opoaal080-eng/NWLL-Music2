@@ -19,6 +19,22 @@ struct NativeTrack {
     var offlineLyrics: [String: Any]? = nil
     var explicit: Bool? = nil
     var catalogRevision: Int? = nil
+    // Keep typed local lyrics as-is. Encode only for a legacy wire snapshot.
+    var typedOfflineLyrics: Lyrics? = nil
+    var presentationLyrics: Lyrics? {
+        if let typedOfflineLyrics { return typedOfflineLyrics }
+        guard let raw = offlineLyrics, let data = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
+        #if NW_RUST_CORE
+        return RustAPIResponse.decode(Lyrics.self, data: data) ?? (try? JSONDecoder().decode(Lyrics.self, from: data))
+        #else
+        return try? JSONDecoder().decode(Lyrics.self, from: data)
+        #endif
+    }
+    var wireLyrics: [String: Any]? {
+        if let offlineLyrics { return offlineLyrics }
+        guard let typedOfflineLyrics, let data = try? JSONEncoder().encode(typedOfflineLyrics) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
 }
 
 enum OfflineRhythmRanker {
@@ -148,6 +164,14 @@ private final class RustNativeQueueIDs {
     }
     func contains(_ id: String, after: Int) -> Bool {
         id.withCString { nw_queue_ids_after(handle, $0, Int64(after)) }
+    }
+    func next(_ ids: Set<String>, after: Int) -> Int? {
+        guard !ids.isEmpty else { return nil }
+        let packed = Array(ids.joined(separator: "\n").utf8)
+        let offset = packed.withUnsafeBufferPointer {
+            nw_queue_ids_next(handle, $0.baseAddress, $0.count, Int64(after))
+        }
+        return offset >= 0 ? Int(offset) : nil
     }
     func ordered(_ ids: Set<String>, after: Int) -> [String] {
         guard !ids.isEmpty else { return [] }
@@ -402,10 +426,9 @@ final class NativePlayer {
         directForwardTrackID = forwardButton ? tracks[destination].id : nil
         let track = tracks[destination]
         if !retryingRoute && current?.id != track.id { resetStreamRoute(for: track) }
-        let saved = OfflineStore.audio(origin: origin,
-            account: track.offlineAccount.isEmpty ? offlineAccount : track.offlineAccount,
-            id: track.id)
-        guard !track.offline || saved != nil else {
+        // A remote item needs no preliminary filesystem lookup. The load
+        // path already resolves the actual source and validates local audio.
+        guard !track.offline || savedAudio(for: track, origin: origin) != nil else {
             pendingNextIndex = destination
             pendingNextGeneration = UUID()
             pendingManualSelection = manual
@@ -493,8 +516,26 @@ final class NativePlayer {
             return
         }
         fadeNextAutomatically = true
+        let alreadyPlaying = wantsPlay
+        if alreadyPlaying {
+            playbackRequested = true
+            pausedBufferRequested = false
+        }
         load(preparedRoute: preparedRoute)
-        play()
+        if alreadyPlaying {
+            // load() has already submitted the new AVPlayer and its play
+            // command. Do not reactivate AVAudioSession or play a second time.
+            if wantsPlay {
+                let generation = itemGeneration
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.itemGeneration == generation, self.wantsPlay else { return }
+                    self.refreshIndependentMeter()
+                    self.refillWave()
+                }
+            }
+        } else {
+            play()
+        }
     }
 
     private let nowPlayingCenter = MPNowPlayingInfoCenter.default()
@@ -574,7 +615,10 @@ final class NativePlayer {
     // metadata projection needed by AVFoundation and SwiftUI.
     private let queueIDsCore = RustNativeQueueIDs()
     private var queueIDsDirty = true
-    private var tracks: [NativeTrack] = [] { didSet { queueIDsDirty = true } }
+    private var cachedPresentationQueue: [Track]?
+    private var tracks: [NativeTrack] = [] {
+        didSet { queueIDsDirty = true; cachedPresentationQueue = nil }
+    }
     private func queueIDsIndex() -> RustNativeQueueIDs {
         if queueIDsDirty {
             queueIDsCore.replace(tracks.map(\.id))
@@ -586,8 +630,7 @@ final class NativePlayer {
     // Keep IDs separate from catalogue metadata and persist them with playback.
     private var queuedIDs = Set<String>()
     private var nextQueuedIndex: Int? {
-        PlaybackQueueInsertion.nextQueuedIndex(in: tracks, after: index,
-            queuedIDs: queuedIDs.subtracting(unavailableIDs), id: { $0.id })
+        queueIDsIndex().next(queuedIDs.subtracting(unavailableIDs), after: index)
     }
     private(set) var queueRevision = 0
 
@@ -1295,15 +1338,11 @@ final class NativePlayer {
         if !preparedMetadata && track._artist_attribution_version != ArtistAttribution.version { return nativeTrack(from: track.dictionary) }
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
         guard !track.id.isEmpty, track.id.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
-        var lyrics: [String: Any]?
-        if let value = track._offline_lyrics, let data = try? JSONEncoder().encode(value) {
-            lyrics = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        }
         let credit = preparedMetadata ? (title: track.title, artist: track.artist) : artistCredit(for: track.dictionary)
         return NativeTrack(id: track.id, title: credit.title, artist: credit.artist,
             album: track.album ?? "", duration: track.duration ?? 0, cover: track.cover_url,
             source: track.source, sourceURL: track.source_url, remote: track.is_remote ?? false,
-            offline: track._offline ?? false, offlineAccount: track._offline_account ?? "", offlineLyrics: lyrics, explicit: track.explicit, catalogRevision: track.catalog_revision)
+            offline: track._offline ?? false, offlineAccount: track._offline_account ?? "", explicit: track.explicit, catalogRevision: track.catalog_revision, typedOfflineLyrics: track._offline_lyrics)
     }
 
     // Called on the main thread. Update the display queue without preparing
@@ -1320,7 +1359,7 @@ final class NativePlayer {
             return NativeTrack(id:item.id,title:fresh.title,artist:fresh.artist,album:fresh.album ?? "",
                 duration:item.duration,cover:fresh.cover_url,source:item.source,sourceURL:item.sourceURL,remote:item.remote,
                 offline:item.offline,offlineAccount:item.offlineAccount,offlineLyrics:item.offlineLyrics,
-                explicit:fresh.explicit,catalogRevision:revision)
+                explicit:fresh.explicit,catalogRevision:revision,typedOfflineLyrics:item.typedOfflineLyrics)
         }
         tracks = tracks.map(updated)
         offlineCandidates = offlineCandidates.map(updated)
@@ -1331,23 +1370,18 @@ final class NativePlayer {
     }
 
     func presentationQueue() -> [Track] {
-        tracks.map { item in
-            var lyrics: Lyrics?
-            if let raw = item.offlineLyrics, let data = try? JSONSerialization.data(withJSONObject: raw) {
-                #if NW_RUST_CORE
-                lyrics = RustAPIResponse.decode(Lyrics.self, data: data) ?? (try? JSONDecoder().decode(Lyrics.self, from: data))
-                #else
-                lyrics = try? JSONDecoder().decode(Lyrics.self, from: data)
-                #endif
-            }
+        if let cachedPresentationQueue { return cachedPresentationQueue }
+        let projection = tracks.map { item in
             var track = Track(id: item.id, title: item.title, artist: item.artist,
                 album: item.album, duration: item.duration, cover_url: item.cover,
                 source: item.source, source_url: item.sourceURL, is_remote: item.remote,
                 _offline: item.offline, _offline_account: item.offlineAccount,
-                _offline_lyrics: lyrics, _artist_checked: true, explicit: item.explicit, _artist_attribution_version: ArtistAttribution.version)
+                _offline_lyrics: item.presentationLyrics, _artist_checked: true, explicit: item.explicit, _artist_attribution_version: ArtistAttribution.version)
             track.catalog_revision = item.catalogRevision
             return track
         }
+        cachedPresentationQueue = projection
+        return projection
     }
 
     private func nativeTrack(from item: [String: Any]) -> NativeTrack? {
@@ -1643,7 +1677,8 @@ final class NativePlayer {
             personalTrackID = current.id
             personalTrackScope = personalScope
             trackSound = TrackPersonalization.sound(origin: origin, owner: offlineAccount, id: current.id)
-            applyTrackSound()
+            // The new AVPlayer receives speed/volume before play below.
+            // Avoid reconfiguring the retired decoder here.
         }
         // Missing artwork is represented by nil, not a branded image.
         // Keep genuine artwork during a retry of the same recording only.
@@ -1749,7 +1784,9 @@ final class NativePlayer {
                 }
             }
         }
-        configureStreamSound()
+        // The native request is already in flight; configure optional DSP
+        // on the new decoder without resubmitting its rate.
+        applyTrackSound(updateTransportRate: false)
         itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, self.itemGeneration == generation else { return }
@@ -2588,11 +2625,11 @@ final class NativePlayer {
         if eqRequested { prepareEqualizerPlayback() }
         else { eqGeneration = UUID(); eqDownload?.cancel(); eqDownload = nil; eqAttempted = false }
     }
-    private func applyTrackSound() {
+    private func applyTrackSound(updateTransportRate: Bool = true) {
         let custom = trackSound.enabled
         let speed = custom ? trackSound.speed : 1
         player.defaultRate = Float(speed)
-        if wantsPlay && player.rate != 0 && !enginePlayback.ready { player.rate = Float(speed) }
+        if updateTransportRate && wantsPlay && player.rate != 0 && !enginePlayback.ready { player.rate = Float(speed) }
         do {
             try enginePlayback.setSpeed(speed, pitch: custom ? trackSound.pitch : 0,
                                         acoustic: custom ? trackSound.acousticAmount : 0)
@@ -3143,7 +3180,7 @@ final class NativePlayer {
                 if let source = track.source { item["source"] = source }
                 if let sourceURL = track.sourceURL { item["source_url"] = sourceURL }
                 item["_offline"] = track.offline; item["_offline_account"] = track.offlineAccount
-                if let lyrics = track.offlineLyrics { item["_offline_lyrics"] = lyrics }
+                if let lyrics = track.wireLyrics { item["_offline_lyrics"] = lyrics }
                 return item
             }]
     }

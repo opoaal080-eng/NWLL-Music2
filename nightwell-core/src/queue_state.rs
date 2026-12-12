@@ -15,6 +15,10 @@ impl Queue {
     }
     fn first(&self,id:&str)->i64{self.positions.get(id).and_then(|v|v.first()).map_or(-1,|i|*i as i64)}
     fn after(&self,id:&str,index:i64)->bool{self.positions.get(id).and_then(|v|v.last()).is_some_and(|i|*i as i64>index)}
+    fn next(&self,wanted:&HashSet<&str>,index:i64)->i64 {
+        let start=if index<0{0}else{(index as usize).saturating_add(1)};
+        self.ids.iter().enumerate().skip(start).find(|(_,id)|wanted.contains(id.as_str())).map_or(-1,|(i,_)|i as i64)
+    }
     fn ordered(&self,wanted:&HashSet<&str>,index:i64)->Vec<usize>{
         self.ids.iter().enumerate().filter(|(i,id)|*i as i64>index&&wanted.contains(id.as_str())).map(|(i,_)|i).collect()
     }
@@ -35,6 +39,11 @@ unsafe fn key<'a>(p:*const c_char)->Option<&'a str>{if p.is_null(){None}else{CSt
 }
 #[no_mangle]pub unsafe extern "C" fn nw_queue_ids_after(p:Ptr,id:*const c_char,index:i64)->bool{
     match(p.cast::<Queue>().as_ref(),key(id)){(Some(q),Some(id))=>q.after(id,index),_=>false}
+}
+#[no_mangle]pub unsafe extern "C" fn nw_queue_ids_next(p:Ptr,b:*const u8,n:usize,index:i64)->i64{
+    let(Some(q),Some(s))=(p.cast::<Queue>().as_ref(),text(b,n))else{return -1;};
+    if s.is_empty(){return -1;}
+    q.next(&s.split('\n').collect(),index)
 }
 #[no_mangle]pub unsafe extern "C" fn nw_queue_ids_ordered(p:Ptr,b:*const u8,n:usize,index:i64,out:*mut usize,cap:usize)->usize{
     let(Some(q),Some(s))=(p.cast::<Queue>().as_ref(),text(b,n))else{return 0;};
@@ -74,6 +83,10 @@ impl SoundCache{
         let mut q=Queue::default();q.replace(["a","b","a","c"].map(str::to_owned).to_vec());
         assert_eq!(q.first("a"),0);assert!(q.after("a",1));assert!(!q.after("a",2));
         assert_eq!(q.ordered(&HashSet::from(["a","c"]),0),vec![2,3]);
+        assert_eq!(q.next(&HashSet::from(["a","c"]),0),2);
+        assert_eq!(q.next(&HashSet::from(["a","c"]),2),3);
+        assert_eq!(q.next(&HashSet::from(["a"]),2),-1);
+        assert_eq!(q.next(&HashSet::from(["a"]),-1),0);
         q.replace(vec!["c".into()]);assert_eq!(q.first("a"),-1);
     }
     #[test]fn sound_cache_is_scoped_and_replaces_values(){
