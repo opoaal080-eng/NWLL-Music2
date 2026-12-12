@@ -1,3 +1,8 @@
+mod neural;
+mod neural_weights;
+mod rhythm;
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+mod cache;
 mod dsp;
 mod logic;
 mod audio;

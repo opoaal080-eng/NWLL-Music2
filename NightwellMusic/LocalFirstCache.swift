@@ -1,4 +1,63 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+
+/// Same account-scoped SQLite files and schema. Rust owns every SQL operation.
+final class LocalFirstCache: @unchecked Sendable {
+    static let shared = LocalFirstCache()
+    static let playlistIO = DispatchQueue(label: "fun.nightwell.playlist-cache", qos: .userInitiated)
+    static let playlists = LocalFirstCache(file: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first?.appendingPathComponent("NightwellLocalFirst", isDirectory: true).appendingPathComponent("playlists.sqlite"),
+        maxPayload: 16_000_000, maxEntries: 64, maxTotal: 128_000_000)
+    private let file: URL?
+    private let maxPayload: Int
+    private let maxEntries: Int
+    private let maxTotal: Int
+    private let lock = NSLock()
+    init(file: URL? = nil, maxPayload: Int = 4_000_000, maxEntries: Int = 16, maxTotal: Int = 64_000_000) {
+        self.maxPayload = maxPayload; self.maxEntries = maxEntries; self.maxTotal = maxTotal
+        self.file = file ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("NightwellLocalFirst", isDirectory: true).appendingPathComponent("library.sqlite")
+    }
+    private func withPath<T>(_ body: (String) -> T?) -> T? {
+        lock.lock(); defer { lock.unlock() }
+        guard let file else { return nil }
+        do {
+            var folder = file.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? folder.setResourceValues(values)
+            return body(file.path)
+        } catch { return nil }
+    }
+    func read(_ key: String) -> Data? {
+        withPath { path in
+            var length = 0
+            guard let pointer = path.withCString({ p in key.withCString { k in
+                nw_cache_read(p, k, max(0, maxPayload), &length)
+            } }) else { return nil }
+            defer { nw_cache_free(pointer, length) }
+            return Data(bytes: pointer, count: length)
+        }
+    }
+    @discardableResult
+    func write(_ data: Data, key: String) -> Bool {
+        guard !data.isEmpty, data.count <= maxPayload, maxEntries >= 0, maxTotal >= 0 else { return false }
+        return withPath { path in
+            path.withCString { p in key.withCString { k in
+                data.withUnsafeBytes { bytes in
+                    nw_cache_write(p, k, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count,
+                        maxPayload, maxEntries, maxTotal, Date().timeIntervalSince1970)
+                }
+            } }
+        } ?? false
+    }
+    func remove(_ key: String) {
+        _ = withPath { path in path.withCString { p in key.withCString { k in nw_cache_remove(p, k) } } }
+    }
+}
+#else
 import SQLite3
 
 /// Bounded, account-scoped snapshots. SQLite serializes changes atomically.
@@ -87,3 +146,5 @@ final class LocalFirstCache: @unchecked Sendable {
         }
     }
 }
+
+#endif

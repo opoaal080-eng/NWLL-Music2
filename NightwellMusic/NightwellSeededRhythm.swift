@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 /// Relevance first; personal-library entries win only between equal matches.
 enum NightwellLibrarySearchOrder {
@@ -43,6 +46,32 @@ enum NightwellSeededRhythm {
         }
         let tokens = Set(rawTokens.filter { $0.count >= 4 })
         let taste = RecommendationOrder.tasteWeights()
+        #if NW_RUST_CORE
+        guard limit > 0 else { return [] }
+        var ids = RustLogicTokens(), recordings = RustLogicTokens(), artists = RustLogicTokens()
+        let rows = candidates.enumerated().map { entry -> NWRhythmRow in
+            let track = entry.element
+            let artist = RecommendationOrder.key(track.artist)
+            let title = RecommendationOrder.key(track.title)
+            let album = track.album.map(RecommendationOrder.key) ?? ""
+            let words = (track.title + " " + track.artist).split(whereSeparator: {
+                !$0.isLetter && !$0.isNumber
+            }).map { RecommendationOrder.key(String($0)) }
+            let overlap = words.filter { tokens.contains($0) }.count
+            return NWRhythmRow(id: ids.token(track.id), recording: recordings.token(artist + ":" + title),
+                artist: artist.isEmpty ? 0 : artists.token(artist), provider: UInt64(RecommendationOrder.sourcePriority(track.source)),
+                offset: entry.offset, excluded: seedIDs.contains(track.id) || hidden.contains(track.id) || blockedArtists.contains(artist),
+                same_artist: !artist.isEmpty && seedArtists.contains(artist), same_album: !album.isEmpty && seedAlbums.contains(album),
+                overlap: overlap, taste: taste[artist] ?? 0)
+        }
+        var out = [Int](repeating: 0, count: min(limit, rows.count))
+        let count = rows.withUnsafeBufferPointer { input in
+            out.withUnsafeMutableBufferPointer { result in
+                nw_rhythm_rank(input.baseAddress, input.count, limit, result.baseAddress, result.count)
+            }
+        }
+        return out.prefix(count).map { candidates[$0] }
+        #else
         var ids = Set<String>(), recordings = Set<String>()
         var ranked: [(track: Track, score: Double, order: Int, artist: String)] = []
         ranked.reserveCapacity(min(400, candidates.count))
@@ -102,5 +131,6 @@ enum NightwellSeededRhythm {
             let b = RecommendationOrder.sourcePriority($1.element.source)
             return a == b ? $0.offset < $1.offset : a < b
         }.map(\.element)
+        #endif
     }
 }

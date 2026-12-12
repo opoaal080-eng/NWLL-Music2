@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 /// Two early skips within seven days put a track on a 48-hour recommendation cooldown.
 enum SkipFeedback {
@@ -6,12 +9,20 @@ enum SkipFeedback {
     static let week: TimeInterval = 7 * 86400
     static let cooldown: TimeInterval = 48 * 3600
     static func next(_ previous: Event?, now: TimeInterval) -> Event {
+        #if NW_RUST_CORE
+        return Event(count: Int(nw_skip_next(Int64(previous?.count ?? 0), previous?.time ?? 0, now, previous != nil)), time: now)
+        #else
         guard let previous, now >= previous.time, now - previous.time < week
         else { return Event(count: 1, time: now) }
         return Event(count: min(20, previous.count + 1), time: now)
+        #endif
     }
     static func blocked(_ event: Event, now: TimeInterval) -> Bool {
-        event.count >= 2 && now >= event.time && now - event.time < cooldown
+        #if NW_RUST_CORE
+        return nw_skip_blocked(Int64(event.count), event.time, now)
+        #else
+        return event.count >= 2 && now >= event.time && now - event.time < cooldown
+        #endif
     }
     private static func storage(_ origin: URL, _ account: String) -> String {
         "nw-skip-feedback|" + origin.absoluteString + "|" + account

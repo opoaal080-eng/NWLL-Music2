@@ -64,6 +64,23 @@ void nw_room_wet(void *instance, float wet);
 bool nw_room_active(void *instance);
 double nw_room_sample(void *instance, double input, size_t channel);
 
+/* Existing SQLite snapshot format (Apple platform system SQLite). */
+uint8_t *nw_cache_read(const char *path, const char *key, size_t limit, size_t *length);
+void nw_cache_free(uint8_t *data, size_t length);
+bool nw_cache_write(const char *path, const char *key, const uint8_t *data, size_t length, size_t limit, size_t entries, size_t total, double now);
+bool nw_cache_remove(const char *path, const char *key);
+double nw_transfer_predict(const double *features, size_t count);
+typedef struct NWRhythmRow {
+    uint64_t id, recording, artist, provider;
+    size_t offset;
+    bool excluded, same_artist, same_album;
+    size_t overlap;
+    double taste;
+} NWRhythmRow;
+size_t nw_rhythm_rank(const NWRhythmRow *rows, size_t count, size_t limit, size_t *out, size_t capacity);
+int64_t nw_skip_next(int64_t count, double previous, double now, bool exists);
+bool nw_skip_blocked(int64_t count, double previous, double now);
+
 #ifdef __cplusplus
 }
 #endif
