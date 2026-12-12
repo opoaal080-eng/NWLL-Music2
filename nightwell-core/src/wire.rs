@@ -18,13 +18,26 @@ struct Playlist {id:String,name:String}
 struct Playlists {playlists:Vec<Playlist>}
 #[derive(Deserialize)]
 struct Okay {ok:Option<bool>}
+#[derive(Deserialize)]
+struct WireWord {
+    text:String,start:Option<f64>,time:Option<f64>,start_ms:Option<f64>,
+    end:Option<f64>,end_ms:Option<f64>,
+}
+#[derive(Deserialize)]
+struct WireLine {time:f64,text:String,words:Option<Vec<WireWord>>}
+#[derive(Deserialize)]
+struct WireLyrics {
+    status:Option<String>,plain:Option<String>,lines:Option<Vec<WireLine>>,
+    synced:Option<bool>,source:Option<String>,retry_after:Option<f64>,message:Option<String>,
+    lookup_complete:Option<bool>,catalog_lyrics_revision:Option<i64>,
+}
 // Keep optional fields typed, including the distinction between absent and empty.
 #[derive(Deserialize)]
 struct WireTrack {
     id:String,title:String,artist:String,album:Option<String>,isrc:Option<String>,
     duration:Option<f64>,cover_url:Option<String>,source:Option<String>,source_url:Option<String>,
     is_remote:Option<bool>,_offline:Option<bool>,_offline_account:Option<String>,
-    _offline_lyrics:Option<Value>,uploader:Option<String>,performer:Option<String>,
+    _offline_lyrics:Option<WireLyrics>,uploader:Option<String>,performer:Option<String>,
     artist_credit:Option<String>,metadata_artist:Option<String>,metadata_title:Option<String>,
     _artist_attribution_version:Option<i64>,_raw_title:Option<String>,_raw_artist:Option<String>,
     explicit:Option<bool>,catalog_revision:Option<i64>,
@@ -42,6 +55,7 @@ struct Response{
     strings:Vec<Option<String>>, numbers:Vec<Option<f64>>,
     integers:Vec<Option<i64>>,flags:Vec<Option<bool>>,rows:Vec<Vec<String>>,
     tracks:Vec<WireTrack>,
+    lyrics:Option<WireLyrics>,
 }
 fn account_fields(user:Option<Account>,csrf:Option<String>)->Response{
     if let Some(user)=user{
@@ -87,11 +101,9 @@ fn parse(kind:u32,bytes:&[u8])->Option<Response>{
             r.integers=vec![v.playlist_order_version];
         }
         9=>{r.tracks=serde_json::from_slice(bytes).ok()?;}
+        10=>{r.lyrics=Some(serde_json::from_slice(bytes).ok()?);}
         _=>return None,
     }
-    // Offline lyrics use the existing full Codable decoder until their
-    // nested schema is migrated. Never silently discard them.
-    if r.tracks.iter().any(|t|t._offline_lyrics.is_some()){return None;}
     Some(r)
 }
 type Ptr=*mut c_void;
@@ -158,6 +170,57 @@ fn string_ptr(value:Option<&String>,length:*mut usize)->*const u8{
     let Some(value)=p.cast::<Response>().as_ref().and_then(|r|r.tracks.get(row)).and_then(|t|t.duration)else{return false;};
     *out=value;true
 }
+// Returned handles are immutable borrows of the owning response; the
+// caller must not free them and must retain the response while reading.
+#[no_mangle]pub unsafe extern "C" fn nw_wire_lyrics(p:Ptr,track:i64)->*const c_void{
+    let Some(r)=p.cast::<Response>().as_ref()else{return std::ptr::null();};
+    let lyrics=if track == -1 {r.lyrics.as_ref()} else if track>=0 {
+        r.tracks.get(track as usize).and_then(|t|t._offline_lyrics.as_ref())
+    }else{None};
+    lyrics.map_or(std::ptr::null(),|l|(l as *const WireLyrics).cast())
+}
+#[no_mangle]pub unsafe extern "C" fn nw_lyrics_wire_string(p:*const c_void,field:u32,length:*mut usize)->*const u8{
+    let value=p.cast::<WireLyrics>().as_ref().and_then(|l|match field{
+        0=>l.status.as_ref(),1=>l.plain.as_ref(),2=>l.source.as_ref(),3=>l.message.as_ref(),_=>None,
+    });string_ptr(value,length)
+}
+#[no_mangle]pub unsafe extern "C" fn nw_lyrics_wire_flag(p:*const c_void,field:u32)->i32{
+    p.cast::<WireLyrics>().as_ref().and_then(|l|match field{0=>l.synced,1=>l.lookup_complete,_=>None}).map_or(-1,i32::from)
+}
+#[no_mangle]pub unsafe extern "C" fn nw_lyrics_wire_retry(p:*const c_void,out:*mut f64)->bool{
+    if out.is_null(){return false;}
+    let Some(n)=p.cast::<WireLyrics>().as_ref().and_then(|l|l.retry_after)else{return false;};*out=n;true
+}
+#[no_mangle]pub unsafe extern "C" fn nw_lyrics_wire_revision(p:*const c_void,out:*mut i64)->bool{
+    if out.is_null(){return false;}
+    let Some(n)=p.cast::<WireLyrics>().as_ref().and_then(|l|l.catalog_lyrics_revision)else{return false;};*out=n;true
+}
+#[no_mangle]pub unsafe extern "C" fn nw_lyrics_wire_lines(p:*const c_void)->i64{
+    p.cast::<WireLyrics>().as_ref().and_then(|l|l.lines.as_ref()).map_or(-1,|v|v.len() as i64)
+}
+unsafe fn line<'a>(p:*const c_void,row:usize)->Option<&'a WireLine>{
+    p.cast::<WireLyrics>().as_ref()?.lines.as_ref()?.get(row)
+}
+unsafe fn word<'a>(p:*const c_void,row:usize,index:usize)->Option<&'a WireWord>{
+    line(p,row)?.words.as_ref()?.get(index)
+}
+#[no_mangle]pub unsafe extern "C" fn nw_lyrics_wire_line(p:*const c_void,row:usize,time:*mut f64,length:*mut usize)->*const u8{
+    if time.is_null(){return std::ptr::null();}
+    let Some(l)=line(p,row)else{return std::ptr::null();};
+    *time=l.time;string_ptr(Some(&l.text),length)
+}
+#[no_mangle]pub unsafe extern "C" fn nw_lyrics_wire_words(p:*const c_void,row:usize)->i64{
+    line(p,row).and_then(|l|l.words.as_ref()).map_or(-1,|v|v.len() as i64)
+}
+#[no_mangle]pub unsafe extern "C" fn nw_lyrics_wire_word(p:*const c_void,row:usize,index:usize,length:*mut usize)->*const u8{
+    string_ptr(word(p,row,index).map(|w|&w.text),length)
+}
+#[no_mangle]pub unsafe extern "C" fn nw_lyrics_wire_word_time(p:*const c_void,row:usize,index:usize,field:u32,out:*mut f64)->bool{
+    if out.is_null(){return false;}
+    let Some(w)=word(p,row,index)else{return false;};
+    let n=match field{0=>w.start,1=>w.time,2=>w.start_ms,3=>w.end,4=>w.end_ms,_=>None};
+    if let Some(n)=n{*out=n;true}else{false}
+}
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn required_fields_and_unicode(){
@@ -176,10 +239,22 @@ fn string_ptr(value:Option<&String>,length:*mut usize)->*const u8{
         assert_eq!(r.flags[0],Some(true));
         assert_eq!(r.integers[0],Some(2));
         assert!(parse(7,br#"{"id":"x","title":"Song"}"#).is_none());
-        assert!(parse(7,br#"{"id":"x","title":"Song","artist":"Artist","_offline_lyrics":{"plain":"text"}}"#).is_none());
+        let nested=parse(7,br#"{"id":"x","title":"Song","artist":"Artist","_offline_lyrics":{"plain":"text"}}"#).unwrap();
+        assert_eq!(nested.tracks[0]._offline_lyrics.as_ref().unwrap().plain.as_deref(),Some("text"));
         let r=parse(8,br#"{"ok":true,"tracks":[]}"#).unwrap();assert_eq!(r.flags[1],Some(true));
         let r=parse(8,br#"{"ok":true}"#).unwrap();assert_eq!(r.flags[1],Some(false));
         assert!(parse(9,b"[]").unwrap().tracks.is_empty());
+    }
+    #[test]fn lyrics_preserve_missing_and_empty_fields(){
+        let r=parse(10,br#"{"synced":true,"lines":[{"time":0.0,"text":"A","words":[{"text":"A","start_ms":25,"end_ms":600}]},{"time":1,"text":"B","words":[]},{"time":2,"text":"C"}],"catalog_lyrics_revision":9}"#).unwrap();
+        let l=r.lyrics.as_ref().unwrap();
+        assert_eq!(l.synced,Some(true));assert_eq!(l.catalog_lyrics_revision,Some(9));
+        let lines=l.lines.as_ref().unwrap();let word=&lines[0].words.as_ref().unwrap()[0];
+        assert_eq!(word.start_ms,Some(25.0));assert_eq!(word.end_ms,Some(600.0));assert_eq!(word.start,None);
+        assert!(lines[1].words.as_ref().unwrap().is_empty());assert!(lines[2].words.is_none());
+        assert!(parse(10,br#"{"lines":[{"text":"missing time"}]}"#).is_none());
+        assert!(parse(10,b"{}").unwrap().lyrics.unwrap().lines.is_none());
+        assert!(parse(10,br#"{"lines":[]}"#).unwrap().lyrics.unwrap().lines.unwrap().is_empty());
     }
     #[test]fn authentication_and_errors(){
         let r=parse(4,br#"{"user":{"id":"a","email":"a@example.test","is_admin":false},"csrf":"csrf","catalog_revision":8}"#).unwrap();

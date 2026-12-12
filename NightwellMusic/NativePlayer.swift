@@ -1199,7 +1199,11 @@ final class NativePlayer {
         tracks.map { item in
             var lyrics: Lyrics?
             if let raw = item.offlineLyrics, let data = try? JSONSerialization.data(withJSONObject: raw) {
+                #if NW_RUST_CORE
+                lyrics = RustAPIResponse.decode(Lyrics.self, data: data) ?? (try? JSONDecoder().decode(Lyrics.self, from: data))
+                #else
                 lyrics = try? JSONDecoder().decode(Lyrics.self, from: data)
+                #endif
             }
             var track = Track(id: item.id, title: item.title, artist: item.artist,
                 album: item.album, duration: item.duration, cover_url: item.cover,

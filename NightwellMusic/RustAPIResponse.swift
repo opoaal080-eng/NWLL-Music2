@@ -58,7 +58,7 @@ final class RustAPIResponse {
         let duration = nw_wire_track_duration(core, row, &seconds) ? seconds : nil
         return Track(decodedID: id, title: title, artist: artist, album: text(3), isrc: text(4),
             duration: duration, cover: text(5), source: text(6), sourceURL: text(7),
-            isRemote: bool(0), offline: bool(1), offlineAccount: text(8), lyrics: nil,
+            isRemote: bool(0), offline: bool(1), offlineAccount: text(8), lyrics: lyrics(track: Int64(row)),
             storedUploader: text(9), performer: text(10), credit: text(11), metadataArtist: text(12),
             metadataTitle: text(13), attributionVersion: int(0), originalTitle: text(14),
             originalArtist: text(15), explicit: bool(2), revision: int(1))
@@ -73,7 +73,12 @@ final class RustAPIResponse {
         }
         return tracks
     }
+    private func lyrics(track: Int64 = -1) -> Lyrics? {
+        guard let p = nw_wire_lyrics(core, track) else { return nil }
+        return withExtendedLifetime(self) { RustLyricsWire.read(p) }
+    }
     static func decode<T: Decodable>(_ type: T.Type, data: Data) -> T? {
+        if type == Lyrics.self, let r = Self(data, kind: 10) { return r.lyrics() as? T }
         if type == TrackResult.self, let r = Self(data, kind: 6), let tracks = r.tracks() {
             return TrackResult(tracks: tracks, message: r.string(0), search_pending: r.flag(0),
                 search_limited: r.flag(1), search_retry_after: r.number(0), search_message: r.string(1),

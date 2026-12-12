@@ -234,6 +234,18 @@ int32_t nw_wire_track_flag(void *response, size_t row, uint32_t field);
 bool nw_wire_track_integer(void *response, size_t row, uint32_t field, int64_t *out);
 bool nw_wire_track_duration(void *response, size_t row, double *out);
 
+/* Borrowed lyrics handle: retain response, do not free separately. */
+const void *nw_wire_lyrics(void *response, int64_t track);
+const uint8_t *nw_lyrics_wire_string(const void *lyrics, uint32_t field, size_t *length);
+int32_t nw_lyrics_wire_flag(const void *lyrics, uint32_t field);
+bool nw_lyrics_wire_retry(const void *lyrics, double *out);
+bool nw_lyrics_wire_revision(const void *lyrics, int64_t *out);
+int64_t nw_lyrics_wire_lines(const void *lyrics);
+const uint8_t *nw_lyrics_wire_line(const void *lyrics, size_t row, double *time, size_t *length);
+int64_t nw_lyrics_wire_words(const void *lyrics, size_t row);
+const uint8_t *nw_lyrics_wire_word(const void *lyrics, size_t row, size_t index, size_t *length);
+bool nw_lyrics_wire_word_time(const void *lyrics, size_t row, size_t index, uint32_t field, double *out);
+
 #ifdef __cplusplus
 }
 #endif
