@@ -5,6 +5,9 @@ import NightwellCore
 /// Same account-scoped SQLite files and schema. Rust owns every SQL operation.
 final class LocalFirstCache: @unchecked Sendable {
     static let shared = LocalFirstCache()
+    static let favorites = LocalFirstCache(file: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first?.appendingPathComponent("NightwellLocalFirst", isDirectory: true).appendingPathComponent("favorites.sqlite"),
+        maxPayload: 64_000_000, maxEntries: 32, maxTotal: 256_000_000)
     static let playlistIO = DispatchQueue(label: "fun.nightwell.playlist-cache", qos: .userInitiated)
     static let playlists = LocalFirstCache(file: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
         .first?.appendingPathComponent("NightwellLocalFirst", isDirectory: true).appendingPathComponent("playlists.sqlite"),
@@ -64,6 +67,9 @@ import SQLite3
 /// The database contains no credentials or audio; it can be rebuilt from the API.
 final class LocalFirstCache: @unchecked Sendable {
     static let shared = LocalFirstCache()
+    static let favorites = LocalFirstCache(file: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first?.appendingPathComponent("NightwellLocalFirst", isDirectory: true).appendingPathComponent("favorites.sqlite"),
+        maxPayload: 64_000_000, maxEntries: 32, maxTotal: 256_000_000)
     // Preserve read/write ordering without holding the UI thread on SQLite.
     static let playlistIO = DispatchQueue(label: "fun.nightwell.playlist-cache", qos: .userInitiated)
     static let playlists = LocalFirstCache(file: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)

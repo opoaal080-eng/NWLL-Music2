@@ -246,6 +246,7 @@ int64_t nw_lyrics_wire_words(const void *lyrics, size_t row);
 const uint8_t *nw_lyrics_wire_word(const void *lyrics, size_t row, size_t index, size_t *length);
 bool nw_lyrics_wire_word_time(const void *lyrics, size_t row, size_t index, uint32_t field, double *out);
 
+size_t nw_favorite_missing(const uint64_t *order, size_t count, const uint64_t *known, size_t known_count, const uint64_t *members, size_t member_count, uint64_t *out, size_t capacity);
 #ifdef __cplusplus
 }
 #endif

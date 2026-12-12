@@ -403,7 +403,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var searchCompletedAt: [String: TimeInterval] = [:]
     private var artistSearchCompletedAt: [String: TimeInterval] = [:]
     private var playlistVerifiedAt: [String: TimeInterval] = [:]
-    private var indexedPlaylistTracks: [Track] = []
+    private var indexedPlaylistTracks: [Track] = [] { didSet { favoriteDataRevision &+= 1 } }
     private var indexedPlaylistIDs: Set<String> = []
     private var librarySearchIndexScope = ""
     private var librarySearchIndexTask: Task<Void, Never>?
@@ -1127,7 +1127,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         // Preserve source priority and original Track values, moving only
         // the selection and missing-cover decisions to the core.
         var candidates: [Track] = []
-        for source in [catalog, results, clock.queue, offline, favoriteTrackDetails] {
+        for source in [catalog, results, clock.queue, offline, indexedPlaylistTracks, favoriteTrackDetails] {
             for item in source where likes.contains(item.id) { candidates.append(item) }
         }
         var tokens = RustLogicTokens(Array(likes).sorted())
@@ -1160,7 +1160,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         // temporary array or indexing metadata that the favorites cannot use.
         // Prefer current metadata over old favorite snapshots. Fill any
         // missing cover from other records without replacing the track.
-        for source in [catalog, results, clock.queue, offline, favoriteTrackDetails] {
+        for source in [catalog, results, clock.queue, offline, indexedPlaylistTracks, favoriteTrackDetails] {
             for item in source where likes.contains(item.id) {
                 if var old = byID[item.id] {
                     if (old.cover_url ?? "").isEmpty, let cover = item.cover_url, !cover.isEmpty {
@@ -1191,13 +1191,18 @@ struct NightwellAccountDevicesResponse: Decodable {
     private func restoreFavoriteTrackDetails(forAccountID savedAccountID: String? = nil) {
         let key = savedAccountID.map { "nw-favorite-tracks-v2|" + origin.absoluteString + "|" + $0 }
             ?? favoriteDetailCacheKey
-        guard let key,
-              let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([Track].self, from: data) else {
-            favoriteTrackDetails = []
-            return
-        }
-        favoriteTrackDetails = catalogUpdated(Array(decoded.prefix(1200)))
+        guard let key else { favoriteTrackDetails = []; return }
+        // Prefer the full SQLite snapshot, migrate the bounded legacy snapshot
+        // only if there is no newer database copy.
+        let bytes = LocalFirstCache.favorites.read(key) ?? UserDefaults.standard.data(forKey: key)
+        guard let data = bytes else { favoriteTrackDetails = []; return }
+        #if NW_RUST_CORE
+        let decoded = RustAPIResponse.decode([Track].self, data: data) ?? (try? JSONDecoder().decode([Track].self, from: data))
+        #else
+        let decoded = try? JSONDecoder().decode([Track].self, from: data)
+        #endif
+        guard let decoded else { favoriteTrackDetails = []; return }
+        favoriteTrackDetails = catalogUpdated(decoded)
     }
 
     private let favoriteSnapshotIO = DispatchQueue(label: "nightwell.favorites.snapshot", qos: .utility)
@@ -1205,12 +1210,14 @@ struct NightwellAccountDevicesResponse: Decodable {
     private var favoriteSnapshotWriteKey = ""
     private func persistFavoriteTrackDetails() {
         guard let key = favoriteDetailCacheKey else { return }
-        let items = Array(favoriteTrackDetails.prefix(1200))
+        let items = favoriteTrackDetails
         if favoriteSnapshotWriteKey == key { favoriteSnapshotWrite?.cancel() }
         favoriteSnapshotWriteKey = key
         let work = DispatchWorkItem {
-            guard let data = try? JSONEncoder().encode(items), data.count < 1_900_000 else { return }
-            UserDefaults.standard.set(data, forKey: key)
+            guard let data = try? JSONEncoder().encode(items) else { return }
+            if LocalFirstCache.favorites.write(data, key: key) {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
         }
         favoriteSnapshotWrite = work
         favoriteSnapshotIO.asyncAfter(deadline:.now()+0.12,execute:work)
@@ -2031,8 +2038,13 @@ struct NightwellAccountDevicesResponse: Decodable {
                 do {
                     let revision = likesAtStart
                     let value: LikeResult
-                    if let state = await nasTask.value { value = LikeResult(ids: state.favorites) }
-                    else { value = try await client.request("/api/likes", timeout: 10) }
+                    // /api/likes is the canonical membership list. A stale
+                    // or incomplete NAS delta must not silently hide saved IDs.
+                    do { value = try await client.request("/api/likes", timeout: 10) }
+                    catch {
+                        guard let state = await nasTask.value else { throw error }
+                        value = LikeResult(ids: state.favorites)
+                    }
                     guard current() else { return }
                     // A response started before a heart tap cannot restore a removed ID.
                     if revision == self.likeRevision {
@@ -2064,27 +2076,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             let known = self.favoriteDisplayTracks
             self.favoriteTrackDetails = known
             self.persistFavoriteTrackDetails()
-            let missing = self.likes.subtracting(Set(known.map(\.id)))
-            let ids = missing.sorted().filter { $0.count == 32 && $0.allSatisfy { $0.isHexDigit } }
-            for start in stride(from: 0, to: min(12, ids.count), by: 3) {
-                guard current() else { return }
-                let batch = Array(ids[start..<min(start + 3, min(12, ids.count))])
-                let recovered = await withTaskGroup(of: Track?.self, returning: [Track].self) { group in
-                    for id in batch {
-                        group.addTask {
-                            let value: TrackResult? = try? await client.request("/api/shared-track/" + id, timeout: 5)
-                            return value?.tracks.first { $0.id == id }
-                        }
-                    }
-                    var found: [Track] = []
-                    for await track in group { if let track { found.append(track) } }
-                    return found
-                }
-                guard current() else { return }
-                for track in recovered where self.likes.contains(track.id) {
-                    self.rememberFavoriteTrack(track)
-                }
-            }
+            self.recoverMissingFavorites()
             guard current() else { return }
             self.syncFavoriteDownloadsIfEnabled()
             if successes == 0 {
@@ -2094,6 +2086,96 @@ struct NightwellAccountDevicesResponse: Decodable {
             }
         }
     }
+    private var favoriteRecoveryTask: Task<Void, Never>?
+    private var favoriteRecoveryScope = ""
+    private var favoriteRecoveryTicket = UUID()
+
+    // Recover every absent record, not only the first 12 on each refresh.
+    // The Rust planner keeps the user's order and deduplicates requests.
+    // Fetches never block the main library refresh or the render thread.
+    private func recoverMissingFavorites() {
+        guard let owner = account?.id, hasNetworkPath, !deviceLimitReached else { return }
+        let server = origin, generation = sessionGeneration, client = api
+        let scope = server.absoluteString + "|" + owner + "|" + generation.uuidString
+        if favoriteRecoveryScope == scope, favoriteRecoveryTask != nil { return }
+        favoriteRecoveryTask?.cancel()
+        let known = favoriteDisplayTracks.map(\.id)
+        let all = Array(likes).sorted()
+        #if NW_RUST_CORE
+        var tokens = RustLogicTokens(all)
+        let ordered = favoriteOrder + all
+        let ids = tokens.tokens(ordered)
+        let available = tokens.tokens(known)
+        let members = tokens.tokens(all)
+        var out = [UInt64](repeating: 0, count: all.count)
+        let count = ids.withUnsafeBufferPointer { input in
+            available.withUnsafeBufferPointer { have in
+                members.withUnsafeBufferPointer { wanted in
+                    out.withUnsafeMutableBufferPointer { result in
+                        nw_favorite_missing(input.baseAddress, input.count, have.baseAddress, have.count,
+                            wanted.baseAddress, wanted.count, result.baseAddress, result.count)
+                    }
+                }
+            }
+        }
+        let missing = out.prefix(count).compactMap { tokens.name($0) }
+        #else
+        let have = Set(known)
+        var seen = Set<String>()
+        let missing = (favoriteOrder + all).filter { likes.contains($0) && !have.contains($0) && seen.insert($0).inserted }
+        #endif
+        // Shared-track IDs are safe URL segments. Try all supported IDs,
+        // including older non-hex IDs; unsupported records are not unliked.
+        let idsToFetch = missing.filter { id in
+            !id.hasPrefix("local_") && !id.isEmpty && id.utf8.count <= 100 &&
+                id.utf8.allSatisfy { b in (48...57).contains(b) || (65...90).contains(b) || (97...122).contains(b) || b == 45 || b == 95 }
+        }
+        guard !idsToFetch.isEmpty else { favoriteRecoveryTask = nil; return }
+        let ticket = UUID()
+        favoriteRecoveryTicket = ticket; favoriteRecoveryScope = scope
+        favoriteRecoveryTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer { if self.favoriteRecoveryTicket == ticket { self.favoriteRecoveryTask = nil } }
+            func current() -> Bool {
+                !Task.isCancelled && self.favoriteRecoveryTicket == ticket &&
+                self.account?.id == owner && self.origin == server && self.sessionGeneration == generation &&
+                self.hasNetworkPath && !self.deviceLimitReached
+            }
+            // Limit parallel connections rather than total recovered songs.
+            for start in stride(from: 0, to: idsToFetch.count, by: 6) {
+                guard current() else { return }
+                let alreadyKnown = Set(self.favoriteDisplayTracks.map(\.id))
+                let batch = idsToFetch[start..<min(start + 6, idsToFetch.count)].filter {
+                    self.likes.contains($0) && !alreadyKnown.contains($0)
+                }
+                if batch.isEmpty { continue }
+                let recovered = await withTaskGroup(of: Track?.self, returning: [Track].self) { group in
+                    for id in batch {
+                        group.addTask {
+                            let value: TrackResult? = try? await client.request("/api/shared-track/" + id, timeout: 8, retry: false)
+                            return value?.tracks.first { $0.id == id }
+                        }
+                    }
+                    var found: [Track] = []
+                    for await track in group { if let track { found.append(track) } }
+                    return found
+                }
+                guard current() else { return }
+                let valid = recovered.filter { self.likes.contains($0.id) }
+                if !valid.isEmpty {
+                    let corrected = await self.catalogUpdatedOffMain(valid)
+                    guard current() else { return }
+                    let eligible = corrected.filter { self.likes.contains($0.id) }
+                    let incoming = Set(eligible.map(\.id))
+                    self.favoriteTrackDetails.removeAll { incoming.contains($0.id) }
+                    self.favoriteTrackDetails.append(contentsOf: eligible)
+                    self.persistFavoriteTrackDetails()
+                }
+            }
+            if current() { self.syncFavoriteDownloadsIfEnabled(force: true) }
+        }
+    }
+
     private func finishAuthentication(_ response: EmailAuthResponse) async throws -> Bool {
         #if NW_RUST_CORE
         let decision = nw_auth_result(response.challenge != nil, response.user != nil)
@@ -2125,6 +2207,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             searchTask?.cancel(); artistSearchTask?.cancel(); searchGeneration = UUID(); searchCache = [:]; artistResults = []; artistSearchCache = [:]
         }
         account = user
+        restoreFavoriteTrackDetails()
         restoreCachedProfile()
         restoreAutoFavoritesSetting()
         emailChallenge = nil
@@ -2199,7 +2282,8 @@ struct NightwellAccountDevicesResponse: Decodable {
             accountDevices = []; accountDeviceNotice = ""; accountDeviceSupported = false
             clearDeviceLimit(); deviceAccessChecking = false; deviceRegistrationRevision = UUID()
             await api.clearDeviceSession()
-            account = nil; profileNickname = ""; profileAvatar = nil; restoreAutoFavoritesSetting(); mixRecentIDs = []; cacheAccount(); catalog = []; results = []; likes = []; favoriteOrder = []; playlists = []; lastWave = []; query = ""; await api.setCSRF(nil)
+            account = nil; profileNickname = ""; profileAvatar = nil; restoreAutoFavoritesSetting(); mixRecentIDs = []; cacheAccount(); catalog = []; results = []; likes = []; favoriteOrder = []; favoriteTrackDetails = []; indexedPlaylistTracks = []; playlists = []; lastWave = []; query = ""; await api.setCSRF(nil)
+            favoriteRecoveryTask?.cancel(); favoriteRecoveryTask = nil; favoriteRecoveryTicket = UUID()
             authPresented = true
         } catch { self.error = error.localizedDescription }
     }
@@ -2259,6 +2343,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             let corrected = await catalogUpdatedOffMain(loaded)
             guard !Task.isCancelled, librarySearchIndexScope == scope else { return }
             indexedPlaylistTracks = corrected
+            recoverMissingFavorites()
             if screen == .search && query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
                 // A disk index finishing must not cancel an in-flight provider request.
                 if searchTask != nil { searchIndexRefreshPending = true }
