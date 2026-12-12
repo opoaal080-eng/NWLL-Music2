@@ -39,7 +39,55 @@ final class RustAPIResponse {
         guard flag(0) == true, let id = string(0), let email = string(1) else { return nil }
         return Account(id: id, email: email, is_admin: flag(1))
     }
+    private func track(_ row: Int) -> Track? {
+        func text(_ field: UInt32) -> String? {
+            var n = 0
+            guard let p = nw_wire_track_string(core, row, field, &n) else { return nil }
+            return String(decoding: UnsafeBufferPointer(start: p, count: n), as: UTF8.self)
+        }
+        func bool(_ field: UInt32) -> Bool? {
+            let v = nw_wire_track_flag(core, row, field)
+            return v < 0 ? nil : v != 0
+        }
+        func int(_ field: UInt32) -> Int? {
+            var value: Int64 = 0
+            return nw_wire_track_integer(core, row, field, &value) ? Int(exactly: value) : nil
+        }
+        guard let id = text(0), let title = text(1), let artist = text(2) else { return nil }
+        var seconds = 0.0
+        let duration = nw_wire_track_duration(core, row, &seconds) ? seconds : nil
+        return Track(decodedID: id, title: title, artist: artist, album: text(3), isrc: text(4),
+            duration: duration, cover: text(5), source: text(6), sourceURL: text(7),
+            isRemote: bool(0), offline: bool(1), offlineAccount: text(8), lyrics: nil,
+            storedUploader: text(9), performer: text(10), credit: text(11), metadataArtist: text(12),
+            metadataTitle: text(13), attributionVersion: int(0), originalTitle: text(14),
+            originalArtist: text(15), explicit: bool(2), revision: int(1))
+    }
+    private func tracks() -> [Track]? {
+        let count = nw_wire_track_count(core)
+        var tracks: [Track] = []
+        tracks.reserveCapacity(count)
+        for i in 0..<count {
+            guard let track = track(i) else { return nil }
+            tracks.append(track)
+        }
+        return tracks
+    }
     static func decode<T: Decodable>(_ type: T.Type, data: Data) -> T? {
+        if type == TrackResult.self, let r = Self(data, kind: 6), let tracks = r.tracks() {
+            return TrackResult(tracks: tracks, message: r.string(0), search_pending: r.flag(0),
+                search_limited: r.flag(1), search_retry_after: r.number(0), search_message: r.string(1),
+                fast_index_ready: r.flag(2), fast_index_sufficient: r.flag(3),
+                playlist_order_version: r.integer(0)) as? T
+        }
+        if type == Track.self, let r = Self(data, kind: 7) { return r.track(0) as? T }
+        if type == PlaylistMutationResult.self, let r = Self(data, kind: 8), let ok = r.flag(0) {
+            let hasTracks = r.flag(1) == true
+            let tracks = hasTracks ? r.tracks() : nil
+            if hasTracks && tracks == nil { return nil }
+            return PlaylistMutationResult(ok: ok, tracks: tracks, playlist_order_version: r.integer(0)) as? T
+        }
+        if type == [Track].self, let r = Self(data, kind: 9) { return r.tracks() as? T }
         if type == LikeResult.self, let r = Self(data, kind: 1) {
             var ids: [String] = []
             for i in 0..<nw_wire_rows(r.core) {

@@ -228,6 +228,12 @@ int32_t nw_wire_flag(void *response, size_t field);
 bool nw_wire_integer(void *response, size_t field, int64_t *out);
 bool nw_wire_number(void *response, size_t field, double *out);
 
+size_t nw_wire_track_count(void *response);
+const uint8_t *nw_wire_track_string(void *response, size_t row, uint32_t field, size_t *length);
+int32_t nw_wire_track_flag(void *response, size_t row, uint32_t field);
+bool nw_wire_track_integer(void *response, size_t row, uint32_t field, int64_t *out);
+bool nw_wire_track_duration(void *response, size_t row, double *out);
+
 #ifdef __cplusplus
 }
 #endif

@@ -117,9 +117,27 @@ struct Track: Identifiable, Codable, Equatable {
         let metadataArtist = try c.decodeIfPresent(String.self, forKey: .metadata_artist)
         let metadataTitle = try c.decodeIfPresent(String.self, forKey: .metadata_title)
         let attributionVersion = try c.decodeIfPresent(Int.self, forKey: ._artist_attribution_version)
-        let recovered = ArtistAttribution.recoverV2(artist: artist, uploader: storedUploader, version: attributionVersion)
         let originalTitle = try c.decodeIfPresent(String.self, forKey: ._raw_title)
         let originalArtist = try c.decodeIfPresent(String.self, forKey: ._raw_artist)
+        let explicit = try c.decodeIfPresent(Bool.self, forKey: .explicit)
+        let revision = try c.decodeIfPresent(Int.self, forKey: .catalog_revision)
+        self.init(decodedID: id, title: title, artist: artist, album: album, isrc: isrc,
+            duration: duration, cover: cover, source: source, sourceURL: sourceURL,
+            isRemote: isRemote, offline: offline, offlineAccount: offlineAccount, lyrics: lyrics,
+            storedUploader: storedUploader, performer: performer, credit: credit,
+            metadataArtist: metadataArtist, metadataTitle: metadataTitle,
+            attributionVersion: attributionVersion, originalTitle: originalTitle,
+            originalArtist: originalArtist, explicit: explicit, revision: revision)
+    }
+
+    // One attribution path for Codable snapshots and typed Rust API rows.
+    init(decodedID id: String, title: String, artist: String, album: String?, isrc: String?,
+         duration: Double?, cover: String?, source: String?, sourceURL: String?,
+         isRemote: Bool?, offline: Bool?, offlineAccount: String?, lyrics: Lyrics?,
+         storedUploader: String?, performer: String?, credit: String?, metadataArtist: String?,
+         metadataTitle: String?, attributionVersion: Int?, originalTitle: String?,
+         originalArtist: String?, explicit: Bool?, revision: Int?) {
+        let recovered = ArtistAttribution.recoverV2(artist: artist, uploader: storedUploader, version: attributionVersion)
         let previouslyChecked = attributionVersion == ArtistAttribution.version
         let parsed = previouslyChecked ? nil : ArtistAttribution.resolve(
             title: originalTitle ?? title, artist: originalArtist ?? recovered.artist, source: source, sourceURL: sourceURL,
@@ -135,12 +153,12 @@ struct Track: Identifiable, Codable, Equatable {
             uploader: recovered.uploader ?? parsed?.uploader,
             performer: performer, artist_credit: credit,
             metadata_artist: metadataArtist, _artist_checked: true,
-            explicit: try c.decodeIfPresent(Bool.self, forKey: .explicit),
+            explicit: explicit,
             _artist_attribution_version: ArtistAttribution.version, metadata_title: metadataTitle
         )
         _raw_title = originalTitle ?? title
         _raw_artist = originalArtist ?? recovered.artist
-        catalog_revision = try c.decodeIfPresent(Int.self, forKey: .catalog_revision)
+        catalog_revision = revision
     }
 
     var dictionary: [String: Any] {
