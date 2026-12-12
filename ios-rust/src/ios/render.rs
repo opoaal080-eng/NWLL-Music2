@@ -3,6 +3,8 @@
 //! small controls and artwork slots, never the entire scroll hierarchy.
 use super::*;
 mod menu;
+mod edge;
+pub(super) use edge::Edge;
 mod motion;
 mod stories;
 mod words;
@@ -339,106 +341,50 @@ pub(super) extern "C" fn end_seek(_: &AnyObject, _: Sel, v: Obj) {
     }
 }
 impl App {
-    unsafe fn backdrop(&mut self, parent: Obj, f: Frame, ambient: bool, current: Option<&str>) {
+    unsafe fn backdrop(&mut self, parent: Obj, f: Frame, _ambient: bool, current: Option<&str>) {
+        use crate::glow::Placement;
         let [_, _, w, h] = f;
-        let _: () = msg_send![parent,setBackgroundColor:color(0x08080cff)];
-        let radius = w.max(h) * 0.78;
-        let theme = self.db.theme;
-        let scenic =
-            theme == Theme::Vice && matches!(self.page, Page::Home | Page::Search | Page::Library);
-        if scenic {
-            let sky = add(parent, msg_send![class!(UIImageView), new], f);
-            let image: Obj = msg_send![class!(UIImage),imageNamed:&*ns("ViceSunset")];
-            let _: () = msg_send![sky,setImage:image];
-            let _: () = msg_send![sky,setContentMode:2isize];
-            panel(
-                parent,
-                f,
-                0.,
-                if self.page == Page::Home {
-                    0x16062860
-                } else {
-                    0x160628bc
-                },
-                0,
-            );
-        } else if theme != Theme::Standard {
-            let (a, b) = match theme {
-                Theme::Vice => (0xa1137999, 0x3271caa0),
-                Theme::Winter => (0x24604a88, 0xe6ca962c),
-                _ => (0x0c605350, 0x102c2444),
-            };
-            glow(parent, [-0.65 * w, -0.6 * h, w * 1.9, h * 1.45], a, 10.);
-            glow(parent, [0., 0.3 * h, w * 1.9, h * 1.3], b, 14.);
-        } else if ambient {
-            glow(
-                parent,
-                [
-                    0.25 * w - radius,
-                    0.32 * h - radius,
-                    radius * 2.,
-                    radius * 2.,
-                ],
-                0x64408faa,
-                9.,
-            );
-            glow(
-                parent,
-                [
-                    0.9 * w - radius,
-                    0.57 * h - radius,
-                    radius * 2.,
-                    radius * 2.,
-                ],
-                0x204b7688,
-                13.,
-            );
-        } else {
-            glow(parent, [-0.4 * w, -0.6 * h, w * 1.6, h], 0x41345377, 0.)
+        let theme=self.db.theme;
+        let _:()=msg_send![parent,setBackgroundColor:color(0x000000ff)];
+        let g:Obj=msg_send![class!(CAGradientLayer),layer];
+        let _:()=msg_send![g,setFrame:rect(f)];
+        let colors:Obj=msg_send![class!(NSMutableArray),array];
+        let base=match theme{
+            Theme::Standard=>[0x0e1013ff,0x060606ff,0x000000ff],
+            Theme::Winter=>[0x0e1c17ff,0x080d0aff,0x000000ff],
+            Theme::Vice=>[0x331341ff,0x130e2bff,0x07040dff],
+            Theme::Terminal=>[0x041219ff,0x020605ff,0x071510ff],
+        };
+        for c in base{let _:()=msg_send![colors,addObject:cg(c)];}
+        let _:()=msg_send![g,setColors:colors];
+        let _:()=msg_send![g,setStartPoint:NSPoint::new(0.,0.)];
+        let _:()=msg_send![g,setEndPoint:NSPoint::new(1.,1.)];
+        let _:()=msg_send![layer(parent),addSublayer:g];
+        // Theme-specific decoration remains intentional; Standard never paints a cover image.
+        if theme==Theme::Vice{
+            glow(parent,[-0.65*w,-0.6*h,w*1.9,h*1.45],0xa1137999,10.);
+            glow(parent,[0.,0.3*h,w*1.9,h*1.3],0x3271caa0,14.);
+        }else if theme==Theme::Winter{
+            glow(parent,[-0.65*w,-0.6*h,w*1.9,h*1.45],0x24604a88,10.);
+            glow(parent,[0.,0.3*h,w*1.9,h*1.3],0xe6ca962c,14.);
+        }else if theme==Theme::Terminal{
+            glow(parent,[-0.65*w,-0.6*h,w*1.9,h*1.45],0x0c605350,10.);
+            glow(parent,[0.,0.3*h,w*1.9,h*1.3],0x102c2444,14.);
         }
-        if let Some(id) = current.filter(|_| theme == Theme::Standard || self.page.is_player()) {
-            let v = add(parent, msg_send![class!(UIImageView), new], f);
-            let _: () = msg_send![v,setContentMode:2isize];
-            let _: () = msg_send![v,setClipsToBounds:true];
-            let _: () = msg_send![v,setAlpha:if ambient{0.65f64}else{0.14f64}];
-            self.art.bind(v, id, None, 56.);
-            let blur: Obj = msg_send![class!(UIBlurEffect),effectWithStyle:2isize];
-            let pane = add(parent, msg_send![class!(UIVisualEffectView), new], f);
-            let _: () = msg_send![pane,setEffect:blur];
-            let _: () = msg_send![pane,setUserInteractionEnabled:false];
-            panel(
-                parent,
-                f,
-                0.,
-                if ambient { 0x06041340 } else { 0x08080c99 },
-                0,
-            );
+        let neutral=matches!(self.page,Page::Account|Page::Devices|Page::Premium|Page::Support|Page::SupportCompose|Page::SupportTicket(_)|Page::Together|Page::Transfer);
+        self.edge.detach();
+        if theme!=Theme::Terminal&&!neutral&&current.is_some()&&!self.account.is_empty(){
+            let placement=if self.page.is_player(){Placement::Bottom}else if self.page==Page::Home{Placement::Perimeter}else{Placement::Top};
+            self.edge.attach(parent,f,placement,if theme==Theme::Winter{0.67}else{1.});
+            self.edge.update(current,&self.dir);
         }
-        if self.page == Page::Home || theme == Theme::Winter {
+        if theme==Theme::Winter{
             for i in 1..68 {
-                let x = ((i * 89) % 173) as f64 / 173. * w;
-                let y = ((i * i * 37 + i * 29) % 277) as f64 / 277. * h;
-                let d = if i % 4 == 0 { 2. } else { 1. };
-                let v = panel(parent, [x, y, d, d], d / 2., 0xffffff7c, 0);
-                if theme == Theme::Winter {
-                    animation(
-                        layer(v),
-                        "transform.translation.y",
-                        -50.,
-                        85.,
-                        5. + (i % 8) as f64,
-                        true,
-                    )
-                } else if i % 3 == 0 {
-                    animation(
-                        layer(v),
-                        "opacity",
-                        0.15,
-                        0.95,
-                        1.8 + (i % 7) as f64 * 0.52,
-                        true,
-                    )
-                }
+                let x=((i*89)%173) as f64/173.*w;
+                let y=((i*i*37+i*29)%277) as f64/277.*h;
+                let d=if i%4==0{2.}else{1.};
+                let v=panel(parent,[x,y,d,d],d/2.,0xffffff7c,0);
+                animation(layer(v),"transform.translation.y",-50.,85.,5.+(i%8) as f64,true);
             }
         }
     }

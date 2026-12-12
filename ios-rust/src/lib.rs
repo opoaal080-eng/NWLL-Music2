@@ -3,6 +3,7 @@ pub mod browse;
 pub mod collections;
 pub mod dsp;
 pub mod identity;
+pub mod glow;
 #[cfg(target_os = "ios")]
 mod ios;
 pub mod library;

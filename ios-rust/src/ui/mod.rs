@@ -825,10 +825,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         };
     let h = (height - bottom - start - dock).max(64.);
     d.h = h;
-    let focus = match m.page {
-        Track(id) | Replacement(id) | Sound(id) | Moments(id) | Lyrics(id) => Some(id.as_str()),
-        _ => m.db.queue.current(),
-    };
+    let focus = m.db.queue.current();
     let ambient = matches!(m.page, Home | Full | Karaoke | Lyrics(_) | Track(_)) || !m.signed_in;
     if !m.notice.is_empty() && !full {
         d.center([14., d.y, w - 28., 32.], m.notice, 13., 0.15, 0xffcfbaff);

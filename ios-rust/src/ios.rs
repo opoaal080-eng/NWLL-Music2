@@ -65,6 +65,7 @@ struct App {
     inputs: Vec<Obj>,
     controls: render::Controls,
     art: artwork::Artwork,
+    edge: render::Edge,
     files: files::Files,
     stack: Vec<(Page, usize)>,
     artist_tracks: Vec<String>,
@@ -332,6 +333,7 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
             }
             a.sleep_clock();
             a.load_art();
+            a.update_edge_glow();
             if now() > a.last_save + 4 {
                 a.now_playing();
                 if a.dirty {
@@ -382,6 +384,7 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             inputs: vec![],
             controls: Default::default(),
             art: Default::default(),
+            edge: Default::default(),
             files: Default::default(),
             stack: vec![],
             artist_tracks: vec![],
@@ -467,6 +470,7 @@ impl App {
         self.wave_loading = false;
         self.autoplay_wave = false;
         self.art = Default::default();
+        self.edge = Default::default();
         self.files = Default::default();
         self.visible = None;
         self.sleep_until = None;
