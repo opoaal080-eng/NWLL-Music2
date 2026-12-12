@@ -268,6 +268,15 @@ float nw_audio_transport_ramp(float initial, float target, double elapsed, doubl
 bool nw_audio_fast_start(bool playing, bool local, bool recovering, double position, bool online);
 void *nw_audio_create_player(void *item);
 void nw_audio_begin_play(void *player, float rate, bool immediate);
+void *nw_queue_ids_new(void);
+void nw_queue_ids_free(void *queue);
+void nw_queue_ids_replace(void *queue, const uint8_t *bytes, size_t count);
+int64_t nw_queue_ids_first(void *queue, const char *id);
+bool nw_queue_ids_after(void *queue, const char *id, int64_t index);
+size_t nw_queue_ids_ordered(void *queue, const uint8_t *ids, size_t count, int64_t index, size_t *out, size_t capacity);
+void *nw_sound_cache_new(void);
+void nw_sound_cache_set(void *cache, const char *key, bool enabled, const double *values, size_t count);
+bool nw_sound_cache_get(void *cache, const char *key, bool *enabled, double *values, size_t count);
 #ifdef __cplusplus
 }
 #endif

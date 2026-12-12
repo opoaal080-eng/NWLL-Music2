@@ -70,13 +70,51 @@ enum TrackPersonalization {
     private static func key(_ kind: String, origin: URL, owner: String, id: String) -> String {
         "nw-track-" + kind + "-v1|" + origin.absoluteString + "|" + owner + "|" + id
     }
+    private static let soundLock = NSLock()
+    #if NW_RUST_CORE
+    private static let soundCache = nw_sound_cache_new()!
+    #else
+    private static var soundCache: [String: TrackSoundProfile] = [:]
+    #endif
+    private static func cacheSound(_ value: TrackSoundProfile, key: String) {
+        #if NW_RUST_CORE
+        let values = value.bands + [value.speed, value.pitch, value.volume, value.acousticAmount]
+        key.withCString { k in
+            values.withUnsafeBufferPointer { v in nw_sound_cache_set(soundCache, k, value.enabled, v.baseAddress, v.count) }
+        }
+        #else
+        if soundCache.count >= 4096 { soundCache.removeAll(keepingCapacity: true) }
+        soundCache[key] = value
+        #endif
+    }
     static func sound(origin: URL, owner: String, id: String) -> TrackSoundProfile {
         let k = key("sound", origin: origin, owner: owner, id: id)
-        return UserDefaults.standard.data(forKey: k).flatMap { try? JSONDecoder().decode(TrackSoundProfile.self, from: $0) }?.safe ?? TrackSoundProfile()
+        soundLock.lock(); defer { soundLock.unlock() }
+        #if NW_RUST_CORE
+        var enabled = false
+        var values = [Double](repeating: 0, count: 9)
+        let found = k.withCString { key in
+            values.withUnsafeMutableBufferPointer { v in
+                nw_sound_cache_get(soundCache, key, &enabled, v.baseAddress, v.count)
+            }
+        }
+        if found {
+            return TrackSoundProfile(enabled: enabled, bands: Array(values.prefix(5)),
+                speed: values[5], pitch: values[6], volume: values[7], acousticMix: values[8])
+        }
+        #else
+        if let value = soundCache[k] { return value }
+        #endif
+        let value = UserDefaults.standard.data(forKey: k).flatMap { try? JSONDecoder().decode(TrackSoundProfile.self, from: $0) }?.safe ?? TrackSoundProfile()
+        cacheSound(value, key: k)
+        return value
     }
     static func save(_ value: TrackSoundProfile, origin: URL, owner: String, id: String) {
-        if let data = try? JSONEncoder().encode(value.safe) {
-            UserDefaults.standard.set(data, forKey: key("sound", origin: origin, owner: owner, id: id))
+        let safe = value.safe, k = key("sound", origin: origin, owner: owner, id: id)
+        if let data = try? JSONEncoder().encode(safe) {
+            soundLock.lock(); defer { soundLock.unlock() }
+            UserDefaults.standard.set(data, forKey: k)
+            cacheSound(safe, key: k)
         }
     }
     static func moments(origin: URL, owner: String, id: String) -> [TrackMoment] {

@@ -227,9 +227,14 @@ struct NightwellAccountDevicesResponse: Decodable {
     @Published var artistResults: [ArtistDirectoryItem] = []
     @Published var searchArtistSuggestions: [ArtistDirectoryItem] = []
     @Published var offline: [Track] = [] {
-        didSet { downloadedTrackIDs = Set(offline.map(\.id)); offlineRevision &+= 1; favoriteDataRevision &+= 1 }
+        didSet {
+            downloadedByID = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            downloadedTrackIDs = Set(downloadedByID.keys)
+            offlineRevision &+= 1; favoriteDataRevision &+= 1
+        }
     }
     private var downloadedTrackIDs = Set<String>()
+    private var downloadedByID: [String: Track] = [:]
     private var offlineRevision = 0
     private var lastConnectivityRevision = -1
     private var lastConnectivityOnline: Bool?
@@ -2690,7 +2695,7 @@ struct NightwellAccountDevicesResponse: Decodable {
 
     @discardableResult
     func enqueue(_ track: Track, next: Bool = false) -> Bool {
-        let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let downloaded = downloadedByID
         guard let selected = playbackSelection(track, downloaded: downloaded) else { return false }
         let player = NativePlayer.shared
         let state = player.snapshot(includeQueue: false)
@@ -2735,7 +2740,7 @@ struct NightwellAccountDevicesResponse: Decodable {
               holidayWave: Bool = false) {
         let selectionUptime = ProcessInfo.processInfo.systemUptime
         // Reuse the downloaded audio for tracks listed in favorites or playlists.
-        let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let downloaded = downloadedByID
         guard let selected = playbackSelection(track, downloaded: downloaded) else { return }
         if deviceLimitReached && downloaded[selected.id] == nil {
             error = deviceLimitMessage
@@ -2744,9 +2749,14 @@ struct NightwellAccountDevicesResponse: Decodable {
         // Old restored queues may contain an _offline marker for a file that no
         // longer exists. Fall back to the online source instead of silence.
         let permittedQueue = deviceLimitReached ? queue.filter { downloaded[$0.id] != nil } : queue
+        // Bound the metadata work before mapping a large library. The Rust
+        // window always includes the selected track and as many following rows
+        // as possible within the existing native queue capacity.
+        let selectionOffset = permittedQueue.firstIndex(where: { $0.id == selected.id }) ?? 0
+        let window = Int(nw_audio_queue_start(permittedQueue.count, selectionOffset, 1000))
         let correctedSelection = catalogUpdated([selected]).first ?? selected
         let updates = catalogSyncSnapshot().tracks
-        let localQueue = permittedQueue.map { item -> Track in
+        let localQueue = permittedQueue.dropFirst(window).prefix(1000).map { item -> Track in
             if item.id == selected.id { return correctedSelection }
             if let local = downloaded[item.id] { return updates[local.id].map { local.catalogUpdated($0) } ?? local }
             // The verified library snapshot is enough for upcoming entries;
@@ -2762,9 +2772,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         // Apply reference-index corrections away from the tap path, without
         // replacing the audio item or disturbing subsequent queue edits.
         let revision = player.queueRevision, scope = catalogVisibilityScope
-        let selectedOffset = localQueue.firstIndex(where: { $0.id == selected.id }) ?? 0
-        let windowStart = Int(nw_audio_queue_start(localQueue.count, selectedOffset, 1000))
-        let selectedQueue = Array(localQueue.dropFirst(windowStart).prefix(1000))
+        let selectedQueue = localQueue
         Task(priority: .utility) { [weak self] in
             guard let self else { return }
             let corrected = await self.catalogUpdatedOffMain(selectedQueue)
@@ -3760,7 +3768,7 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
 
     func replaceQueuedTrack(_ original: Track, with replacement: Track) -> Bool {
-        let downloaded = Dictionary(offline.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let downloaded = downloadedByID
         guard let selected = playbackSelection(replacement, downloaded: downloaded),
               NativePlayer.shared.replaceQueueRecording(id: original.id, with: selected.dictionary) else { return false }
         clock.sync()

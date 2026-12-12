@@ -129,6 +129,40 @@ enum PlaybackSleepTimer {
     }
 }
 
+// Serialized on NativePlayer's main execution context. The Swift array is
+// a cached presentation projection; Rust owns the ordered ID lookup state.
+private final class RustNativeQueueIDs {
+    private let handle = nw_queue_ids_new()!
+    private(set) var all: [String] = []
+    deinit { nw_queue_ids_free(handle) }
+    func replace(_ values: [String]) {
+        all = values
+        let packed = Array(values.joined(separator: "\n").utf8)
+        packed.withUnsafeBufferPointer { bytes in
+            nw_queue_ids_replace(handle, bytes.baseAddress, bytes.count)
+        }
+    }
+    func first(_ id: String) -> Int? {
+        let offset = id.withCString { nw_queue_ids_first(handle, $0) }
+        return offset >= 0 ? Int(offset) : nil
+    }
+    func contains(_ id: String, after: Int) -> Bool {
+        id.withCString { nw_queue_ids_after(handle, $0, Int64(after)) }
+    }
+    func ordered(_ ids: Set<String>, after: Int) -> [String] {
+        guard !ids.isEmpty else { return [] }
+        let packed = Array(ids.sorted().joined(separator: "\n").utf8)
+        var offsets = [Int](repeating: 0, count: all.count)
+        let count = packed.withUnsafeBufferPointer { bytes in
+            offsets.withUnsafeMutableBufferPointer { output in
+                nw_queue_ids_ordered(handle, bytes.baseAddress, bytes.count, Int64(after),
+                                     output.baseAddress, output.count)
+            }
+        }
+        return offsets.prefix(count).compactMap { all.indices.contains($0) ? all[$0] : nil }
+    }
+}
+
 final class NativePlayer {
     static let shared = NativePlayer()
     private(set) var player = AVPlayer()
@@ -442,7 +476,7 @@ final class NativePlayer {
     private func switchDirectly(to destination: Int, preparedRoute: Bool = false) {
         guard tracks.indices.contains(destination) else { return }
         index = destination
-        let remaining = queuedIDs.intersection(tracks.dropFirst(index + 1).map { $0.id })
+        let remaining = Set(queuedIDs.filter { queueIDsIndex().contains($0, after: index) })
         if remaining != queuedIDs { queuedIDs = remaining; queueRevision += 1 }
         // Deleted local downloads cannot recover via network retries.
         if let origin, tracks[destination].offline,
@@ -536,7 +570,18 @@ final class NativePlayer {
     private var liveMeterStartUptime = ProcessInfo.processInfo.systemUptime
     var onChange: (() -> Void)?
     private(set) var origin: URL?
-    private var tracks: [NativeTrack] = []
+    // The Rust queue owns its ordered ID index; Swift retains the native
+    // metadata projection needed by AVFoundation and SwiftUI.
+    private let queueIDsCore = RustNativeQueueIDs()
+    private var queueIDsDirty = true
+    private var tracks: [NativeTrack] = [] { didSet { queueIDsDirty = true } }
+    private func queueIDsIndex() -> RustNativeQueueIDs {
+        if queueIDsDirty {
+            queueIDsCore.replace(tracks.map(\.id))
+            queueIDsDirty = false
+        }
+        return queueIDsCore
+    }
     // Explicit requests take priority over automatic playlist/mix choices.
     // Keep IDs separate from catalogue metadata and persist them with playback.
     private var queuedIDs = Set<String>()
@@ -2198,7 +2243,7 @@ final class NativePlayer {
         guard pendingNextIndex == nil, !waveWaiting, onlineQueueBeforeOutage == nil,
               let replacement = nativeTrack(from: item), replacement.id != original,
               (!holidayWaveActive || HolidayWave.matches(title: replacement.title, artist: replacement.artist)),
-              tracks.contains(where: { $0.id == original }) else { return false }
+              queueIDsIndex().first(original) != nil else { return false }
         let replacingCurrent = current?.id == original
         let wasPlaying = wantsPlay
         invalidateNextAudioWarmup()
@@ -2247,7 +2292,7 @@ final class NativePlayer {
     // Unlike the Next button this must not silently wait behind a wave refill.
     @discardableResult
     func playQueueTrackNow(trackID: String) -> Bool {
-        guard let destination = tracks.firstIndex(where: { $0.id == trackID }) else { return false }
+        guard let destination = queueIDsIndex().first(trackID), tracks.indices.contains(destination) else { return false }
         if destination == index {
             if !wantsPlay { play() }
             return wantsPlay && current?.id == trackID
@@ -3083,10 +3128,10 @@ final class NativePlayer {
             "playing": wantsPlay, "audible": wantsPlay && audible, "preparing": preparing,
             "bufferFraction": preview != nil ? 0.0 : bufferFraction,
             "nextPreparing": pendingNextIndex != nil || waveWaiting, "account": offlineAccount, "ended": ended, "repeat": repeatMode, "smartRepeatCount": repeatTrackID == current?.id && repeatTrackID != nil ? repeatsRemaining + 1 : 0, "shuffle": shuffle, "shuffleMode": shuffleStyle,
-            "volume": baseVolume, "smoothTransitions": true, "transitionSeconds": transitionSeconds, "queueRevision": queueRevision, "queueIds": includeQueue ? tracks.map { $0.id } : [], "error": error,
+            "volume": baseVolume, "smoothTransitions": true, "transitionSeconds": transitionSeconds, "queueRevision": queueRevision, "queueIds": includeQueue ? queueIDsIndex().all : [], "error": error,
             "wave": waveActive, "holidayWave": holidayWaveActive, "waveSupported": true,
             "offlineQueueActive": onlineQueueBeforeOutage != nil,
-            "queuedIds": includeQueuedIDs ? tracks.dropFirst(index + 1).filter { queuedIDs.contains($0.id) }.map { $0.id } : [],
+            "queuedIds": includeQueuedIDs ? queueIDsIndex().ordered(queuedIDs, after: index) : [],
             "audioOutput": includeDiagnostics ? AVAudioSession.sharedInstance().currentRoute.outputs.map { ["type": $0.portType.rawValue, "name": $0.portName] } : [],
             "audioTap": audioMeter.attached, "independentAuraReady": independentMeter.envelope != nil,
             "queueTracks": (includeQueue ? tracks : []).map { track -> [String: Any] in
