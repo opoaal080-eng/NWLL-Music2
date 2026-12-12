@@ -44,7 +44,7 @@ impl App {
     fn end(&self) -> Option<f64> {
         self.player.active.as_ref().map(|a| a.clip.end)
     }
-    pub(super) unsafe fn reposition(&mut self, position: f64) {
+    pub(in crate::ios) unsafe fn reposition(&mut self, position: f64) {
         self.db.queue.position = position;
         self.dirty = true;
         let end = self.end();

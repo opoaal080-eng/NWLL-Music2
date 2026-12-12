@@ -220,6 +220,16 @@ impl App {
                     else{let paste:Obj=msg_send![class!(UIPasteboard),generalPasteboard];let _:()=msg_send![paste,setString:&*ns(&url)];self.notice="Приглашение скопировано".into();}
                 }
             }
+            TogetherRhythmMenu=>{if self.db.session.together.joined(){self.db.session.together.rhythm_open=!self.db.session.together.rhythm_open;}}
+            TogetherTastePreview=>self.together_taste_preview(),
+            TogetherTasteToggle(id)=>{
+                let s=&mut self.db.session.together;
+                if !s.busy&&s.batch.is_none()&&s.candidates.contains(&id){
+                    if !s.selected.remove(&id)&&s.selected.len()<3{s.selected.insert(id);}
+                }
+            }
+            TogetherTasteSend=>self.together_taste_send(),
+            TogetherGenerateRhythm=>self.together_generate_rhythm(),
             TogetherCommand(cmd)=>self.together_command(cmd),
             TogetherAdd(id)=>self.together_add(id),
             TogetherSettings(enabled)=>{

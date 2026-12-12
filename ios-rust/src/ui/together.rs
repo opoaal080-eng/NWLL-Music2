@@ -32,6 +32,23 @@ impl Draw<'_>{
         }
         self.y+=64.;
         if let Some(id)=self.m.db.queue.current(){if crate::together::track_ok(id){self.entry("text.badge.plus","Добавить текущий трек","",TogetherAdd(id.into()));}}
+        self.entry("waveform.path","Совместный ритм",if s.rhythm_open{"Свернуть"}else{""},TogetherRhythmMenu);
+        if s.rhythm_open {
+            self.caption("Поделись тремя любимыми треками. Общая подборка строится по музыке в комнате.");
+            if !s.busy && s.batch.is_none(){
+                self.entry("heart","Подобрать мои треки","",TogetherTastePreview);
+                for id in &s.candidates{
+                    if let Some(t)=self.m.db.tracks.get(id){
+                        self.entry(if s.selected.contains(id){"checkmark.circle.fill"}else{"circle"},&t.title,&t.artist,TogetherTasteToggle(id.clone()));
+                    }
+                }
+                if !s.selected.is_empty(){self.primary("Добавить выбранные в комнату",TogetherTasteSend);}
+                if room.members.len()>=2{
+                    self.entry("waveform.path","Создать совместный ритм","",TogetherGenerateRhythm);
+                }else{self.caption("Для общего ритма нужны минимум два участника.");}
+            }
+            if !s.rhythm_notice.is_empty(){self.caption(&s.rhythm_notice);}
+        }
         self.heading("Общая очередь");
         for t in room.queue.iter().take(100){
             self.entry("music.note",&t.title,&t.artist,TogetherCommand(C::Track(t.id.clone())));

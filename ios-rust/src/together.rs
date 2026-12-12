@@ -29,10 +29,52 @@ pub struct Session {
     pub initial_track:Option<String>,
     pub queued:Option<Command>,
     pub at_end:bool,
+    pub rhythm_open:bool,
+    pub candidates:Vec<String>,
+    pub selected:std::collections::HashSet<String>,
+    pub rhythm_notice:String,
+    pub batch:Option<Batch>,
 }
 impl Session {
     pub fn joined(&self)->bool { self.room.is_some() }
     pub fn code(&self)->Option<&str> { self.room.as_ref().map(|r|r.code.as_str()) }
+}
+pub struct Batch {
+    pub wanted:Vec<String>,
+    pub remaining:std::collections::VecDeque<String>,
+}
+impl Batch {
+    pub fn new(wanted:Vec<String>)->Self {
+        Self{remaining:wanted.iter().cloned().collect(),wanted}
+    }
+}
+impl Room {
+    pub fn existing(&self)->std::collections::HashSet<String>{
+        self.queue.iter().chain(self.track.iter()).map(|t|t.id.clone()).collect()
+    }
+    pub fn seed_query(&self)->Option<String>{
+        let mut seen=std::collections::HashSet::new();
+        let artists:Vec<_>=self.queue.iter().chain(self.track.iter()).rev()
+            .map(|t|t.artist.trim())
+            .filter(|a|!a.is_empty()&&seen.insert(crate::collections::key(a)))
+            .take(5).collect();
+        if artists.is_empty(){return None;}
+        let ids=self.queue.iter().chain(self.track.iter()).rev().take(100)
+            .map(|t|t.id.as_str()).collect::<Vec<_>>().join(",");
+        Some(format!("artists={}&exclude={}",crate::api::encode(&artists.join(",")),crate::api::encode(&ids)))
+    }
+}
+pub fn diverse<'a>(tracks:impl IntoIterator<Item=&'a Track>,excluded:&std::collections::HashSet<String>,limit:usize)->Vec<String>{
+    let mut ids=excluded.clone();
+    let mut artists=std::collections::HashSet::new();
+    let(mut first,mut rest)=(Vec::new(),Vec::new());
+    for t in tracks {
+        if !track_ok(&t.id)||!ids.insert(t.id.clone()){continue;}
+        let artist=crate::collections::key(&t.artist);
+        if !artist.is_empty()&&artists.insert(artist){first.push(t.id.clone());}
+        else{rest.push(t.id.clone());}
+    }
+    first.into_iter().chain(rest).take(limit).collect()
 }
 pub fn invitation(raw:&str)->Option<String> {
     let v=raw.trim();
@@ -89,6 +131,12 @@ mod tests {
         let room=Room{code:"x".repeat(24),members:vec![],queue:vec![],track:None,playing:true,position_ms:10000.,server_time_ms:9000.,updated_at_ms:7000.,allow_control:None};
         assert_eq!(room.position(),12.);
         assert!(room.valid());
+    }
+    #[test] fn diverse_excludes_existing_and_prefers_distinct_artists(){
+        let tracks:Vec<_>=[("a","One"),("b","One"),("c","Two"),("local_x","Three"),("d","Four")]
+            .into_iter().map(|(id,artist)|Track{id:id.into(),artist:artist.into(),..Default::default()}).collect();
+        let excluded=std::collections::HashSet::from(["d".into()]);
+        assert_eq!(diverse(&tracks,&excluded,3),vec!["a","c","b"]);
     }
     #[test] fn routes(){
         for (job,method,path) in [(Job::TogetherCreate,"POST","together/rooms"),
