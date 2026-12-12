@@ -120,6 +120,14 @@ bool nw_together_seek(double local, double expected);
 double nw_sleep_duration(int64_t minutes);
 int64_t nw_sleep_remaining(double seconds);
 
+/* Offline PCM analysis. The decoder owns the sample buffers during feed. */
+void *nw_envelope_create(double rate);
+void nw_envelope_destroy(void *core);
+bool nw_envelope_feed(void *core, const float * const *planes, size_t channels, size_t frames);
+size_t nw_envelope_finish(void *core, float *out, size_t capacity, double *fps, float *rms);
+double nw_envelope_level(const float *values, size_t n, double fps, double duration, double seconds, bool playing);
+bool nw_artwork_palette(const uint8_t *pixels, size_t count, size_t width, size_t height, double *out, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

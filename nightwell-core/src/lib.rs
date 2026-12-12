@@ -1,3 +1,5 @@
+mod analysis;
+mod palette;
 mod session;
 mod nwz;
 mod network;

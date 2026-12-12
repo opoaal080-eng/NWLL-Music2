@@ -2,6 +2,9 @@ import Foundation
 import SwiftUI
 import UIKit
 import CoreGraphics
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 // A small color model avoids publishing full cover images on every player tick.
 struct NightwellRGB: Codable, Equatable {
@@ -175,6 +178,17 @@ final class NightwellArtworkPalette: ObservableObject {
         }
         guard valid else { return nil }
 
+        #if NW_RUST_CORE
+        var rgb = [Double](repeating: 0, count: 6)
+        let success = pixels.withUnsafeBufferPointer { input in
+            rgb.withUnsafeMutableBufferPointer { output in
+                nw_artwork_palette(input.baseAddress, input.count, side, side, output.baseAddress, output.count)
+            }
+        }
+        guard success else { return nil }
+        return .init(primary: .init(r: rgb[0], g: rgb[1], b: rgb[2]),
+                     secondary: .init(r: rgb[3], g: rgb[4], b: rgb[5]))
+        #else
         struct Bucket {
             var weight = 0.0
             var r = 0.0
@@ -288,6 +302,7 @@ final class NightwellArtworkPalette: ObservableObject {
                               b: primary.b * 0.66)
         }
         return .init(primary: primary, secondary: secondary)
+        #endif
     }
 }
 
