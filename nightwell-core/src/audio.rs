@@ -51,6 +51,35 @@ pub extern "C" fn nw_audio_buffer_seconds(seconds: f64) -> f64 {
     if seconds.is_finite() { seconds.max(0.0) } else { 0.0 }
 }
 
+// Native transport policy; no dependency on UI, network or audio objects.
+#[no_mangle]pub extern "C" fn nw_audio_startup_extend(elapsed:f64,buffered:f64,previous:f64)->bool{
+    elapsed<60.0 && buffered>previous+0.20
+}
+#[no_mangle]pub extern "C" fn nw_audio_startup_delay(first:bool,elapsed:f64)->f64{
+    if first{30.0}else{(60.0-elapsed).clamp(0.5,10.0)}
+}
+#[no_mangle]pub extern "C" fn nw_audio_should_retry(playing:bool,offline:bool,transient:bool,startup:bool,attempts:i64)->bool{
+    playing&&!offline&&transient&&(!startup||attempts<2)
+}
+#[no_mangle]pub extern "C" fn nw_audio_should_rebuild(paused_file:bool,has_item:bool,failed:bool,recovery:bool,error:bool)->bool{
+    paused_file||!has_item||failed||recovery||error
+}
+#[no_mangle]pub extern "C" fn nw_audio_should_fade_pause(smooth:bool,playing:bool,audible:bool,gain:f32)->bool{
+    smooth&&playing&&audible&&gain>0.001
+}
+#[no_mangle]pub extern "C" fn nw_audio_seek_tolerance(offline:bool)->f64{if offline{0.0}else{0.15}}
+#[repr(C)]pub struct NWLoudnessState{pub average:f64,pub gain:f64}
+#[no_mangle]pub extern "C" fn nw_audio_loudness(average:f64,gain:f64,rms:f64,strength:f64)->NWLoudnessState{
+    let average=if average==0.0{rms}else{average*0.91+rms*0.09};
+    let attenuation=(0.105/average.max(0.025)).clamp(0.48,1.0);
+    let target=1.0-(1.0-attenuation)*strength;
+    NWLoudnessState{average,gain:gain+(target-gain)*0.16}
+}
+#[no_mangle]pub extern "C" fn nw_audio_transport_ramp(initial:f32,target:f32,elapsed:f64,span:f64)->f32{
+    let t=(elapsed/span.max(0.04)).clamp(0.0,1.0);
+    initial+(target-initial)*(t*t*(3.0-2.0*t)) as f32
+}
+
 /// Keep the selected track inside the bounded presentation queue.
 #[no_mangle]
 pub extern "C" fn nw_audio_queue_start(count: usize, selected: usize, limit: usize) -> usize {
@@ -120,6 +149,21 @@ mod tests {
         for (source, ready, attempted) in [("audius", true, false), ("soundcloud", false, false), ("soundcloud", true, true)] {
             assert_eq!(stream_path("abc", source, 2, ready, attempted), "api/stream/abc?cache=1&format=file");
         }
+    }
+    #[test]
+    fn startup_recovery_and_transport_policies(){
+        assert_eq!(nw_audio_startup_delay(true,0.0),30.0);
+        assert_eq!(nw_audio_startup_delay(false,58.0),2.0);
+        assert!(nw_audio_startup_extend(35.0,1.0,0.0));
+        assert!(!nw_audio_startup_extend(60.0,5.0,0.0));
+        assert!(nw_audio_should_retry(true,false,true,true,1));
+        assert!(!nw_audio_should_retry(true,false,true,true,2));
+        assert!(!nw_audio_should_retry(true,true,true,false,0));
+        assert_eq!(nw_audio_transport_ramp(0.0,1.0,0.15,0.30),0.5);
+        assert_eq!(nw_audio_seek_tolerance(true),0.0);
+        assert!(!nw_audio_should_rebuild(false,true,false,false,false));
+        let s=nw_audio_loudness(0.0,1.0,0.3,1.0);
+        assert!((s.gain-0.9168).abs()<1e-8);
     }
     #[test]
     fn selected_track_stays_inside_queue_window() {

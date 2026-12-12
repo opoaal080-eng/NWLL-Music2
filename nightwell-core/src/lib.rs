@@ -1,3 +1,4 @@
+mod recovery;
 mod wire;
 mod download_registry;
 mod library;

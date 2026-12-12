@@ -837,14 +837,14 @@ final class NativePlayer {
             let elapsed = ProcessInfo.processInfo.systemUptime - start
             // Extend only while real buffered media is increasing; absolute
             // cap prevents a slow manifest/decoder from waiting forever.
-            if elapsed < 60 && buffered > previousBuffer + 0.20 {
+            if nw_audio_startup_extend(elapsed, buffered, previousBuffer) {
                 self.monitorStartup(generation: generation, began: start, previousBuffer: buffered)
             } else {
                 self.playbackFailed(URLError(.timedOut), generation: generation)
             }
         }
         startupTimeout = check
-        let delay: TimeInterval = began == nil ? 30 : min(10, max(0.5, 60 - (ProcessInfo.processInfo.systemUptime - start)))
+        let delay = nw_audio_startup_delay(began == nil, ProcessInfo.processInfo.systemUptime - start)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: check)
     }
     private var backgroundHandoffTask: UIBackgroundTaskIdentifier = .invalid
@@ -1728,8 +1728,8 @@ final class NativePlayer {
             publish()
             return
         }
-        if wantsPlay, current?.offline != true, PlaybackRecovery.isTransient(failure),
-           (!failedDuringStartup || attemptedTrackLoads < 2),
+        if nw_audio_should_retry(wantsPlay, current?.offline == true, PlaybackRecovery.isTransient(failure),
+                                 failedDuringStartup, Int64(attemptedTrackLoads)),
            recovery.schedule({ [weak self] in
                guard let self, self.wantsPlay, self.itemGeneration == generation else { return }
                self.load(position: self.requestedPosition, recovering: true)
@@ -1812,7 +1812,8 @@ final class NativePlayer {
                 pausedAudio[streamRequestIdentity(track: current, url: $0.absoluteURL, origin: base)] != nil
             }
         } ?? false
-        let rebuild = hasPausedFile || player.currentItem == nil || player.currentItem?.status == .failed || recovery.pending || !error.isEmpty
+        let rebuild = nw_audio_should_rebuild(hasPausedFile, player.currentItem != nil,
+                                             player.currentItem?.status == .failed, recovery.pending, !error.isEmpty)
         if rebuild && !recovery.pending && !hasPausedFile {
             resetStreamRoute(for: current)
         }
@@ -1838,7 +1839,7 @@ final class NativePlayer {
         if clearIntent { playbackRequested = false }
         pausedBufferRequested = clearIntent
         if transportPausePending && smooth { return }
-        let shouldFade = smooth && wantsPlay && audible && transportGain > 0.001
+        let shouldFade = nw_audio_should_fade_pause(smooth, wantsPlay, audible, transportGain)
         cancelTransportRamp()
         meterActivation?.cancel(); meterActivation = nil
         cancelPendingNext()
@@ -1918,9 +1919,9 @@ final class NativePlayer {
                 timer.invalidate()
                 return
             }
-            let t = min(1, max(0, (ProcessInfo.processInfo.systemUptime - began) / span))
-            let eased = Float(t * t * (3 - 2 * t))
-            self.transportGain = initial + (target - initial) * eased
+            let elapsed = ProcessInfo.processInfo.systemUptime - began
+            let t = min(1, max(0, elapsed / span))
+            self.transportGain = nw_audio_transport_ramp(initial, target, elapsed, span)
             self.updateFade()
             guard t >= 1 else { return }
             timer.invalidate()
@@ -1993,7 +1994,7 @@ final class NativePlayer {
         waitingForReady = true
         // Small tolerance lets the streaming decoder seek to nearby buffered samples.
         // Keep exact seeks for downloaded local files.
-        let tolerance = current?.offline == true ? CMTime.zero : CMTime(seconds: 0.15, preferredTimescale: 600)
+        let tolerance = CMTime(seconds: nw_audio_seek_tolerance(current?.offline == true), preferredTimescale: 600)
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
             toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
                 DispatchQueue.main.async {
@@ -2017,10 +2018,9 @@ final class NativePlayer {
         // only use the separately analysed whole-file RMS if available.
         guard let rms = audioMeter.loudnessRMS() ?? independentMeter.loudnessRMS(),
               rms.isFinite, rms > 0.018 else { return }
-        loudnessAverage = loudnessAverage == 0 ? rms : loudnessAverage * 0.91 + rms * 0.09
-        let attenuation = min(1.0, max(0.48, 0.105 / max(0.025, loudnessAverage)))
-        let target = 1.0 - (1.0 - attenuation) * loudnessStrength
-        loudnessGain += (target - loudnessGain) * 0.16
+        let state = nw_audio_loudness(loudnessAverage, loudnessGain, rms, loudnessStrength)
+        loudnessAverage = state.average
+        loudnessGain = state.gain
         updateFade()
     }
     func volume(_ value: Double) { if value.isFinite { baseVolume = Float(max(0, min(1, value))); updateFade() } }

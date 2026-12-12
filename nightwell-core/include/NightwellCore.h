@@ -249,6 +249,22 @@ bool nw_lyrics_wire_word_time(const void *lyrics, size_t row, size_t index, uint
 size_t nw_favorite_missing(const uint64_t *order, size_t count, const uint64_t *known, size_t known_count, const uint64_t *members, size_t member_count, uint64_t *out, size_t capacity);
 size_t nw_audio_queue_start(size_t count, size_t selected, size_t limit);
 void nw_audio_install_item(void *player, void *item, bool start);
+void *nw_recovery_new(void);
+void nw_recovery_free(void *state);
+size_t nw_recovery_attempts(void *state);
+bool nw_recovery_pending(void *state);
+uint32_t nw_recovery_schedule(void *state, size_t limit, uint64_t *ticket, size_t *offset);
+bool nw_recovery_fire(void *state, uint64_t ticket);
+void nw_recovery_cancel(void *state, bool reset);
+bool nw_audio_startup_extend(double elapsed, double buffered, double previous);
+double nw_audio_startup_delay(bool first, double elapsed);
+bool nw_audio_should_retry(bool playing, bool offline, bool transient, bool startup, int64_t attempts);
+bool nw_audio_should_rebuild(bool paused_file, bool has_item, bool failed, bool recovery, bool error);
+bool nw_audio_should_fade_pause(bool smooth, bool playing, bool audible, float gain);
+double nw_audio_seek_tolerance(bool offline);
+typedef struct NWLoudnessState { double average, gain; } NWLoudnessState;
+NWLoudnessState nw_audio_loudness(double average, double gain, double rms, double strength);
+float nw_audio_transport_ramp(float initial, float target, double elapsed, double span);
 #ifdef __cplusplus
 }
 #endif
