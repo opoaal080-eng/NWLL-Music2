@@ -417,6 +417,22 @@ fn swift_navigation_matches_reference(){
  let p=build(Page::Account,393.,852.,63.,34.);assert!(!p.content.iter().any(|(_,i)|matches!(i,Item::Tap(Action::Go(Page::Transfer|Page::Together|Page::Support),_))));
 }
 #[test]
+fn overlay_geometry_and_navigation_policy(){
+    use nightwell_ios::ui::overlay_frame;
+    for (w,h,top,bottom) in [(393.,852.,63.,34.),(320.,568.,24.,16.),(844.,390.,4.,10.)]{
+        for page in [Page::Menu,Page::Themes,Page::Customize,Page::Playback,Page::About,Page::Services]{
+            assert!(page.overlay());
+            let frame=overlay_frame(&page,w,h,top,bottom).unwrap();
+            let scene=build(page,w,h,top,bottom);
+            assert!(frame[0]>0.&&frame[1]>0.&&frame[0]+frame[2]<w&&frame[1]+frame[3]<=h);
+            assert!(scene.viewport[1]>=frame[1]);
+            assert!(scene.viewport[1]+scene.viewport[3]<=frame[1]+frame[3]+0.001);
+        }
+        assert!(overlay_frame(&Page::Library,w,h,top,bottom).is_none());
+        assert!(!Page::Account.overlay());
+    }
+}
+#[test]
 fn fullscreen_profile_and_settings_have_no_dock() {
     let settings = build(Page::Menu, 393., 852., 63., 34.);
     let pages: Vec<_> = settings

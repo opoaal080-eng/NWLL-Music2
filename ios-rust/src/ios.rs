@@ -477,7 +477,7 @@ impl App {
         self.autoplay_wave = false;
         self.art = Default::default();
         self.edge = Default::default();
-        self.overlay_backdrop=None;
+        if let Some(base)=self.overlay_backdrop.take(){let _:()=msg_send![&*base,removeFromSuperview];}
         self.files = Default::default();
         self.visible = None;
         self.sleep_until = None;

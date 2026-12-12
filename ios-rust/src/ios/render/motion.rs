@@ -225,6 +225,7 @@ impl App {
     }
     pub(super) unsafe fn transition(&self, previous: Option<&Page>) {
         let Some(old) = previous else { return };
+        if old.overlay() || self.page.overlay() { return; }
         if UIAccessibilityIsReduceMotionEnabled().as_bool() {
             return;
         }

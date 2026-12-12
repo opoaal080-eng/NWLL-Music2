@@ -238,7 +238,7 @@ impl Draw<'_> {
                 }
                 self.center(
                     [14., self.y + 18., w - 28., 22.],
-                    "Nightwell Music 1.3.11 (126)",
+                    "Nightwell Music 1.3.11 (127)",
                     12.,
                     0.12,
                     DIM,
@@ -315,7 +315,7 @@ impl Draw<'_> {
             }
             _ => {
                 self.heading("Nightwell Music");
-                self.caption("Nightwell Music 1.3.11 (126) · Rust · iOS 17+");
+                self.caption("Nightwell Music 1.3.11 (127) · Rust · iOS 17+");
             }
         }
     }

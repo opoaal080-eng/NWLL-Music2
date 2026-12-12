@@ -998,24 +998,58 @@ impl App {
         let container: Owned = msg_send![class!(UIView), new];
         let parent = Retained::as_ptr(&container) as Obj;
         let _: () = msg_send![parent,setFrame:bounds];
-        self.backdrop(
-            parent,
-            [0., 0., w, h],
-            scene.ambient,
-            scene.background.as_deref(),
-        );
-        if matches!(self.page,Page::Library|Page::Home|Page::Search){self.overlay_backdrop=None;}
-        if let Some(frame)=ui::overlay_frame(&self.page,w,h,top,bottom){
-            if self.overlay_backdrop.is_none(){if let Some(old)=&self.scroll{let snapshot:Option<Owned>=msg_send![&**old,snapshotViewAfterScreenUpdates:false];self.overlay_backdrop=snapshot;}}
-            if let Some(snapshot)=&self.overlay_backdrop{let _:()=msg_send![&**snapshot,setFrame:bounds];let _:()=msg_send![&**snapshot,setUserInteractionEnabled:false];let _:()=msg_send![parent,addSubview:&**snapshot];}
-            let veil=add(parent,msg_send![class!(UIButton),new],[0.,0.,w,h]);let _:()=msg_send![veil,setBackgroundColor:color(if self.page==Page::Services{0x00000088}else{0x00000038})];let i=self.buttons.len();self.buttons.push(if self.page.settings(){Action::CloseSettings}else{Action::Back});let _:()=msg_send![veil,setTag:i as isize];let _:()=msg_send![veil,addTarget:self.delegate,action:sel!(tap:),forControlEvents:64usize];
-            let card=add(parent,msg_send![class!(UIView),new],frame);style(card,32.,0x171719dd,0xffffff42);
-            let effect:Obj=msg_send![class!(UIBlurEffect),effectWithStyle:14isize];let raw:Obj=msg_send![class!(UIVisualEffectView),alloc];let blur:Owned=Retained::from_raw(msg_send![raw,initWithEffect:effect]).unwrap();let bv=add(card,blur,[0.,0.,frame[2],frame[3]]);let _:()=msg_send![bv,setUserInteractionEnabled:false];
+        let frame=ui::overlay_frame(&self.page,w,h,top,bottom);
+        let mut content_parent=parent;
+        let mut veil:Obj=null_mut();
+        let entering_overlay=frame.is_some() && previous.as_ref().is_none_or(|p|!p.overlay());
+        if let Some(frame)=frame{
+            // Keep the real previous UIKit hierarchy mounted underneath the
+            // modal. Its scroll position and displayed artwork do not move.
+            // Never use a snapshot or apply a transition to the root view.
+            if self.overlay_backdrop.is_none() && previous.as_ref().is_some_and(|p|!p.overlay()){
+                self.overlay_backdrop=self.scroll.take();
+            }
+            if let Some(base)=&self.overlay_backdrop{
+                let _:()=msg_send![&**base,setHidden:false];
+                let _:()=msg_send![&**base,setUserInteractionEnabled:false];
+            }else{
+                self.backdrop(parent,[0.,0.,w,h],scene.ambient,scene.background.as_deref());
+            }
+            veil=add(parent,msg_send![class!(UIButton),new],[0.,0.,w,h]);
+            let _:()=msg_send![veil,setBackgroundColor:color(if self.page==Page::Services{0x00000088}else{0x00000026})];
+            let i=self.buttons.len();
+            self.buttons.push(if self.page.settings(){Action::CloseSettings}else{Action::Back});
+            let _:()=msg_send![veil,setTag:i as isize];
+            let _:()=msg_send![veil,setAccessibilityLabel:&*ns("Закрыть окно")];
+            let _:()=msg_send![veil,addTarget:self.delegate,action:sel!(tap:),forControlEvents:64usize];
+            let card=add(parent,msg_send![class!(UIView),new],frame);
+            // Bounds use scene coordinates, keeping existing layout geometry
+            // while clipping all modal content to the same rounded rectangle.
+            let _:()=msg_send![card,setBounds:rect(frame)];
+            let _:()=msg_send![card,setOverrideUserInterfaceStyle:2isize];
+            style(card,32.,0,if self.page==Page::Services{0xffffff18}else{0xffffff42});
+            // UIBlurEffectStyleDark = 2. The previous value 14 explicitly
+            // requested a LIGHT system material even in a dark application.
+            let effect:Obj=msg_send![class!(UIBlurEffect),effectWithStyle:2isize];
+            let raw:Obj=msg_send![class!(UIVisualEffectView),alloc];
+            let blur:Owned=Retained::from_raw(msg_send![raw,initWithEffect:effect]).unwrap();
+            let bv=add(card,blur,frame);
+            let _:()=msg_send![bv,setOverrideUserInterfaceStyle:2isize];
+            let _:()=msg_send![bv,setUserInteractionEnabled:false];
+            // Tint above the blur rather than behind it; keeps text contrast
+            // independent of the system appearance or bright album artwork.
+            panel(card,frame,0.,0x14141855,0);
+            content_parent=card;
+        }else{
+            if let Some(base)=&self.overlay_backdrop{
+                let _:()=msg_send![&**base,setHidden:true];
+            }
+            self.backdrop(parent,[0.,0.,w,h],scene.ambient,scene.background.as_deref());
         }
         let s = if self.page.is_player() {
-            add(parent, msg_send![class!(UIView), new], scene.viewport)
+            add(content_parent, msg_send![class!(UIView), new], scene.viewport)
         } else {
-            let s = add(parent, msg_send![class!(UIScrollView), new], scene.viewport);
+            let s = add(content_parent, msg_send![class!(UIScrollView), new], scene.viewport);
             let _: () = msg_send![s,setContentInsetAdjustmentBehavior:2isize];
             let _: () = msg_send![s,setKeyboardDismissMode:1isize];
             let _: () = msg_send![s,setShowsVerticalScrollIndicator:false];
@@ -1028,7 +1062,7 @@ impl App {
             s
         };
         self.visible = Some((self.page.clone(), self.offset, s));
-        self.paint(parent, std::mem::take(&mut scene.fixed), false);
+        self.paint(content_parent, std::mem::take(&mut scene.fixed), false);
         if self.page == Page::Search
             || self.page.collection() && self.db.session.browse.query.is_some()
         {
@@ -1048,12 +1082,25 @@ impl App {
         } else if !self.stack.is_empty() {
             gesture(parent, self.delegate, 1)
         }
-        if changed {
+        if changed && frame.is_none() && previous.as_ref().is_none_or(|p|!p.overlay()) {
             self.transition(previous.as_ref());
         }
         let _: () = msg_send![&*self.root,addSubview:parent];
         if let Some(old) = self.scroll.replace(container) {
             let _: () = msg_send![&*old, removeFromSuperview];
+        }
+        if frame.is_none() && !self.stack.iter().any(|(page,_)|page.overlay()){
+            if let Some(base)=self.overlay_backdrop.take(){let _:()=msg_send![&*base,removeFromSuperview];}
+        }
+        if entering_overlay{
+            // Only the card and scrim animate; the library stays stationary.
+            animation(layer(veil),"opacity",0.,1.,0.22,false);
+            if self.page==Page::Services{
+                animation(layer(content_parent),"transform.translation.y",h-frame.unwrap()[1],0.,0.32,false);
+            }else{
+                animation(layer(content_parent),"transform.scale",0.96,1.,0.24,false);
+                animation(layer(content_parent),"opacity",0.,1.,0.20,false);
+            }
         }
         if new_track {
             self.controls.carousel.appear();
