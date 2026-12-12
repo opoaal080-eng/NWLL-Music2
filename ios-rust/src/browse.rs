@@ -1,0 +1,272 @@
+use crate::{
+    collections::key,
+    library::{Library, Playlist},
+    ui::{track_names, Page},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Order {
+    #[default]
+    Original,
+    Title,
+    Artist,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub pins: Vec<String>,
+    pub alphabetical: bool,
+    pub likes_order: Order,
+    pub playlist_order: Order,
+    pub offline_order: Order,
+    pub recent: Vec<String>,
+    listens: VecDeque<Listen>,
+}
+#[derive(Serialize, Deserialize)]
+struct Listen {
+    id: String,
+    at: u64,
+    seconds: f64,
+    session: String,
+}
+
+#[derive(Default)]
+pub struct Session {
+    pub task: Option<(String, ListTask)>,
+    pub premium_until: u64,
+    pub family_until: u64,
+    pub rhythm: Option<(Vec<String>, bool)>,
+    pub wave_serial: u64,
+    pub query: Option<String>,
+    pub days: u64,
+    pub shown: Vec<String>,
+    pub downloads: VecDeque<String>,
+    pub copying: Option<CopyPlan>,
+    pub editing: HashSet<String>,
+}
+#[derive(Default)]
+pub struct CopyPlan {
+    pub source: String,
+    pub dest: String,
+    pub expected: Vec<String>,
+    pub remaining: VecDeque<String>,
+}
+impl CopyPlan {
+    pub fn prepare(&mut self, ids: Vec<String>, version: u64) {
+        self.remaining = ids.iter().cloned().collect();
+        if version >= 2 {
+            self.remaining.make_contiguous().reverse()
+        }
+        self.expected = ids;
+    }
+    pub fn verified(&self, ids: &[String]) -> bool {
+        !self.dest.is_empty()
+            && self.dest != self.source
+            && ids.len() == self.expected.len()
+            && ids.iter().collect::<HashSet<_>>() == self.expected.iter().collect()
+    }
+}
+pub fn copy_name(name: &str, lists: &[Playlist]) -> String {
+    let base = name.trim().chars().take(70).collect::<String>();
+    let names: HashSet<_> = lists.iter().map(|p| key(&p.name)).collect();
+    for i in 1..=lists.len() + 1 {
+        let suffix = if i == 1 {
+            " (копия)".to_owned()
+        } else {
+            format!(" (копия {i})")
+        };
+        let candidate = format!(
+            "{}{}",
+            base.chars()
+                .take(80 - suffix.chars().count())
+                .collect::<String>(),
+            suffix
+        );
+        if !names.contains(&key(&candidate)) {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+impl Preferences {
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = (&str, u64, f64)> {
+        self.listens
+            .iter()
+            .map(|s| (s.id.as_str(), s.at, s.seconds))
+    }
+    pub fn forget(&mut self, id: &str) {
+        self.listens.retain(|v| v.id != id)
+    }
+    pub fn remember(&mut self, s: &str) {
+        let s = s.trim();
+        if !(2..=128).contains(&s.chars().count()) {
+            return;
+        }
+        let k = key(s);
+        self.recent.retain(|v| key(v) != k);
+        self.recent.insert(0, s.into());
+        self.recent.truncate(8)
+    }
+    pub fn toggle_pin(&mut self, id: String) {
+        if self.pins.contains(&id) {
+            self.pins.retain(|v| *v != id)
+        } else {
+            self.pins.insert(0, id)
+        }
+    }
+    pub fn playlists<'a>(&self, lists: &'a [Playlist]) -> Vec<&'a Playlist> {
+        let mut items: Vec<_> = lists.iter().collect();
+        let pins: HashMap<_, _> = self
+            .pins
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id, i))
+            .collect();
+        items.sort_by_cached_key(|p| {
+            (
+                pins.get(&p.id).copied().unwrap_or(usize::MAX),
+                self.alphabetical.then(|| key(&p.name)),
+            )
+        });
+        items
+    }
+    pub fn order(&self, page: &Page) -> Order {
+        match page {
+            Page::Likes => self.likes_order,
+            Page::List(_) => self.playlist_order,
+            Page::Downloads => self.offline_order,
+            _ => Order::Original,
+        }
+    }
+    pub fn listen(&mut self, id: &str, session: &str, at: u64, seconds: f64) {
+        if !seconds.is_finite() || seconds <= 0. || id.is_empty() {
+            return;
+        }
+        if let Some(last) = self
+            .listens
+            .back_mut()
+            .filter(|v| v.session == session && v.id == id)
+        {
+            last.seconds = seconds;
+            last.at = at;
+            return;
+        }
+        while self.listens.len() >= 16000 {
+            self.listens.pop_front();
+        }
+        self.listens.push_back(Listen {
+            id: id.into(),
+            at,
+            seconds,
+            session: session.into(),
+        })
+    }
+    pub fn ranked(&self, days: u64, now: u64) -> Vec<String> {
+        let mut totals: HashMap<&String, (f64, usize)> = HashMap::new();
+        for l in &self.listens {
+            if l.at <= now && now - l.at < days.min(30) * 86400 {
+                let v = totals.entry(&l.id).or_default();
+                v.0 += l.seconds;
+                v.1 += 1;
+            }
+        }
+        let mut entries: Vec<_> = totals.into_iter().collect();
+        entries.sort_by(|(a, (ta, na)), (b, (tb, nb))| {
+            tb.total_cmp(ta).then(nb.cmp(na)).then(a.cmp(b))
+        });
+        entries.into_iter().map(|(id, _)| id.clone()).collect()
+    }
+}
+pub fn project(db: &Library, page: &Page, ids: &[String], online: bool, now: u64) -> Vec<String> {
+    if !page.collection() {
+        return ids.to_vec();
+    }
+    let state = &db.session.browse;
+    let history = *page == Page::History;
+    let ranked = history && state.days != 0;
+    let mut out = if ranked {
+        db.browse.ranked(state.days, now)
+    } else {
+        ids.to_vec()
+    };
+    out.retain(|id| !crate::offline::local(id) || db.downloads.contains(id));
+    if !online {
+        let offline: HashSet<_> = db.downloads.iter().collect();
+        out.retain(|id| offline.contains(id))
+    }
+    if let Some(q) = state.query.as_deref().filter(|q| !q.trim().is_empty()) {
+        let q = key(q);
+        out.retain(|id| {
+            db.tracks.get(id).is_some_and(|t| {
+                let text = key(&format!(
+                    "{} {} {}",
+                    t.title,
+                    t.artist,
+                    t.album.as_deref().unwrap_or("")
+                ));
+                q.split_whitespace().all(|word| text.contains(word))
+            })
+        })
+    }
+    let order = if *page == Page::Likes && state.premium_until.max(state.family_until) <= now {
+        Order::Original
+    } else {
+        db.browse.order(page)
+    };
+    if order != Order::Original {
+        out.sort_by_cached_key(|id| {
+            let (title, artist) = track_names(db, id);
+            let pair = (key(&title), key(&artist));
+            if order == Order::Title {
+                pair
+            } else {
+                (pair.1, pair.0)
+            }
+        })
+    }
+    if history {
+        out.truncate(if ranked { 50 } else { 150 })
+    }
+    out
+}
+pub fn suggestions(db: &Library, ids: &[String], query: &str) -> (Vec<String>, Vec<String>) {
+    let q = key(query);
+    let mut hints = vec![];
+    let mut people = vec![];
+    if q.chars().count() < 2 {
+        return (hints, people);
+    }
+    let mut seen = HashSet::new();
+    let mut artists = HashSet::new();
+    for t in ids.iter().take(80).filter_map(|id| db.tracks.get(id)) {
+        if crate::offline::local(&t.id) {
+            continue;
+        }
+        for candidate in [&t.title, &t.artist] {
+            let k = key(candidate);
+            if hints.len() < 3 && k != q && k.contains(&q) && seen.insert(k) {
+                hints.push(candidate.trim().into())
+            }
+        }
+        for a in crate::collections::performers(&t.artist) {
+            let k = key(&a);
+            if people.len() < 3 && k.contains(&q) && artists.insert(k) {
+                people.push(a)
+            }
+        }
+        if people.len() == 3 && hints.len() == 3 {
+            break;
+        }
+    }
+    (hints, people)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListTask {
+    Download,
+    Rhythm,
+    Share,
+}
