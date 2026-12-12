@@ -1123,6 +1123,37 @@ struct NightwellAccountDevicesResponse: Decodable {
     }
     private func buildFavoriteDisplayTracks() -> [Track] {
         guard !likes.isEmpty else { return [] }
+        #if NW_RUST_CORE
+        // Preserve source priority and original Track values, moving only
+        // the selection and missing-cover decisions to the core.
+        var candidates: [Track] = []
+        for source in [catalog, results, clock.queue, offline, favoriteTrackDetails] {
+            for item in source where likes.contains(item.id) { candidates.append(item) }
+        }
+        var tokens = RustLogicTokens(Array(likes).sorted())
+        let preferred = tokens.tokens(favoriteOrder)
+        let ids = tokens.tokens(Array(likes).sorted())
+        let rows = candidates.enumerated().map { entry in
+            NWFavoriteSource(id: tokens.token(entry.element.id), offset: entry.offset,
+                has_cover: !(entry.element.cover_url ?? "").isEmpty)
+        }
+        var out = [NWFavoriteChoice](repeating: NWFavoriteChoice(), count: min(likes.count, rows.count))
+        let count = rows.withUnsafeBufferPointer { input in
+            preferred.withUnsafeBufferPointer { order in
+                ids.withUnsafeBufferPointer { allowed in
+                    out.withUnsafeMutableBufferPointer { output in
+                        nw_favorite_sources(input.baseAddress, input.count, order.baseAddress, order.count,
+                            allowed.baseAddress, allowed.count, output.baseAddress, output.count)
+                    }
+                }
+            }
+        }
+        return out.prefix(count).map { choice in
+            var track = candidates[choice.primary]
+            if choice.cover != choice.primary { track.cover_url = candidates[choice.cover].cover_url }
+            return track
+        }
+        #else
         var byID: [String: Track] = [:]
         byID.reserveCapacity(likes.count)
         // Arrays share storage here; avoid copying the full catalogue into one
@@ -1149,6 +1180,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             if let track = byID[id] { presented.append(track) }
         }
         return presented
+        #endif
     }
 
     private var favoriteDetailCacheKey: String? {

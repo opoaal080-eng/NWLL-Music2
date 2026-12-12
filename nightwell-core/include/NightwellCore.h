@@ -201,6 +201,23 @@ typedef struct NWTogetherRow { uint64_t id, artist; size_t offset; bool invalid;
 size_t nw_together_diverse(const NWTogetherRow *rows, size_t count, const uint64_t *skip, size_t skip_count, size_t *out, size_t capacity);
 size_t nw_together_seeds(const uint64_t *ids, size_t count, size_t *out, size_t capacity);
 
+/* Download task registry; caller serializes access with the existing state lock. */
+void *nw_download_registry_new(void);
+void nw_download_registry_free(void *registry);
+size_t nw_download_registry_count(void *registry);
+const char *nw_download_registry_key(void *registry, size_t index);
+int64_t nw_download_registry_get(void *registry, const char *key);
+void nw_download_registry_set(void *registry, const char *key, int64_t id);
+void nw_download_registry_retire(void *registry, int64_t id);
+bool nw_download_registry_retired(void *registry, int64_t id);
+bool nw_download_registry_owns(void *registry, const char *key, int64_t id, bool exists);
+double nw_download_fraction(int64_t bytes, int64_t expected);
+bool nw_download_progress_changed(double previous, double next);
+bool nw_download_preparing(const char *status);
+typedef struct NWFavoriteSource { uint64_t id; size_t offset; bool has_cover; } NWFavoriteSource;
+typedef struct NWFavoriteChoice { size_t primary, cover; } NWFavoriteChoice;
+size_t nw_favorite_sources(const NWFavoriteSource *rows, size_t n, const uint64_t *preferred, size_t pn, const uint64_t *allowed, size_t an, NWFavoriteChoice *out, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

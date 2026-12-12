@@ -1,3 +1,5 @@
+mod download_registry;
+mod library;
 mod offline_files;
 mod together;
 mod account;

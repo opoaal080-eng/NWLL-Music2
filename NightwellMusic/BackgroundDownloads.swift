@@ -51,9 +51,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
     private var lastProgressNotification: [String: Date] = [:]
     private var reconciling = false
     private var reconciled = false
-    private var activeTaskIDs: [String: Int] = [:]
+    private let activeTaskIDs = DownloadTaskRegistry()
     private var notificationPending = false
-    private var retiredTaskIDs = Set<Int>()
     private var lastByteAt: [String: Date] = [:]
     private var lastBytes: [String: Int64] = [:]
     private var failures: [String: String] = [:]
@@ -160,32 +159,32 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
         lock.lock()
         guard !reconciling else { lock.unlock(); return }
         reconciling = true
-        let knownTasks = activeTaskIDs
+        let knownTasks = activeTaskIDs.snapshot()
         lock.unlock()
         session.getAllTasks { tasks in
             self.lock.lock(); defer { self.lock.unlock() }
             let liveIDs = Set(tasks.map(\.taskIdentifier))
             for (key, id) in knownTasks where !liveIDs.contains(id) && self.activeTaskIDs[key] == id {
-                self.retiredTaskIDs.insert(id)
+                self.activeTaskIDs.retire(id)
                 self.activeTaskIDs.removeValue(forKey: key)
             }
             // Recover the previous app's daemon queue. Keep the oldest few
             // tasks, retire the rest without losing their persisted jobs.
             for task in tasks.sorted(by: { $0.taskIdentifier < $1.taskIdentifier }) {
                 guard let key = task.taskDescription, self.state.jobs[key] != nil,
-                      !self.retiredTaskIDs.contains(task.taskIdentifier) else {
+                      !self.activeTaskIDs.isRetired(task.taskIdentifier) else {
                     task.cancel(); continue
                 }
                 if let active = self.activeTaskIDs[key] {
                     if active != task.taskIdentifier {
-                        self.retiredTaskIDs.insert(task.taskIdentifier); task.cancel()
+                        self.activeTaskIDs.retire(task.taskIdentifier); task.cancel()
                     }
                 } else if self.activeTaskIDs.count < OfflineDownloadPolicy.parallelism {
                     self.activeTaskIDs[key] = task.taskIdentifier
                     self.lastByteAt[key] = Date()
                     self.lastBytes[key] = task.countOfBytesReceived
                 } else {
-                    self.retiredTaskIDs.insert(task.taskIdentifier); task.cancel()
+                    self.activeTaskIDs.retire(task.taskIdentifier); task.cancel()
                 }
             }
             self.reconciling = false
@@ -242,7 +241,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
     private func checkStalledTasks() {
         lock.lock()
         let shouldCheck = foreground && connected && reconciled && !reconciling && !state.jobs.isEmpty
-        let checkedIDs = activeTaskIDs
+        let checkedIDs = activeTaskIDs.snapshot()
         lock.unlock()
         guard shouldCheck else { return }
         session.getAllTasks { tasks in
@@ -251,7 +250,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
             let now = Date()
             let existing = Set(tasks.map(\.taskIdentifier))
             for (key, id) in checkedIDs where !existing.contains(id) && self.activeTaskIDs[key] == id {
-                self.retiredTaskIDs.insert(id)
+                self.activeTaskIDs.retire(id)
                 self.activeTaskIDs.removeValue(forKey: key)
             }
             for task in tasks {
@@ -361,7 +360,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
         guard let key = task.taskDescription, ownsTask(task, key: key),
               state.jobs.removeValue(forKey: key) != nil else { return }
         activeTaskIDs.removeValue(forKey: key)
-        retiredTaskIDs.insert(task.taskIdentifier)
+        activeTaskIDs.retire(task.taskIdentifier)
         lastByteAt.removeValue(forKey: key); lastBytes.removeValue(forKey: key)
         fractions.removeValue(forKey: key)
         lastProgressNotification.removeValue(forKey: key)
@@ -376,11 +375,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
     // A stale completion from a cancelled/retried transfer must not remove
     // its replacement job. On system relaunch adopt the first live callback.
     private func ownsTask(_ task: URLSessionTask, key: String) -> Bool {
-        guard !retiredTaskIDs.contains(task.taskIdentifier) else { return false }
-        if let active = activeTaskIDs[key] { return active == task.taskIdentifier }
-        guard state.jobs[key] != nil else { return false }
-        activeTaskIDs[key] = task.taskIdentifier
-        return true
+        return activeTaskIDs.owns(key, task: task.taskIdentifier, jobExists: state.jobs[key] != nil)
     }
 
     // Retry temporary server errors instead of silently dropping the track.
@@ -395,7 +390,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
         let delay = OfflineDownloadPolicy.delay(attempt: job.attempts, retryAfter: retryAfter, preparing: preparing)
         job.retryAt = Date().addingTimeInterval(delay)
         state.jobs[key] = job
-        retiredTaskIDs.insert(task.taskIdentifier)
+        activeTaskIDs.retire(task.taskIdentifier)
         activeTaskIDs.removeValue(forKey: key)
         lastByteAt.removeValue(forKey: key); lastBytes.removeValue(forKey: key)
         fractions.removeValue(forKey: key); lastProgressNotification.removeValue(forKey: key)
@@ -422,7 +417,11 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
         if statusCode == 200, size < 65536,
            let bytes = try? Data(contentsOf: location),
            let status = (try? JSONSerialization.jsonObject(with: bytes) as? [String: Any])?["status"] as? String {
+            #if NW_RUST_CORE
+            waiting = status.lowercased().withCString { nw_download_preparing($0) }
+            #else
             waiting = ["loading", "pending", "processing", "preparing", "queued"].contains(status.lowercased())
+            #endif
         }
         #if NW_RUST_CORE
         let retryable = nw_download_http_retry(Int64(statusCode))
@@ -484,9 +483,15 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
         guard totalBytesExpectedToWrite > 0 else { lock.unlock(); return }
         // Fraction is derived from actual transfer bytes. Saving the file is still
         // pending at 100% transferred, so only mark a track complete in finish().
-        let value = min(0.999, max(0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
         let previous = fractions[key] ?? 0
-        if value - previous >= 0.001 || (value >= 0.999 && previous < 0.999) {
+        #if NW_RUST_CORE
+        let value = nw_download_fraction(totalBytesWritten, totalBytesExpectedToWrite)
+        let changed = nw_download_progress_changed(previous, value)
+        #else
+        let value = min(0.999, max(0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+        let changed = value - previous >= 0.001 || (value >= 0.999 && previous < 0.999)
+        #endif
+        if changed {
             fractions[key] = value
             let now = Date()
             if value >= 0.999 || now.timeIntervalSince(lastProgressNotification[key] ?? .distantPast) >= 0.2 {
