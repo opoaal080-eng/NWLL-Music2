@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 enum RequestRetry {
     struct HTTPFailure: LocalizedError {
@@ -13,12 +16,19 @@ enum RequestRetry {
     }
 
     static func transient(_ error: Error) -> Bool {
+        #if NW_RUST_CORE
+        if let response = error as? HTTPFailure { return nw_http_transient(Int64(response.status)) }
+        guard let network = error as? URLError else { return false }
+        return nw_network_transient(Int64(network.code.rawValue), false)
+        #else
         if let response = error as? HTTPFailure {
             return [408, 500, 502, 503, 504].contains(response.status)
         }
         guard let network = error as? URLError else { return false }
         return [.timedOut, .networkConnectionLost, .cannotConnectToHost,
                 .cannotFindHost, .dnsLookupFailed].contains(network.code)
+        #endif
+
     }
 
     // Retry reads only: a payment, login or other mutation may already have succeeded.
@@ -34,7 +44,12 @@ enum RequestRetry {
                 return result
             } catch {
                 try Task.checkCancellation()
+                #if NW_RUST_CORE
+                guard nw_should_retry(readOnly, Int64(attempt), transient(error)) else { throw error }
+                #else
                 guard readOnly, attempt < 2, transient(error) else { throw error }
+        
+        #endif
                 try await pause()
             }
         }

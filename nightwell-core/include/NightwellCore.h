@@ -28,6 +28,29 @@ double nw_audio_buffer_seconds(double seconds);
 /* iOS only. Return an owned AVURLAsset (+1) to be released by the caller. */
 void *nw_audio_create_asset(void *url, void *cookies);
 
+typedef struct NWQueueRow {
+    uint64_t id;
+    uint64_t manual;
+    size_t offset;
+} NWQueueRow;
+typedef struct NWRecommendationRow {
+    uint64_t id, recording, performer, provider;
+    size_t rank;
+    uint64_t excluded, recent;
+    double taste;
+} NWRecommendationRow;
+size_t nw_queue_insert(const NWQueueRow *rows, size_t count, size_t current, uint64_t requested, bool next, size_t limit, NWQueueRow *output, size_t capacity, size_t *new_index);
+size_t nw_queue_remove(const NWQueueRow *rows, size_t count, size_t current, const uint64_t *removed, size_t removed_count, NWQueueRow *output, size_t capacity);
+size_t nw_queue_next_manual(const NWQueueRow *rows, size_t count, size_t current);
+size_t nw_collection_edit(uint32_t op, const uint64_t *a, size_t na, const uint64_t *b, size_t nb, const uint64_t *c, size_t nc, uint64_t x, uint64_t y, bool front, uint64_t *output, size_t capacity);
+size_t nw_recommendation_order(const NWRecommendationRow *rows, size_t count, size_t *output, size_t capacity);
+double nw_taste_increment(double seconds, bool skipped);
+double nw_taste_weight(double old, double increment);
+double nw_offline_delay(int64_t attempt, double retry_after, bool preparing);
+bool nw_http_transient(int64_t status);
+bool nw_network_transient(int64_t code, bool playback);
+bool nw_should_retry(bool read_only, int64_t attempt, bool transient);
+
 #ifdef __cplusplus
 }
 #endif

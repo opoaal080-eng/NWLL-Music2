@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 /// Keeps server relevance, but reduces repeated recordings, artist streaks and unwanted tracks.
 enum RecommendationOrder {
@@ -22,7 +25,11 @@ enum RecommendationOrder {
     static func learn(session: String, artist: String, seconds: Double, skipped: Bool) {
         let performer = key(artist)
         guard !session.isEmpty, !performer.isEmpty, seconds.isFinite else { return }
+        #if NW_RUST_CORE
+        let increment = nw_taste_increment(seconds, skipped)
+        #else
         let increment = skipped && seconds < 30 ? -0.95 : seconds >= 60 ? 0.45 : seconds >= 30 ? 0.24 : 0
+        #endif
         guard increment != 0 else { return }
         let prefs = UserDefaults.standard
         var reported = prefs.stringArray(forKey: "nw-taste-learning-sessions-v1") ?? []
@@ -30,7 +37,11 @@ enum RecommendationOrder {
         reported.append(session)
         prefs.set(Array(reported.suffix(160)), forKey: "nw-taste-learning-sessions-v1")
         var weights = tasteWeights()
+        #if NW_RUST_CORE
+        weights[performer] = nw_taste_weight(weights[performer] ?? 0, increment)
+        #else
         weights[performer] = min(3, max(-2, (weights[performer] ?? 0) * 0.995 + increment))
+        #endif
         // Keep the stored profile small even on phones used for years.
         if weights.count > 120 { weights = Dictionary(uniqueKeysWithValues: weights.sorted { abs($0.value) > abs($1.value) }.prefix(100).map { ($0.key, $0.value) }) }
         prefs.set(weights, forKey: "nw-artist-taste-v1")
@@ -64,6 +75,26 @@ enum RecommendationOrder {
     }
 
     static func arrange<T>(_ values: [T], recent: Set<String> = [], hidden: Set<String> = [], hiddenArtists: Set<String> = [], current: String = "", identity: (T) -> String, title: (T) -> String, artist: (T) -> String, source: (T) -> String? = { _ in nil }) -> [T] {
+        #if NW_RUST_CORE
+        let taste = tasteWeights()
+        var ids = RustLogicTokens(), names = RustLogicTokens(), recordings = RustLogicTokens()
+        let rows = values.prefix(200).enumerated().map { entry -> NWRecommendationRow in
+            let value = entry.element
+            let trackID = identity(value), name = key(title(value)), performer = key(artist(value))
+            let recording: UInt64 = name.isEmpty || performer.isEmpty ? 0 : recordings.token(performer + ":" + name)
+            return NWRecommendationRow(id: ids.token(trackID), recording: recording,
+                performer: performer.isEmpty ? 0 : names.token(performer), provider: UInt64(sourcePriority(source(value))),
+                rank: entry.offset, excluded: trackID == current || hidden.contains(trackID) || hiddenArtists.contains(performer) ? 1 : 0,
+                recent: recent.contains(trackID) ? 1 : 0, taste: taste[performer] ?? 0)
+        }
+        var out = [Int](repeating: 0, count: rows.count)
+        let count = rows.withUnsafeBufferPointer { input in
+            out.withUnsafeMutableBufferPointer { result in
+                nw_recommendation_order(input.baseAddress, input.count, result.baseAddress, result.count)
+            }
+        }
+        return out.prefix(count).map { values[$0] }
+        #else
         let taste = tasteWeights()
         var ids = Set<String>(), recordings = Set<String>()
         // Normalize artist names once per candidate, not on every comparison.
@@ -102,5 +133,7 @@ enum RecommendationOrder {
             previous = next.performer
         }
         return result
+        #endif
+
     }
 }
