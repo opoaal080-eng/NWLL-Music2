@@ -222,8 +222,6 @@ const INK: Color = 0x15151aff;
 #[derive(Debug)]
 pub enum Item {
     Panel(Color, f64, Color),
-    DockFade,
-    DockGlass(f64),
     Text(String, f64, f64, Color, bool),
     Symbol(&'static str, f64, Color),
     Cover(String, f64),
@@ -627,11 +625,6 @@ impl Draw<'_> {
             bottom - 46.
         };
         let slot = (w - 20.) / 3.;
-        let y = if above { bottom - h } else { tab - h - 4. };
-        let fade_top = (y.min(tab) - 16.).max(0.);
-        if self.m.db.theme != Theme::Terminal {
-            self.node([0., fade_top, w, bottom - fade_top], Item::DockFade);
-        }
         let selected = match self.m.page {
             Home | Wave => 0,
             Search => 1,
@@ -644,29 +637,24 @@ impl Draw<'_> {
                 "Главная",
             ),
             (Search, "magnifyingglass", "Поиск"),
-            (Library, "nightwell.library", "Медиатека"),
+            (Library, "books.vertical", "Медиатека"),
         ]
         .into_iter()
         .enumerate()
         {
-            let f = [10. + slot * i as f64, tab, slot, 46.];
-            let color = if i == selected { WHITE } else { 0xffffff75 };
-            if self.m.db.theme == Theme::Terminal {
-                self.center(f, ["[RUN]", "[FIND]", "[LIB]"][i], 12., 0.4,
-                    if i == selected { self.m.db.theme.accent() } else { (self.m.db.theme.accent() & 0xffffff00) | 0x90 });
-            } else {
-                self.symbol([f[0], f[1] + 3., f[2], f[3] - 3.], icon,
-                    if compact { 20. } else { 23. }, color);
-            }
-            self.tap(f, Go(page), title);
+            self.icon(
+                [10. + slot * i as f64, tab, slot, 46.],
+                icon,
+                if i == selected { 24. } else { 22. },
+                if i == selected { WHITE } else { DIM },
+                Go(page),
+                title,
+            );
         }
+        let y = if above { bottom - h } else { tab - h - 4. };
         let cy = y + h / 2.;
         let panel = [16., y, w - 32., h];
-        if self.m.db.theme == Theme::Terminal {
-            self.panel(panel, 3., 0xffffff0d, 0xffffff33);
-        } else {
-            self.node(panel, Item::DockGlass(h / 2.));
-        }
+        self.panel(panel, h / 2., 0xffffff13, 0xffffff45);
         let side = if compact { 34. } else { 42. };
         let id = self.m.db.queue.current();
         if id.is_none() {
@@ -772,7 +760,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         Track(id) | Replacement(id) | Sound(id) | Moments(id) | Lyrics(id) => Some(id.as_str()),
         _ => m.db.queue.current(),
     };
-    let ambient = matches!(m.page, Home | Search | Library | Likes | Lists | List(_) | Artists | Artist(_) | Full | Karaoke | Lyrics(_) | Track(_)) || !m.signed_in;
+    let ambient = matches!(m.page, Home | Full | Karaoke | Lyrics(_) | Track(_)) || !m.signed_in;
     if !m.notice.is_empty() && !full {
         d.center([14., d.y, w - 28., 32.], m.notice, 13., 0.15, 0xffcfbaff);
         d.y += 34.;

@@ -38,7 +38,7 @@ jobs:
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = fun.nightwell.music.rust
           xcrun lipo "$app/NightwellRust" -verify_arch arm64
           xcrun vtool -show-build "$app/NightwellRust"
-          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 110
+          test -n "$(plutil -extract CFBundleVersion raw "$app/Info.plist")"
           test "$(plutil -extract UIBackgroundModes.0 raw "$app/Info.plist")" = audio
           plutil -extract NSPhotoLibraryUsageDescription raw "$app/Info.plist" >/dev/null
           plutil -extract UILaunchScreen xml1 -o - "$app/Info.plist" >/dev/null

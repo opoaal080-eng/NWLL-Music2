@@ -77,61 +77,7 @@ unsafe fn panel(parent: Obj, f: Frame, r: f64, fill: u32, border: u32) -> Obj {
     style(v, r, fill, border);
     v
 }
-// Native backdrop effects are noninteractive so the foreground controls own all taps.
-unsafe fn dock_blur(parent: Obj, f: Frame, radius: Option<f64>) {
-    let pane = add(parent, msg_send![class!(UIVisualEffectView), new], f);
-    let effect: Obj = msg_send![class!(UIBlurEffect),effectWithStyle:2isize];
-    let _: () = msg_send![pane,setEffect:effect];
-    let _: () = msg_send![pane,setUserInteractionEnabled:false];
-    if let Some(r) = radius {
-        let _: () = msg_send![pane,setClipsToBounds:true];
-        let l = layer(pane);
-        let _: () = msg_send![l,setCornerRadius:r];
-        let _: () = msg_send![l,setCornerCurve:&*ns("continuous")];
-        let _: () = msg_send![l,setBorderWidth:1.0f64];
-        let _: () = msg_send![l,setBorderColor:cg(0xffffff3d)];
-        let _: () = msg_send![pane,setAlpha:0.72f64];
-    } else {
-        let mask: Obj = msg_send![class!(CAGradientLayer), layer];
-        let _: () = msg_send![mask,setFrame:rect([0.,0.,f[2],f[3]])];
-        let colors: Obj = msg_send![class!(NSMutableArray), array];
-        for c in [0x00000000, 0x000000ff, 0x000000ff] {
-            let _: () = msg_send![colors,addObject:cg(c)];
-        }
-        let locations: Obj = msg_send![class!(NSMutableArray), array];
-        for p in [0.0f64, 0.23, 1.0] {
-            let n: Obj = msg_send![class!(NSNumber),numberWithDouble:p];
-            let _: () = msg_send![locations,addObject:n];
-        }
-        let _: () = msg_send![mask,setColors:colors];
-        let _: () = msg_send![mask,setLocations:locations];
-        let _: () = msg_send![mask,setStartPoint:NSPoint::new(0.5,0.)];
-        let _: () = msg_send![mask,setEndPoint:NSPoint::new(0.5,1.)];
-        let _: () = msg_send![layer(pane),setMask:mask];
-    }
-}
 unsafe fn symbol(parent: Obj, f: Frame, name: &str, size: f64, tint: u32) -> Obj {
-    if name == "nightwell.library" {
-        // Same three outlined volumes as SwiftUI's custom library path.
-        let host = add(parent, msg_send![class!(UIView), new], f);
-        let _: () = msg_send![host,setUserInteractionEnabled:false];
-        let scale = size / 24.;
-        let x = (f[2] - size) / 2.;
-        let y = (f[3] - size) / 2.;
-        for (bx, by, height, angle) in [
-            (2., 2.4, 19.2, 0.0f64),
-            (9., 2.4, 19.2, 0.0),
-            (17., 5.2, 16.3, -std::f64::consts::PI / 12.),
-        ] {
-            let v = panel(host, [x + bx*scale, y + by*scale, 3.8*scale, height*scale], 0.6*scale, 0, tint);
-            let _: () = msg_send![layer(v),setBorderWidth:1.55*scale];
-            if angle != 0. {
-                let n: Obj = msg_send![class!(NSNumber),numberWithDouble:angle];
-                let _: () = msg_send![layer(v),setValue:n,forKeyPath:&*ns("transform.rotation.z")];
-            }
-        }
-        return host;
-    }
     let config: Obj =
         msg_send![class!(UIImageSymbolConfiguration),configurationWithPointSize:size,weight:5isize];
     let mut image: Obj =
@@ -514,8 +460,6 @@ impl App {
                 Item::Panel(c, r, b) => {
                     panel(parent, f, r, c, b);
                 }
-                Item::DockFade => dock_blur(parent, f, None),
-                Item::DockGlass(r) => dock_blur(parent, f, Some(r)),
                 Item::Text(s, size, weight, c, center) => {
                     let marquee = !center
                         && f[3] <= 30.

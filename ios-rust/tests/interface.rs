@@ -555,19 +555,3 @@ fn replacement_keeps_audition_separate_from_confirmation() {
         .iter()
         .any(|(_, i)| matches!(i, Item::Tap(Action::ConfirmRecording, _))));
 }
-
-#[test]
-fn swift_style_dock_and_collection_background() {
-    for p in [Page::Home, Page::Search, Page::Library, Page::Likes, Page::List("0".into())] {
-        let s = build(p, 393., 852., 63., 34.);
-        assert!(s.ambient);
-        assert!(s.fixed.iter().any(|(_, i)| matches!(i, Item::DockFade)));
-        assert!(s.fixed.iter().any(|(_, i)| matches!(i, Item::DockGlass(_))));
-    }
-}
-
-#[test]
-fn swift_library_tab_uses_custom_symbol() {
-    let s = build(Page::Library, 393., 852., 63., 34.);
-    assert!(s.fixed.iter().any(|(_, i)| matches!(i, Item::Symbol("nightwell.library", _, _))));
-}

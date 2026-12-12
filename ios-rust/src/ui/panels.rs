@@ -372,34 +372,21 @@ impl Draw<'_> {
             if let Some(devices) = d["devices"].as_array() {
                 for device in devices {
                     let name = device["name"].as_str().unwrap_or("Устройство");
-                    let icon = match device["platform"].as_str() {
-                        Some("ios") => "iphone",
-                        Some("android") => "smartphone",
-                        Some("windows") => "desktopcomputer",
-                        _ => "laptopcomputer",
-                    };
-                    let status = if device["current"] == true {
-                        "Это устройство"
+                    let text = if device["current"] == true {
+                        format!("{name} · Это устройство")
                     } else if device["blocked"] == true {
-                        "Заблокировано"
+                        format!("{name} · Заблокировано")
                     } else {
-                        "Активно"
+                        name.into()
                     };
-                    let w = self.w;
-                    let y = self.y;
-                    self.panel([16., y, w - 32., 62.], 16., PANEL, 0);
-                    self.symbol([22., y, 42., 62.], icon, 23., WHITE);
-                    self.text([70., y + 6., w - 140., 25.], name, 16., 0.28, WHITE);
-                    self.text([70., y + 31., w - 140., 22.], status, 13., 0., SOFT);
+                    self.caption(&text);
                     if let Some(id) = crate::api::removable_device(device) {
                         if self.m.connected && db.session.device_removing.is_none() {
-                            self.icon([w - 60., y + 9., 44., 44.], "trash", 17., 0xff8585ff,
-                                AskRemoveDevice(id.into()), "Отключить устройство");
+                            self.entry("trash", "Отключить", "", AskRemoveDevice(id.into()));
                         } else if db.session.device_removing.as_deref() == Some(id) {
-                            self.symbol([w - 60., y + 9., 44., 44.], "hourglass", 17., SOFT);
+                            self.caption("Отключение устройства");
                         }
                     }
-                    self.y += 70.;
                     if crate::api::removable_device(device).is_some_and(|id| db.session.device_confirmation.as_deref() == Some(id)) {
                         self.caption(&format!("Отключить «{name}»? На нём потребуется снова войти."));
                         if let Some(id) = crate::api::removable_device(device) {
