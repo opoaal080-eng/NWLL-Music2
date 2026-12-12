@@ -55,7 +55,7 @@ pub extern "C" fn nw_audio_buffer_seconds(seconds: f64) -> f64 {
 #[no_mangle]
 pub extern "C" fn nw_audio_queue_start(count: usize, selected: usize, limit: usize) -> usize {
     if count == 0 || limit == 0 || selected >= count { return 0; }
-    selected.saturating_sub(limit - 1)
+    if selected < limit { 0 } else { selected.min(count.saturating_sub(limit)) }
 }
 
 #[cfg(target_os = "ios")]
@@ -125,7 +125,7 @@ mod tests {
     fn selected_track_stays_inside_queue_window() {
         assert_eq!(nw_audio_queue_start(2500, 0, 1000), 0);
         assert_eq!(nw_audio_queue_start(2500, 999, 1000), 0);
-        assert_eq!(nw_audio_queue_start(2500, 1000, 1000), 1);
+        assert_eq!(nw_audio_queue_start(2500, 1000, 1000), 1000);
         assert_eq!(nw_audio_queue_start(2500, 2499, 1000), 1500);
         assert_eq!(nw_audio_queue_start(1, 0, 0), 0);
     }

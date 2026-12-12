@@ -1172,12 +1172,17 @@ final class NativePlayer {
                     try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
                 }
                 try session.setActive(true)
+                cancelTransportRamp()
+                transportGain = 1
                 wantsPlay = true
                 playbackRequested = true
                 pausedBufferRequested = false
             } catch {
                 wantsPlay = false
                 playbackRequested = false
+                player.pause()
+                enginePlayback.stop()
+                player.replaceCurrentItem(with: nil)
                 self.error = "Не удалось включить аудиосессию."
                 publish()
                 userSelectionUptime = nil
@@ -1185,6 +1190,14 @@ final class NativePlayer {
             }
         }
         load(position: position)
+        if startPlaying && wantsPlay {
+            let generation = itemGeneration
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.itemGeneration == generation, self.wantsPlay else { return }
+                self.refreshIndependentMeter()
+                self.refillWave()
+            }
+        }
         if !connectionOnline { scheduleOfflineQueue() }
     }
 

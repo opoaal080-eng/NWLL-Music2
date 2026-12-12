@@ -2756,7 +2756,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         // replacing the audio item or disturbing subsequent queue edits.
         let revision = player.queueRevision, scope = catalogVisibilityScope
         let selectedOffset = localQueue.firstIndex(where: { $0.id == selected.id }) ?? 0
-        let windowStart = max(0, selectedOffset - 999)
+        let windowStart = Int(nw_audio_queue_start(localQueue.count, selectedOffset, 1000))
         let selectedQueue = Array(localQueue.dropFirst(windowStart).prefix(1000))
         Task(priority: .utility) { [weak self] in
             guard let self else { return }
