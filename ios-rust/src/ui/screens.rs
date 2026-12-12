@@ -53,21 +53,23 @@ impl Draw<'_> {
         action: Option<Action>,
     ) {
         let w = self.w;
-        self.panel(
-            [18., self.y, w - 36., 50.],
-            if *self.m.page == Search { 25. } else { 18. },
-            GLASS,
-            0xffffff25,
-        );
-        self.symbol([22., self.y, 42., 50.], icon, 18., SOFT);
+        let search = *self.m.page == Search;
+        let height = if search { 54. } else { 50. };
+        let pill = [18., self.y, w - 36., height];
+        if search && self.m.db.theme != Theme::Terminal {
+            self.node(pill, Item::DockGlass(27.));
+        } else {
+            self.panel(pill, 18., GLASS, 0xffffff25);
+        }
+        self.symbol([22., self.y, 42., height], icon, if search { 20. } else { 18. }, SOFT);
         let inset = if action.is_some() { 64. } else { 30. };
         self.node(
-            [64., self.y, w - 64. - inset, 50.],
+            [64., self.y, w - 64. - inset, height],
             Item::Input(label, content.into(), secret),
         );
         if let Some(a) = action {
             self.icon(
-                [w - 62., self.y + 3., 44., 44.],
+                [w - 62., self.y + (height - 44.) / 2., 44., 44.],
                 "arrow.right.circle.fill",
                 24.,
                 WHITE,
@@ -75,7 +77,7 @@ impl Draw<'_> {
                 "Отправить",
             )
         }
-        self.y += 60.;
+        self.y += height + 10.;
     }
     pub(super) fn track(&mut self, i: usize, preview: bool) {
         let id = &self.m.ids[i];
@@ -166,7 +168,9 @@ impl Draw<'_> {
         let w = self.w;
         let y = self.y;
         let n = self.m.ids.len();
-        let s = if self.h < 650. { 72. } else { 84. };
+        let compact = self.h < 650.;
+        let s = if compact { 72. } else { 84. };
+        let header = if compact { 96. } else { 112. };
         self.symbol([20., y + 6., s, s], "heart.fill", s * 0.7, 0xbc85ffff);
         self.text(
             [s + 36., y + 9., w - s - 82., 33.],
@@ -183,8 +187,8 @@ impl Draw<'_> {
             SOFT,
         );
         self.symbol([w - 48., y, 28., s], "chevron.right", 15., DIM);
-        self.tap([16., y, w - 32., s + 12.], Go(Likes), "Избранное");
-        self.y += s + 18.;
+        self.tap([16., y, w - 32., header], Go(Likes), "Избранное");
+        self.y += header;
         for i in 0..n.min(3) {
             self.track(i, true)
         }
@@ -219,30 +223,32 @@ impl Draw<'_> {
                 Artists,
             ),
         ];
-        let cell = (w - 36.) / 2.;
+        let spacing = 12.;
+        let cell = (w - 40. - spacing) / 2.;
+        let row_height = if compact { 64. } else { 72. };
         for (i, (label, icon, detail, page)) in items.into_iter().enumerate() {
-            let x = 18. + cell * (i % 2) as f64;
-            let width = if w < 354. { 32. } else { 40. };
-            let f = [x, self.y + (60. - width) / 2., width, width];
-            self.panel(f, 12., PANEL, 0);
-            self.symbol(f, icon, 21., WHITE);
+            let x = 20. + (cell + spacing) * (i % 2) as f64;
+            let width = if w < 354. { 36. } else if compact { 44. } else { 48. };
+            let f = [x, self.y + (row_height - width) / 2., width, width];
+            self.panel(f, 12., 0xffffff0b, 0);
+            self.symbol(f, icon, 24., WHITE);
             self.text(
-                [x + width + 8., self.y + 9., cell - width - 12., 21.],
+                [x + width + 8., self.y + row_height / 2. - 23., cell - width - 8., 26.],
                 label,
                 if label.chars().count() > 13 { 12. } else { 14. },
                 0.27,
                 WHITE,
             );
             self.text(
-                [x + width + 8., self.y + 31., cell - width - 12., 19.],
+                [x + width + 8., self.y + row_height / 2. + 5., cell - width - 8., 20.],
                 detail,
                 12.,
                 0.,
                 SOFT,
             );
-            self.tap([x, self.y, cell, 60.], Go(page), label);
+            self.tap([x, self.y, cell, row_height], Go(page), label);
             if i % 2 == 1 {
-                self.y += 64.
+                self.y += row_height + if compact { 8. } else { 12. };
             }
         }
     }

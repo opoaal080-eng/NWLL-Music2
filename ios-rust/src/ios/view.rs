@@ -61,7 +61,7 @@ impl App {
             self.share_item(url)
         }
     }
-    unsafe fn share_item(&self, item: Obj) {
+    pub(super) unsafe fn share_item(&self, item: Obj) {
         let items: Obj = msg_send![class!(NSArray),arrayWithObject:item];
         self.share_items(items)
     }
@@ -930,15 +930,31 @@ impl App {
         } else {
             "Избранное"
         };
-        let mut lines = vec![format!("{title} · Nightwell Music")];
-        for id in ids {
+        let mut lines = vec![format!("🎵 {title}"), "Nightwell Music".into(), String::new()];
+        for (index, id) in ids.iter().take(300).enumerate() {
             let (title, artist) = crate::ui::track_names(&self.db, id);
-            lines.push(format!("{artist} — {title}"))
+            lines.push(format!("{}. {artist} — {title}", index + 1));
         }
-        if lines.len() > 1 {
-            self.share_item(&*ns(&lines.join("\n")) as *const _ as Obj)
+        if ids.len() > 300 {
+            lines.push(format!("И ещё {} треков", ids.len() - 300));
+        }
+        let fallback = if ids.is_empty() { String::new() } else { lines.join("\n") };
+        // A hosted collection cannot contain personal imports or represent a filtered subset.
+        let same = |all: &[String]| {
+            all.len() == ids.len()
+                && all.iter().collect::<std::collections::HashSet<_>>()
+                    == ids.iter().collect::<std::collections::HashSet<_>>()
+        };
+        let full = match playlist {
+            Some(id) => self.db.contents.get(id).is_some_and(|all| same(all)),
+            None => same(&self.db.likes),
+        };
+        if self.connected && !self.account.is_empty() && full && !ids.iter().any(|id| crate::offline::local(id)) {
+            self.send(Job::ShareCollection(fallback), json!({"kind":if playlist.is_some() {"playlist"} else {"likes"},"playlist_id":playlist.unwrap_or("")}));
+        } else if !fallback.is_empty() {
+            self.share_item(&*ns(&fallback) as *const _ as Obj);
         } else {
-            self.notice = "В списке нет треков".into()
+            self.notice = "В списке нет треков".into();
         }
     }
 

@@ -296,7 +296,7 @@ impl Draw<'_> {
         let w = self.w;
         let q = self.m.query;
         let db = self.m.db;
-        self.text([20., self.y, w - 40., 44.], "Поиск", 32., 0.44, WHITE);
+        self.text([20., self.y, w - 40., 44.], "Поиск", 34., 0.45, WHITE);
         self.y += 54.;
         self.field(
             "magnifyingglass",

@@ -708,6 +708,20 @@ impl App {
         if matches!(job, Job::Lyrics(_)) && !matches!(self.page, Page::Lyrics(_)) && status != 200 {
             return false;
         }
+        if let Job::ShareCollection(fallback) = &job {
+            if status != 401 {
+                let hosted = if (200..300).contains(&status) && v["ok"] != false {
+                    v["path"].as_str().and_then(crate::api::collection_link)
+                } else { None };
+                let value = hosted.as_deref().unwrap_or(fallback);
+                if value.is_empty() {
+                    self.notice = "Не получилось создать ссылку: список пуст".into();
+                    return true;
+                }
+                self.share_item(&*ns(value) as *const _ as Obj);
+                return false;
+            }
+        }
         if job == Job::Report {
             return false;
         }
@@ -1232,6 +1246,7 @@ impl App {
             | Job::Quality
             | Job::Metadata(_)
             | Job::Report
+            | Job::ShareCollection(_)
             | Job::Logout
             | Job::Cover(_) => unreachable!(),
         }

@@ -1,5 +1,38 @@
 use serde_json::{json, Value};
 pub const ORIGIN: &str = "https://music.nightwell.fun";
+/// Accept only server-owned HTTPS URLs; reject ambiguous URL forms.
+pub fn collection_link(raw: &str) -> Option<String> {
+    let p = raw.trim();
+    if p.is_empty() || p.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\') {
+        return None;
+    }
+    if p.starts_with('/') && !p.starts_with("//") {
+        Some(format!("{ORIGIN}{p}"))
+    } else if p.strip_prefix(ORIGIN).is_some_and(|s| s.starts_with('/') && !s.starts_with("//")) {
+        Some(p.to_owned())
+    } else {
+        None
+    }
+}
+#[cfg(test)]
+mod share_tests {
+    use super::*;
+    #[test]
+    fn only_nightwell_collection_links() {
+        assert_eq!(collection_link("/share/abc"), Some(format!("{ORIGIN}/share/abc")));
+        assert!(collection_link("https://music.nightwell.fun/share/abc").is_some());
+        for v in ["//evil.test/x", "https://music.nightwell.fun.evil.test/x", "/\\evil.test/x", "javascript:alert(1)", "/a\nb", ""] {
+            assert_eq!(collection_link(v), None);
+        }
+    }
+    #[test]
+    fn share_request_uses_existing_api() {
+        let request = Request::new(Job::ShareCollection("fallback".into()), json!({"kind":"likes","playlist_id":""}));
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.path, format!("{ORIGIN}/api/shares"));
+        assert_eq!(request.body["kind"], "likes");
+    }
+}
 pub fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -68,6 +101,7 @@ pub enum Job {
     CheckList(u64, String),
     Replace(crate::replacement::Change),
     Report,
+    ShareCollection(String),
 }
 pub struct Request {
     pub job: Job,
@@ -159,6 +193,7 @@ impl Request {
                 format!("offline-export/{}?download=true&wait=true", encode(id)),
             ),
             Report => ("POST", "listening".into()),
+            ShareCollection(_) => ("POST", "shares".into()),
         };
         let body = if matches!(job, Edit(_) | Like(..) | Logout) {
             json!({})
