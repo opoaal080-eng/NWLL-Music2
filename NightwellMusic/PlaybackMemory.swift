@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 import Combine
 import CryptoKit
 import UIKit
@@ -32,10 +35,18 @@ struct PlaybackMemory: Codable {
               var saved = try? JSONDecoder().decode(Self.self, from: bytes) else { return nil }
         if let data = UserDefaults.standard.data(forKey: positionKey(origin, account)),
            let latest = try? JSONDecoder().decode(PositionCheckpoint.self, from: data),
-           latest.id == saved.id, latest.position.isFinite,
-           latest.savedAt > (saved.savedAt ?? .distantPast),
-           Date().timeIntervalSince(latest.savedAt) < 14 * 24 * 3600 {
-            saved.position = max(0, latest.position)
+           latest.id == saved.id {
+            #if NW_RUST_CORE
+            if nw_checkpoint_accept(latest.position, latest.savedAt.timeIntervalSince1970,
+                (saved.savedAt ?? .distantPast).timeIntervalSince1970, Date().timeIntervalSince1970) {
+                saved.position = max(0, latest.position)
+            }
+            #else
+            if latest.position.isFinite, latest.savedAt > (saved.savedAt ?? .distantPast),
+                Date().timeIntervalSince(latest.savedAt) < 14 * 24 * 3600 {
+                saved.position = max(0, latest.position)
+            }
+            #endif
         }
         return saved
     }

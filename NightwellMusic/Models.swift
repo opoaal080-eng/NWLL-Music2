@@ -298,10 +298,26 @@ protocol LyricsService: Sendable {
 actor MusicAPI: LyricsService {
     let origin: URL
     private let session: URLSession
+    #if NW_RUST_CORE
+    private let authCore = RustAuthState()
+    private var csrf: String {
+        get { authCore.string(0) }
+        set { authCore.set(0, newValue) }
+    }
+    private var deviceToken: String {
+        get { authCore.string(1) }
+        set { authCore.set(1, newValue) }
+    }
+    private var audioCacheOwner: String {
+        get { authCore.string(2) }
+        set { authCore.set(2, newValue) }
+    }
+    #else
     private var csrf = ""
     private var deviceToken = ""
-    private var waveAudioCache: [WaveStartupAudio] = []
     private var audioCacheOwner = ""
+    #endif
+    private var waveAudioCache: [WaveStartupAudio] = []
     private var audioCacheGeneration = UUID()
     struct AvatarReply: Decodable, Sendable { let image_url: String? }
     private var avatarGeneration = UUID()
@@ -334,15 +350,28 @@ actor MusicAPI: LyricsService {
     func setCSRF(_ value: String?) { csrf = value ?? "" }
     func clearDeviceSession() {
         resetArtistImages()
-        deviceToken = ""; audioCacheOwner = ""; audioCacheGeneration = UUID(); waveAudioCache.removeAll()
+        #if NW_RUST_CORE
+        nw_auth_clear_device(authCore.handle)
+        #else
+        deviceToken = ""; audioCacheOwner = ""
+        #endif
+        audioCacheGeneration = UUID(); waveAudioCache.removeAll()
     }
 
     func bindDevice(account: String) async throws {
+        #if NW_RUST_CORE
+        let changed = account.withCString { nw_auth_bind(authCore.handle, $0) }
+        if changed {
+            resetArtistImages()
+            audioCacheGeneration = UUID(); waveAudioCache.removeAll()
+        }
+        #else
         if audioCacheOwner != account {
             resetArtistImages()
             audioCacheOwner = account; audioCacheGeneration = UUID(); waveAudioCache.removeAll()
         }
         deviceToken = ""
+        #endif
         let saved = try AccountDeviceVault.read(origin: origin, account: account)
         var parameters: [String: Any] = [
             "platform": "ios",

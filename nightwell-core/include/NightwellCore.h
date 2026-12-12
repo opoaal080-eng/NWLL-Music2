@@ -177,6 +177,19 @@ size_t nw_playlist_cache_evict(const size_t *sizes, size_t count, size_t max_ent
 bool nw_safe_id(const char *id, size_t limit);
 bool nw_offline_size(int64_t bytes, int64_t expected, bool has_expected);
 
+/* Actor-owned authentication state; borrowed string valid until mutation. */
+void *nw_auth_new(void);
+void nw_auth_free(void *state);
+const char *nw_auth_string(void *state, uint32_t field);
+void nw_auth_set(void *state, uint32_t field, const char *value);
+void nw_auth_clear_device(void *state);
+bool nw_auth_bind(void *state, const char *owner);
+bool nw_catalog_needs_sync(int64_t revision, int64_t cursor);
+uint32_t nw_catalog_page(bool reset, int64_t old_alias, int64_t new_alias);
+bool nw_catalog_refresh_lyrics(bool current, int64_t revision, int64_t old);
+bool nw_catalog_visibility_due(bool force, double now, double last);
+bool nw_checkpoint_accept(double position, double latest, double saved, double now);
+
 #ifdef __cplusplus
 }
 #endif

@@ -805,7 +805,11 @@ struct NightwellAccountDevicesResponse: Decodable {
         guard let revision, revision >= 0, account != nil, hasNetworkPath, !deviceLimitReached else { return }
         let scope=catalogVisibilityScope, generation=sessionGeneration
         let state=catalogSyncSnapshot()
+        #if NW_RUST_CORE
+        guard nw_catalog_needs_sync(Int64(revision), Int64(state.cursor)) else { return }
+        #else
         guard revision != state.cursor else { return }
+        #endif
         if catalogSyncTaskScope == scope && catalogSyncTask != nil { return }
         catalogSyncTask?.cancel()
         catalogSyncTaskScope=scope
@@ -821,9 +825,16 @@ struct NightwellAccountDevicesResponse: Decodable {
                 for _ in 0..<12 {
                     let page:CatalogSyncPage=try await self.api.request("/api/catalog-cms/sync?after="+String(cursor),timeout:10,retry:false)
                     guard !Task.isCancelled,self.sessionGeneration==generation,self.catalogVisibilityScope==scope else { return }
+                    #if NW_RUST_CORE
+                    let pageFlags = nw_catalog_page(page.reset, Int64(snapshot.aliasRevision), Int64(page.alias_revision))
+                    if pageFlags & 1 != 0 { snapshot=CatalogSyncState(); accumulated.removeAll() }
+                    if pageFlags & 2 != 0 { aliasesChanged=true }
+                    snapshot.aliasRevision=page.alias_revision
+                    #else
                     if page.reset { snapshot=CatalogSyncState(); aliasesChanged=true }
                     if page.alias_revision != snapshot.aliasRevision { aliasesChanged=true; snapshot.aliasRevision=page.alias_revision }
                     if page.reset { accumulated.removeAll() }
+                    #endif
                     for entry in page.changes {
                         if var track=entry.track {
                             track.catalog_revision=entry.revision
@@ -838,7 +849,11 @@ struct NightwellAccountDevicesResponse: Decodable {
                         if entry.lyrics_revision > 0 {
                             let old=await LyricsDisk.shared.requiredRevision(self.origin,entry.id)
                             await LyricsDisk.shared.markRevision(entry.lyrics_revision,self.origin,entry.id)
+                            #if NW_RUST_CORE
+                            if nw_catalog_refresh_lyrics(entry.id == self.clock.id, Int64(entry.lyrics_revision), Int64(old)) { refreshLyrics=true }
+                            #else
                             if entry.id == self.clock.id && entry.lyrics_revision > old { refreshLyrics=true }
+                            #endif
                         }
                     }
                     guard !Task.isCancelled,self.sessionGeneration==generation,self.catalogVisibilityScope==scope else { return }
@@ -891,7 +906,11 @@ struct NightwellAccountDevicesResponse: Decodable {
         guard account != nil, hasNetworkPath, !deviceLimitReached else { return false }
         let scope = catalogVisibilityScope, generation = sessionGeneration
         let now = ProcessInfo.processInfo.systemUptime
+        #if NW_RUST_CORE
+        guard nw_catalog_visibility_due(force, now, visibilityCheckedAt[scope] ?? -.infinity) else { return false }
+        #else
         if !force && now - (visibilityCheckedAt[scope] ?? -.infinity) < 4 { return false }
+        #endif
         do {
             let policy: CatalogVisibility = try await api.request("/api/catalog-cms/visibility", timeout: 3, retry: false)
             guard !Task.isCancelled, generation == sessionGeneration, catalogVisibilityScope == scope else { return false }

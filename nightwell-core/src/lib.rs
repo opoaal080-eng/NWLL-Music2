@@ -1,3 +1,4 @@
+mod account;
 mod transfer_index;
 mod runtime;
 mod player_logic;
