@@ -2136,7 +2136,7 @@ struct NightwellAccountDevicesResponse: Decodable {
         favoriteRecoveryTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
             defer { if self.favoriteRecoveryTicket == ticket { self.favoriteRecoveryTask = nil } }
-            func current() -> Bool {
+            @MainActor func current() -> Bool {
                 !Task.isCancelled && self.favoriteRecoveryTicket == ticket &&
                 self.account?.id == owner && self.origin == server && self.sessionGeneration == generation &&
                 self.hasNetworkPath && !self.deviceLimitReached
