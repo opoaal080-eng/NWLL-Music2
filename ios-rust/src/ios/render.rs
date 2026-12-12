@@ -374,7 +374,7 @@ impl App {
         let neutral=matches!(self.page,Page::Account|Page::Devices|Page::Premium|Page::Support|Page::SupportCompose|Page::SupportTicket(_)|Page::Together|Page::Transfer);
         self.edge.detach();
         if theme!=Theme::Terminal&&!neutral&&current.is_some()&&!self.account.is_empty(){
-            let placement=if self.page.is_player(){Placement::Bottom}else if self.page==Page::Home{Placement::Perimeter}else{Placement::Top};
+            let placement=if self.page.is_player(){Placement::Bottom}else if self.page==Page::Home{Placement::FullScreen}else{Placement::Top};
             self.edge.attach(parent,f,placement,if theme==Theme::Winter{0.67}else{1.});
             self.edge.update(current,&self.dir);
         }

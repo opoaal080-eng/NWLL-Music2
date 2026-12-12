@@ -53,21 +53,33 @@ pub fn extract(pixels:&[u8],side:usize)->Option<Palette>{
  Some(Palette{primary,secondary})
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Placement{Perimeter,Top,Bottom}
+pub enum Placement{FullScreen,Top,Bottom}
 #[derive(Clone,Copy,Debug)]
 pub struct Light{pub x:f64,pub y:f64,pub radius:f64,pub alternate:bool,pub opacity:f64}
 pub const STOPS:[(f64,f64);5]=[(0.,1.),(0.24,0.62),(0.60,0.19),(0.86,0.025),(1.,0.)];
-fn perimeter(phase:f64,w:f64,h:f64)->(f64,f64){
- let mut d=phase.rem_euclid(1.)*2.*(w+h);
- if d<w{return(d,0.);}d-=w;if d<h{return(w,d);}d-=h;if d<w{return(w-d,h);} (0.,h-(d-w))
-}
 pub fn lights(place:Placement,w:f64,h:f64,phase:f64,strength:f64,reduced:bool)->Vec<Light>{
  let short=w.min(h);let mut out=Vec::new();
  let mut push=|x,y,radius,alternate,opacity|out.push(Light{x,y,radius,alternate,opacity});
- if place==Placement::Perimeter{
-  let peak=(0.46*strength).min(0.72);
-  for i in 0..6{let(x,y)=perimeter(phase+i as f64/6.,w,h);push(x,y,short*0.96,i%2==1,peak);}
-  for x in [0.,w]{push(x,h*0.5,short*0.78,false,(0.19*strength).min(0.32));}
+ if place==Placement::FullScreen{
+  // Broad overlapping color fields throughout the viewport, including the
+  // center behind "Твой ритм". Normalized centers scale with orientation.
+  let a=phase*std::f64::consts::TAU;
+  let fields=[
+   (0.18,0.12,0.86,false,0.37),
+   (0.78,0.23,0.86,true,0.30),
+   (0.40,0.43,0.92,false,0.34),
+   (0.77,0.58,0.82,true,0.27),
+   (0.20,0.78,0.86,true,0.29),
+   (0.68,0.90,0.78,false,0.30),
+   (0.50,0.50,1.10,false,0.13),
+   (0.48,0.70,0.92,true,0.12),
+  ];
+  for (i,(x,y,r,alternate,opacity)) in fields.into_iter().enumerate(){
+   let p=a+i as f64*1.17;
+   let dx=if reduced{0.}else{p.sin()*0.10};
+   let dy=if reduced{0.}else{p.cos()*0.065};
+   push((x+dx).clamp(0.05,0.95)*w,(y+dy).clamp(0.05,0.95)*h,(short*r).max(h.max(w)*0.43),alternate,(opacity*strength).min(0.65));
+  }
  }else{
   let upper=place==Placement::Top;let y=if upper{0.}else{h};let inner=h*if upper{0.12}else{0.88};let dir=if upper{1.}else{-1.};
   let a=phase*std::f64::consts::TAU;let wave=if reduced{0.}else{a.sin()};let drift=if reduced{0.}else{a.cos()};let second=if reduced{0.}else{(a+std::f64::consts::PI*0.67).sin()};
@@ -92,7 +104,12 @@ mod tests{
   let top=lights(Placement::Top,390.,844.,0.,1.,true);let bottom=lights(Placement::Bottom,390.,844.,0.,1.,true);
   assert_eq!(top.len(),4);assert_eq!(top[0].y,0.);assert_eq!(bottom[0].y,844.);
   for (a,b) in top.iter().zip(bottom){assert!((a.y+b.y-844.).abs()<1e-8);}
-  let p=lights(Placement::Perimeter,390.,844.,0.,1.,true);assert_eq!(p.len(),8);
-  assert!(p[..6].iter().all(|l|l.x==0.||l.x==390.||l.y==0.||l.y==844.));
+  for (w,h) in [(390.,844.),(844.,390.),(700.,1000.)]{
+   let p=lights(Placement::FullScreen,w,h,0.,1.,true);assert_eq!(p.len(),8);
+   assert!(p.iter().all(|l|l.x>0.&&l.x<w&&l.y>0.&&l.y<h));
+   for x in [0.1,0.5,0.9]{for y in [0.1,0.3,0.5,0.7,0.9]{
+    assert!(p.iter().any(|l|((l.x-w*x).hypot(l.y-h*y))/l.radius<0.6),"unlit region {x},{y}");
+   }}
+  }
  }
 }

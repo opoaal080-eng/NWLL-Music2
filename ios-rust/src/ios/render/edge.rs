@@ -46,7 +46,7 @@ impl Edge{
   let _:()=msg_send![&*host,setClipsToBounds:true];
   let _:()=msg_send![parent,addSubview:&*host];
   let l=layer(Retained::as_ptr(&host) as Obj);
-  for _ in 0..if place==Placement::Perimeter{8}else{4}{
+  for _ in 0..if place==Placement::FullScreen{8}else{4}{
    let g:Owned=msg_send![class!(CAGradientLayer),new];
    let _:()=msg_send![&*g,setType:&*ns("radial")];
    let _:()=msg_send![&*g,setStartPoint:NSPoint::new(0.5,0.5)];
