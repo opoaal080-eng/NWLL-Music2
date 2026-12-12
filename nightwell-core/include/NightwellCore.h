@@ -265,6 +265,9 @@ double nw_audio_seek_tolerance(bool offline);
 typedef struct NWLoudnessState { double average, gain; } NWLoudnessState;
 NWLoudnessState nw_audio_loudness(double average, double gain, double rms, double strength);
 float nw_audio_transport_ramp(float initial, float target, double elapsed, double span);
+bool nw_audio_fast_start(bool playing, bool local, bool recovering, double position, bool online);
+void *nw_audio_create_player(void *item);
+void nw_audio_begin_play(void *player, float rate, bool immediate);
 #ifdef __cplusplus
 }
 #endif

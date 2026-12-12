@@ -2668,7 +2668,14 @@ struct NightwellAccountDevicesResponse: Decodable {
         if damaged {
             error = "Офлайн-копия недоступна. Воспроизводим через интернет. Загрузи трек повторно."
         }
-        return verifiedPlaybackTrack(selected)
+        // The actual file was already checked above. Do not validate twice.
+        if damaged {
+            var remote = selected
+            remote._offline = false
+            remote._offline_account = nil
+            return remote
+        }
+        return selected
     }
 
     private func verifiedPlaybackTrack(_ candidate: Track) -> Track {

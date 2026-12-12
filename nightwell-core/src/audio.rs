@@ -87,6 +87,10 @@ pub extern "C" fn nw_audio_queue_start(count: usize, selected: usize, limit: usi
     if selected < limit { 0 } else { selected.min(count.saturating_sub(limit)) }
 }
 
+#[no_mangle]pub extern "C" fn nw_audio_fast_start(playing:bool,local:bool,recovering:bool,position:f64,online:bool)->bool{
+    playing && !local && !recovering && position.is_finite() && position<=0.0 && online
+}
+
 #[cfg(target_os = "ios")]
 mod apple {
     use std::ffi::{c_char, c_void};
@@ -104,6 +108,27 @@ mod apple {
     }
     unsafe fn class(name: &std::ffi::CStr) -> Obj { objc_getClass(name.as_ptr()) }
     unsafe fn sel(name: &std::ffi::CStr) -> Sel { sel_registerName(name.as_ptr()) }
+
+    /// Create a fresh native AVPlayer. Caller owns the returned +1 reference.
+    #[no_mangle]
+    pub unsafe extern "C" fn nw_audio_create_player(item:Obj)->Obj {
+        if item.is_null(){return std::ptr::null_mut();}
+        let send0:unsafe extern "C" fn(Obj,Sel)->Obj=std::mem::transmute(objc_msgSend as *const ());
+        let send1:unsafe extern "C" fn(Obj,Sel,Obj)->Obj=std::mem::transmute(objc_msgSend as *const ());
+        let c=class(c"AVPlayer");
+        if c.is_null(){return std::ptr::null_mut();}
+        let p=send0(c,sel(c"alloc"));
+        if p.is_null(){return p;}
+        send1(p,sel(c"initWithPlayerItem:"),item)
+    }
+    #[no_mangle]
+    pub unsafe extern "C" fn nw_audio_begin_play(player:Obj,rate:f32,immediate:bool){
+        if player.is_null(){return;}
+        let rate=if rate.is_finite(){rate.clamp(0.5,2.0)}else{1.0};
+        let send:unsafe extern "C" fn(Obj,Sel,f32)=std::mem::transmute(objc_msgSend as *const ());
+        if immediate{send(player,sel(c"playImmediatelyAtRate:"),rate);}
+        else{send(player,sel(c"setRate:"),rate);}
+    }
 
     /// Called on the main thread with live AVPlayer and AVPlayerItem objects.
     /// No synchronous probing or seek is performed for a new zero-position item.
@@ -149,6 +174,14 @@ mod tests {
         for (source, ready, attempted) in [("audius", true, false), ("soundcloud", false, false), ("soundcloud", true, true)] {
             assert_eq!(stream_path("abc", source, 2, ready, attempted), "api/stream/abc?cache=1&format=file");
         }
+    }
+    #[test]
+    fn fast_start_only_for_new_online_streams(){
+        assert!(nw_audio_fast_start(true,false,false,0.0,true));
+        assert!(!nw_audio_fast_start(true,true,false,0.0,true));
+        assert!(!nw_audio_fast_start(true,false,true,0.0,true));
+        assert!(!nw_audio_fast_start(true,false,false,15.0,true));
+        assert!(!nw_audio_fast_start(false,false,false,0.0,true));
     }
     #[test]
     fn startup_recovery_and_transport_policies(){

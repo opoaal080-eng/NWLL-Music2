@@ -154,17 +154,19 @@ enum OfflineStore {
         #endif
         return (tracks, damaged)
     }
-    private static func directory(_ origin: URL, _ account: String) throws -> URL {
+    private static func directory(_ origin: URL, _ account: String, create: Bool = true) throws -> URL {
         guard valid(account) else { throw URLError(.badURL) }
         let scope = account.range(of: "^local_[a-f0-9]{64}$", options: .regularExpression) != nil ? String(account.dropFirst(6)) : SHA256.hash(data: Data((origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "|" + account).utf8)).map { String(format: "%02x", $0) }.joined()
         let base = try storageRoot().appendingPathComponent(scope, isDirectory: true)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        var mutable = base; var values = URLResourceValues(); values.isExcludedFromBackup = true; try? mutable.setResourceValues(values)
+        if create {
+            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            var mutable = base; var values = URLResourceValues(); values.isExcludedFromBackup = true; try? mutable.setResourceValues(values)
+        }
         return base
     }
     static func audio(origin: URL, account: String, id: String) -> URL? {
         lock.lock(); defer { lock.unlock() }
-        guard valid(id), let dir = try? directory(origin, account) else { return nil }
+        guard valid(id), let dir = try? directory(origin, account, create: false) else { return nil }
         let audio = dir.appendingPathComponent(id + ".m4a"), meta = dir.appendingPathComponent(id + ".json")
         guard FileManager.default.fileExists(atPath: meta.path) else { return nil }
         return storedAudio(audio, expectedBytes: expectedSize(meta))
