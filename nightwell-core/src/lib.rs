@@ -1,3 +1,4 @@
+mod runtime;
 mod player_logic;
 mod analysis;
 mod palette;

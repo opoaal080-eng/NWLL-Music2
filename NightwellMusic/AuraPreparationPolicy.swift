@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 // Retry transient export/decoding failures without repeatedly downloading every frame.
 struct AuraPreparationPolicy {
@@ -19,6 +22,21 @@ struct AuraPreparationPolicy {
 // the final validator; HTML/JSON error bodies must never be treated as audio.
 enum AuraAudioContainer {
     static func fileExtension(_ header: Data) -> String? {
+        #if NW_RUST_CORE
+        let kind = header.withUnsafeBytes { bytes in
+            nw_audio_container(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        }
+        switch kind {
+        case 1: return "m4a"
+        case 2: return "wav"
+        case 3: return "aiff"
+        case 4: return "caf"
+        case 5: return "flac"
+        case 6: return "mp3"
+        case 7: return "aac"
+        default: return nil
+        }
+        #else
         let bytes = Array(header)
         func tag(_ start: Int, _ length: Int) -> String {
             guard bytes.count >= start + length else { return "" }
@@ -35,5 +53,6 @@ enum AuraAudioContainer {
             if bytes[1] & 0xe0 == 0xe0, bytes[1] & 0x06 != 0 { return "mp3" }
         }
         return nil
+        #endif
     }
 }

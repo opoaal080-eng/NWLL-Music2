@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 import SwiftUI
 import AVFoundation
 import Combine
@@ -415,10 +418,30 @@ struct NightwellAccountDevicesResponse: Decodable {
         UserDefaults.standard.set(device, forKey: "nw-live-sync-device")
         return device
     }()
+    #if NW_RUST_CORE
+    private let liveCore = RustLiveState()
+    private var liveRevision: Int {
+        get { Int(nw_live_revision(liveCore.handle)) }
+        set { nw_live_set_revision(liveCore.handle, Int64(newValue)) }
+    }
+    private var liveIsOwner: Bool {
+        get { nw_live_flag(liveCore.handle, 0) }
+        set { nw_live_set_flag(liveCore.handle, 0, newValue) }
+    }
+    private var liveBusy: Bool {
+        get { nw_live_flag(liveCore.handle, 1) }
+        set { nw_live_set_flag(liveCore.handle, 1, newValue) }
+    }
+    private var liveLastWrite: Date {
+        get { Date(timeIntervalSince1970: nw_live_last_write(liveCore.handle)) }
+        set { nw_live_set_last_write(liveCore.handle, newValue.timeIntervalSince1970) }
+    }
+    #else
     private var liveRevision = 0
     private var liveIsOwner = false
     private var liveBusy = false
     private var liveLastWrite = Date.distantPast
+    #endif
     private var liveLoop: Task<Void, Never>?
     private func stopLiveSync() {
         liveLoop?.cancel(); liveLoop = nil
@@ -435,8 +458,14 @@ struct NightwellAccountDevicesResponse: Decodable {
             while !Task.isCancelled, self.account?.id == expected {
                 if self.hasNetworkPath {
                     await self.pollLiveSync()
-                    if self.liveIsOwner && self.applicationIsActive &&
-                       Date().timeIntervalSince(self.liveLastWrite) > 5 {
+                    #if NW_RUST_CORE
+                    let shouldPublish = nw_live_should_publish(self.liveCore.handle, self.applicationIsActive,
+                        Date().timeIntervalSince1970)
+                    #else
+                    let shouldPublish = self.liveIsOwner && self.applicationIsActive &&
+                        Date().timeIntervalSince(self.liveLastWrite) > 5
+                    #endif
+                    if shouldPublish {
                         await self.publishLiveSync(takeover: false)
                     }
                 }
@@ -451,11 +480,18 @@ struct NightwellAccountDevicesResponse: Decodable {
         do {
             let remote: LivePlaybackState = try await api.request("/api/playback/state", timeout: 8)
             guard account?.id == owner else { return }
-            liveRevision = remote.revision
             let mine = remote.device_id == liveDeviceID
+            #if NW_RUST_CORE
+            let flags = nw_live_accept(liveCore.handle, Int64(remote.revision), mine, !remote.track_id.isEmpty, clock.playing)
+            if flags & 1 != 0 { NativePlayer.shared.pause() }
+            let showRemote = flags & 2 != 0
+            #else
+            liveRevision = remote.revision
             if liveIsOwner && !mine && clock.playing { NativePlayer.shared.pause() }
             liveIsOwner = mine
-            if mine || remote.track_id.isEmpty {
+            let showRemote = !mine && !remote.track_id.isEmpty
+            #endif
+            if !showRemote {
                 remotePlaybackState = nil
                 if hasRemotePlayback { hasRemotePlayback = false }
             } else {
@@ -483,10 +519,15 @@ struct NightwellAccountDevicesResponse: Decodable {
                 liveRevision = current.revision
             }
             let rawPosition = state["position"] as? Double ?? 0
+            #if NW_RUST_CORE
+            let safePosition = nw_live_position(rawPosition)
+            #else
+            let safePosition = rawPosition.isFinite ? max(0, min(86400, rawPosition)) : 0
+            #endif
             let body: [String: Any] = [
                 "device_id": liveDeviceID, "revision": liveRevision, "takeover": takeover,
                 "track_id": trackID, "queue": ids,
-                "position": rawPosition.isFinite ? max(0, min(86400, rawPosition)) : 0,
+                "position": safePosition,
                 "playing": state["playing"] as? Bool ?? false,
                 "repeat": state["repeat"] as? Int ?? 0,
                 "shuffle": state["shuffle"] as? Bool ?? false,
@@ -1999,11 +2040,20 @@ struct NightwellAccountDevicesResponse: Decodable {
         }
     }
     private func finishAuthentication(_ response: EmailAuthResponse) async throws -> Bool {
+        #if NW_RUST_CORE
+        let decision = nw_auth_result(response.challenge != nil, response.user != nil)
+        if decision == 1, let challenge = response.challenge {
+            emailChallenge = challenge
+            return false
+        }
+        guard decision == 2, let user = response.user else { throw APIError(message: "Сервер не подтвердил вход") }
+        #else
         if let challenge = response.challenge {
             emailChallenge = challenge
             return false
         }
         guard let user = response.user else { throw APIError(message: "Сервер не подтвердил вход") }
+        #endif
         cancelWavePreparation()
         waveStarterHistory.removeAll()
         sessionGeneration = UUID()

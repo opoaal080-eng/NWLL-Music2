@@ -12,6 +12,15 @@ struct TrackSoundProfile: Codable, Equatable {
     var acousticMix: Double? = 0
     var safe: Self {
         var p = self
+        #if NW_RUST_CORE
+        var values = (bands.count == 5 ? bands : [0,0,0,0,0]) + [speed, pitch, volume, acousticMix ?? 0]
+        if acousticMix == nil && bands == Self.legacyAcousticBands {
+            values = [0,0,0,0,0,speed,pitch,volume,Self.defaultAcousticMix]
+        }
+        values.withUnsafeMutableBufferPointer { nw_sound_sanitize($0.baseAddress, $0.count) }
+        p.bands = Array(values.prefix(5))
+        p.speed = values[5]; p.pitch = values[6]; p.volume = values[7]; p.acousticMix = values[8]
+        #else
         func clamp(_ value: Double, _ minValue: Double, _ maxValue: Double, _ fallback: Double) -> Double {
             value.isFinite ? min(maxValue, max(minValue, value)) : fallback
         }
@@ -25,6 +34,7 @@ struct TrackSoundProfile: Codable, Equatable {
         } else {
             p.acousticMix = clamp(acousticMix ?? 0, 0, 70, 0)
         }
+        #endif
         return p
     }
     private static let legacyAcousticBands: [Double] = [2, -1.5, 1, 2.5, 2]

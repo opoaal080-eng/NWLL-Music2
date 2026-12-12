@@ -140,6 +140,30 @@ void nw_meter_destroy(void *core);
 void nw_meter_configure(void *core, double rate);
 bool nw_meter_frame(void *core, double mono, double power, NWMeterSnapshot *out);
 
+void *nw_player_state_new(int64_t saved);
+void nw_player_state_free(void *state);
+int64_t nw_player_state_get(void *state, uint32_t field);
+void nw_player_state_set(void *state, uint32_t field, int64_t value);
+int64_t nw_player_forward(void *state, size_t count, bool wave);
+int64_t nw_player_finish(void *state, size_t count, bool wave, bool same_repeat, bool resume);
+bool nw_player_restart_previous(int64_t direction, bool restart, bool repeated, double position);
+int64_t nw_player_step_index(int64_t index, int64_t step, int64_t count);
+void *nw_live_new(double last_write);
+void nw_live_free(void *state);
+int64_t nw_live_revision(void *state);
+void nw_live_set_revision(void *state, int64_t revision);
+bool nw_live_flag(void *state, uint32_t field);
+void nw_live_set_flag(void *state, uint32_t field, bool value);
+double nw_live_last_write(void *state);
+void nw_live_set_last_write(void *state, double value);
+bool nw_live_should_publish(void *state, bool active, double now);
+uint32_t nw_live_accept(void *state, int64_t revision, bool mine, bool has_track, bool playing);
+double nw_live_position(double raw);
+int64_t nw_auth_result(bool challenge, bool user);
+void nw_sound_sanitize(double *values, size_t count);
+int64_t nw_audio_container(const uint8_t *data, size_t n);
+bool nw_artwork_response(int64_t status, size_t count, const char *mime);
+
 #ifdef __cplusplus
 }
 #endif

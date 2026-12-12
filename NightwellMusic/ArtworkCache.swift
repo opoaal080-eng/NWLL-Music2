@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 import UIKit
 
 /// One bounded memory/disk cache for artwork used throughout the native UI.
@@ -31,10 +34,17 @@ actor ArtworkCache {
             request.cachePolicy = .returnCacheDataElseLoad
             do {
                 let (data, response) = try await session.data(for: request)
+                #if NW_RUST_CORE
+                guard let http = response as? HTTPURLResponse,
+                      (http.mimeType ?? "").lowercased().withCString({
+                          nw_artwork_response(Int64(http.statusCode), data.count, $0)
+                      }) else { return nil }
+                #else
                 guard data.count > 0, data.count <= 5 * 1024 * 1024,
                       let http = response as? HTTPURLResponse,
                       http.statusCode == 200,
                       (http.mimeType ?? "").lowercased().hasPrefix("image/") else { return nil }
+                #endif
                 return UIImage(data: data)
             } catch { return nil }
         }

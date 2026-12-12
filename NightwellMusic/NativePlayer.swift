@@ -481,7 +481,10 @@ final class NativePlayer {
     private var trackSound = TrackSoundProfile()
     private var eqRequested: Bool { premiumEQRequested || trackSound.needsEngine }
     private var repeatTrackID: String?
-    private var repeatsRemaining = 0
+    private var repeatsRemaining: Int {
+        get { playbackCore.integer(8) }
+        set { playbackCore.set(8, newValue) }
+    }
     private var activeMoment: TrackMoment?
     private var momentTrackID: String?
     private var loopMoment = false
@@ -554,11 +557,17 @@ final class NativePlayer {
     private var onlineQueueBeforeOutage: OnlineQueueBeforeOutage?
     private var connectionOnline = true
     // A decoder failure is not the same as the user pressing Pause.
-    private var playbackRequested = false
+    private var playbackRequested: Bool {
+        get { playbackCore.flag(5) }
+        set { playbackCore.setFlag(5, newValue) }
+    }
     private var offlineCandidates: [NativeTrack] = []
     private var offlineFavoriteIDs: Set<String> = []
     private var offlineSwitchWork: DispatchWorkItem?
-    private var resumeOriginalQueueAfterSong = false
+    private var resumeOriginalQueueAfterSong: Bool {
+        get { playbackCore.flag(6) }
+        set { playbackCore.setFlag(6, newValue) }
+    }
     private let offlineSwitchDelay: TimeInterval = 12
 
     var isOfflineQueueActive: Bool { onlineQueueBeforeOutage != nil }
@@ -705,15 +714,34 @@ final class NativePlayer {
         return false
     }
     private var offlineAccount = ""
-    private var index = 0
+    private let playbackCore = RustPlaybackState(savedShuffle: UserDefaults.standard.integer(forKey: "nw-shuffle-mode"))
+    private var index: Int {
+        get { playbackCore.integer(0) }
+        set { playbackCore.set(0, newValue) }
+    }
     private var cookies: [HTTPCookie] = []
     private var requestedPosition = 0.0
     private var waitingForReady = false
-    private var wantsPlay = false
-    private var ended = false
-    private var repeatMode = 0
-    private var shuffle = UserDefaults.standard.integer(forKey: "nw-shuffle-mode") != 0
-    private var shuffleStyle = max(0, min(2, UserDefaults.standard.integer(forKey: "nw-shuffle-mode"))) // off, random, smart
+    private var wantsPlay: Bool {
+        get { playbackCore.flag(1) }
+        set { playbackCore.setFlag(1, newValue) }
+    }
+    private var ended: Bool {
+        get { playbackCore.flag(2) }
+        set { playbackCore.setFlag(2, newValue) }
+    }
+    private var repeatMode: Int {
+        get { playbackCore.integer(3) }
+        set { playbackCore.set(3, newValue) }
+    }
+    private var shuffle: Bool {
+        get { playbackCore.flag(4) }
+        set { playbackCore.setFlag(4, newValue) }
+    }
+    private var shuffleStyle: Int {
+        get { playbackCore.integer(7) }
+        set { playbackCore.set(7, newValue) }
+    }
     private var shuffleHistory: [String] = []
     private func shuffledIndex(_ options: [Int]) -> Int {
         guard !options.isEmpty else { return index }
@@ -2159,7 +2187,7 @@ final class NativePlayer {
         if direction < 0 { directForwardTrackID = nil }
         let repeated = previousRestartTrackID == tracks[index].id && now - previousRestartAt < 3
         let position = playbackPosition
-        if direction < 0 && restartCurrent && !repeated && position.isFinite && position > 3 {
+        if nw_player_restart_previous(Int64(direction), restartCurrent, repeated, position) {
             previousRestartTrackID = tracks[index].id
             previousRestartAt = now
             seek(0)
@@ -2169,7 +2197,8 @@ final class NativePlayer {
         if direction > 0 {
             // Ignore every repeated Next while the same request is outstanding.
             guard pendingNextIndex == nil, !waveWaiting else { return }
-            if waveActive && index + 1 >= tracks.count {
+            let decision = nw_player_forward(playbackCore.handle, tracks.count, waveActive)
+            if decision == 1 {
                 waveRefillFailures = 0
                 waveRetryAt = .distantPast
                 wantsPlay = true; playbackRequested = true
@@ -2178,9 +2207,7 @@ final class NativePlayer {
                 publish()
                 return
             }
-            if !waveActive && !shuffle && repeatMode == 0 && index + 1 >= tracks.count {
-                return
-            }
+            if decision == 0 { return }
             let target: Int
             if let queued = nextQueuedIndex {
                 target = queued
@@ -2198,7 +2225,7 @@ final class NativePlayer {
             return
         }
         cancelPendingNext()
-        let destination = (index + direction + tracks.count) % tracks.count
+        let destination = Int(nw_player_step_index(Int64(index), Int64(direction), Int64(tracks.count)))
         if keepCurrentUntilNextReady && wantsPlay && !ended && audible {
             beginPreparedNext(at: destination, manual: true)
         } else {
@@ -2230,22 +2257,24 @@ final class NativePlayer {
         // even if repeat-one was previously enabled.
         let resumeFollowing = resumeOriginalQueueAfterSong
         resumeOriginalQueueAfterSong = false
-        if repeatTrackID == current?.id && repeatsRemaining > 0 && !resumeFollowing {
+        let finishAction = nw_player_finish(playbackCore.handle, tracks.count, waveActive,
+            repeatTrackID == current?.id, resumeFollowing)
+        if finishAction == 1 {
             repeatsRemaining -= 1
             restartSmoothly()
             publish()
             return
         }
         repeatTrackID = nil; repeatsRemaining = 0
-        if repeatMode == 2 && !resumeFollowing {
+        if finishAction == 2 {
             restartSmoothly()
-        } else if waveActive && index + 1 >= tracks.count {
+        } else if finishAction == 3 {
             waveRefillFailures = 0
             waveWaiting = true
             enginePlayback.pause(); player.pause()
             refillWave(force: true)
             publish()
-        } else if shuffle || index + 1 < tracks.count || repeatMode == 1 {
+        } else if finishAction == 4 {
             let next: Int
             if let queued = nextQueuedIndex {
                 next = queued
