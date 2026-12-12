@@ -105,7 +105,7 @@ pub(super) unsafe fn send_payload(app: &App, request: Request, attempt: u8, payl
     let r: Obj = msg_send![class!(NSMutableURLRequest),requestWithURL:url];
     let _: () = msg_send![r,setHTTPMethod:&*ns(request.method)];
     let _: () = msg_send![r,setCachePolicy:1usize];
-    let _: () = msg_send![r,setTimeoutInterval:if matches!(request.job,Job::Download(_)|Job::Effects(..)|Job::SupportUpload(_)|Job::SupportDownload(..)|Job::TransferCatalog(_)|Job::TransferCommit(_)){90f64}else{15f64}];
+    let _: () = msg_send![r,setTimeoutInterval:if matches!(request.job,Job::Download(_)|Job::Effects(..)|Job::SupportUpload(_)|Job::SupportDownload(..)|Job::TransferCatalog(..)|Job::TransferCommit(_)){90f64}else{15f64}];
     let header = |name: &str, value: &str| {
         if !value.is_empty() {
             let _: () = msg_send![r,setValue:&*ns(value),forHTTPHeaderField:&*ns(name)];

@@ -1,13 +1,14 @@
 //! Device-local transfer: conservative metadata guards plus the trained v2 MLP.
 pub mod model;
 pub mod remote;
+pub mod persistence;
 use crate::{library::Track,search::key,offline::local};
 use serde::Deserialize;
 use serde_json::{Value,json};
 use std::collections::{HashMap,HashSet};
 use std::sync::{mpsc::Receiver,Arc,atomic::{AtomicBool,Ordering}};
 
-#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 pub enum Mode{Safe,#[default] Balanced,Wide}
 impl Mode{pub fn label(self)->&'static str{match self{Self::Safe=>"Точный",Self::Balanced=>"Сбалансированный",Self::Wide=>"Расширенный"}}}
 #[derive(Clone,Debug)]
@@ -17,11 +18,11 @@ pub struct Session{
  pub name:String,pub input:String,pub mode:Mode,pub neural:bool,pub initialized:bool,pub busy:bool,pub serial:u64,pub request_id:String,
  pub results:Vec<Match>,pub progress:usize,pub total:usize,pub worker:Option<Receiver<Update>>,pub cancel:Option<Arc<AtomicBool>>,
  pub message:String,pub commit:Option<Value>,pub saved:Option<String>,
- pub remote:Option<remote::Batch>,pub attempted:HashSet<usize>,pub manual:Option<usize>,pub options:Vec<Track>,
+ pub history:Vec<persistence::History>,pub persisted:Vec<u8>,pub remote:Option<remote::Batch>,pub attempted:HashSet<usize>,pub manual:Option<usize>,pub options:Vec<Track>,
 }
-pub enum Update{Progress(usize,usize),Done(Vec<Match>),Error(String),Remote(usize,Match,bool)}
+pub enum Update{Progress(usize,usize),Done(Vec<Match>),Error(String),Remote(usize,Match,bool),FullRequired}
 #[derive(Deserialize)]
-pub struct Catalog{pub schema:u8,pub revision:String,pub full:bool,pub tracks:Vec<Track>}
+pub struct Catalog{pub schema:u8,pub revision:String,pub full:bool,pub tracks:Vec<Track>,#[serde(default)]pub removed:Vec<String>}
 #[derive(Deserialize)]
 pub struct Commit{pub id:String,pub saved:usize,pub track_ids:Vec<String>,pub rejected:Vec<String>}
 fn strip(s:&str)->String{

@@ -164,7 +164,7 @@ impl App {
     pub(super) unsafe fn act(&mut self, action: Action) {
         self.notice.clear();
         self.capture_support_draft();
-        if self.page==Page::Transfer && self.inputs.len()>=2 && !self.db.session.transfer.busy && self.db.session.transfer.commit.is_none(){self.db.session.transfer.name=self.input(0);self.db.session.transfer.input=self.input(1);}
+        if self.page==Page::Transfer{self.capture_transfer();self.persist_transfer();}
         if self.page==Page::Together && !self.inputs.is_empty() {self.db.session.together.invite=self.input(0);}
         if let Some(c) = &self.db.session.replacement.pending {
             use crate::replacement::Target;
@@ -221,16 +221,16 @@ impl App {
                     else{let paste:Obj=msg_send![class!(UIPasteboard),generalPasteboard];let _:()=msg_send![paste,setString:&*ns(&url)];self.notice="Приглашение скопировано".into();}
                 }
             }
-            TransferMode(mode)=>{if !self.db.session.transfer.busy{self.db.session.transfer.mode=mode;}},
-            TransferNeural=>{let s=&mut self.db.session.transfer;if !s.busy{s.neural=if s.initialized{!s.neural}else{false};s.initialized=true;}},
+            TransferMode(mode)=>{if !self.db.session.transfer.busy{self.db.session.transfer.mode=mode;self.persist_transfer();}},
+            TransferNeural=>{let s=&mut self.db.session.transfer;if !s.busy{s.neural=if s.initialized{!s.neural}else{false};s.initialized=true;}self.persist_transfer();},
             TransferStart=>{let s=&mut self.db.session.transfer;if !s.initialized{s.neural=true;s.initialized=true;}self.offset=0;self.transfer_start();},
-            TransferCancel=>self.transfer_cancel(),
+            TransferCancel=>{self.transfer_cancel();self.persist_transfer();},
             TransferSave=>self.transfer_commit(),
             TransferRetry=>self.transfer_retry(None),
             TransferManual(i)=>self.transfer_retry(Some(i)),
-            TransferChoose(i,id)=>self.transfer_choose(i,id),
-            TransferSkip(i)=>{let s=&mut self.db.session.transfer;if !s.busy&&s.commit.is_none(){if let Some(r)=s.results.get_mut(i).filter(|r|r.found.is_none()){r.method="skipped";r.ambiguous=false;}}},
-            TransferReset=>{if !self.db.session.transfer.busy{let serial=self.db.session.transfer.serial.wrapping_add(1);self.db.session.transfer=Default::default();self.db.session.transfer.serial=serial;self.offset=0;}},
+            TransferChoose(i,id)=>{self.transfer_choose(i,id);self.persist_transfer();},
+            TransferSkip(i)=>{let s=&mut self.db.session.transfer;if !s.busy&&s.commit.is_none(){if let Some(r)=s.results.get_mut(i).filter(|r|r.found.is_none()){r.method="skipped";r.ambiguous=false;}}self.persist_transfer();},
+            TransferReset=>{if !self.db.session.transfer.busy{let serial=self.db.session.transfer.serial.wrapping_add(1);let history=std::mem::take(&mut self.db.session.transfer.history);self.db.session.transfer=Default::default();self.db.session.transfer.history=history;self.db.session.transfer.serial=serial;self.offset=0;self.persist_transfer();}},
             TogetherRhythmMenu=>{if self.db.session.together.joined(){self.db.session.together.rhythm_open=!self.db.session.together.rhythm_open;}}
             TogetherTastePreview=>self.together_taste_preview(),
             TogetherTasteToggle(id)=>{

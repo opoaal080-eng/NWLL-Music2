@@ -4,7 +4,7 @@ impl Draw<'_>{
   let s=&self.m.db.session.transfer;
   self.heading("Перенос плейлистов");
   self.caption("Поиск и нейросеть работают на устройстве.");
-  if !s.busy&&s.commit.is_none(){
+  if !s.busy&&s.commit.is_none()&&s.saved.is_none(){
    self.field("music.note.list","Название плейлиста",&s.name,false,None);
    self.heading("Список треков");
    self.caption("Исполнитель — Название, CSV или JSON");
@@ -17,6 +17,7 @@ impl Draw<'_>{
    if self.m.connected{self.primary("Найти треки",TransferStart);}
   }
   if !s.message.is_empty(){self.caption(&s.message);}
+  if !s.busy&&s.commit.is_some()&&s.saved.is_none(){self.caption("Повторное сохранение использует исходный идентификатор запроса.");if self.m.connected&&s.results.iter().all(|r|r.found.is_none()){self.primary("Повторить сохранение",TransferSave);}}
   if s.busy&&s.commit.is_none(){self.primary("Остановить",TransferCancel);}
   if !s.busy&&!s.results.is_empty(){
    let count=s.results.iter().filter(|r|r.found.is_some()).count();
@@ -41,6 +42,10 @@ impl Draw<'_>{
    if self.m.offset>0{self.primary("Предыдущие",More(self.m.offset.saturating_sub(25)));}
    if self.m.offset+25<s.results.len(){self.primary("Следующие",More(self.m.offset+25));}
    if let Some(id)=&s.saved{self.entry("music.note.list","Открыть плейлист","",Go(List(id.clone())));self.entry("plus","Новый перенос","",TransferReset);}
+  }
+  if !s.busy&&!s.history.is_empty(){
+   self.heading("История переносов");
+   for h in &s.history{self.caption(&format!("{} · {} из {}",if h.name.is_empty(){"Без названия"}else{&h.name},h.matched,h.total));if let Some(id)=&h.saved{self.entry("music.note.list","Открыть плейлист","",Go(List(id.clone())));}}
   }
  }
 }

@@ -231,7 +231,7 @@ extern "C" fn window(_: &AnyObject, _: Sel) -> Obj {
     })
 }
 extern "C" fn background(_: &AnyObject, _: Sel, _: Obj) {
-    with_app(|a| a.save())
+    with_app(|a| {unsafe{a.capture_transfer();}a.persist_transfer();a.save();})
 }
 fn with_app(f: impl FnOnce(&mut App)) {
     APP.with(|s| {
@@ -456,7 +456,9 @@ impl App {
         }
     }
     unsafe fn clear(&mut self) {
+        self.capture_transfer();
         self.transfer_cancel();
+        self.persist_transfer();
         self.stop_audio();
         if let Some(task) = self.live_stream.take() { let _: () = msg_send![&*task, cancel]; }
         self.positions.clear();
@@ -509,6 +511,7 @@ impl App {
             self.notice = "Нет доступа к локальной медиатеке".into()
         }
         self.db = Library::load(&self.dir).unwrap_or_default();
+        self.db.session.transfer=crate::transfer::Session::restore(&self.dir);
         self.audit_audio();
         self.page = Page::Home;
     }
@@ -770,7 +773,7 @@ impl App {
             return false;
         }
         let job = request.job;
-        if matches!(&job,Job::TransferCatalog(_)|Job::TransferCommit(_)) && status!=401 {return self.receive_transfer(job,status,v);}
+        if matches!(&job,Job::TransferCatalog(..)|Job::TransferCommit(_)) && status!=401 {return self.receive_transfer(job,status,v);}
         if matches!(&job,Job::TogetherCreate|Job::TogetherJoin(_)|Job::TogetherRead(_)|Job::TogetherCommand(_)|Job::TogetherAdd(_)|Job::TogetherSettings(_)|Job::TogetherLeave(_)|Job::TogetherRhythm(..)|Job::TogetherBatchAdd(_)) && status!=401 {return self.receive_together(job,status,v);}
         if matches!(&job, Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_)) && status != 401 {
             return self.receive_live(job, status, v);
@@ -1274,7 +1277,7 @@ impl App {
                     self.db.playlist_snapshot(&id, rows, version);
                 }
             }
-            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel | Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_) | Job::LiveEvent | Job::LiveEnd | Job::TogetherCreate | Job::TogetherJoin(_) | Job::TogetherRead(_) | Job::TogetherCommand(_) | Job::TogetherAdd(_) | Job::TogetherSettings(_) | Job::TogetherLeave(_) | Job::TogetherRhythm(..) | Job::TogetherBatchAdd(_) | Job::TransferCatalog(_) | Job::TransferCommit(_) | Job::TransferProvider(..) => unreachable!(),
+            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel | Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_) | Job::LiveEvent | Job::LiveEnd | Job::TogetherCreate | Job::TogetherJoin(_) | Job::TogetherRead(_) | Job::TogetherCommand(_) | Job::TogetherAdd(_) | Job::TogetherSettings(_) | Job::TogetherLeave(_) | Job::TogetherRhythm(..) | Job::TogetherBatchAdd(_) | Job::TransferCatalog(..) | Job::TransferCommit(_) | Job::TransferProvider(..) => unreachable!(),
             Job::CopySource(id) => {
                 if let (Ok(rows), Some(p)) = (tracks(), self.db.lists.iter().find(|p| p.id == id)) {
                     let name = crate::browse::copy_name(&p.name, &self.db.lists);

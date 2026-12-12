@@ -2,13 +2,25 @@ use super::*;
 use crate::transfer::{self,Update};
 use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
 impl App{
+ pub(super) fn persist_transfer(&mut self)->bool{
+  if self.account.is_empty(){return false;}
+  self.db.session.transfer.persist(&self.dir).is_ok()
+ }
+ pub(super) unsafe fn capture_transfer(&mut self){
+  if self.page!=Page::Transfer||self.inputs.len()<2||self.db.session.transfer.busy||self.db.session.transfer.commit.is_some(){return;}
+  let name=self.input(0);let input=self.input(1);
+  let s=&mut self.db.session.transfer;
+  if s.input!=input{ s.results.clear();s.request_id.clear();s.progress=0;s.total=0;s.manual=None;s.options.clear();s.attempted.clear();s.message.clear(); }
+  s.name=name;s.input=input;
+ }
  pub(super) unsafe fn transfer_start(&mut self){
   let s=&mut self.db.session.transfer;
   if !self.connected||s.busy||s.commit.is_some()||s.input.trim().is_empty(){return;}
   if s.input.len()>1024*1024{s.message="Максимальный размер 1 МБ".into();return;}
   s.remote=None;s.attempted.clear();s.manual=None;s.options.clear();s.serial=s.serial.wrapping_add(1);s.request_id=uuid();s.results.clear();s.progress=0;s.total=0;s.saved=None;s.busy=true;s.message="Загружаем каталог Local-First…".into();
   let serial=s.serial;
-  self.get(Job::TransferCatalog(serial));
+  self.persist_transfer();
+  self.get(Job::TransferCatalog(serial,transfer::persistence::revision(&self.dir)));
  }
  pub(super) fn transfer_cancel(&mut self){
   let s=&mut self.db.session.transfer;
@@ -27,17 +39,20 @@ impl App{
   }
   s.busy=true;s.message="Сохраняем плейлист…".into();let body=s.commit.clone().unwrap();
   let serial=s.serial;
+  if !self.persist_transfer(){self.db.session.transfer.busy=false;self.db.session.transfer.message="Не удалось сохранить черновик. Запрос оплаты не отправлен".replace("Запрос оплаты","Запрос сохранения");return;}
   self.send(Job::TransferCommit(serial),body);
  }
- pub(super) fn poll_transfer(&mut self)->bool{
+ pub(super) unsafe fn poll_transfer(&mut self)->bool{
   let s=&mut self.db.session.transfer;
   let Some(rx)=&s.worker else{return false;};
-  let mut changed=false;
+  let mut changed=false;let mut persist=false;let mut full=false;
   while let Ok(update)=rx.try_recv(){changed=true;match update{
    Update::Progress(p,t)=>{s.progress=p;s.total=t;s.message=format!("Поиск: {p} из {t}");},
-   Update::Done(rows)=>{s.results=rows;s.progress=s.results.len();s.total=s.progress;s.busy=false;s.message=format!("Найдено {} из {}",s.results.iter().filter(|r|r.found.is_some()).count(),s.total);s.worker=None;s.cancel=None;break;},
+   Update::Done(rows)=>{persist=true;s.results=rows;s.progress=s.results.len();s.total=s.progress;s.busy=false;s.message=format!("Найдено {} из {}",s.results.iter().filter(|r|r.found.is_some()).count(),s.total);s.worker=None;s.cancel=None;break;},
    Update::Error(e)=>{s.message=e;s.busy=false;s.worker=None;s.cancel=None;s.remote=None;break;},
+   Update::FullRequired=>{s.worker=None;s.cancel=None;s.message="Обновляем полный каталог…".into();full=true;break;},
    Update::Remote(index,result,complete)=>{
+    persist=true;
     s.worker=None;s.cancel=None;
     if let Some(batch)=s.remote.as_mut(){
      if let Some(mut found)=s.results.get_mut(index){
@@ -48,6 +63,9 @@ impl App{
     }break;
    }
   }}
+  let serial=s.serial;
+  if full{self.get(Job::TransferCatalog(serial,String::new()));}
+  if persist{self.persist_transfer();}
   changed&&self.page==Page::Transfer
  }
  pub(super) fn transfer_retry(&mut self,manual:Option<usize>){
@@ -127,13 +145,14 @@ impl App{
  }
  pub(super) unsafe fn receive_transfer(&mut self,job:Job,status:isize,v:Value)->bool{
   let s=&mut self.db.session.transfer;
-  let serial=match job{Job::TransferCatalog(n)|Job::TransferCommit(n)=>n,_=>return false,};
+  let serial=match &job{Job::TransferCatalog(n,_)|Job::TransferCommit(n)=>*n,_=>return false,};
   if serial!=s.serial||!s.busy{return false;}
   if status!=200&&status!=201||v["ok"]==false{
    s.busy=false;s.message=if status==404{"Нужно обновление Local-First Transfer 2.0 на сервере".into()}else{v["error"].as_str().unwrap_or("Не удалось выполнить перенос").into()};return self.page==Page::Transfer;
   }
   match job{
-   Job::TransferCatalog(_)=>{
+   Job::TransferCatalog(_,revision)=>{
+    let dir=self.dir.clone();
     let input=s.input.clone();let mode=s.mode;let neural=s.neural;
     let cancel=Arc::new(AtomicBool::new(false));let token=cancel.clone();let(tx,rx)=channel();
     s.cancel=Some(cancel);s.worker=Some(rx);s.message="Индексируем каталог на устройстве…".into();
@@ -141,8 +160,8 @@ impl App{
      let result=(||->Result<(),String>{
       let originals=transfer::prepare(&input)?;
       let catalog:transfer::Catalog=serde_json::from_value(v).map_err(|_|"Неверный каталог".to_owned())?;
-      if catalog.schema!=2||catalog.revision.is_empty()||!catalog.full{return Err("Нужен полный каталог версии 2".into());}
-      let total=originals.len();let index=transfer::Index::new(catalog.tracks,&token);
+      let Some(cache)=transfer::persistence::merge(&dir,catalog,&revision,&token)else{if !revision.is_empty(){let _=tx.send(Update::FullRequired);return Ok(());}return Err("Неверная версия каталога".into());};
+      let total=originals.len();let index=transfer::Index::new(cache.tracks,&token);
       let mut matches=Vec::new();
       for t in originals{if token.load(Ordering::Relaxed){return Ok(());}matches.push(index.find(t,mode,neural,&token));if matches.len()%10==0||matches.len()==total{let _=tx.send(Update::Progress(matches.len(),total));}}
       let _=tx.send(Update::Done(matches));Ok(())
@@ -157,6 +176,7 @@ impl App{
      let rejected:HashSet<_>=result.rejected.into_iter().collect();
      for r in &mut s.results{if r.found.as_ref().is_some_and(|t|rejected.contains(&t.id)){r.found=None;}}
      s.saved=Some(result.id);s.message=format!("Плейлист готов. Добавлено: {}",result.saved);
+     self.persist_transfer();
      self.get(Job::Lists);
     }else{s.message="Не удалось подтвердить сохранение. Можно повторить тот же запрос".into();}
    }

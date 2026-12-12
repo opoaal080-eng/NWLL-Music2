@@ -132,7 +132,7 @@ pub enum Job {
     TogetherLeave(String),
     TogetherRhythm(String,String),
     TogetherBatchAdd(String),
-    TransferCatalog(u64),
+    TransferCatalog(u64,String),
     TransferCommit(u64),
     TransferProvider(u64,usize,usize,usize,String),
 
@@ -231,7 +231,7 @@ impl Request {
             TogetherLeave(code) => ("POST",format!("together/rooms/{}/leave",encode(code))),
             TogetherRhythm(_,query) => ("GET",format!("wave?{query}")),
             TogetherBatchAdd(code) => ("POST",format!("together/rooms/{}/queue",encode(code))),
-            TransferCatalog(_) => ("GET","v2/transfer/catalog".into()),
+            TransferCatalog(_,revision) => ("GET",if revision.is_empty(){"v2/transfer/catalog".into()}else{format!("v2/transfer/catalog?since={}",encode(revision))}),
             TransferCommit(_) => ("POST","v2/transfer/commit".into()),
             TransferProvider(_,_,provider,_,query) => ("GET",format!("tracks?q={}&provider={}",encode(query),if *provider==0{"soundcloud"}else{"audius"})),
             Access => ("GET", "account/access".into()),
