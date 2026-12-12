@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 import UIKit
 import Network
 import os
@@ -197,6 +200,25 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
     private func fillSlots() {
         guard reconciled, !reconciling else { return }
         let now = Date()
+        #if NW_RUST_CORE
+        let pending = state.jobs.values.filter { activeTaskIDs[$0.key] == nil }
+        var keys = RustLogicTokens(pending.map(\.key).sorted())
+        let rows = pending.enumerated().map { entry in
+            NWDownloadRow(key: keys.token(entry.element.key),
+                retry_at: (entry.element.retryAt ?? .distantPast).timeIntervalSince1970,
+                attempts: Int64(entry.element.attempts), order: Int64(entry.element.order ?? Int.max),
+                offset: entry.offset)
+        }
+        var out = [Int](repeating: 0, count: min(rows.count, OfflineDownloadPolicy.parallelism))
+        let count = rows.withUnsafeBufferPointer { input in
+            out.withUnsafeMutableBufferPointer { result in
+                nw_download_plan(input.baseAddress, input.count, activeTaskIDs.count,
+                    OfflineDownloadPolicy.parallelism, now.timeIntervalSince1970,
+                    result.baseAddress, result.count)
+            }
+        }
+        for offset in out.prefix(count) { submit(pending[offset]) }
+        #else
         let waiting = state.jobs.values.filter { activeTaskIDs[$0.key] == nil }.sorted {
             let a = $0.retryAt ?? .distantPast, b = $1.retryAt ?? .distantPast
             if (a <= now) != (b <= now) { return a <= now }
@@ -214,6 +236,7 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
            (first.retryAt ?? .distantPast) > now {
             submit(first)
         }
+        #endif
     }
 
     private func checkStalledTasks() {
@@ -401,7 +424,11 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate {
            let status = (try? JSONSerialization.jsonObject(with: bytes) as? [String: Any])?["status"] as? String {
             waiting = ["loading", "pending", "processing", "preparing", "queued"].contains(status.lowercased())
         }
+        #if NW_RUST_CORE
+        let retryable = nw_download_http_retry(Int64(statusCode))
+        #else
         let retryable = [408, 425, 429, 500, 502, 503, 504].contains(statusCode)
+        #endif
         if waiting || retryable {
             let retryAfter = OfflineDownloadPolicyRetryHeader.seconds(http.value(forHTTPHeaderField: "Retry-After"))
             if scheduleRetry(downloadTask, retryAfter: retryAfter,

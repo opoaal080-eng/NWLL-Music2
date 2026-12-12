@@ -97,6 +97,20 @@ bool nw_lyrics_validate(const double *times, size_t n, double start, double end)
 int64_t nw_lyrics_active(const double *times, size_t n, double position);
 int64_t nw_lyrics_estimated(const double *weights, size_t n, double start, double end, double position);
 
+/* Native NSURLRequest creation. Returned object is retained (+1). */
+void *nw_api_make_request(void *url, const char *method, const char *path, bool query,
+    void *device, void *token, void *csrf, void *body, double timeout, bool has_timeout);
+bool nw_api_success(int64_t status);
+bool nw_download_http_retry(int64_t status);
+size_t nw_sync_merge(const uint64_t *ids, size_t count, size_t old, const uint64_t *removed, size_t removed_count, size_t *out, size_t capacity);
+typedef struct NWDownloadRow {
+    uint64_t key;
+    double retry_at;
+    int64_t attempts, order;
+    size_t offset;
+} NWDownloadRow;
+size_t nw_download_plan(const NWDownloadRow *rows, size_t count, size_t active, size_t parallel, double now, size_t *out, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

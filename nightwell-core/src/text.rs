@@ -36,7 +36,7 @@ fn complete_words(query:&str,fields:&str)->bool{
     let Some(last)=q.last()else{return false;};
     if fields.is_empty(){return false;}
     if q.iter().all(|word|fields.contains(word)){return true;}
-    last.chars().count()>=2&&q[..q.len()-1].iter().all(|word|fields.contains(word))&&fields.iter().any(|word|word.starts_with(last))
+    last.chars().count()>=2&&q[..q.len()-1].iter().all(|word|fields.contains(word))&&fields.iter().any(|word|word.starts_with(*last))
 }
 #[no_mangle]pub unsafe extern "C" fn nw_search_complete_words(query:*const c_char,fields:*const c_char)->bool{
     if query.is_null()||fields.is_null(){return false;}

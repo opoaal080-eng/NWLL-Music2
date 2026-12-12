@@ -85,6 +85,15 @@ fn collection(op: u32,a:&[u64],b:&[u64],c:&[u64],x:u64,y:u64,front:bool)->Vec<u6
             out.extend(a.iter().copied().filter(|id|members.contains(id)&&seen.insert(*id)));
             let mut rest:Vec<_>=members.into_iter().filter(|id|!seen.contains(id)).collect();rest.sort_unstable();out.extend(rest);out
         }
+        4 => {
+            let removed:HashSet<_>=c.iter().copied().collect();
+            let retained:Vec<_>=a.iter().copied().filter(|id|!removed.contains(id)).collect();
+            seen.extend(retained.iter().copied());
+            let mut added:Vec<_>=b.iter().rev().copied().filter(|id|seen.insert(*id)).collect();
+            added.reverse();
+            added.extend(retained);
+            added
+        }
         _=>vec![]
     }
 }

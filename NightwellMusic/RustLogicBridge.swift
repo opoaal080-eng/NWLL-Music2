@@ -47,4 +47,22 @@ enum RustCollectionLogic {
         return out.prefix(count).compactMap { map.name($0) }
     }
 }
+enum RustSyncLogic {
+    static func merge<T>(_ old: [T], updates: [T], removed: [String], id: (T) -> String) -> [T] {
+        let combined = old + updates
+        var map = RustLogicTokens()
+        let rows = map.tokens(combined.map(id))
+        let deleted = map.tokens(removed)
+        var out = [Int](repeating: 0, count: combined.count)
+        let count = rows.withUnsafeBufferPointer { input in
+            deleted.withUnsafeBufferPointer { removal in
+                out.withUnsafeMutableBufferPointer { output in
+                    nw_sync_merge(input.baseAddress, input.count, old.count, removal.baseAddress,
+                        removal.count, output.baseAddress, output.count)
+                }
+            }
+        }
+        return out.prefix(count).map { combined[$0] }
+    }
+}
 #endif

@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 import CryptoKit
 import AVFoundation
 import Security
@@ -207,11 +210,23 @@ struct NASLibraryDelta: Codable {
         guard mode == "delta", base_revision == expected, var next = old else { return nil }
         if let order = favorites_order { next.favorites = order }
         else {
+            #if NW_RUST_CORE
+            next.favorites = RustCollectionLogic.edit(4, next.favorites, favorites_added ?? [], favorites_removed ?? [])
+            #else
             let removed = Set(favorites_removed ?? [])
             var ids = next.favorites.filter { !removed.contains($0) }
             for id in (favorites_added ?? []).reversed() where !ids.contains(id) { ids.insert(id, at: 0) }
             next.favorites = ids
+            #endif
         }
+        #if NW_RUST_CORE
+        next.playlists = RustSyncLogic.merge(next.playlists, updates: playlists_upserted ?? [],
+            removed: playlists_removed ?? [], id: { $0.id })
+        next.playlists.sort { $0.id < $1.id }
+        next.favorite_artists = RustSyncLogic.merge(next.favorite_artists, updates: favorite_artists_upserted ?? [],
+            removed: favorite_artists_removed ?? [], id: { $0.id })
+        next.favorite_artists.sort { $0.added_at == $1.added_at ? $0.id < $1.id : $0.added_at > $1.added_at }
+        #else
         let removedPlaylists = Set(playlists_removed ?? [])
         let updates = playlists_upserted ?? []
         let updatedIDs = Set(updates.map(\.id))
@@ -224,6 +239,7 @@ struct NASLibraryDelta: Codable {
         next.favorite_artists.removeAll { removedArtists.contains($0.id) || updatedArtistIDs.contains($0.id) }
         next.favorite_artists.append(contentsOf: artists)
         next.favorite_artists.sort { $0.added_at == $1.added_at ? $0.id < $1.id : $0.added_at > $1.added_at }
+        #endif
         return next
     }
 }
@@ -356,6 +372,11 @@ actor MusicAPI: LyricsService {
     }
     func request<T: Decodable>(_ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval? = nil, retry: Bool = true) async throws -> T {
         guard let url = URL(string: path, relativeTo: origin), url.host == origin.host, url.scheme == "https" else { throw URLError(.badURL) }
+        #if NW_RUST_CORE
+        let bodyData = method == "GET" ? nil : try JSONSerialization.data(withJSONObject: body ?? [:])
+        let request = try RustNetworkRequest.make(url: url, method: method, body: bodyData,
+            device: NightwellClientDevice.id, token: deviceToken, csrf: csrf, timeout: timeout)
+        #else
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(NightwellClientDevice.id, forHTTPHeaderField: "X-NW-Device-ID")
@@ -372,11 +393,17 @@ actor MusicAPI: LyricsService {
             request.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token")
             request.httpBody = try JSONSerialization.data(withJSONObject: body ?? [:])
         }
+        #endif
         return try await RequestRetry.run(readOnly: method == "GET" && retry) {
             let (data, response) = try await self.session.data(for: request)
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            guard (200..<300).contains(http.statusCode) else {
+            #if NW_RUST_CORE
+            let success = nw_api_success(Int64(http.statusCode))
+            #else
+            let success = (200..<300).contains(http.statusCode)
+            #endif
+            guard success else {
                 let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                 let message = payload?["error"] as? String ?? payload?["detail"] as? String
                 throw RequestRetry.HTTPFailure(status: http.statusCode,
