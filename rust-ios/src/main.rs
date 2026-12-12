@@ -15,13 +15,14 @@ input{background:#ffffff12;border:1px solid #ffffff20;border-radius:24px;padding
 "#;
 
 fn App() -> Element {
-    let api = use_signal(|| Api::new(format!("ios_{}",uuid::Uuid::new_v4().simple())));
+    let api = use_signal(Api::open);
     let mut tab = use_signal(|| Tab::Home);
     let mut logged = use_signal(|| false);
     let mut email = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut code = use_signal(String::new);
     let mut challenge = use_signal(String::new);
+    let mut register = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut tracks = use_signal(Vec::<Track>::new);
@@ -34,6 +35,7 @@ fn App() -> Element {
     let mut playlist_name = use_signal(String::new);
     let mut rename_target = use_signal(|| None::<Playlist>);
     let mut delete_target = use_signal(|| None::<Playlist>);
+    let mut add_to_playlist = use_signal(|| None::<Track>);
     let mut only_favorites = use_signal(|| false);
     let mut queue = use_signal(Queue::default);
     let mut audio = use_signal(String::new);
@@ -72,7 +74,7 @@ fn App() -> Element {
                 div { class:"login",
                     div { class:"brand", "NIGHTWELL STUDIO" }
                     h1 { "Nightwell Music" }
-                    p { class:"muted", "Вход в аккаунт · Rust Preview" }
+                    p { class:"muted", if register() {"Регистрация · Rust Preview"} else {"Вход в аккаунт · Rust Preview"} }
                     if challenge().is_empty() {
                         input { r#type:"email", placeholder:"Электронная почта", value:email(), oninput:move |e|email.set(e.value()) }
                         input { r#type:"password", placeholder:"Пароль", value:password(), oninput:move |e|password.set(e.value()) }
@@ -81,9 +83,9 @@ fn App() -> Element {
                     }
                     button { disabled:busy(), onclick:move |_|{
                         if busy(){return;} busy.set(true);notice.set(String::new());
-                        let client=api.read().clone();let e=email();let p=password();let c=code();let id=challenge();
+                        let client=api.read().clone();let e=email();let p=password();let c=code();let id=challenge();let registration=register();
                         spawn(async move{
-                            let result=match client{Ok(client)=>if id.is_empty(){client.login(&e,&p).await}else{client.confirm_code(&id,&c).await},Err(e)=>Err(e)};
+                            let result=match client{Ok(client)=>if id.is_empty(){client.login(&e,&p,registration).await}else{client.confirm_code(&id,&c,registration).await},Err(e)=>Err(e)};
                             match result{
                                 Ok(v) if v["user"]["id"].as_str().is_some()=>{password.set(String::new());code.set(String::new());logged.set(true);refresh();}
                                 Ok(v)=>{if let Some(id)=v["challenge_id"].as_str().or(v["challenge"]["id"].as_str()){challenge.set(id.into());}else{notice.set("Не удалось завершить вход".into());}},
@@ -91,6 +93,7 @@ fn App() -> Element {
                             }busy.set(false);
                         });
                     }, if busy() {"Подключение…"}else{"Продолжить"} }
+                    if challenge().is_empty(){button{disabled:busy(),onclick:move |_|register.set(!register()),if register(){"Уже есть аккаунт"}else{"Создать аккаунт"}}}
                     p { class:"notice", "{notice}" }
                 }
             }
@@ -160,7 +163,7 @@ fn App() -> Element {
                 Tab::Queue=>rsx!{h1{"Очередь"}p{class:"muted","Следующие треки"}},
             }
             for t in rows{
-                {let selected=t.id==current_id;let liked=favorites.read().contains(&t.id);let play=t.clone();let add=t.clone();let heart=t.id.clone();let remove=t.id.clone();let list=source.clone();
+                {let selected=t.id==current_id;let liked=favorites.read().contains(&t.id);let play=t.clone();let add=t.clone();let next=t.clone();let pick=t.clone();let heart=t.id.clone();let remove=t.id.clone();let list=source.clone();
                 let cover=t.cover_url.clone().filter(|u|u.starts_with("https://")).unwrap_or_default();
                 rsx!{div{class:"row",key:"{t.id}",
                     button{class:"row-main",onclick:move |_|{if queue.write().start(list.clone(),&play.id){load_audio();}},
@@ -169,8 +172,35 @@ fn App() -> Element {
                     }
                     button{class:"small",onclick:move |_|{let client=api.read().clone();let id=heart.clone();let desired=!favorites.read().contains(&id);spawn(async move{if let Ok(client)=client{match client.like(&id,desired).await{Ok(())=>{if desired{favorites.write().insert(id);}else{favorites.write().remove(&id);}},Err(e)=>notice.set(e)}}});},if liked{"♥"}else{"♡"}}
                     if tab()==Tab::Queue{button{class:"small",onclick:move |_|{queue.write().remove(&remove);},"×"}}
-                    else{button{class:"small",onclick:move |_|{queue.write().insert(add.clone(),false,1000);},"＋"}}
+                    else{
+                        button{class:"small",title:"Играть следующим",onclick:move |_|{if !queue.write().insert(next.clone(),true,1000){notice.set("Сначала запусти воспроизведение".into());}},"↪"}
+                        button{class:"small",title:"В очередь",onclick:move |_|{if !queue.write().insert(add.clone(),false,1000){notice.set("Сначала запусти воспроизведение".into());}},"＋"}
+                        button{class:"small",title:"Добавить в плейлист",onclick:move |_|add_to_playlist.set(Some(pick.clone())),"⋯"}
+                    }
                 }}
+                }
+            }
+            if let Some(track)=add_to_playlist(){
+                div{class:"panel",h2{"В плейлист"}p{"{track.title}"}
+                    for playlist in playlists(){
+                        {let track_id=track.id.clone();let id=playlist.id.clone();rsx!{
+                            button{key:"{playlist.id}",onclick:move |_|{
+                                let client=api.read().clone();let track_id=track_id.clone();let id=id.clone();
+                                spawn(async move{if let Ok(client)=client{match client.edit_playlist_track(&id,&track_id,false).await{
+                                    Ok(v)=>{if playlist_open().as_ref().is_some_and(|p|p.id==id){playlist_tracks.set(v);}add_to_playlist.set(None);notice.set("Трек добавлен".into());}
+                                    Err(e)=>notice.set(e)
+                                }}});},"{playlist.name}"}
+                        }}
+                    }
+                    if let Some(open)=playlist_open(){
+                        button{onclick:move |_|{
+                            let client=api.read().clone();let id=open.id.clone();let track_id=track.id.clone();
+                            spawn(async move{if let Ok(client)=client{match client.edit_playlist_track(&id,&track_id,true).await{
+                                Ok(v)=>{if playlist_open().as_ref().is_some_and(|p|p.id==id){playlist_tracks.set(v);}add_to_playlist.set(None);}
+                                Err(e)=>notice.set(e)
+                            }}});},"Убрать из открытого плейлиста"}
+                    }
+                    button{onclick:move |_|add_to_playlist.set(None),"Закрыть"}
                 }
             }
             if show_lyrics(){
@@ -186,7 +216,7 @@ fn App() -> Element {
                 div{class:"transport",div{class:"meta",span{class:"title","{t.title}"}span{class:"artist","{t.artist}"}}
                     button{onclick:move |_|{if queue.write().previous(){load_audio();}},"‹"}
                     button{onclick:move |_|{if queue.write().advance(){load_audio();}},"›"}
-                    button{onclick:move |_|show_lyrics.toggle(),"♪"}
+                    button{onclick:move |_|show_lyrics.set(!show_lyrics()),"♪"}
                 }
                 if !audio().is_empty(){audio{key:"{current_id}",src:audio(),controls:true,onended:move |_|{if queue.write().advance(){load_audio();}}}}
                 else{p{class:"muted","Подготовка аудио…"}}

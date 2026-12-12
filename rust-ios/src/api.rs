@@ -14,6 +14,27 @@ pub struct Api { client: Client, device_id: String, csrf: Arc<RwLock<String>>, d
 #[derive(Deserialize)] pub struct LikeResult { pub ids: Vec<String> }
 #[derive(Deserialize)] pub struct PlaylistResult { pub playlists: Vec<Playlist> }
 impl Api {
+    // Persist only the non-secret install identifier in the application sandbox.
+    // Keychain-backed device credentials and cookies are a separate migration.
+    pub fn open() -> Result<Self> {
+        let home=std::env::var_os("HOME").or_else(||std::env::var_os("USERPROFILE")).ok_or("Не найдена папка приложения")?;
+        let dir=std::path::PathBuf::from(home).join("Library").join("Application Support").join("NightwellMusicRust");
+        std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+        let path=dir.join("device-id");
+        let id=match std::fs::read_to_string(&path) {
+            Ok(id) if id.starts_with("ios_") && id.len()==36 && id[4..].bytes().all(|b|b.is_ascii_hexdigit())=>id,
+            Ok(_)=>return Err("Повреждён идентификатор устройства".into()),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{
+                let id=format!("ios_{}",uuid::Uuid::new_v4().simple());
+                let tmp=dir.join("device-id.tmp");
+                std::fs::write(&tmp,&id).map_err(|e|e.to_string())?;
+                std::fs::rename(tmp,path).map_err(|e|e.to_string())?;
+                id
+            }
+            Err(e)=>return Err(e.to_string()),
+        };
+        Self::new(id)
+    }
     pub fn new(device_id: String) -> Result<Self> {
         let client=Client::builder().cookie_store(true).timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
         Ok(Self { client,device_id,csrf:Default::default(),device_token:Default::default() })
@@ -47,13 +68,13 @@ impl Api {
         if let Some(csrf)=v["csrf"].as_str(){*self.csrf.write().unwrap()=csrf.into();}
         Ok(v)
     }
-    pub async fn login(&self,email:&str,password:&str)->Result<Value> {
+    pub async fn login(&self,email:&str,password:&str,register:bool)->Result<Value> {
         self.identity().await?;
-        let v:Value=self.send(Method::POST,self.url(&["api","login"])?,Some(json!({"email":email,"password":password,"supports_email_codes":true}))).await?;
+        let v:Value=self.send(Method::POST,self.url(&["api",if register{"register"}else{"login"}])?,Some(json!({"email":email,"password":password,"supports_email_codes":true}))).await?;
         self.complete_auth(&v).await?; Ok(v)
     }
-    pub async fn confirm_code(&self,challenge_id:&str,code:&str)->Result<Value> {
-        let v:Value=self.send(Method::POST,self.url(&["api","login"])?,Some(json!({"challenge_id":challenge_id,"code":code}))).await?;
+    pub async fn confirm_code(&self,challenge_id:&str,code:&str,register:bool)->Result<Value> {
+        let v:Value=self.send(Method::POST,self.url(&["api",if register{"register"}else{"login"}])?,Some(json!({"challenge_id":challenge_id,"code":code}))).await?;
         self.complete_auth(&v).await?; Ok(v)
     }
     async fn complete_auth(&self,v:&Value)->Result<()> {
@@ -81,6 +102,16 @@ impl Api {
     pub async fn create_playlist(&self,name:&str)->Result<Playlist>{self.send(Method::POST,self.url(&["api","playlists"])?,Some(json!({"name":name}))).await}
     pub async fn rename_playlist(&self,id:&str,name:&str)->Result<Playlist>{self.send(Method::PATCH,self.url(&["api","playlists",id])?,Some(json!({"name":name}))).await}
     pub async fn delete_playlist(&self,id:&str)->Result<()>{let _:Value=self.send(Method::DELETE,self.url(&["api","playlists",id])?,None).await?;Ok(())}
+    pub async fn edit_playlist_track(&self,playlist:&str,track:&str,remove:bool)->Result<Vec<Track>>{
+        let mut url=self.url(&["api","playlists",playlist,"tracks",track])?;
+        url.query_pairs_mut().append_pair("snapshot","1");
+        let v:Value=self.send(if remove{Method::DELETE}else{Method::POST},url,None).await?;
+        if v["ok"].as_bool()!=Some(true){return Err("Изменение плейлиста не подтверждено".into());}
+        if let Some(tracks)=v.get("tracks").filter(|t|t.is_array()){
+            return serde_json::from_value(tracks.clone()).map_err(|e|e.to_string());
+        }
+        self.playlist_tracks(playlist).await
+    }
     pub async fn lyrics(&self,id:&str)->Result<Lyrics>{self.send(Method::GET,self.url(&["api","lyrics",id])?,None).await}
     // Temporary foreground-only transport for the Rust UI. Native AVPlayer
     // streaming/background control is a separate parity milestone.
