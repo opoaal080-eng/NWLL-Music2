@@ -86,7 +86,8 @@ impl App {
         self.db.queue.start(&ids, 0, false);
         self.db.queue.shuffle = false;
         self.db.queue.smart_shuffle = false;
-        self.start()
+        self.start();
+        self.claim_live_playback()
     }
     pub(super) unsafe fn stop_audio(&mut self) {
         self.player.stop();
@@ -475,9 +476,12 @@ impl App {
                     self.player.interrupted = false;
                     continue;
                 }
-                Command::Play | Command::Pause | Command::Toggle => self.toggle(),
+                Command::Play | Command::Pause | Command::Toggle => {
+                    self.toggle();
+                    if self.player.playing { self.claim_live_playback(); }
+                }
                 Command::Previous => self.act(view::Action::Prev),
-                Command::Next => self.next(false),
+                Command::Next => { self.next(false); self.claim_live_playback(); }
                 Command::Position(t) if t.is_finite() => self.seek(t - self.db.queue.position),
                 _ => continue,
             }

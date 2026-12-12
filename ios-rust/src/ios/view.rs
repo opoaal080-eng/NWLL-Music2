@@ -181,6 +181,7 @@ impl App {
             self.db.session.browse.rhythm = None;
         }
         match action {
+            ContinueHere => self.request_live_handoff(),
             RefreshPremium => self.refresh_premium(false),
             PremiumFeatures => self.db.session.premium.features = !self.db.session.premium.features,
             PremiumTerms => self.db.session.premium.terms = !self.db.session.premium.terms,
@@ -575,6 +576,7 @@ impl App {
                 self.report(true);
                 self.db.queue.start(&[id], 0, false);
                 self.start();
+                self.claim_live_playback();
                 self.act(Go(Page::Full));
             }
             OpenArtist(name) => {
@@ -609,7 +611,8 @@ impl App {
                 } else if !self.db.downloads.is_empty() {
                     self.report(true);
                     self.db.queue.start(&self.db.downloads, 0, true);
-                    self.start()
+                    self.start();
+                    self.claim_live_playback()
                 } else {
                     self.notice = "Подключись к сети или скачай треки".into()
                 }
@@ -992,13 +995,18 @@ impl App {
                     self.db.queue.start(ids, i, self.page == Page::Wave)
                 }
                 self.start();
+                self.claim_live_playback();
             }
-            Toggle => self.toggle(),
-            Next => self.next(false),
+            Toggle => {
+                self.toggle();
+                if self.player.playing { self.claim_live_playback(); }
+            }
+            Next => { self.next(false); self.claim_live_playback(); }
             Prev => {
                 self.report(true);
                 self.db.queue.previous();
-                self.start()
+                self.start();
+                self.claim_live_playback()
             }
             SeekTo(t) => {
                 self.seek(t - self.db.queue.position);
@@ -1279,6 +1287,7 @@ impl App {
         self.wave = ids;
         self.db.queue.start(&self.wave, 0, true);
         self.start();
+        self.claim_live_playback();
         self.dirty = true
     }
 }

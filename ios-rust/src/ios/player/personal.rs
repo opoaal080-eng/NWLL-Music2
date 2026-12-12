@@ -20,6 +20,7 @@ impl App {
                 self.toggle()
             }
         }
+        self.claim_live_playback();
     }
     pub(super) fn set_clip(&mut self, active: Option<ActiveClip>) {
         self.db.session.clip_label = active.as_ref().and_then(|a| {

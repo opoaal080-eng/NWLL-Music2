@@ -2,6 +2,7 @@
 //! NSURLSession completion handlers send owned Rust data back through a channel.
 mod artwork;
 mod files;
+mod live;
 mod network;
 mod player;
 mod profile;
@@ -296,6 +297,7 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
                 redraw |= a.commit_page()
             }
             redraw |= a.update_player();
+            a.tick_live();
             let bounds: NSRect = msg_send![&*a.root, bounds];
             let editing = a.inputs.iter().any(|field| {
                 let focus: bool = msg_send![*field, isFirstResponder];
@@ -743,6 +745,9 @@ impl App {
             return false;
         }
         let job = request.job;
+        if matches!(&job, Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_)) && status != 401 {
+            return self.receive_live(job, status, v);
+        }
         if matches!(&job, Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel) && status != 401 {
             return self.receive_premium(job, status, v);
         }
@@ -1242,7 +1247,7 @@ impl App {
                     self.db.playlist_snapshot(&id, rows, version);
                 }
             }
-            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel => unreachable!(),
+            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel | Job::LiveRead(_) | Job::LiveQueue | Job::LiveWrite(_) => unreachable!(),
             Job::CopySource(id) => {
                 if let (Ok(rows), Some(p)) = (tracks(), self.db.lists.iter().find(|p| p.id == id)) {
                     let name = crate::browse::copy_name(&p.name, &self.db.lists);
@@ -1373,7 +1378,8 @@ impl App {
                     } else if self.autoplay_wave {
                         self.report(true);
                         self.db.queue.start(&self.wave, 0, true);
-                        self.start()
+                        self.start();
+                        self.claim_live_playback()
                     }
                     self.autoplay_wave = false;
                     if self.page == Page::Wave && !self.wave.is_empty() {

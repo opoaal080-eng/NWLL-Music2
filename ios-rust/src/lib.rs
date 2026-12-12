@@ -6,6 +6,7 @@ pub mod identity;
 #[cfg(target_os = "ios")]
 mod ios;
 pub mod library;
+pub mod live;
 pub mod lyrics;
 pub mod nwz;
 pub mod offline;
