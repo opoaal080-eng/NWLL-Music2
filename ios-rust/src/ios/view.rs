@@ -143,11 +143,50 @@ impl App {
             self.db.session.browse.rhythm = None;
         }
         match action {
+            FamilyTask(action) => {
+                if self.connected && self.page == Page::Devices && !self.db.session.family_busy
+                    && action.allowed(&self.db.session.family) {
+                    if action.destructive() {
+                        self.db.session.family_confirmation = Some(action);
+                    } else {
+                        let body = if action == crate::api::FamilyAction::Accept {
+                            let Some(token) = crate::api::family_token(&self.input(0)) else {
+                                self.notice = "Неверная ссылка или код приглашения".into();
+                                return;
+                            };
+                            json!({"token":token})
+                        } else { json!({}) };
+                        self.db.session.family_confirmation = None;
+                        self.db.session.family_busy = true;
+                        self.send(Job::FamilyChange(action), body);
+                    }
+                }
+            }
+            ConfirmFamily(action) => {
+                if self.connected && self.page == Page::Devices && !self.db.session.family_busy
+                    && action.destructive() && action.allowed(&self.db.session.family)
+                    && self.db.session.family_confirmation.as_ref() == Some(&action) {
+                    self.db.session.family_confirmation = None;
+                    self.db.session.family_busy = true;
+                    self.send(Job::FamilyChange(action), json!({}));
+                }
+            }
+            CancelFamily => self.db.session.family_confirmation = None,
+            ShareFamilyInvite => {
+                if self.page == Page::Devices && !self.db.session.family_busy {
+                    if let Some(link) = self.db.session.family_invite.clone() {
+                        self.share_item(&*ns(&link) as *const _ as Obj);
+                    }
+                }
+            }
             RefreshDevices => {
                 if self.connected && self.page == Page::Devices {
                     self.db.session.device_confirmation = None;
                     self.get(Job::Devices);
-                    self.get(Job::Family);
+                    if !self.db.session.family_busy {
+                        self.db.session.family_confirmation = None;
+                        self.get(Job::Family);
+                    }
                 }
             }
             AskRemoveDevice(id) => {
@@ -354,7 +393,10 @@ impl App {
             Share(id) => self.share(&id),
             ThemeChoice(choice) => self.db.theme = choice,
             Back => {
-                if self.page == Page::Devices { self.db.session.device_confirmation = None; }
+                if self.page == Page::Devices {
+                    self.db.session.device_confirmation = None;
+                    self.db.session.family_confirmation = None;
+                }
                 if matches!(self.page, Page::Replacement(_)) {
                     let s = &mut self.db.session.replacement;
                     s.worker = None;

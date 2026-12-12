@@ -404,23 +404,80 @@ impl Draw<'_> {
             if self.m.connected && db.session.device_removing.is_none() {
                 self.entry("arrow.clockwise", "Обновить устройства", "", RefreshDevices);
             }
-            self.heading("Семья");
-            if let Some(members) = f["family"]["members"].as_array() {
-                self.caption(&format!("Участников в семье · {}", members.len()));
-                for member in members {
-                    if let Some(id) = member["account_id"].as_str() {
-                        self.caption(id)
+            use crate::api::FamilyAction as F;
+            self.heading("Семейный Premium");
+            if f.is_null() {
+                self.caption("Нет данных о семье");
+            } else {
+                self.caption(if f["access"]["premium"] == true {
+                    if f["access"]["source"] == "family" { "Premium через семью" } else { "Premium активен" }
+                } else { "Семейный Premium не активен" });
+                if let Some(members) = f["family"]["members"].as_array() {
+                    self.caption(&format!("Участники · {} из 3", members.len()));
+                    for member in members {
+                        if let Some(id) = member["account_id"].as_str() {
+                            self.caption(&format!("{} · {}", id, if member["role"] == "owner" { "Владелец" } else { "Участник" }));
+                            let action = F::RemoveMember(id.into());
+                            if self.m.connected && !db.session.family_busy && action.allowed(f) {
+                                self.entry("person.crop.circle.badge.minus", action.title(), "", FamilyTask(action));
+                            }
+                        }
+                    }
+                    if f["family"]["role"] == "owner" {
+                        self.caption(&format!("Свободных приглашений: {}", f["family"]["available_invites"].as_u64().unwrap_or(0)));
+                        if let Some(invites) = f["family"]["pending_invites"].as_array() {
+                            for invite in invites {
+                                if let Some(id) = invite["id"].as_str() {
+                                    let action = F::Revoke(id.into());
+                                    if self.m.connected && !db.session.family_busy && action.allowed(f) {
+                                        self.entry("envelope", action.title(), "", FamilyTask(action));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    self.caption("Нет семейной группы");
+                }
+                if db.session.family_busy {
+                    self.caption("Обновляем семейный доступ…");
+                } else if self.m.connected {
+                    if let Some(action) = db.session.family_confirmation.clone() {
+                        if action.allowed(f) {
+                            self.heading(action.title());
+                            let note = match &action {
+                                F::Dissolve => "Все приглашённые участники потеряют семейный Premium.",
+                                F::Leave => "Ты потеряешь семейный Premium.",
+                                F::RemoveMember(id) => {
+                                    self.caption(id);
+                                    "Участник потеряет семейный Premium."
+                                }
+                                _ => "По этому приглашению больше нельзя будет вступить в семью.",
+                            };
+                            self.caption(note);
+                            self.primary("Подтвердить", ConfirmFamily(action));
+                            self.entry("xmark", "Отмена", "", CancelFamily);
+                        }
+                    } else {
+                        for (action, icon) in [
+                            (F::CreateInvite, "person.badge.plus"),
+                            (F::Leave, "rectangle.portrait.and.arrow.right"),
+                            (F::Dissolve, "person.2.slash"),
+                        ] {
+                            if action.allowed(f) {
+                                self.entry(icon, action.title(), "", FamilyTask(action));
+                            }
+                        }
+                        if db.session.family_invite.is_some() {
+                            self.entry("square.and.arrow.up", "Поделиться приглашением", "", ShareFamilyInvite);
+                        }
+                        if F::Accept.allowed(f) {
+                            self.heading("Присоединиться по приглашению");
+                            self.field("link", "Ссылка или код приглашения", "", false, None);
+                            self.primary("Принять приглашение", FamilyTask(F::Accept));
+                        }
                     }
                 }
-            } else {
-                self.caption(if f.is_null() {
-                    "Нет данных о семье"
-                } else {
-                    "Нет семейной группы"
-                })
-            }
-            if f["access"]["premium"] == true {
-                self.caption("Nightwell Premium · Подписка активна")
             }
         }
     }

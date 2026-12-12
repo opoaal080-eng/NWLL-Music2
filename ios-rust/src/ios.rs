@@ -746,6 +746,8 @@ impl App {
         match &job {
             Job::Artists(_) => self.db.session.syncing_artists = false,
             Job::RemoveDevice(_) => self.db.session.device_removing = None,
+            Job::Family => self.db.session.family_busy = false,
+            Job::FamilyChange(_) if !(200..300).contains(&status) || v["ok"] == false || status == 202 => self.db.session.family_busy = false,
             Job::Create => {
                 self.db.session.browse.editing.remove("");
             }
@@ -991,7 +993,35 @@ impl App {
                 self.get(Job::Family);
                 self.notice = "Устройство отключено".into();
             }
-            Job::Family => self.db.session.family = v,
+            Job::Family => {
+                self.db.session.family = v;
+                if self.db.session.family_confirmation.as_ref().is_some_and(|a| !a.allowed(&self.db.session.family)) {
+                    self.db.session.family_confirmation = None;
+                }
+            }
+            Job::FamilyChange(action) => {
+                use crate::api::FamilyAction as F;
+                self.db.session.family_confirmation = None;
+                if action == F::CreateInvite {
+                    self.db.session.family_invite = v["invite_url"].as_str().and_then(crate::api::collection_link)
+                        .filter(|url| crate::api::family_token(url).is_some());
+                    self.notice = if self.db.session.family_invite.is_some() { "Приглашение создано" } else { "Сервер не вернул корректную ссылку" }.into();
+                } else {
+                    self.db.session.family_invite = None;
+                    self.notice = match action {
+                        F::Accept => "Ты присоединился к семье",
+                        F::Revoke(_) => "Приглашение отозвано",
+                        F::RemoveMember(_) => "Участник исключён",
+                        F::Leave => "Ты вышел из семьи",
+                        F::Dissolve => "Семья распущена",
+                        _ => "Семейный доступ обновлён",
+                    }.into();
+                }
+                self.get(Job::Family);
+                self.get(Job::Access);
+                self.get(Job::Premium);
+                self.get(Job::Devices);
+            }
             Job::Avatar => return self.page == Page::Account || self.page == Page::Home,
             Job::UploadAvatar => {
                 self.notice = "Аватар обновлён".into();

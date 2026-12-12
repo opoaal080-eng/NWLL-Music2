@@ -63,6 +63,52 @@ pub fn encode(s: &str) -> String {
     }
     out
 }
+/// Family operations are selected from a closed set, never arbitrary server paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FamilyAction {
+    CreateInvite,
+    Accept,
+    Revoke(String),
+    RemoveMember(String),
+    Leave,
+    Dissolve,
+}
+impl FamilyAction {
+    pub fn allowed(&self, state: &Value) -> bool {
+        let group = &state["family"];
+        let owner = group["role"] == "owner";
+        match self {
+            Self::CreateInvite => (owner && group["available_invites"].as_u64().unwrap_or(0) > 0)
+                || (state.get("family").is_some_and(Value::is_null) && state["access"]["billing_owner"] == true),
+            Self::Accept => state.get("family").is_some_and(Value::is_null) && state["access"].is_object(),
+            Self::Revoke(id) => owner && !id.is_empty() && group["pending_invites"].as_array().is_some_and(|rows| rows.iter().any(|r| r["id"].as_str() == Some(id.as_str()))),
+            Self::RemoveMember(id) => owner && !id.is_empty() && group["members"].as_array().is_some_and(|rows| rows.iter().any(|r| r["account_id"].as_str() == Some(id.as_str()) && r["role"].as_str() == Some("member"))),
+            Self::Leave => group["role"] == "member",
+            Self::Dissolve => owner,
+        }
+    }
+    pub fn destructive(&self) -> bool {
+        matches!(self, Self::Revoke(_) | Self::RemoveMember(_) | Self::Leave | Self::Dissolve)
+    }
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::CreateInvite => "Создать приглашение",
+            Self::Accept => "Принять приглашение",
+            Self::Revoke(_) => "Отозвать приглашение",
+            Self::RemoveMember(_) => "Исключить участника",
+            Self::Leave => "Выйти из семьи",
+            Self::Dissolve => "Распустить семью",
+        }
+    }
+}
+/// Swift accepts a base64url token or a URL containing #invite=TOKEN.
+pub fn family_token(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let token = if let Some((_, fragment)) = raw.split_once('#') {
+        fragment.strip_prefix("invite=")?
+    } else { raw };
+    (token.len() == 43 && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| token.to_owned())
+}
 #[derive(Clone, PartialEq, Eq)]
 pub enum Job {
     Premium,
@@ -98,6 +144,7 @@ pub enum Job {
     Quality,
     Portrait(String),
     Family,
+    FamilyChange(FamilyAction),
     Likes,
     Lists,
     Playlist(String),
@@ -177,6 +224,14 @@ impl Request {
             Devices => ("GET", "devices".into()),
             RemoveDevice(id) => ("DELETE", format!("devices/{}", encode(id))),
             Family => ("GET", "family".into()),
+            FamilyChange(action) => match action {
+                FamilyAction::CreateInvite => ("POST", "family/invitations".into()),
+                FamilyAction::Accept => ("POST", "family/invitations/accept".into()),
+                FamilyAction::Revoke(id) => ("DELETE", format!("family/invitations/{}", encode(id))),
+                FamilyAction::RemoveMember(id) => ("DELETE", format!("family/members/{}", encode(id))),
+                FamilyAction::Leave => ("POST", "family/leave".into()),
+                FamilyAction::Dissolve => ("DELETE", "family".into()),
+            },
             Tracks => ("GET", "tracks".into()),
             Likes => ("GET", "likes".into()),
             Lists => ("GET", "playlists".into()),
@@ -245,4 +300,50 @@ pub fn delay(attempt: u8, retry_after: f64, preparing: bool) -> f64 {
     } else {
         0.
     })
+}
+
+#[cfg(test)]
+mod family_tests {
+    use super::*;
+    #[test]
+    fn invitation_parsing_matches_swift_contract() {
+        let token = "A".repeat(43);
+        assert_eq!(family_token(&token), Some(token.clone()));
+        assert_eq!(family_token(&format!("{ORIGIN}/#invite={token}")), Some(token));
+        for bad in ["", "abc", "#invite=bad", "https://x/?invite=abc", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA!"] {
+            assert_eq!(family_token(bad), None);
+        }
+    }
+    #[test]
+    fn family_mutations_require_known_role() {
+        let state = json!({"family":{"role":"owner","available_invites":1,"members":[{"account_id":"self","role":"owner"},{"account_id":"other","role":"member"}],"pending_invites":[{"id":"invite"}]}});
+        assert!(FamilyAction::CreateInvite.allowed(&state));
+        assert!(FamilyAction::RemoveMember("other".into()).allowed(&state));
+        assert!(!FamilyAction::RemoveMember("self".into()).allowed(&state));
+        assert!(!FamilyAction::RemoveMember("unknown".into()).allowed(&state));
+        assert!(FamilyAction::Revoke("invite".into()).allowed(&state));
+        assert!(FamilyAction::Dissolve.allowed(&state));
+        assert!(!FamilyAction::Leave.allowed(&state));
+        let state = json!({"family":{"role":"member"}});
+        assert!(FamilyAction::Leave.allowed(&state));
+        assert!(!FamilyAction::Dissolve.allowed(&state));
+        assert!(!FamilyAction::Accept.allowed(&Value::Null));
+        assert!(FamilyAction::Accept.allowed(&json!({"family":null,"access":{}})));
+    }
+    #[test]
+    fn family_routes_match_server_and_do_not_retry_writes() {
+        for (action, method, path) in [
+            (FamilyAction::CreateInvite,"POST","family/invitations"),
+            (FamilyAction::Accept,"POST","family/invitations/accept"),
+            (FamilyAction::Revoke("a/b".into()),"DELETE","family/invitations/a%2Fb"),
+            (FamilyAction::RemoveMember("abc".into()),"DELETE","family/members/abc"),
+            (FamilyAction::Leave,"POST","family/leave"),
+            (FamilyAction::Dissolve,"DELETE","family"),
+        ] {
+            let req = Request::new(Job::FamilyChange(action), json!({}));
+            assert_eq!(req.path, format!("{ORIGIN}/api/{path}"));
+            assert_eq!(req.method, method);
+            assert!(!req.retry(503, 0));
+        }
+    }
 }
