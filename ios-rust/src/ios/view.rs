@@ -143,6 +143,31 @@ impl App {
             self.db.session.browse.rhythm = None;
         }
         match action {
+            RefreshDevices => {
+                if self.connected && self.page == Page::Devices {
+                    self.db.session.device_confirmation = None;
+                    self.get(Job::Devices);
+                    self.get(Job::Family);
+                }
+            }
+            AskRemoveDevice(id) => {
+                if self.connected && self.page == Page::Devices && id != self.device
+                    && self.db.session.device_removing.is_none()
+                    && self.db.session.devices["devices"].as_array().is_some_and(|rows| rows.iter().any(|d| crate::api::removable_device(d) == Some(id.as_str()))) {
+                    self.db.session.device_confirmation = Some(id);
+                }
+            }
+            CancelRemoveDevice => self.db.session.device_confirmation = None,
+            ConfirmRemoveDevice(id) => {
+                if self.connected && self.page == Page::Devices && id != self.device
+                    && self.db.session.device_removing.is_none()
+                    && self.db.session.device_confirmation.as_deref() == Some(id.as_str())
+                    && self.db.session.devices["devices"].as_array().is_some_and(|rows| rows.iter().any(|d| crate::api::removable_device(d) == Some(id.as_str()))) {
+                    self.db.session.device_confirmation = None;
+                    self.db.session.device_removing = Some(id.clone());
+                    self.send(Job::RemoveDevice(id), json!({}));
+                }
+            }
             IdentitySource(account) => {
                 use crate::identity::Remote;
                 let state = &mut self.db.session.identity;
@@ -329,6 +354,7 @@ impl App {
             Share(id) => self.share(&id),
             ThemeChoice(choice) => self.db.theme = choice,
             Back => {
+                if self.page == Page::Devices { self.db.session.device_confirmation = None; }
                 if matches!(self.page, Page::Replacement(_)) {
                     let s = &mut self.db.session.replacement;
                     s.worker = None;

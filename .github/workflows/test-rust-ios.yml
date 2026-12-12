@@ -28,24 +28,34 @@ jobs:
           cargo test --locked
           cargo test --locked --manifest-path ../nightwell-core/Cargo.toml
           xcodegen generate
-      - name: Build for device and simulator
+      - name: Build device
         run: |
           xcodebuild -project NightwellRust.xcodeproj -scheme NightwellRust -configuration Release -destination 'generic/platform=iOS' -derivedDataPath target/device CODE_SIGNING_ALLOWED=NO build
-          xcodebuild -project NightwellRust.xcodeproj -scheme NightwellRust -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath target/sim build
+          app=target/device/Build/Products/Release-iphoneos/NightwellRust.app
+          test -x "$app/NightwellRust"
+          plutil -lint "$app/Info.plist"
+          test "$(plutil -extract CFBundleExecutable raw "$app/Info.plist")" = NightwellRust
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = fun.nightwell.music.rust
+          xcrun lipo -verify_arch arm64 "$app/NightwellRust"
+          xcrun vtool -show-build "$app/NightwellRust"
       - name: Package unsigned device IPA
         run: |
           mkdir -p target/ipa/Payload
           cp -R target/device/Build/Products/Release-iphoneos/NightwellRust.app target/ipa/Payload/
           cd target/ipa
           zip -qr NightwellMusic-Rust-unsigned.ipa Payload
+          unzip -tq NightwellMusic-Rust-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: NightwellMusic-Rust-unsigned
           path: ios-rust/target/ipa/NightwellMusic-Rust-unsigned.ipa
           if-no-files-found: error
+      - name: Build simulator
+        run: xcodebuild -project NightwellRust.xcodeproj -scheme NightwellRust -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath target/sim build
       - name: Launch app and verify it stays running
         run: |
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" target/sim/Build/Products/Release-iphonesimulator/NightwellRust.app
           pid=$(xcrun simctl launch "$device" fun.nightwell.music.rust | awk '{print $NF}')

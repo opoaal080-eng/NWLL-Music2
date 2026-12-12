@@ -88,6 +88,10 @@ pub enum Action {
     Back,
     CloseSettings,
     SaveNickname,
+    AskRemoveDevice(String),
+    ConfirmRemoveDevice(String),
+    CancelRemoveDevice,
+    RefreshDevices,
     Quality(usize),
     Mark(String),
     PlayMoment(String, u64),
@@ -640,7 +644,7 @@ impl Draw<'_> {
                 "Главная",
             ),
             (Search, "magnifyingglass", "Поиск"),
-            (Library, "books.vertical", "Медиатека"),
+            (Library, "nightwell.library", "Медиатека"),
         ]
         .into_iter()
         .enumerate()

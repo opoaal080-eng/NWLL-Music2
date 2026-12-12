@@ -111,6 +111,27 @@ unsafe fn dock_blur(parent: Obj, f: Frame, radius: Option<f64>) {
     }
 }
 unsafe fn symbol(parent: Obj, f: Frame, name: &str, size: f64, tint: u32) -> Obj {
+    if name == "nightwell.library" {
+        // Same three outlined volumes as SwiftUI's custom library path.
+        let host = add(parent, msg_send![class!(UIView), new], f);
+        let _: () = msg_send![host,setUserInteractionEnabled:false];
+        let scale = size / 24.;
+        let x = (f[2] - size) / 2.;
+        let y = (f[3] - size) / 2.;
+        for (bx, by, height, angle) in [
+            (2., 2.4, 19.2, 0.0f64),
+            (9., 2.4, 19.2, 0.0),
+            (17., 5.2, 16.3, -std::f64::consts::PI / 12.),
+        ] {
+            let v = panel(host, [x + bx*scale, y + by*scale, 3.8*scale, height*scale], 0.6*scale, 0, tint);
+            let _: () = msg_send![layer(v),setBorderWidth:1.55*scale];
+            if angle != 0. {
+                let n: Obj = msg_send![class!(NSNumber),numberWithDouble:angle];
+                let _: () = msg_send![layer(v),setValue:n,forKeyPath:&*ns("transform.rotation.z")];
+            }
+        }
+        return host;
+    }
     let config: Obj =
         msg_send![class!(UIImageSymbolConfiguration),configurationWithPointSize:size,weight:5isize];
     let mut image: Obj =

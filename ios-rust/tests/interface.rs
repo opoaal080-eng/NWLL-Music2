@@ -565,3 +565,9 @@ fn swift_style_dock_and_collection_background() {
         assert!(s.fixed.iter().any(|(_, i)| matches!(i, Item::DockGlass(_))));
     }
 }
+
+#[test]
+fn swift_library_tab_uses_custom_symbol() {
+    let s = build(Page::Library, 393., 852., 63., 34.);
+    assert!(s.fixed.iter().any(|(_, i)| matches!(i, Item::Symbol("nightwell.library", _, _))));
+}

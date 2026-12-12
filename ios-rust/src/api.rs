@@ -33,6 +33,25 @@ mod share_tests {
         assert_eq!(request.body["kind"], "likes");
     }
 }
+/// Unknown or current devices must never be offered for disconnection.
+pub fn removable_device(device: &Value) -> Option<&str> {
+    let id = device["id"].as_str()?;
+    (device["current"].as_bool() == Some(false) && !id.is_empty()).then_some(id)
+}
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+    #[test]
+    fn only_other_devices_can_be_removed() {
+        assert_eq!(removable_device(&json!({"id":"ios_other","current":false})), Some("ios_other"));
+        assert_eq!(removable_device(&json!({"id":"ios_self","current":true})), None);
+        assert_eq!(removable_device(&json!({"id":"unknown"})), None);
+        assert_eq!(removable_device(&json!({"id":"","current":false})), None);
+        let req = Request::new(Job::RemoveDevice("a/b".into()), json!({}));
+        assert_eq!(req.method, "DELETE");
+        assert_eq!(req.path, format!("{ORIGIN}/api/devices/a%2Fb"));
+    }
+}
 pub fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -75,6 +94,7 @@ pub enum Job {
     Avatar,
     UploadAvatar,
     Devices,
+    RemoveDevice(String),
     Quality,
     Portrait(String),
     Family,
@@ -155,6 +175,7 @@ impl Request {
             Quality => ("GET", "audio-quality/options".into()),
             Portrait(name) => ("GET", format!("artists/avatar?name={}", encode(name))),
             Devices => ("GET", "devices".into()),
+            RemoveDevice(id) => ("DELETE", format!("devices/{}", encode(id))),
             Family => ("GET", "family".into()),
             Tracks => ("GET", "tracks".into()),
             Likes => ("GET", "likes".into()),

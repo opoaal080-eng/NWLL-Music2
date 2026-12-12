@@ -745,6 +745,7 @@ impl App {
         }
         match &job {
             Job::Artists(_) => self.db.session.syncing_artists = false,
+            Job::RemoveDevice(_) => self.db.session.device_removing = None,
             Job::Create => {
                 self.db.session.browse.editing.remove("");
             }
@@ -979,7 +980,17 @@ impl App {
                 }
             }
             Job::CreateSmart => self.get(Job::Smart),
-            Job::Devices => self.db.session.devices = v,
+            Job::Devices => {
+                self.db.session.devices = v;
+                if self.db.session.device_confirmation.as_ref().is_some_and(|id| !self.db.session.devices["devices"].as_array().is_some_and(|rows| rows.iter().any(|d| crate::api::removable_device(d) == Some(id.as_str())))) {
+                    self.db.session.device_confirmation = None;
+                }
+            }
+            Job::RemoveDevice(_) => {
+                self.get(Job::Devices);
+                self.get(Job::Family);
+                self.notice = "Устройство отключено".into();
+            }
             Job::Family => self.db.session.family = v,
             Job::Avatar => return self.page == Page::Account || self.page == Page::Home,
             Job::UploadAvatar => {

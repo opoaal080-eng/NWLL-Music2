@@ -151,6 +151,8 @@ pub struct SessionData {
     pub timer_minutes: Option<u64>,
     pub quality_available: bool,
     pub devices: serde_json::Value,
+    pub device_confirmation: Option<String>,
+    pub device_removing: Option<String>,
     pub family: serde_json::Value,
     pub smart: Vec<crate::library::Playlist>,
     pub smart_tracks: HashMap<String, Vec<String>>,
