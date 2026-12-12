@@ -10,6 +10,7 @@ pub mod lyrics;
 pub mod nwz;
 pub mod offline;
 pub mod personal;
+pub mod premium;
 pub mod playback;
 pub mod replacement;
 pub mod search;

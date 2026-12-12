@@ -557,6 +557,70 @@ impl App {
             140,
         );
     }
+    unsafe fn receive_premium(&mut self, job: Job, status: isize, v: Value) -> bool {
+        let success = (200..300).contains(&status) && v["ok"] != false && status != 202;
+        let s = &mut self.db.session.premium;
+        if !success {
+            s.busy = false;
+            s.checkout_preflight = false;
+            if matches!(job, Job::PremiumStatus | Job::PremiumAccess) { s.failed = true; }
+            if job == Job::PremiumRenewal { s.renewal = None; }
+            self.notice = v["error"].as_str().unwrap_or("Не удалось выполнить запрос Premium").into();
+            return self.page == Page::Premium;
+        }
+        match job {
+            Job::PremiumStatus => {
+                if let Ok(value) = serde_json::from_value::<crate::premium::Status>(v) {
+                    s.status = Some(value);
+                    self.get(Job::PremiumAccess);
+                } else {
+                    s.failed = true; s.busy = false; s.checkout_preflight = false;
+                }
+            }
+            Job::PremiumAccess => {
+                if let Ok(value) = serde_json::from_value::<crate::premium::Access>(v) {
+                    s.access = Some(value);
+                    s.busy = false;
+                    s.failed = false;
+                    let active = s.active(now());
+                    let preflight = std::mem::take(&mut s.checkout_preflight);
+                    if active {
+                        s.payment_url = None;
+                        s.consent = false;
+                        if s.family(now()) { s.renewal = None; }
+                        else { s.busy = true; self.get(Job::PremiumRenewal); }
+                        self.get(Job::Premium);
+                        self.get(Job::Access);
+                    } else if preflight && self.page == Page::Premium && s.can_checkout(now()) {
+                        s.busy = true;
+                        self.send(Job::PremiumCheckout, json!({}));
+                    } else { s.renewal = None; }
+                } else {
+                    s.failed = true; s.busy = false; s.checkout_preflight = false;
+                }
+            }
+            Job::PremiumRenewal => {
+                s.renewal = serde_json::from_value(v).ok();
+                s.busy = false;
+            }
+            Job::PremiumCheckout => {
+                s.busy = false;
+                s.payment_url = v["confirmation_url"].as_str().and_then(crate::premium::payment_url);
+                self.notice = if s.payment_url.is_some() { "Счёт создан. Открой страницу оплаты" } else { "Сервер вернул неверную ссылку оплаты" }.into();
+            }
+            Job::PremiumVerify => {
+                s.busy = false;
+                self.refresh_premium(false);
+            }
+            Job::PremiumCancel => {
+                s.busy = false;
+                self.notice = if v["auto_renewal"] == "disabled" { "Будущие списания отключены. Оплаченный период сохранён." } else { "Сервер не подтвердил отключение автопродления" }.into();
+                self.refresh_premium(false);
+            }
+            _ => {}
+        }
+        self.page == Page::Premium
+    }
     unsafe fn receive(&mut self, reply: Reply) -> bool {
         let Reply {
             effect,
@@ -679,6 +743,9 @@ impl App {
             return false;
         }
         let job = request.job;
+        if matches!(&job, Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel) && status != 401 {
+            return self.receive_premium(job, status, v);
+        }
         if status != 401 && matches!(&job, Job::SupportList(true) | Job::SupportDetail(true, _) | Job::SupportReply(true, _) | Job::SupportStatus(_))
             && (!self.db.session.support.is_admin || !self.db.session.support.admin_mode) {
             return false;
@@ -1175,7 +1242,7 @@ impl App {
                     self.db.playlist_snapshot(&id, rows, version);
                 }
             }
-            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) => unreachable!(),
+            Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) | Job::PremiumStatus | Job::PremiumAccess | Job::PremiumRenewal | Job::PremiumCheckout | Job::PremiumVerify | Job::PremiumCancel => unreachable!(),
             Job::CopySource(id) => {
                 if let (Ok(rows), Some(p)) = (tracks(), self.db.lists.iter().find(|p| p.id == id)) {
                     let name = crate::browse::copy_name(&p.name, &self.db.lists);

@@ -141,6 +141,26 @@ impl App {
             _ => {}
         }
     }
+    pub(super) unsafe fn refresh_premium(&mut self, checkout: bool) {
+        if !self.connected || self.account.is_empty() || self.db.session.premium.busy { return; }
+        let s = &mut self.db.session.premium;
+        s.busy = true;
+        s.failed = false;
+        s.checkout_preflight = checkout;
+        s.confirm_cancel = false;
+        self.get(Job::PremiumStatus);
+    }
+    pub(super) unsafe fn open_premium_checkout(&mut self) {
+        if self.page != Page::Premium || !self.connected { return; }
+        if let Some(link) = self.db.session.premium.payment_url.as_deref().and_then(crate::premium::payment_url) {
+            let url: Obj = msg_send![class!(NSURL),URLWithString:&*ns(&link)];
+            if !url.is_null() {
+                let application: Obj = msg_send![class!(UIApplication),sharedApplication];
+                let options: Obj = msg_send![class!(NSDictionary),dictionary];
+                let _: () = msg_send![application,openURL:url,options:options,completionHandler:null_mut::<AnyObject>()];
+            }
+        }
+    }
     pub(super) unsafe fn act(&mut self, action: Action) {
         self.notice.clear();
         self.capture_support_draft();
@@ -161,6 +181,40 @@ impl App {
             self.db.session.browse.rhythm = None;
         }
         match action {
+            RefreshPremium => self.refresh_premium(false),
+            PremiumFeatures => self.db.session.premium.features = !self.db.session.premium.features,
+            PremiumTerms => self.db.session.premium.terms = !self.db.session.premium.terms,
+            PremiumConsent => {
+                if self.page == Page::Premium && !self.db.session.premium.busy {
+                    self.db.session.premium.consent = !self.db.session.premium.consent;
+                }
+            }
+            StartPremiumCheckout => {
+                if self.page == Page::Premium && self.connected && self.db.session.premium.can_checkout(now()) {
+                    self.refresh_premium(true);
+                }
+            }
+            OpenPremiumCheckout => self.open_premium_checkout(),
+            VerifyPremiumPayment => {
+                if self.page == Page::Premium && self.connected && !self.db.session.premium.busy {
+                    self.db.session.premium.busy = true;
+                    self.send(Job::PremiumVerify, json!({}));
+                }
+            }
+            AskCancelPremium => {
+                if self.page == Page::Premium && self.connected && self.db.session.premium.can_cancel(now()) {
+                    self.db.session.premium.confirm_cancel = true;
+                }
+            }
+            DismissCancelPremium => self.db.session.premium.confirm_cancel = false,
+            ConfirmCancelPremium => {
+                let s = &mut self.db.session.premium;
+                if self.page == Page::Premium && self.connected && s.confirm_cancel && s.can_cancel(now()) {
+                    s.confirm_cancel = false;
+                    s.busy = true;
+                    self.send(Job::PremiumCancel, json!({}));
+                }
+            }
             SupportMode(admin) => {
                 let s = &mut self.db.session.support;
                 if self.connected && self.page == Page::Support && s.is_admin && s.admin_mode != admin && !s.loading && s.opening.is_none() && !s.writing && !s.attachment_busy {
@@ -500,6 +554,7 @@ impl App {
             Share(id) => self.share(&id),
             ThemeChoice(choice) => self.db.theme = choice,
             Back => {
+                if self.page == Page::Premium { self.db.session.premium.checkout_preflight = false; self.db.session.premium.confirm_cancel = false; }
                 if matches!(self.page, Page::SupportCompose | Page::SupportTicket(_)) && (self.db.session.support.writing || self.db.session.support.attachment_busy) { return; }
                 if matches!(self.page, Page::SupportTicket(_)) { self.db.session.support.status_menu = false; }
                 if self.page == Page::Devices {
@@ -740,6 +795,7 @@ impl App {
                         Page::Artist(name) => self.get(Job::Artist(name.clone())),
                         Page::Daily => self.act(RefreshDaily),
                         Page::Account => self.get(Job::Profile),
+                        Page::Premium => self.refresh_premium(false),
                         Page::Support => {
                             if !self.db.session.support.loading {
                                 self.db.session.support.loading = true;

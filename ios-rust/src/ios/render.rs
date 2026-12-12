@@ -498,7 +498,7 @@ impl App {
                     if center && self.page.is_player() && size == 13. {
                         let _: () = msg_send![v,setNumberOfLines:2isize];
                     }
-                    if matches!(self.page, Page::Support | Page::SupportCompose | Page::SupportTicket(_)) && !center && f[3] >= 32. {
+                    if matches!(self.page, Page::Support | Page::SupportCompose | Page::SupportTicket(_) | Page::Premium) && !center && f[3] >= 32. {
                         let _: () = msg_send![v,setNumberOfLines:0isize];
                         let _: () = msg_send![v,setLineBreakMode:0isize];
                     }

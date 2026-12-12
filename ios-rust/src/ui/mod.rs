@@ -36,6 +36,7 @@ pub enum Page {
     About,
     Devices,
     Support,
+    Premium,
     SupportCompose,
     SupportTicket(String),
     Identity,
@@ -63,6 +64,7 @@ impl Page {
                 Account
                     | Devices
                     | Support
+                    | Premium
                     | SupportCompose
                     | SupportTicket(_)
                     | Identity
@@ -103,6 +105,16 @@ pub enum Action {
     CancelFamily,
     ShareFamilyInvite,
     RefreshSupport,
+    RefreshPremium,
+    PremiumFeatures,
+    PremiumTerms,
+    PremiumConsent,
+    StartPremiumCheckout,
+    OpenPremiumCheckout,
+    VerifyPremiumPayment,
+    AskCancelPremium,
+    ConfirmCancelPremium,
+    DismissCancelPremium,
     SupportCategories,
     SupportCategory(usize),
     SendSupport,
@@ -228,6 +240,7 @@ mod replacement;
 pub use player::page_stride;
 mod screens;
 mod support;
+mod premium;
 
 // All geometry is in iOS points. The scroll view and persistent chrome
 // have independent coordinate spaces and hit targets.
@@ -449,6 +462,7 @@ impl Draw<'_> {
                 Account => "Профиль",
                 Devices => "Устройства и семья",
                 Support => "Поддержка",
+                Premium => "Nightwell Premium",
                 SupportCompose => "Новое обращение",
                 SupportTicket(_) => "Обращение",
                 Identity | Stories(_) => "Music Identity",

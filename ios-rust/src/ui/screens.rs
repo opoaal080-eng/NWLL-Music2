@@ -427,6 +427,7 @@ impl Draw<'_> {
             Menu | Customize | Playback | About => return self.settings(),
             Devices => return self.account_details(),
             Support | SupportCompose | SupportTicket(_) => return self.support(),
+            Premium => return self.premium(),
             Identity => return self.identity(),
             Stories(i) => return self.stories(*i),
             StoryPicker => return self.story_picker(),

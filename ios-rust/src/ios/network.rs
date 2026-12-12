@@ -142,7 +142,8 @@ pub(super) unsafe fn send_payload(app: &App, request: Request, attempt: u8, payl
     // NSURLSession owns the temporary file only until this block returns.
     let callback = RcBlock::new(move |file: Obj, response: Obj, error: Obj| {
         let attachment = matches!(request.job, Job::SupportDownload(..));
-        let (status, value, retry_after) = if attachment && error.is_null() && !response.is_null() && !file.is_null() && msg_send![response, statusCode] == 200isize {
+        let response_status: isize = if response.is_null() { 0 } else { msg_send![response, statusCode] };
+        let (status, value, retry_after) = if attachment && error.is_null() && !file.is_null() && response_status == 200 {
             let path = PathBuf::from(string(msg_send![file, path]));
             let saved = dest.as_ref().is_some_and(|target| {
                 fs::metadata(&path).is_ok_and(|m| m.len() <= crate::support::MAX_ATTACHMENT as u64)

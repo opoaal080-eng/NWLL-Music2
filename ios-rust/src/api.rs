@@ -112,6 +112,12 @@ pub fn family_token(raw: &str) -> Option<String> {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Job {
     Premium,
+    PremiumStatus,
+    PremiumAccess,
+    PremiumRenewal,
+    PremiumCheckout,
+    PremiumVerify,
+    PremiumCancel,
     Statistics,
     Access,
     Rename(String),
@@ -188,7 +194,12 @@ impl Request {
         use Job::*;
         let (method, path) = match &job {
             Statistics => ("GET", "premium/statistics".into()),
-            Premium => ("GET", "premium/me".into()),
+            Premium | PremiumStatus => ("GET", "premium/me".into()),
+            PremiumAccess => ("GET", "account/access".into()),
+            PremiumRenewal => ("GET", "premium/lava/renewal".into()),
+            PremiumCheckout => ("POST", "premium/lava/checkout".into()),
+            PremiumVerify => ("POST", "premium/lava/verify".into()),
+            PremiumCancel => ("POST", "premium/lava/cancel-renewal".into()),
             Access => ("GET", "account/access".into()),
             Rename(id) => ("PATCH", format!("playlists/{}", encode(id))),
             DeleteList(id) => ("DELETE", format!("playlists/{}", encode(id))),
