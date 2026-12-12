@@ -1,27 +1,29 @@
 #![cfg_attr(all(windows,not(debug_assertions)),windows_subsystem = "windows")]
 mod net;
+mod stream;
 use eframe::egui::{self, Color32, RichText};
 use nightwell_ios::{api::Job, library::{Library,Track}, playback::clock, lyrics::Lyrics};
 use net::{Command,Event};
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+use rodio::{OutputStream, OutputStreamHandle, Sink};
+use stream::{Audio,Buffer};
+use std::collections::HashSet;
 use serde_json::json;
-use std::{io::Cursor, sync::{mpsc::{Sender,Receiver},Arc,atomic::{AtomicU64,Ordering}},time::Duration};
+use std::{sync::{mpsc::{Sender,Receiver},Arc,atomic::{AtomicU64,Ordering}},time::Duration};
 
 #[derive(Clone,PartialEq,Eq)]
 enum Page { Home, Search, Likes, History, Playlist(String) }
 struct Player {
-    _stream:OutputStream, handle:OutputStreamHandle, sink:Option<Sink>,
+    _stream:OutputStream, handle:OutputStreamHandle, sink:Option<Sink>, buffer:Option<Buffer>,
 }
 impl Player {
     fn new()->Result<Self,String>{
         let (stream,handle)=OutputStream::try_default().map_err(|e|e.to_string())?;
-        Ok(Self{_stream:stream,handle,sink:None})
+        Ok(Self{_stream:stream,handle,sink:None,buffer:None})
     }
-    fn stop(&mut self){if let Some(s)=self.sink.take(){s.stop();}}
-    fn play(&mut self,data:Vec<u8>,volume:f32)->Result<(),String>{
+    fn stop(&mut self){if let Some(s)=self.sink.take(){s.stop();}self.buffer=None;}
+    fn play(&mut self,data:Audio,volume:f32)->Result<(),String>{
         self.stop(); let sink=Sink::try_new(&self.handle).map_err(|e|e.to_string())?;
-        let source=Decoder::new(Cursor::new(data)).map_err(|e|e.to_string())?;
-        sink.set_volume(volume);sink.append(source);self.sink=Some(sink);Ok(())
+        sink.set_volume(volume);sink.append(data.decoder);self.buffer=Some(data.buffer);self.sink=Some(sink);Ok(())
     }
 }
 struct App {
@@ -29,7 +31,7 @@ struct App {
     player:Option<Player>, page:Page, account:String, email:String,password:String,
     challenge:Option<(bool,String)>,code:String,search:String,results:Vec<String>,
     pending_search:String,status:String, volume:f32,loading:bool, queue_visible:bool,
-    lyrics_visible:bool,new_list:String,rename:Option<(String,String)>,delete:Option<String>,
+    hydrating:HashSet<String>,lyrics_visible:bool,new_list:String,rename:Option<(String,String)>,delete:Option<String>,
 }
 impl App {
     fn new(cc:&eframe::CreationContext<'_>)->Self{
@@ -38,7 +40,7 @@ impl App {
         let (tx,rx)=net::worker(cc.egui_ctx.clone(),active.clone());
         let _=tx.send(Command::Refresh);
         let (player,status)=match Player::new(){Ok(p)=>(Some(p),String::new()),Err(e)=>(None,e)};
-        Self{tx,rx,active,db:Library::default(),player,page:Page::Home,account:String::new(),email:String::new(),password:String::new(),challenge:None,code:String::new(),search:String::new(),results:vec![],pending_search:String::new(),status,volume:0.8,loading:false,queue_visible:false,lyrics_visible:false,new_list:String::new(),rename:None,delete:None}
+        Self{tx,rx,active,db:Library::default(),player,page:Page::Home,account:String::new(),email:String::new(),password:String::new(),challenge:None,code:String::new(),search:String::new(),results:vec![],pending_search:String::new(),status,volume:0.8,loading:false,queue_visible:false,hydrating:HashSet::new(),lyrics_visible:false,new_list:String::new(),rename:None,delete:None}
     }
     fn send(&mut self,c:Command){if self.tx.send(c).is_err(){self.status="Сетевой модуль остановлен".into();}}
     fn request(&mut self,j:Job,v:serde_json::Value){self.send(Command::Request(j,v));}
@@ -62,15 +64,21 @@ impl App {
     }
     fn current(&self)->Option<&Track>{self.db.tracks.get(self.db.queue.current()?)}
     fn position(&self)->f64{self.player.as_ref().and_then(|p|p.sink.as_ref()).map(|s|s.get_pos().as_secs_f64()).unwrap_or(0.)}
+    fn hydrate_likes(&mut self){
+        let ids:Vec<_>=self.db.likes.iter().filter(|id|!self.db.tracks.contains_key(*id)&&!self.hydrating.contains(*id)).cloned().collect();
+        self.hydrating.extend(ids.iter().cloned());if !ids.is_empty(){self.send(Command::Hydrate(ids));}
+    }
     fn events(&mut self){
         while let Ok(e)=self.rx.try_recv(){
             match e{
                 Event::Account(id)=>{
-                    if self.account!=id{self.stop();self.db=Library::default();self.results.clear();self.page=Page::Home;self.account=id;}
+                    if self.account!=id{self.stop();self.db=Library::default();self.results.clear();self.hydrating.clear();self.page=Page::Home;self.account=id;}
                     self.password.clear();self.challenge=None;self.code.clear();
                 }
                 Event::Challenge(reg,id)=>{self.password.clear();self.challenge=Some((reg,id));self.status="Введи код из письма".into();}
                 Event::Error(e)=>self.status=e,
+                Event::AudioFailed(g,e)=>if self.active.load(Ordering::Acquire)==g{self.stop();self.status=e;},
+                Event::Metadata(owner,t)=>if self.account==owner{self.hydrating.remove(&t.id);self.db.tracks.entry(t.id.clone()).or_insert(t);},
                 Event::Audio(g,r)=>if self.active.load(Ordering::Acquire)==g {
                     self.loading=false;
                     match r.and_then(|data|self.player.as_mut().ok_or("Аудиоустройство недоступно".to_owned())?.play(data,self.volume)){
@@ -78,8 +86,8 @@ impl App {
                     }
                 },
                 Event::Result(job,v)=>match job{
-                    Job::Tracks=>{self.db.catalog=self.db.merge(net::tracks(&v));}
-                    Job::Likes=>{self.db.sync_likes(net::ids(&v));}
+                    Job::Tracks=>{self.db.catalog=self.db.merge(net::tracks(&v));self.hydrate_likes();}
+                    Job::Likes=>{self.db.sync_likes(net::ids(&v));self.hydrate_likes();}
                     Job::Lists=>self.db.lists=net::lists(&v),
                     Job::Search(q) if q==self.pending_search=>{self.results=self.db.merge(net::tracks(&v));}
                     Job::Playlist(id)=>{let tracks=self.db.merge(net::tracks(&v));self.db.contents.insert(id,tracks);}
@@ -120,7 +128,7 @@ impl App {
             for i in range{
                 let id=&ids[i];
                 let Some(t)=self.db.tracks.get(id).cloned()else{
-                    ui.label(format!("Трек пока не загружен: {id}"));continue
+                    ui.label("Загрузка данных трека…");continue
                 };
                 ui.horizontal(|ui|{
                     let playing=self.db.queue.current()==Some(id.as_str());
@@ -154,7 +162,7 @@ impl eframe::App for App{
                     if ui.selectable_label(self.page==p,n).clicked(){self.show(p);}
                 }
                 if !self.account.is_empty(){
-                    if ui.button("Обновить").clicked(){self.send(Command::Refresh);}
+                    if ui.button("Обновить").clicked(){self.hydrating.clear();self.send(Command::Refresh);}
                     if ui.button("Выйти").clicked(){self.send(Command::Logout);}
                 }
             });if !self.status.is_empty(){ui.label(&self.status);}
@@ -209,7 +217,8 @@ impl eframe::App for App{
             });
             let mut pos=self.position();let duration=self.current().and_then(|t|t.duration).unwrap_or(0.).max(0.);
             if duration>0. && duration.is_finite(){
-                let response=ui.add(egui::Slider::new(&mut pos,0.0..=duration).show_value(false));
+                let seekable=self.player.as_ref().and_then(|p|p.buffer.as_ref()).is_some_and(Buffer::complete);
+                let response=ui.add_enabled(seekable,egui::Slider::new(&mut pos,0.0..=duration).show_value(false));
                 if response.drag_stopped()||response.clicked(){if let Some(s)=self.player.as_ref().and_then(|p|p.sink.as_ref()){let _=s.try_seek(Duration::from_secs_f64(pos));}}
             }
             ui.label(format!("{} / {}",clock(pos),clock(duration)));

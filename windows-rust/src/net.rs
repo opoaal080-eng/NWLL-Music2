@@ -1,14 +1,15 @@
 use nightwell_ios::{api::{Job, Request, ORIGIN, encode}, library::{Track, Playlist}};
 use reqwest::{blocking::Client, Method, redirect::Policy};
 use serde_json::{json, Value};
-use std::{io::Read, sync::{mpsc::{self, Sender, Receiver}, Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
+use crate::stream::{Audio,Buffer};
+use std::{ sync::{mpsc::{self, Sender, Receiver}, Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
 
 pub enum Command {
-    Auth(bool, Value), Logout, Refresh, Request(Job, Value), Play(u64, String)
+    Auth(bool, Value), Logout, Refresh, Request(Job, Value), Play(u64, String), Hydrate(Vec<String>)
 }
 pub enum Event {
     Account(String), Challenge(bool, String), Error(String),
-    Result(Job, Value), Audio(u64, Result<Vec<u8>, String>),
+    Result(Job, Value), Audio(u64, Result<Audio, String>), AudioFailed(u64,String), Metadata(String,Track),
 }
 
 fn http() -> Result<Client, String> {
@@ -96,28 +97,36 @@ fn refresh(s:&mut Session,tx:&Sender<Event>,ctx:&eframe::egui::Context) -> Resul
     }
     Ok(())
 }
-// First migration milestone: authenticated file playback, bounded and cancellable.
-// HLS and progressive decoding are deliberately not advertised as implemented.
-fn audio(client:Client,device:String,id:String,generation:u64,active:Arc<AtomicU64>)->Result<Vec<u8>,String> {
+// Fetch the first file response, then start decoding while the producer continues downloading.
+fn audio(client:Client,device:String,id:String,generation:u64,active:Arc<AtomicU64>,tx:Sender<Event>,ctx:eframe::egui::Context)->Result<Audio,String> {
     let path=format!("{ORIGIN}/api/stream/{}?cache=1&format=file",encode(&id));
     let response=client.get(path).header("X-NW-Device-Token",device).send().map_err(|e|e.to_string())?;
     if !response.status().is_success(){return Err(format!("Аудио: HTTP {}",response.status()));}
     let content_type=response.headers().get("content-type").and_then(|v|v.to_str().ok()).unwrap_or("");
     if content_type.contains("mpegurl") || content_type.contains("json") || content_type.contains("text/") {
-        return Err("Сервер вернул HLS или не аудиофайл; потоковый декодер ещё не перенесён".into());
+        return Err("Сервер вернул HLS или не аудиофайл; поддержка HLS ещё не подключена".into());
     }
-    const MAX:usize=128*1024*1024;
-    if response.content_length().is_some_and(|n|n>MAX as u64){return Err("Аудиофайл слишком большой".into());}
-    let mut response=response;
-    let mut data=Vec::new(); let mut block=[0;64*1024];
-    loop {
-        if active.load(Ordering::Acquire)!=generation{return Err("Отменено".into());}
-        let n=response.read(&mut block).map_err(|e|e.to_string())?;
-        if n==0{break;}
-        if data.len()+n>MAX{return Err("Аудиофайл слишком большой".into());}
-        data.extend_from_slice(&block[..n]);
+    let buffer=Buffer::new(response.content_length(),active.clone(),generation).map_err(|e|e.to_string())?;
+    let producer=buffer.clone();
+    std::thread::spawn(move||{
+        if let Err(e)=producer.fill(response){
+            if active.load(Ordering::Acquire)==generation{emit(&tx,&ctx,Event::AudioFailed(generation,e));}
+        }
+    });
+    let decoder=rodio::Decoder::new(buffer.reader()).map_err(|e|e.to_string())?;
+    Ok(Audio{decoder,buffer})
+}
+fn hydrate(client:Client,owner:String,device:String,ids:Vec<String>,tx:Sender<Event>,ctx:eframe::egui::Context){
+    let ids=Arc::new(std::sync::Mutex::new(ids.into_iter()));
+    for _ in 0..4 {
+        let (client,owner,device,ids,tx,ctx)=(client.clone(),owner.clone(),device.clone(),ids.clone(),tx.clone(),ctx.clone());
+        std::thread::spawn(move||loop{
+            let Some(id)=ids.lock().unwrap().next() else{break};
+            let path=Request::new(Job::Metadata(id.clone()),json!({})).path;
+            let response=client.get(path).header("X-NW-Device-Token",&device).send().and_then(|r|r.error_for_status()).and_then(|r|r.json::<Value>());
+            if let Ok(v)=response{if let Some(t)=tracks(&v).into_iter().find(|t|t.id==id){emit(&tx,&ctx,Event::Metadata(owner.clone(),t));}}
+        });
     }
-    Ok(data)
 }
 pub fn worker(ctx:eframe::egui::Context, active:Arc<AtomicU64>)->(Sender<Command>,Receiver<Event>){
     let (cmd,rx)=mpsc::channel(); let (tx,events)=mpsc::channel();
@@ -138,12 +147,18 @@ pub fn worker(ctx:eframe::egui::Context, active:Arc<AtomicU64>)->(Sender<Command
                     emit(&tx,&ctx,Event::Account(String::new()));Ok(())
                 })(),
                 Command::Request(job,body)=>s.request(job.clone(),body).map(|v|emit(&tx,&ctx,Event::Result(job,v))),
+                Command::Hydrate(ids)=>{
+                    if !s.owner.is_empty()&&!ids.is_empty(){
+                        hydrate(s.client.clone(),s.owner.clone(),s.device.clone(),ids,tx.clone(),ctx.clone());
+                    }
+                    Ok(())
+                }
                 Command::Play(g,id)=>{
                     if active.load(Ordering::Acquire)!=g{continue}
                     if s.owner.is_empty(){Err("Войди в аккаунт".into())}else{
                         let (client,device,tx,ctx,active)=(s.client.clone(),s.device.clone(),tx.clone(),ctx.clone(),active.clone());
                         std::thread::spawn(move||{
-                            let r=audio(client,device,id,g,active.clone());
+                            let r=audio(client,device,id,g,active.clone(),tx.clone(),ctx.clone());
                             if active.load(Ordering::Acquire)==g{emit(&tx,&ctx,Event::Audio(g,r))}
                         }); Ok(())
                     }
