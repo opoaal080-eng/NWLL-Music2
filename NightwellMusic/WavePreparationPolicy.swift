@@ -1,12 +1,19 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 import AVFoundation
 
 enum WavePreparationPolicy {
     static func exclusions(recent: [String], queued: [String], hidden: Set<String>,
                            starters: [String], current: String) -> [String] {
-        var seen = Set<String>()
         let priority = [current] + Array(starters.reversed()) + queued + Array(recent.reversed()) + hidden.sorted()
+        #if NW_RUST_CORE
+        return RustCollectionLogic.edit(6, priority, [], [], original: "")
+        #else
+        var seen = Set<String>()
         return Array(priority.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(200))
+        #endif
     }
 
     static func candidates(_ tracks: [Track], current: String, previousStarter: String?,

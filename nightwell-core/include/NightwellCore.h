@@ -164,6 +164,19 @@ void nw_sound_sanitize(double *values, size_t count);
 int64_t nw_audio_container(const uint8_t *data, size_t n);
 bool nw_artwork_response(int64_t status, size_t count, const char *mime);
 
+void *nw_transfer_index_new(void);
+void nw_transfer_index_free(void *index);
+void nw_transfer_index_id(void *index, size_t offset, const char *id);
+void nw_transfer_index_add(void *index, uint32_t kind, const char *value, size_t offset);
+void nw_transfer_query_reset(void *index);
+void nw_transfer_query_vote(void *index, uint32_t kind, const char *value, double base);
+size_t nw_transfer_query_exact(void *index, size_t *out, size_t capacity);
+size_t nw_transfer_query_rank(void *index, size_t count, size_t *out, size_t capacity);
+int64_t nw_transfer_accept(uint32_t mode, const double *features, size_t n, double probability, double *score);
+size_t nw_playlist_cache_evict(const size_t *sizes, size_t count, size_t max_entries, size_t max_tracks);
+bool nw_safe_id(const char *id, size_t limit);
+bool nw_offline_size(int64_t bytes, int64_t expected, bool has_expected);
+
 #ifdef __cplusplus
 }
 #endif

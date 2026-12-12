@@ -1222,6 +1222,9 @@ struct NightwellAccountDevicesResponse: Decodable {
         // restored session could retain the wrong order indefinitely.
         // Only likes still awaiting a server confirmation may precede it.
         let valid = Set(serverIDs).union(pendingIDs)
+        #if NW_RUST_CORE
+        let result = RustCollectionLogic.edit(5, serverIDs, pendingIDs, [], original: newestID ?? "")
+        #else
         var seen = Set<String>()
         let pending = pendingIDs.filter { seen.insert($0).inserted }
         let canonical = serverIDs.filter { seen.insert($0).inserted }
@@ -1230,6 +1233,7 @@ struct NightwellAccountDevicesResponse: Decodable {
             result.removeAll { $0 == newestID }
             result.insert(newestID, at: 0)
         }
+        #endif
         favoriteOrder = ReplacementCollectionOrder.merge(canonical: result,
             preferred: replacementOrder("favorites"), newAtFront: true)
         saveFavoriteOrder()
@@ -3206,11 +3210,20 @@ struct NightwellAccountDevicesResponse: Decodable {
         playlistMemory[key] = tracks
         playlistMemoryOrder.removeAll { $0 == key }
         playlistMemoryOrder.append(key)
+        #if NW_RUST_CORE
+        let sizes = playlistMemoryOrder.map { playlistMemory[$0]?.count ?? 0 }
+        let evictions = sizes.withUnsafeBufferPointer {
+            nw_playlist_cache_evict($0.baseAddress, $0.count, 12, 12000)
+        }
+        for removed in playlistMemoryOrder.prefix(evictions) { playlistMemory.removeValue(forKey: removed) }
+        playlistMemoryOrder.removeFirst(evictions)
+        #else
         var count = playlistMemory.values.reduce(0) { $0 + $1.count }
         while playlistMemoryOrder.count > 12 || (count > 12000 && playlistMemoryOrder.count > 1) {
             let removed = playlistMemoryOrder.removeFirst()
             count -= playlistMemory.removeValue(forKey: removed)?.count ?? 0
         }
+        #endif
     }
 
     // Decode and normalize the saved snapshot away from the render thread.

@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 import CryptoKit
 import AVFoundation
 import UIKit
@@ -32,8 +35,12 @@ enum OfflineStore {
     private static func playableAudio(_ url: URL, expectedBytes: Int? = nil) -> Bool {
         guard let attrs = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
               attrs.isRegularFile == true,
-              let bytes = attrs.fileSize, bytes > 256, bytes <= limit,
-              expectedBytes == nil || expectedBytes == bytes else { return false }
+              let bytes = attrs.fileSize else { return false }
+        #if NW_RUST_CORE
+        guard nw_offline_size(Int64(bytes), Int64(expectedBytes ?? 0), expectedBytes != nil) else { return false }
+        #else
+        guard bytes > 256, bytes <= limit, expectedBytes == nil || expectedBytes == bytes else { return false }
+        #endif
         if let hit = validated[url.path], hit.bytes == bytes, hit.changed == attrs.contentModificationDate {
             return hit.playable
         }
@@ -82,7 +89,13 @@ enum OfflineStore {
         return good ? archive : nil
     }
 
-    private static func valid(_ s: String) -> Bool { !s.isEmpty && s.count <= 80 && s.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil }
+    private static func valid(_ s: String) -> Bool {
+        #if NW_RUST_CORE
+        return s.utf8.count <= 80 && s.withCString { nw_safe_id($0, 80) } && !s.utf8.contains(0)
+        #else
+        return !s.isEmpty && s.count <= 80 && s.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
+        #endif
+    }
     private static func storageRoot() throws -> URL {
         try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Offline", isDirectory: true)
     }
@@ -172,7 +185,11 @@ enum OfflineStore {
     static func saveDownloadedFile(_ file: URL, track: Track, origin: URL, account: String) throws {
         guard valid(track.id) else { throw URLError(.badURL) }
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        #if NW_RUST_CORE
+        guard nw_offline_size(Int64(size), 0, false) else { throw URLError(.dataLengthExceedsMaximum) }
+        #else
         guard size > 256, size <= limit else { throw URLError(.dataLengthExceedsMaximum) }
+        #endif
         let handle = try FileHandle(forReadingFrom: file); defer { try? handle.close() }
         let header = try handle.read(upToCount: 12) ?? Data()
         guard header.count >= 8, String(data: header[4..<8], encoding: .ascii) == "ftyp" else { throw URLError(.cannotDecodeContentData) }

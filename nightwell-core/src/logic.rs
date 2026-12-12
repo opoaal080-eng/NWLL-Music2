@@ -94,6 +94,12 @@ fn collection(op: u32,a:&[u64],b:&[u64],c:&[u64],x:u64,y:u64,front:bool)->Vec<u6
             added.extend(retained);
             added
         }
+        5 => {
+            let mut out:Vec<_>=b.iter().chain(a).copied().filter(|id|seen.insert(*id)).collect();
+            if seen.contains(&x){out.retain(|id|*id!=x);out.insert(0,x);}
+            out
+        }
+        6 => a.iter().copied().filter(|id|*id!=x&&seen.insert(*id)).take(200).collect(),
         _=>vec![]
     }
 }
