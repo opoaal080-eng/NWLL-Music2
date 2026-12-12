@@ -30,11 +30,15 @@ impl Draw<'_> {
             Support => {
                 self.heading("Мы на связи");
                 self.caption("Вопросы, ошибки и предложения");
+                if connected && s.is_admin && !s.loading && s.opening.is_none() && !s.writing && !s.attachment_busy {
+                    self.entry("person.crop.circle", "Мои", if !s.admin_mode {"Выбрано"} else {""}, SupportMode(false));
+                    self.entry("person.badge.key", "Администрирование", if s.admin_mode {"Выбрано"} else {""}, SupportMode(true));
+                }
                 if connected && !s.writing {
-                    self.primary("Создать обращение", Go(SupportCompose));
+                    if !s.admin_mode { self.primary("Создать обращение", Go(SupportCompose)); }
                     self.entry("arrow.clockwise", "Обновить обращения", "", RefreshSupport);
                 }
-                self.heading("Мои обращения");
+                self.heading(if s.admin_mode {"Все обращения"} else {"Мои обращения"});
                 if s.loading { self.caption("Загружаем обращения…"); }
                 if !connected { self.caption("Нет подключения к серверу"); }
                 if s.tickets.is_empty() && !s.loading { self.caption("Нет обращений"); }
@@ -77,10 +81,18 @@ impl Draw<'_> {
                 if s.opening.as_deref() == Some(id.as_str()) { self.caption("Загружаем обращение…"); }
                 let Some(ticket) = s.details.get(id) else { return; };
                 self.support_message(&ticket.subject, status_name(&ticket.status));
+                if s.is_admin && s.admin_mode && connected && !s.writing && s.opening.is_none() && !s.attachment_busy {
+                    self.entry("slider.horizontal.3", "Изменить статус", status_name(&ticket.status), SupportStatusMenu);
+                    if s.status_menu {
+                        for status in crate::support::STATUSES {
+                            self.entry(if ticket.status == status {"checkmark"} else {"circle"}, status_name(status), "", SetSupportStatus(id.clone(),status.into()));
+                        }
+                    }
+                }
                 self.heading("Переписка");
                 if let Some(messages) = &ticket.messages {
                     for message in messages {
-                        self.support_message(&message.body, if message.author_role=="admin" {"Поддержка"} else {"Ты"});
+                        self.support_message(&message.body, if message.author_role=="admin" {"Поддержка"} else if s.admin_mode {"Пользователь"} else {"Ты"});
                     }
                     if messages.is_empty() { self.caption("Сообщений пока нет"); }
                 } else { self.caption("Сообщений пока нет"); }
@@ -89,16 +101,20 @@ impl Draw<'_> {
                         self.heading("Вложения");
                         for file in attachments {
                             self.support_message(&file.name, &format!("Документ · {} КБ", file.size.div_ceil(1024)));
+                            if connected && !s.writing && !s.attachment_busy && s.opening.is_none() {
+                                self.entry("arrow.down.to.line", "Открыть файл", "", OpenSupportFile(id.clone(),file.id.clone()));
+                            }
                         }
-                        self.caption("Открытие и загрузка вложений пока не перенесены");
                     }
                 }
+                if s.attachment_busy { self.caption("Работа с вложением…"); }
                 if ticket.status == "closed" { self.caption("Обращение закрыто"); }
                 else if s.writing { self.caption("Отправляем сообщение…"); }
                 else if connected && s.opening.is_none() {
-                    self.heading("Дополнить обращение");
+                    if !s.attachment_busy { self.entry("paperclip", "Прикрепить файл", "До 10 МБ", PickSupportFile(id.clone())); }
+                    self.heading(if s.admin_mode {"Ответ пользователю"} else {"Дополнить обращение"});
                     self.support_input("Сообщение", s.replies.get(id).map_or("", String::as_str), 108.);
-                    self.primary("Отправить сообщение", ReplySupport(id.clone()));
+                    if !s.attachment_busy { self.primary("Отправить сообщение", ReplySupport(id.clone())); }
                 }
             }
             _ => {}

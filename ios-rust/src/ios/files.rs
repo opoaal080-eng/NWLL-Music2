@@ -28,6 +28,8 @@ struct Scan {
 #[derive(Default)]
 pub(super) struct Files {
     picker: Option<Owned>,
+    support_ticket: Option<String>,
+    support_preview: Option<Staging>,
     pending: Option<Receiver<Outcome>>,
     audit: Option<Receiver<Scan>>,
     cancelled: Arc<AtomicBool>,
@@ -38,6 +40,57 @@ impl Drop for Files {
     }
 }
 impl App {
+    pub(super) unsafe fn pick_support_file(&mut self, id: String) {
+        let s = &self.db.session.support;
+        if !self.connected || self.page != Page::SupportTicket(id.clone()) || s.writing || s.attachment_busy || s.opening.is_some()
+            || !s.details.get(&id).is_some_and(|t| t.status != "closed") { return; }
+        let vc: Obj = msg_send![&*self.window, rootViewController];
+        let current: Obj = msg_send![vc, presentedViewController];
+        if !current.is_null() { return; }
+        let types: Obj = msg_send![class!(NSArray),arrayWithObject:&*ns("public.item")];
+        let raw: Obj = msg_send![class!(UIDocumentPickerViewController), alloc];
+        let picker: Option<Owned> = Retained::from_raw(msg_send![raw,initWithDocumentTypes:types,inMode:0usize]);
+        let Some(picker) = picker else { self.notice = "Не удалось открыть файлы".into(); return; };
+        let _: () = msg_send![&*picker,setAllowsMultipleSelection:false];
+        let _: () = msg_send![&*picker,setDelegate:self.delegate];
+        let _: () = msg_send![vc,presentViewController:&*picker,animated:true,completion:null_mut::<AnyObject>()];
+        self.files.picker = Some(picker);
+        self.files.support_ticket = Some(id);
+    }
+    pub(super) unsafe fn open_support_file(&mut self, file: Staging) {
+        let vc: Obj = msg_send![&*self.window, rootViewController];
+        let current: Obj = msg_send![vc, presentedViewController];
+        if !current.is_null() { self.notice = "Закрой открытое окно и повтори".into(); return; }
+        let url = file_url(&file.0);
+        self.files.support_preview = Some(file);
+        self.share_item(url);
+    }
+    unsafe fn upload_support_file(&mut self, id: String, urls: Obj) {
+        use std::io::Read;
+        let s = &self.db.session.support;
+        if !self.connected || self.page != Page::SupportTicket(id.clone()) || s.writing || s.attachment_busy || !s.details.get(&id).is_some_and(|t| t.status != "closed") { return; }
+        let count: usize = msg_send![urls, count];
+        if count == 0 { return; }
+        let url: Obj = msg_send![urls,objectAtIndex:0usize];
+        let file: bool = msg_send![url, isFileURL];
+        if !file { return; }
+        let path = PathBuf::from(string(msg_send![url, path]));
+        let name = crate::support::filename(&path.file_name().unwrap_or_default().to_string_lossy());
+        let mut bytes = Vec::new();
+        if fs::File::open(&path).and_then(|f| f.take(crate::support::MAX_ATTACHMENT as u64 + 1).read_to_end(&mut bytes)).is_err()
+            || bytes.is_empty() || bytes.len() > crate::support::MAX_ATTACHMENT {
+            self.notice = "Не удалось прочитать файл или он больше 10 МБ".into();
+            self.draw();
+            return;
+        }
+        let boundary = format!("Nightwell-{}", uuid());
+        if let Some(body) = crate::support::multipart(&boundary, &name, &bytes) {
+            self.db.session.support.attachment_busy = true;
+            let request = Request::new(Job::SupportUpload(id), Value::Null);
+            network::send_payload(self, request, 0, Some((&format!("multipart/form-data; boundary={boundary}"), &body)));
+            self.draw();
+        }
+    }
     pub(super) unsafe fn pick_files(&mut self) {
         if self.account.is_empty() || self.db.session.imports.active() {
             return;
@@ -59,6 +112,7 @@ impl App {
         let _: () = msg_send![&*picker,setAllowsMultipleSelection:true];
         let _: () = msg_send![&*picker,setDelegate:self.delegate];
         let _: () = msg_send![vc,presentViewController:&*picker,animated:true,completion:null_mut::<AnyObject>()];
+        self.files.support_ticket = None;
         self.files.picker = Some(picker)
     }
     pub(super) fn audit_audio(&mut self) {
@@ -167,7 +221,8 @@ pub(super) extern "C" fn cancelled(_: &AnyObject, _: Sel, picker: Obj) {
             .as_ref()
             .is_some_and(|p| Retained::as_ptr(p) == picker)
         {
-            app.files.picker = None
+            app.files.picker = None;
+            app.files.support_ticket = None;
         }
     })
 }
@@ -182,6 +237,10 @@ pub(super) extern "C" fn picked(_: &AnyObject, _: Sel, picker: Obj, urls: Obj) {
             return;
         }
         app.files.picker = None;
+        if let Some(ticket) = app.files.support_ticket.take() {
+            app.upload_support_file(ticket, urls);
+            return;
+        }
         let count: usize = msg_send![urls, count];
         if count == 0 || app.account.is_empty() {
             return;

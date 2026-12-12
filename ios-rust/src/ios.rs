@@ -679,6 +679,10 @@ impl App {
             return false;
         }
         let job = request.job;
+        if status != 401 && matches!(&job, Job::SupportList(true) | Job::SupportDetail(true, _) | Job::SupportReply(true, _) | Job::SupportStatus(_))
+            && (!self.db.session.support.is_admin || !self.db.session.support.admin_mode) {
+            return false;
+        }
         if matches!(job, Job::Me | Job::Auth(_) | Job::Register | Job::Logout) {
             self.busy = false
         }
@@ -745,13 +749,14 @@ impl App {
         }
         match &job {
             Job::Artists(_) => self.db.session.syncing_artists = false,
-            Job::SupportList => self.db.session.support.loading = false,
-            Job::SupportDetail(id) => {
+            Job::SupportList(_) => self.db.session.support.loading = false,
+            Job::SupportDetail(_, id) => {
                 if self.db.session.support.opening.as_ref() == Some(id) {
                     self.db.session.support.opening = None;
                 }
             }
-            Job::SupportCreate | Job::SupportReply(_) => self.db.session.support.writing = false,
+            Job::SupportCreate | Job::SupportReply(..) | Job::SupportStatus(_) => self.db.session.support.writing = false,
+            Job::SupportUpload(_) | Job::SupportDownload(..) => self.db.session.support.attachment_busy = false,
             Job::RemoveDevice(_) => self.db.session.device_removing = None,
             Job::Family => self.db.session.family_busy = false,
             Job::FamilyChange(_) if !(200..300).contains(&status) || v["ok"] == false || status == 202 => self.db.session.family_busy = false,
@@ -884,6 +889,11 @@ impl App {
                     );
                 } else if let Some(id) = v["user"]["id"].as_str().filter(|s| !s.is_empty()) {
                     self.open(id);
+                    self.db.session.support.is_admin = v["user"]["is_admin"] == true;
+                    if !self.db.session.support.is_admin && self.db.session.support.admin_mode {
+                        self.db.session.support = Default::default();
+                        if matches!(self.page, Page::SupportTicket(_) | Page::SupportCompose) { self.page = Page::Support; }
+                    }
                     self.challenge = None;
                     self.email = v["user"]["email"].as_str().unwrap_or("").into();
                     let mut body =
@@ -989,13 +999,13 @@ impl App {
                 }
             }
             Job::CreateSmart => self.get(Job::Smart),
-            Job::SupportList => {
+            Job::SupportList(_) => {
                 if let Ok(rows) = serde_json::from_value::<crate::support::TicketList>(v) {
                     self.db.session.support.tickets = rows.tickets.into_iter().filter(|t| !t.id.is_empty()).collect();
                 } else { self.notice = "Не удалось прочитать список обращений".into(); }
                 return self.page == Page::Support;
             }
-            Job::SupportDetail(id) => {
+            Job::SupportDetail(_, id) => {
                 if let Some(ticket) = crate::support::detail(v, &id) {
                     self.db.session.support.details.insert(id.clone(), ticket);
                 } else { self.notice = "Не удалось прочитать обращение".into(); }
@@ -1010,24 +1020,42 @@ impl App {
                     s.category = 0;
                     s.choose_category = false;
                     s.loading = true;
-                    self.get(Job::SupportList);
+                    self.get(Job::SupportList(false));
                     if self.page == Page::SupportCompose {
                         // Replace compose rather than putting it behind the new ticket.
                         self.page = Page::SupportTicket(id.clone());
                         self.offset = 0;
                         self.db.session.support.opening = Some(id.clone());
-                        self.get(Job::SupportDetail(id));
+                        self.get(Job::SupportDetail(false, id));
                     }
                     self.notice = "Обращение отправлено".into();
                 } else { self.notice = "Сервер не вернул номер обращения. Обнови список перед повтором".into(); }
             }
-            Job::SupportReply(id) => {
+            Job::SupportReply(admin, id) => {
                 self.db.session.support.replies.remove(&id);
                 self.db.session.support.opening = Some(id.clone());
                 self.db.session.support.loading = true;
-                self.get(Job::SupportDetail(id));
-                self.get(Job::SupportList);
+                self.get(Job::SupportDetail(admin, id));
+                self.get(Job::SupportList(admin));
                 self.notice = "Сообщение отправлено".into();
+            }
+            Job::SupportStatus(id) => {
+                self.db.session.support.opening = Some(id.clone());
+                self.db.session.support.loading = true;
+                self.get(Job::SupportDetail(true, id));
+                self.get(Job::SupportList(true));
+                self.notice = "Статус изменён".into();
+            }
+            Job::SupportUpload(id) => {
+                self.db.session.support.opening = Some(id.clone());
+                self.get(Job::SupportDetail(self.db.session.support.admin_mode, id));
+                self.notice = "Файл прикреплён".into();
+            }
+            Job::SupportDownload(id, _, _) => {
+                if self.page == Page::SupportTicket(id) {
+                    if let Some(file) = effect { self.open_support_file(file); }
+                    else { self.notice = "Не удалось открыть вложение".into(); }
+                }
             }
             Job::Devices => {
                 self.db.session.devices = v;

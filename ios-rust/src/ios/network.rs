@@ -85,6 +85,9 @@ unsafe fn read_response(
     (status, value, retry)
 }
 pub unsafe fn send(app: &App, request: Request, attempt: u8) {
+    send_payload(app, request, attempt, None)
+}
+pub(super) unsafe fn send_payload(app: &App, request: Request, attempt: u8, payload: Option<(&str, &[u8])>) {
     let url: Obj = msg_send![class!(NSURL),URLWithString:&*ns(&request.path)];
     if url.is_null() {
         let _ = app.tx.send(Reply {
@@ -102,7 +105,7 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
     let r: Obj = msg_send![class!(NSMutableURLRequest),requestWithURL:url];
     let _: () = msg_send![r,setHTTPMethod:&*ns(request.method)];
     let _: () = msg_send![r,setCachePolicy:1usize];
-    let _: () = msg_send![r,setTimeoutInterval:if matches!(request.job,Job::Download(_)|Job::Effects(..)){90f64}else{15f64}];
+    let _: () = msg_send![r,setTimeoutInterval:if matches!(request.job,Job::Download(_)|Job::Effects(..)|Job::SupportUpload(_)|Job::SupportDownload(..)){90f64}else{15f64}];
     let header = |name: &str, value: &str| {
         if !value.is_empty() {
             let _: () = msg_send![r,setValue:&*ns(value),forHTTPHeaderField:&*ns(name)];
@@ -116,9 +119,14 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
         let _: () = msg_send![r,setHTTPShouldHandleCookies:false];
     }
     if request.method != "GET" {
-        header("Content-Type", "application/json");
         header("X-CSRF-Token", &app.csrf);
-        let data = NSData::with_bytes(request.body.to_string().as_bytes());
+        let data = if let Some((mime, bytes)) = payload {
+            header("Content-Type", mime);
+            NSData::with_bytes(bytes)
+        } else {
+            header("Content-Type", "application/json");
+            NSData::with_bytes(request.body.to_string().as_bytes())
+        };
         let _: () = msg_send![r,setHTTPBody:&*data];
     }
     let dest = match &request.job {
@@ -126,20 +134,29 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
         Job::Cover(id) => Some(cover(&app.dir, id)),
         Job::Effects(_, key) => Some(std::env::temp_dir().join(format!("nw-eq-{key}.m4a"))),
         Job::Download(id) => Some(audio(&app.dir, id)),
+        Job::SupportDownload(_, _, name) => Some(std::env::temp_dir().join(format!("nw-support-{}-{}", uuid(), crate::support::filename(name)))),
         _ => None,
     };
     let epoch = app.epoch;
     let tx: Sender<Reply> = app.tx.clone();
     // NSURLSession owns the temporary file only until this block returns.
     let callback = RcBlock::new(move |file: Obj, response: Obj, error: Obj| {
-        let (status, value, retry_after) = read_response(file, response, error, dest.as_deref());
+        let attachment = matches!(request.job, Job::SupportDownload(..));
+        let (status, value, retry_after) = if attachment && error.is_null() && !response.is_null() && !file.is_null() && msg_send![response, statusCode] == 200isize {
+            let path = PathBuf::from(string(msg_send![file, path]));
+            let saved = dest.as_ref().is_some_and(|target| {
+                fs::metadata(&path).is_ok_and(|m| m.len() <= crate::support::MAX_ATTACHMENT as u64)
+                    && fs::copy(&path, target).is_ok()
+            });
+            if saved { (200, json!({"ok":true}), 0.) } else { (-1, json!({"error":"Не удалось сохранить вложение до 10 МБ"}), 0.) }
+        } else { read_response(file, response, error, if attachment { None } else { dest.as_deref() }) };
         let request = Request {
             job: request.job.clone(),
             path: request.path.clone(),
             method: request.method,
             body: Value::Null,
         };
-        let effect = if matches!(request.job, Job::Effects(..)) && status == 200 {
+        let effect = if matches!(request.job, Job::Effects(..) | Job::SupportDownload(..)) && status == 200 {
             dest.clone()
                 .filter(|p| p.is_file())
                 .map(crate::offline::Staging)

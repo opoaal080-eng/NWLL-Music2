@@ -161,19 +161,59 @@ impl App {
             self.db.session.browse.rhythm = None;
         }
         match action {
+            SupportMode(admin) => {
+                let s = &mut self.db.session.support;
+                if self.connected && self.page == Page::Support && s.is_admin && s.admin_mode != admin && !s.loading && s.opening.is_none() && !s.writing && !s.attachment_busy {
+                    s.admin_mode = admin;
+                    s.tickets.clear();
+                    s.details.clear();
+                    s.replies.clear();
+                    s.status_menu = false;
+                    s.loading = true;
+                    self.offset = 0;
+                    self.get(Job::SupportList(admin));
+                }
+            }
+            SupportStatusMenu => {
+                let s = &mut self.db.session.support;
+                if matches!(self.page, Page::SupportTicket(_)) && s.admin_mode && s.is_admin && !s.writing && !s.attachment_busy {
+                    s.status_menu = !s.status_menu;
+                }
+            }
+            SetSupportStatus(id, status) => {
+                let s = &mut self.db.session.support;
+                if self.connected && self.page == Page::SupportTicket(id.clone()) && s.is_admin && s.admin_mode && s.opening.is_none() && !s.writing && !s.attachment_busy && s.details.contains_key(&id) && crate::support::STATUSES.contains(&status.as_str()) {
+                    s.writing = true;
+                    s.status_menu = false;
+                    self.send(Job::SupportStatus(id), json!({"status":status}));
+                }
+            }
+            PickSupportFile(id) => self.pick_support_file(id),
+            OpenSupportFile(id, attachment) => {
+                let s = &mut self.db.session.support;
+                if self.connected && self.page == Page::SupportTicket(id.clone()) && !s.writing && !s.attachment_busy && s.opening.is_none() {
+                    if let Some(file) = s.details.get(&id).and_then(|t| t.attachments.as_ref()).and_then(|a| a.iter().find(|f| f.id == attachment)) {
+                        if file.size <= crate::support::MAX_ATTACHMENT as u64 {
+                            let name = crate::support::filename(&file.name);
+                            s.attachment_busy = true;
+                            self.get(Job::SupportDownload(id, attachment, name));
+                        } else { self.notice = "Файл больше 10 МБ".into(); }
+                    }
+                }
+            }
             RefreshSupport => {
                 if self.connected && !self.db.session.support.writing {
                     match &self.page {
                         Page::Support => {
                             if !self.db.session.support.loading {
                                 self.db.session.support.loading = true;
-                                self.get(Job::SupportList);
+                                self.get(Job::SupportList(self.db.session.support.admin_mode));
                             }
                         }
                         Page::SupportTicket(id) => {
                             let id = id.clone();
                             self.db.session.support.opening = Some(id.clone());
-                            self.get(Job::SupportDetail(id));
+                            self.get(Job::SupportDetail(self.db.session.support.admin_mode, id));
                         }
                         _ => {}
                     }
@@ -192,7 +232,7 @@ impl App {
             }
             SendSupport => {
                 let s = &mut self.db.session.support;
-                if self.page == Page::SupportCompose && self.connected && !s.writing {
+                if self.page == Page::SupportCompose && self.connected && !s.writing && !s.admin_mode {
                     if let Some(body) = crate::support::create_body(&s.subject, &s.body, s.category) {
                         s.writing = true;
                         self.send(Job::SupportCreate, body);
@@ -202,10 +242,11 @@ impl App {
             ReplySupport(id) => {
                 let s = &mut self.db.session.support;
                 if self.page == Page::SupportTicket(id.clone()) && self.connected && !s.writing && s.opening.is_none()
-                    && s.details.get(&id).is_some_and(|t| t.status != "closed") {
+                    && !s.attachment_busy && (!s.admin_mode || s.is_admin) && s.details.get(&id).is_some_and(|t| t.status != "closed") {
                     if let Some(body) = s.replies.get(&id).and_then(|v| crate::support::reply_body(v)) {
                         s.writing = true;
-                        self.send(Job::SupportReply(id), body);
+                        let admin = s.admin_mode;
+                        self.send(Job::SupportReply(admin, id), body);
                     } else { self.notice = "Введи сообщение до 10000 символов".into(); }
                 }
             }
@@ -459,7 +500,8 @@ impl App {
             Share(id) => self.share(&id),
             ThemeChoice(choice) => self.db.theme = choice,
             Back => {
-                if matches!(self.page, Page::SupportCompose | Page::SupportTicket(_)) && self.db.session.support.writing { return; }
+                if matches!(self.page, Page::SupportCompose | Page::SupportTicket(_)) && (self.db.session.support.writing || self.db.session.support.attachment_busy) { return; }
+                if matches!(self.page, Page::SupportTicket(_)) { self.db.session.support.status_menu = false; }
                 if self.page == Page::Devices {
                     self.db.session.device_confirmation = None;
                     self.db.session.family_confirmation = None;
@@ -701,12 +743,12 @@ impl App {
                         Page::Support => {
                             if !self.db.session.support.loading {
                                 self.db.session.support.loading = true;
-                                self.get(Job::SupportList);
+                                self.get(Job::SupportList(self.db.session.support.admin_mode));
                             }
                         }
                         Page::SupportTicket(id) => {
                             self.db.session.support.opening = Some(id.clone());
-                            self.get(Job::SupportDetail(id.clone()));
+                            self.get(Job::SupportDetail(self.db.session.support.admin_mode, id.clone()));
                         }
                         Page::Devices => {
                             self.get(Job::Devices);
