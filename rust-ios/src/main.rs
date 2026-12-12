@@ -43,7 +43,7 @@ fn App() -> Element {
     let mut lyrics = use_signal(|| None::<Lyrics>);
     let mut show_lyrics = use_signal(|| false);
 
-    let mut refresh = move || {
+    let refresh = move || {
         let client=api.read().clone();
         spawn(async move {
             let client=match client {Ok(v)=>v,Err(e)=>{notice.set(e);return;}};
@@ -206,7 +206,7 @@ fn App() -> Element {
             if show_lyrics(){
                 div{class:"panel lyrics",button{onclick:move |_|show_lyrics.set(false),"Закрыть текст"}
                     if let Some(l)=lyrics(){
-                        if let Some(lines)=l.lines{for line in lines{p{"{line.text}"}}}else{p{"{l.plain.unwrap_or_default()}"}}
+                        if let Some(lines)=l.lines{for line in lines{p{"{line.text}"}}}else{p{"{l.plain.as_deref().unwrap_or_default()}"}}
                     }else{p{class:"muted","Текст загружается или недоступен"}}
                 }
             }
