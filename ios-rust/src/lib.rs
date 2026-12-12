@@ -13,5 +13,6 @@ pub mod personal;
 pub mod playback;
 pub mod replacement;
 pub mod search;
+pub mod support;
 pub mod ui;
 pub mod wave;

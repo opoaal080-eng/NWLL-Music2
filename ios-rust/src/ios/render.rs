@@ -498,6 +498,10 @@ impl App {
                     if center && self.page.is_player() && size == 13. {
                         let _: () = msg_send![v,setNumberOfLines:2isize];
                     }
+                    if matches!(self.page, Page::Support | Page::SupportCompose | Page::SupportTicket(_)) && !center && f[3] >= 32. {
+                        let _: () = msg_send![v,setNumberOfLines:0isize];
+                        let _: () = msg_send![v,setLineBreakMode:0isize];
+                    }
                     let _: () = msg_send![v,setText:&*ns(&s)];
                     if marquee && !UIAccessibilityIsReduceMotionEnabled().as_bool() {
                         let size: NSSize = msg_send![v, intrinsicContentSize];
@@ -577,6 +581,17 @@ impl App {
                         let _: () = msg_send![b,addGestureRecognizer:&*hold];
                     }
                     self.buttons.push(action)
+                }
+                Item::Input(_, text, _) if matches!(self.page, Page::SupportCompose | Page::SupportTicket(_)) && f[3] >= 80. => {
+                    let v = add(parent, msg_send![class!(UITextView), new], f);
+                    let _: () = msg_send![v,setBackgroundColor:color(0)];
+                    let _: () = msg_send![v,setTextColor:color(0xffffffff)];
+                    let _: () = msg_send![v,setTintColor:color(0xffffffff)];
+                    let _: () = msg_send![v,setFont:rounded(16.,0.12)];
+                    let _: () = msg_send![v,setText:&*ns(&text)];
+                    let _: () = msg_send![v,setEditable:true];
+                    let _: () = msg_send![v,setScrollEnabled:true];
+                    self.inputs.push(v);
                 }
                 Item::Input(hint, text, secret) => {
                     let v = add(parent, msg_send![class!(UITextField), new], f);

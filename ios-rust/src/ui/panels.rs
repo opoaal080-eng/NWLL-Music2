@@ -353,6 +353,7 @@ impl Draw<'_> {
         self.y = y + 256.;
         self.entry("person.2", "Устройства и семья", "", Go(Devices));
         self.entry("chart.bar", "Music Identity", "", Go(Identity));
+        self.entry("bubble.left.and.bubble.right", "Поддержка", "", Go(Support));
         if !self.m.busy {
             self.entry(
                 "rectangle.portrait.and.arrow.right",

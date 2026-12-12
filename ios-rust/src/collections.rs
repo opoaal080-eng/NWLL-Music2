@@ -154,6 +154,7 @@ pub struct SessionData {
     pub device_confirmation: Option<String>,
     pub device_removing: Option<String>,
     pub family: serde_json::Value,
+    pub support: crate::support::Session,
     pub family_busy: bool,
     pub family_confirmation: Option<crate::api::FamilyAction>,
     pub family_invite: Option<String>,

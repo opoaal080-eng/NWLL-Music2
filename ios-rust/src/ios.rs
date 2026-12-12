@@ -745,6 +745,13 @@ impl App {
         }
         match &job {
             Job::Artists(_) => self.db.session.syncing_artists = false,
+            Job::SupportList => self.db.session.support.loading = false,
+            Job::SupportDetail(id) => {
+                if self.db.session.support.opening.as_ref() == Some(id) {
+                    self.db.session.support.opening = None;
+                }
+            }
+            Job::SupportCreate | Job::SupportReply(_) => self.db.session.support.writing = false,
             Job::RemoveDevice(_) => self.db.session.device_removing = None,
             Job::Family => self.db.session.family_busy = false,
             Job::FamilyChange(_) if !(200..300).contains(&status) || v["ok"] == false || status == 202 => self.db.session.family_busy = false,
@@ -982,6 +989,46 @@ impl App {
                 }
             }
             Job::CreateSmart => self.get(Job::Smart),
+            Job::SupportList => {
+                if let Ok(rows) = serde_json::from_value::<crate::support::TicketList>(v) {
+                    self.db.session.support.tickets = rows.tickets.into_iter().filter(|t| !t.id.is_empty()).collect();
+                } else { self.notice = "Не удалось прочитать список обращений".into(); }
+                return self.page == Page::Support;
+            }
+            Job::SupportDetail(id) => {
+                if let Some(ticket) = crate::support::detail(v, &id) {
+                    self.db.session.support.details.insert(id.clone(), ticket);
+                } else { self.notice = "Не удалось прочитать обращение".into(); }
+                return self.page == Page::SupportTicket(id);
+            }
+            Job::SupportCreate => {
+                if let Some(id) = v["id"].as_str().filter(|id| !id.is_empty()) {
+                    let id = id.to_owned();
+                    let s = &mut self.db.session.support;
+                    s.subject.clear();
+                    s.body.clear();
+                    s.category = 0;
+                    s.choose_category = false;
+                    s.loading = true;
+                    self.get(Job::SupportList);
+                    if self.page == Page::SupportCompose {
+                        // Replace compose rather than putting it behind the new ticket.
+                        self.page = Page::SupportTicket(id.clone());
+                        self.offset = 0;
+                        self.db.session.support.opening = Some(id.clone());
+                        self.get(Job::SupportDetail(id));
+                    }
+                    self.notice = "Обращение отправлено".into();
+                } else { self.notice = "Сервер не вернул номер обращения. Обнови список перед повтором".into(); }
+            }
+            Job::SupportReply(id) => {
+                self.db.session.support.replies.remove(&id);
+                self.db.session.support.opening = Some(id.clone());
+                self.db.session.support.loading = true;
+                self.get(Job::SupportDetail(id));
+                self.get(Job::SupportList);
+                self.notice = "Сообщение отправлено".into();
+            }
             Job::Devices => {
                 self.db.session.devices = v;
                 if self.db.session.device_confirmation.as_ref().is_some_and(|id| !self.db.session.devices["devices"].as_array().is_some_and(|rows| rows.iter().any(|d| crate::api::removable_device(d) == Some(id.as_str())))) {

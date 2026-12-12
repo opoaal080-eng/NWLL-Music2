@@ -124,8 +124,26 @@ impl App {
             json!({"account_id":self.account,"changes":changes}),
         )
     }
+    unsafe fn capture_support_draft(&mut self) {
+        if self.db.session.support.writing { return; }
+        match &self.page {
+            Page::SupportCompose if self.inputs.len() >= 2 => {
+                let subject = self.input(0);
+                let body = self.input(1);
+                self.db.session.support.subject = subject;
+                self.db.session.support.body = body;
+            }
+            Page::SupportTicket(id) if !self.inputs.is_empty() => {
+                let id = id.clone();
+                let body = self.input(0);
+                self.db.session.support.replies.insert(id, body);
+            }
+            _ => {}
+        }
+    }
     pub(super) unsafe fn act(&mut self, action: Action) {
         self.notice.clear();
+        self.capture_support_draft();
         if let Some(c) = &self.db.session.replacement.pending {
             use crate::replacement::Target;
             if match (&action, &c.target) {
@@ -143,6 +161,54 @@ impl App {
             self.db.session.browse.rhythm = None;
         }
         match action {
+            RefreshSupport => {
+                if self.connected && !self.db.session.support.writing {
+                    match &self.page {
+                        Page::Support => {
+                            if !self.db.session.support.loading {
+                                self.db.session.support.loading = true;
+                                self.get(Job::SupportList);
+                            }
+                        }
+                        Page::SupportTicket(id) => {
+                            let id = id.clone();
+                            self.db.session.support.opening = Some(id.clone());
+                            self.get(Job::SupportDetail(id));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            SupportCategories => {
+                if self.page == Page::SupportCompose && !self.db.session.support.writing {
+                    self.db.session.support.choose_category = !self.db.session.support.choose_category;
+                }
+            }
+            SupportCategory(i) => {
+                if self.page == Page::SupportCompose && !self.db.session.support.writing && i < crate::support::CATEGORIES.len() {
+                    self.db.session.support.category = i;
+                    self.db.session.support.choose_category = false;
+                }
+            }
+            SendSupport => {
+                let s = &mut self.db.session.support;
+                if self.page == Page::SupportCompose && self.connected && !s.writing {
+                    if let Some(body) = crate::support::create_body(&s.subject, &s.body, s.category) {
+                        s.writing = true;
+                        self.send(Job::SupportCreate, body);
+                    } else { self.notice = "Укажи тему (4–200) и описание (5–10000 символов)".into(); }
+                }
+            }
+            ReplySupport(id) => {
+                let s = &mut self.db.session.support;
+                if self.page == Page::SupportTicket(id.clone()) && self.connected && !s.writing && s.opening.is_none()
+                    && s.details.get(&id).is_some_and(|t| t.status != "closed") {
+                    if let Some(body) = s.replies.get(&id).and_then(|v| crate::support::reply_body(v)) {
+                        s.writing = true;
+                        self.send(Job::SupportReply(id), body);
+                    } else { self.notice = "Введи сообщение до 10000 символов".into(); }
+                }
+            }
             FamilyTask(action) => {
                 if self.connected && self.page == Page::Devices && !self.db.session.family_busy
                     && action.allowed(&self.db.session.family) {
@@ -393,6 +459,7 @@ impl App {
             Share(id) => self.share(&id),
             ThemeChoice(choice) => self.db.theme = choice,
             Back => {
+                if matches!(self.page, Page::SupportCompose | Page::SupportTicket(_)) && self.db.session.support.writing { return; }
                 if self.page == Page::Devices {
                     self.db.session.device_confirmation = None;
                     self.db.session.family_confirmation = None;
@@ -580,6 +647,7 @@ impl App {
                 }
             }
             Go(page) => {
+                if matches!(&page, Page::Support | Page::SupportCompose | Page::SupportTicket(_)) && self.db.session.support.writing { return; }
                 if let Page::Sound(id) | Page::Moments(id) = &page {
                     let duration = if self.db.queue.current() == Some(id) {
                         self.duration()
@@ -630,6 +698,16 @@ impl App {
                         Page::Artist(name) => self.get(Job::Artist(name.clone())),
                         Page::Daily => self.act(RefreshDaily),
                         Page::Account => self.get(Job::Profile),
+                        Page::Support => {
+                            if !self.db.session.support.loading {
+                                self.db.session.support.loading = true;
+                                self.get(Job::SupportList);
+                            }
+                        }
+                        Page::SupportTicket(id) => {
+                            self.db.session.support.opening = Some(id.clone());
+                            self.get(Job::SupportDetail(id.clone()));
+                        }
                         Page::Devices => {
                             self.get(Job::Devices);
                             self.get(Job::Family)

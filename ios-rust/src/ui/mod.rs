@@ -35,6 +35,9 @@ pub enum Page {
     Playback,
     About,
     Devices,
+    Support,
+    SupportCompose,
+    SupportTicket(String),
     Identity,
     Stories(usize),
     StoryPicker,
@@ -59,6 +62,9 @@ impl Page {
                 self,
                 Account
                     | Devices
+                    | Support
+                    | SupportCompose
+                    | SupportTicket(_)
                     | Identity
                     | Stories(_)
                     | StoryPicker
@@ -96,6 +102,11 @@ pub enum Action {
     ConfirmFamily(crate::api::FamilyAction),
     CancelFamily,
     ShareFamilyInvite,
+    RefreshSupport,
+    SupportCategories,
+    SupportCategory(usize),
+    SendSupport,
+    ReplySupport(String),
     Quality(usize),
     Mark(String),
     PlayMoment(String, u64),
@@ -211,6 +222,7 @@ mod player;
 mod replacement;
 pub use player::page_stride;
 mod screens;
+mod support;
 
 // All geometry is in iOS points. The scroll view and persistent chrome
 // have independent coordinate spaces and hit targets.
@@ -431,6 +443,9 @@ impl Draw<'_> {
                 Add(_) => "В плейлист",
                 Account => "Профиль",
                 Devices => "Устройства и семья",
+                Support => "Поддержка",
+                SupportCompose => "Новое обращение",
+                SupportTicket(_) => "Обращение",
                 Identity | Stories(_) => "Music Identity",
                 StoryPicker => "Выбрать карточки",
                 Daily => "Подборки",
