@@ -111,6 +111,15 @@ typedef struct NWDownloadRow {
 } NWDownloadRow;
 size_t nw_download_plan(const NWDownloadRow *rows, size_t count, size_t active, size_t parallel, double now, size_t *out, size_t capacity);
 
+void *nw_nwz_open(const char *path, size_t *length);
+void nw_nwz_close(void *reader);
+bool nw_nwz_range(void *reader, size_t offset, size_t count, uint8_t *out);
+bool nw_together_code(const uint8_t *bytes, size_t count);
+double nw_together_position(double position, double server, double updated, bool playing);
+bool nw_together_seek(double local, double expected);
+double nw_sleep_duration(int64_t minutes);
+int64_t nw_sleep_remaining(double seconds);
+
 #ifdef __cplusplus
 }
 #endif

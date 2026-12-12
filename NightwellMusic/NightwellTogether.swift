@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import UIKit
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 // Mirrors the existing Nightwell "together" room protocol used by Windows.
 struct TogetherMember: Decodable {
@@ -76,9 +79,14 @@ enum TogetherRhythm {
         } else {
             candidate = value
         }
+        #if NW_RUST_CORE
+        let codeBytes = Array(candidate.utf8)
+        guard codeBytes.withUnsafeBufferPointer({ nw_together_code($0.baseAddress, $0.count) }) else { return nil }
+        #else
         guard candidate.count == 24,
               candidate.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
         else { return nil }
+        #endif
         return candidate
     }
 
@@ -163,10 +171,14 @@ enum TogetherRhythm {
         status = "Участников: \(next.members.count)"
         guard let track = next.track else { return }
 
+        #if NW_RUST_CORE
+        let positionMS = nw_together_position(next.position_ms, next.server_time_ms, next.updated_at_ms, next.playing)
+        #else
         let base = next.position_ms.isFinite ? min(86_400_000, max(0, next.position_ms)) : 0
         let difference = next.server_time_ms - next.updated_at_ms
         let elapsed = next.playing && difference.isFinite ? min(86_400_000, max(0, difference)) : 0
         let positionMS = min(86_400_000, base + elapsed)
+        #endif
         let expectedSeconds = positionMS / 1000.0
         if store.clock.id != track.id {
             var allTracks = next.queue
@@ -183,7 +195,12 @@ enum TogetherRhythm {
             if next.playing { NativePlayer.shared.play() }
         } else {
             // Do not seek on small fluctuations: constant seeking causes stutters.
-            if abs(store.clock.position - expectedSeconds) > 1.5 {
+            #if NW_RUST_CORE
+            let needsSeek = nw_together_seek(store.clock.position, expectedSeconds)
+            #else
+            let needsSeek = abs(store.clock.position - expectedSeconds) > 1.5
+            #endif
+            if needsSeek {
                 NativePlayer.shared.seek(expectedSeconds)
             }
             if next.playing && !store.clock.playing {

@@ -119,14 +119,13 @@ enum LockScreenArtworkCache {
 // All state changes and AVPlayer commands run on the main thread.
 enum PlaybackSleepTimer {
     static func deadline(minutes: Int, now: Date = Date()) -> Date? {
-        guard (1...180).contains(minutes) else { return nil }
-        return now.addingTimeInterval(Double(minutes) * 60)
+        let seconds = nw_sleep_duration(Int64(minutes))
+        guard seconds > 0 else { return nil }
+        return now.addingTimeInterval(seconds)
     }
     static func remaining(_ deadline: Date?, now: Date = Date()) -> Int {
         guard let deadline else { return 0 }
-        let seconds = deadline.timeIntervalSince(now)
-        guard seconds.isFinite else { return 0 }
-        return Int(max(0, min(10800, ceil(seconds))))
+        return Int(nw_sleep_remaining(deadline.timeIntervalSince(now)))
     }
 }
 

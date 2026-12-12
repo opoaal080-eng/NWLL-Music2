@@ -4,6 +4,9 @@ import CryptoKit
 import AVFoundation
 import UniformTypeIdentifiers
 import ObjectiveC
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 // NWZ1: fixed 256 KiB chunks, a bounded index, independent codecs and SHA256
 // per chunk. All sizes are little endian. No transcoding or PCM conversion.
@@ -67,6 +70,36 @@ enum NWZ {
         return length
     }
 
+    #if NW_RUST_CORE
+    // AVFoundation's serial loader queue owns the native reader. The Rust
+    // implementation preserves the NWZ1 format and verifies every chunk.
+    final class Reader {
+        let length: Int
+        private let core: UnsafeMutableRawPointer
+        init(_ url: URL) throws {
+            var length = 0
+            guard let pointer = url.path.withCString({ nw_nwz_open($0, &length) }) else { throw NWZ.invalid }
+            self.core = pointer
+            self.length = length
+        }
+        deinit { nw_nwz_close(core) }
+        func chunk(_ i: Int) throws -> Data {
+            guard i >= 0, i < (length + NWZ.block - 1) / NWZ.block else { throw NWZ.invalid }
+            let offset = i * NWZ.block
+            return try range(offset, count: min(NWZ.block, length - offset))
+        }
+        func range(_ offset: Int, count: Int) throws -> Data {
+            guard offset >= 0, offset <= length, count >= 0, count <= length - offset else { throw NWZ.invalid }
+            if count == 0 { return Data() }
+            var result = Data(count: count)
+            let success = result.withUnsafeMutableBytes { bytes in
+                nw_nwz_range(core, offset, count, bytes.bindMemory(to: UInt8.self).baseAddress)
+            }
+            guard success else { throw NWZ.invalid }
+            return result
+        }
+    }
+    #else
     final class Reader {
         private struct Entry { let offset: UInt64; let size: Int; let codec: Int; let digest: Data }
         let length: Int
@@ -125,6 +158,8 @@ enum NWZ {
             return result
         }
     }
+
+    #endif
 
     // AVAudioFile has no resource-loader API. Only EQ and legacy envelope
     // analysis use this protected transient compatibility file, off the UI thread.

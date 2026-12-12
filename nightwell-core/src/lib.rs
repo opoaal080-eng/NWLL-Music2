@@ -1,3 +1,5 @@
+mod session;
+mod nwz;
 mod network;
 mod text;
 mod lyrics;
