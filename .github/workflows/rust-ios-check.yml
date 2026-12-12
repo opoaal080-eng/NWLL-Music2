@@ -1,0 +1,27 @@
+name: Rust iOS checks
+on:
+  push:
+    branches: ['rust/local-first-ios']
+    paths: ['rust-ios/**', '.github/workflows/rust-ios-check.yml']
+  workflow_dispatch:
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust-ios
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --lib --no-default-features
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: rust-ios
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - run: cargo check --target aarch64-apple-ios --features mobile
