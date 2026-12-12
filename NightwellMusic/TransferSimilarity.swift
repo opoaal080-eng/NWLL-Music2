@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 /// Shared, deterministic metadata features used by retrieval, rules and the trained ranker.
 /// Titles are identities, not semantic descriptions: related meanings are not matches.
@@ -68,6 +71,10 @@ enum TransferText {
         return Set((0..<(chars.count - 2)).map { String(chars[$0...($0 + 2)]) })
     }
     static func similarity(_ left: String, _ right: String) -> Double {
+        #if NW_RUST_CORE
+        if left == right { return left.isEmpty ? 0 : 1 }
+        return RustTextLogic.compare(left, right, mode: 0)
+        #else
         if left == right { return left.isEmpty ? 0 : 1 }
         let a = Array(left.prefix(180)), b = Array(right.prefix(180))
         guard !a.isEmpty, !b.isEmpty else { return 0 }
@@ -81,6 +88,7 @@ enum TransferText {
             before = previous; previous = row
         }
         return max(0, 1 - Double(previous[b.count]) / Double(max(a.count, b.count)))
+        #endif
     }
     static func tokenSimilarity(_ left: String, _ right: String) -> Double {
         let a = left.split(separator: " ").map(String.init), b = right.split(separator: " ").map(String.init)
@@ -91,9 +99,13 @@ enum TransferText {
         return min(recall(a,b), recall(b,a))
     }
     static func dice(_ a: String, _ b: String) -> Double {
+        #if NW_RUST_CORE
+        return RustTextLogic.compare(compact(a), compact(b), mode: 1)
+        #else
         let x = grams(a), y = grams(b)
         guard !x.isEmpty, !y.isEmpty else { return 0 }
         return 2 * Double(x.intersection(y).count) / Double(x.count + y.count)
+        #endif
     }
     struct Title: Sendable {
         let core: String

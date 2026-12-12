@@ -1,5 +1,8 @@
 import SwiftUI
 import UIKit
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 /// Timing is line-based for legacy LRC lyrics. Word emphasis is interpolated
 /// across each line, and therefore never claims word-level source timing.
@@ -19,6 +22,10 @@ struct NightwellKineticLyricLine: View, Equatable {
         guard let words = timedWords, !words.isEmpty,
               words.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines) ==
                 text.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        #if NW_RUST_CORE
+        let times = words.map { $0.seconds ?? .nan }
+        guard times.withUnsafeBufferPointer({ nw_lyrics_validate($0.baseAddress, $0.count, start, end) }) else { return nil }
+        #else
         var previous = -1.0
         for word in words {
             guard let time = word.seconds, time.isFinite,
@@ -26,6 +33,7 @@ struct NightwellKineticLyricLine: View, Equatable {
                   time >= previous else { return nil }
             previous = time
         }
+        #endif
         return words
     }
 
@@ -50,13 +58,21 @@ struct NightwellKineticLyricLine: View, Equatable {
     private var highlightedWord: Int {
         guard active, enabled else { return -1 }
         if let exactWords {
+            #if NW_RUST_CORE
+            let times = exactWords.map { $0.seconds ?? .infinity }
+            return Int(times.withUnsafeBufferPointer { nw_lyrics_active($0.baseAddress, $0.count, position) })
+            #else
             return exactWords.lastIndex { ($0.seconds ?? .infinity) <= position } ?? -1
+            #endif
         }
         let segments = pieces
         guard !segments.isEmpty else { return -1 }
         // Legacy LRC only has a timestamp per line: this is a weighted
         // estimate, not a claim of precise word synchronization.
         let weights = segments.map(Self.weight)
+        #if NW_RUST_CORE
+        return Int(weights.withUnsafeBufferPointer { nw_lyrics_estimated($0.baseAddress, $0.count, start, end, position) })
+        #else
         let sum = weights.reduce(0, +)
         let interval = max(0.3, end - start)
         let singingWindow = min(interval, max(1.1, Double(segments.count) * 1.45))
@@ -67,6 +83,7 @@ struct NightwellKineticLyricLine: View, Equatable {
             if fraction < accumulated { return index }
         }
         return segments.count - 1
+        #endif
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {

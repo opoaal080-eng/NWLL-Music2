@@ -30,13 +30,48 @@ enum NightwellSearch {
             wantedCore = TransferText.compact(title.core)
         }
         private static func completeWords(_ query: [String], in fields: [String]) -> Bool {
+        #if NW_RUST_CORE
+            return RustTextLogic.completeWords(query, fields: fields)
+        #else
             guard let last = query.last, !fields.isEmpty else { return false }
             let available = Set(fields)
             if query.allSatisfy(available.contains) { return true }
             return last.count >= 2 && query.dropLast().allSatisfy(available.contains)
                 && fields.contains { $0.hasPrefix(last) }
+        #endif
         }
         func score(title rawTitle: String, artist rawArtist: String) -> Int {
+        #if NW_RUST_CORE
+            guard !compact.isEmpty else { return 0 }
+            let name = TransferText.key(rawTitle), artist = TransferText.key(rawArtist)
+            let n = TransferText.compact(name), a = TransferText.compact(artist)
+            let fields = (name + " " + artist).split(separator: " ").map(String.init)
+            let literalCoverage = Self.completeWords(tokens, in: fields)
+            let phoneticCoverage = literalCoverage || Self.completeWords(phoneticTokens, in: fields.map(TransferText.phonetic))
+            let layoutMatch = !correctedLayout.isEmpty && (correctedLayout == n || correctedLayout == a || correctedLayout == n+a || correctedLayout == a+n)
+            guard phoneticCoverage || layoutMatch else { return 0 }
+            if compact == n || compact == a+n || compact == n+a { return 10_000 }
+            let relaxedName = n.replacingOccurrences(of: "э", with: "е").replacingOccurrences(of: "ё", with: "е")
+            if relaxed == relaxedName { return 9600 }
+            let cleaned = TransferText.title(rawTitle)
+            let core = TransferText.compact(cleaned.core)
+            let mismatch = !cleaned.versions.symmetricDifference(title.versions).subtracting(["remaster"]).isEmpty
+            let detailMismatch = !title.detail.isEmpty && (cleaned.detail.isEmpty || TransferText.similarity(title.detail, cleaned.detail) < 0.92)
+            var transliterated = false
+            if compact.count >= 4, hasCyrillic != NightwellSearch.cyrillic(rawTitle) {
+                let t = NightwellSearch.latinKey(rawTitle), p = NightwellSearch.latinKey(rawArtist)
+                transliterated = !phonetic.isEmpty && (phonetic == t || phonetic == p+t || phonetic == t+p)
+            }
+            // Normalization/credit parsing stays with Foundation for identical
+            // Unicode behavior. Rust evaluates the ordered scoring rules.
+            let combined = name + " " + artist
+            return Int(nw_search_score(
+                wantedCore == core || wantedCore == a+core || wantedCore == core+a,
+                !correctedLayout.isEmpty && correctedLayout == n,
+                compact == a, !tokens.isEmpty && tokens.allSatisfy { combined.contains($0) },
+                n.hasPrefix(compact), n.contains(compact) || a.contains(compact),
+                transliterated, mismatch, detailMismatch))
+        #else
             guard !compact.isEmpty else { return 0 }
             let name = TransferText.key(rawTitle), artist = TransferText.key(rawArtist)
             let n = TransferText.compact(name), a = TransferText.compact(artist)
@@ -85,6 +120,7 @@ enum NightwellSearch {
             // No approximate similarity against a single field: every word
             // must match. Allow only the unfinished last word as a prefix.
             return max(1, 6200 - versionPenalty)
+        #endif
         }
     }
 

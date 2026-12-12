@@ -90,6 +90,13 @@ typedef struct NWListeningRow {
 size_t nw_listening_rank(const NWListeningRow *rows, size_t count, double start, bool has_start, double now, NWListeningRow *out, size_t capacity);
 bool nw_moment_valid(double start, double end);
 
+double nw_text_compare(uint32_t mode, const uint64_t *a, size_t na, const uint64_t *b, size_t nb);
+bool nw_search_complete_words(const char *query, const char *fields);
+int64_t nw_search_score(bool core, bool layout, bool artist, bool all_words, bool prefix, bool contains, bool translit, bool version, bool detail);
+bool nw_lyrics_validate(const double *times, size_t n, double start, double end);
+int64_t nw_lyrics_active(const double *times, size_t n, double position);
+int64_t nw_lyrics_estimated(const double *weights, size_t n, double start, double end, double position);
+
 #ifdef __cplusplus
 }
 #endif

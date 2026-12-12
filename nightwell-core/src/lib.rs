@@ -1,3 +1,5 @@
+mod text;
+mod lyrics;
 mod history;
 mod neural;
 mod neural_weights;
