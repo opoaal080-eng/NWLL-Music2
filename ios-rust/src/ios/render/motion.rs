@@ -10,6 +10,8 @@ pub(super) struct Carousel {
     current: usize,
     origin: String,
     mini: bool,
+    mini_pages: Vec<Obj>,
+    mini_size: (f64,f64),
 }
 impl Carousel {
     pub unsafe fn moving(&self) -> bool {
@@ -21,8 +23,22 @@ impl Carousel {
         let touching: bool = msg_send![self.view, isTracking];
         dragging || coasting || touching
     }
+    unsafe fn update_mini(&self) {
+        if !self.mini || self.view.is_null() || self.mini_pages.is_empty(){return;}
+        let offset:NSPoint=msg_send![self.view,contentOffset];
+        let reduced=UIAccessibilityIsReduceMotionEnabled().as_bool();
+        let (w,h)=self.mini_size;
+        let _:()=msg_send![class!(CATransaction),begin];
+        let _:()=msg_send![class!(CATransaction),setDisableActions:true];
+        for (i,&page) in self.mini_pages.iter().enumerate(){
+            let (alpha,dx)=ui::mini_transition(i,offset.x,self.stride,reduced);
+            let _:()=msg_send![page,setAlpha:alpha];
+            let _:()=msg_send![page,setFrame:rect([dx,0.,w,h])];
+        }
+        let _:()=msg_send![class!(CATransaction),commit];
+    }
     pub unsafe fn appear(&self) {
-        if !self.view.is_null() {
+        if !self.view.is_null() && !self.mini {
             animation(layer(self.view), "opacity", 0.76, 1., 0.17, false)
         }
     }
@@ -49,6 +65,9 @@ pub(crate) extern "C" fn page_tap(_: &AnyObject, _: Sel, g: Obj) {
         a.act(Action::Go(Page::Full));
         a.draw()
     })
+}
+pub(crate) extern "C" fn scrolled(_: &AnyObject, _: Sel, v: Obj) {
+    with_app(|a| unsafe { if a.controls.carousel.view==v {a.controls.carousel.update_mini();} });
 }
 pub(crate) extern "C" fn released(sender: &AnyObject, selector: Sel, v: Obj, decelerating: Bool) {
     if !decelerating.as_bool() {
@@ -98,7 +117,9 @@ impl App {
         let stride = ui::page_stride(width, mini);
         // Keep the trailing gutter outside the visible artwork when at rest.
         let (host, frame) = if mini {
-            (parent, f)
+            let clip=add(parent,msg_send![class!(UIView),new],f);
+            let _:()=msg_send![clip,setClipsToBounds:true];
+            (clip,[0.,0.,width,height])
         } else {
             let clip = add(parent, msg_send![class!(UIView), new], f);
             let _: () = msg_send![clip,setClipsToBounds:true];
@@ -115,14 +136,21 @@ impl App {
         let _: () = msg_send![v,setContentSize:NSSize::new(stride*pages.len() as f64,height)];
         let current = q.index;
         let origin = id.to_owned();
+        let mut mini_pages=Vec::new();
         for (page, &index) in pages.iter().enumerate() {
             let x = page as f64 * stride;
             let track = self.db.queue.ids[index].clone();
             if mini {
+                // Visual pages remain in the same slot. The transparent pager
+                // above them handles gestures and native settling only.
+                let page_host=add(host,msg_send![class!(UIView),new],[0.,0.,width,height]);
+                let _:()=msg_send![page_host,setUserInteractionEnabled:false];
+                let _:()=msg_send![page_host,setAlpha:if index==current{1f64}else{0f64}];
+                mini_pages.push(page_host);
                 let side = if height < 60. { 34. } else { 42. };
                 self.tile(
-                    v,
-                    [x + 12., (height - side) / 2., side, side],
+                    page_host,
+                    [12., (height - side) / 2., side, side],
                     side * 0.29,
                     &track,
                     None,
@@ -132,8 +160,8 @@ impl App {
                     (title, -20., 14., 0.3, 0xffffffff),
                     (artist, 1., 12., 0., 0xffffffad),
                 ] {
-                    let frame = [x + side + 20., height / 2. + y, width - side - 26., 20.];
-                    let clip = panel(v, frame, 0., 0, 0);
+                    let frame = [side + 20., height / 2. + y, width - side - 28., 20.];
+                    let clip = panel(page_host, frame, 0., 0, 0);
                     let l = label(clip, [0., 0., frame[2], frame[3]], size, weight, color, 0);
                     let _: () = msg_send![l,setText:&*ns(&text)];
                     if index == current && !UIAccessibilityIsReduceMotionEnabled().as_bool() {
@@ -160,6 +188,8 @@ impl App {
             }
         }
         if mini {
+            let _:()=msg_send![host,bringSubviewToFront:v];
+            let _:()=msg_send![v,setBackgroundColor:color(0)];
             let raw: Obj = msg_send![class!(UITapGestureRecognizer), alloc];
             let tap: Owned = Retained::from_raw(
                 msg_send![raw,initWithTarget:self.delegate,action:sel!(pageTap:)],
@@ -179,7 +209,10 @@ impl App {
             current,
             origin,
             mini,
+            mini_pages,
+            mini_size:(width,height),
         };
+        self.controls.carousel.update_mini();
         let _: () = msg_send![v,setDelegate:self.delegate];
     }
     pub(super) unsafe fn tile(&mut self, parent: Obj, f: Frame, r: f64, id: &str, y: Option<f64>) {

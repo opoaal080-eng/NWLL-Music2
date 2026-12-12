@@ -9,6 +9,37 @@ pub fn page_stride(width: f64, mini: bool) -> f64 {
     }
 }
 
+/// Mini-player pages crossfade in place instead of moving a square cover
+/// across the narrow text viewport. Reversing the gesture reverses the fade.
+pub fn mini_transition(page: usize, offset: f64, stride: f64, reduced: bool) -> (f64,f64) {
+    if !offset.is_finite() || !stride.is_finite() || stride <= 0. {return (0.,0.);}
+    let distance = page as f64 - offset / stride;
+    let t = (1. - distance.abs()).clamp(0.,1.);
+    let alpha = t*t*(3.-2.*t);
+    let shift = if reduced {0.} else {distance.clamp(-1.,1.)*8.};
+    (alpha,shift)
+}
+#[cfg(test)]
+mod transition_tests {
+    use super::*;
+    #[test] fn mini_cover_stays_inside_slot_and_reverses() {
+        for width in [180.,250.,360.] {
+            assert_eq!(mini_transition(0,0.,width,false),(1.,0.));
+            assert_eq!(mini_transition(1,width,width,false),(1.,0.));
+            assert_eq!(mini_transition(0,width,width,false).0,0.);
+            for i in 0..=100 {
+                let x=width*i as f64/100.;
+                let (a,dx)=mini_transition(0,x,width,false);
+                let (b,dy)=mini_transition(1,x,width,false);
+                assert!((a+b-1.).abs()<1e-10);
+                assert!(12.+dx>=4. && 12.+dy>=4.);
+                assert!((a-mini_transition(1,width-x,width,false).0).abs()<1e-10);
+            }
+            assert_eq!(mini_transition(1,width/2.,width,true).1,0.);
+        }
+    }
+}
+
 impl Draw<'_> {
     pub(super) fn home(&mut self) {
         let w = self.w;

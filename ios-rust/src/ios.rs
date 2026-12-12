@@ -173,6 +173,10 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
         render::swipe as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
     builder.add_method(
+        sel!(scrollViewDidScroll:),
+        render::scrolled as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
         sel!(scrollViewDidEndDragging:willDecelerate:),
         render::released as extern "C" fn(&'static AnyObject, Sel, Obj, Bool),
     );

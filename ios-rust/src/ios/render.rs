@@ -13,7 +13,7 @@ use crate::{
     playback::{clock, fraction},
     ui::{self, Action, Frame, Item, Model, Nodes},
 };
-pub(super) use motion::{page_tap, receive_touch, released, settled};
+pub(super) use motion::{page_tap, receive_touch, released, settled, scrolled};
 pub(super) use stories::calendar;
 pub(super) use words::sync_words;
 #[link(name = "AVKit", kind = "framework")]

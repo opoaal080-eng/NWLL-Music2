@@ -264,7 +264,7 @@ mod panels;
 mod personal;
 mod player;
 mod replacement;
-pub use player::page_stride;
+pub use player::{page_stride, mini_transition};
 mod screens;
 mod support;
 mod premium;
