@@ -1,5 +1,8 @@
 import AVFoundation
 import MediaToolbox
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 /// One PCM tap for the visualizer and optional Premium sound processing.
 final class LocalAudioMeter {
@@ -15,6 +18,11 @@ final class LocalAudioMeter {
     private var rawRMS = 0.0
     private var updated = 0.0
     private var format = AudioStreamBasicDescription()
+    #if NW_RUST_CORE
+    private let meterCore = nw_meter_create()
+    deinit { nw_meter_destroy(meterCore) }
+    private var levels = [Double](repeating: 0, count: 4)
+    #else
     private var low = 0.0, dc = 0.0, sum = 0.0, bassSum = 0.0
     private var lowAlpha = 0.0, dcAlpha = 0.0
     private var midAlpha = 0.0, highAlpha = 0.0
@@ -22,6 +30,7 @@ final class LocalAudioMeter {
     private var bandSums = [Double](repeating: 0, count: 4)
     private var midFilter = 0.0, highFilter = 0.0
     private var frames = 0, window = 2205
+    #endif
     private(set) var attached = false
     private var attachmentGeneration = UUID()
     // AVFoundation can still call a retired tap while a replacement is
@@ -116,21 +125,29 @@ final class LocalAudioMeter {
         pcmLock.lock(); defer { pcmLock.unlock() }
         guard activeTap == generation else { return }
         format = description
+        #if NW_RUST_CORE
+        nw_meter_configure(meterCore, description.mSampleRate)
+        #else
         bandSums = [0,0,0,0]; midFilter = 0; highFilter = 0
+        #endif
         // The audio tap receives a decoder-provided format. Never convert an
         // invalid/huge sample rate to Int on the real-time audio thread.
         guard description.mSampleRate.isFinite,
               description.mSampleRate > 0,
               description.mSampleRate <= 384_000 else {
+            #if !NW_RUST_CORE
             window = 2205; frames = 0; low = 0; dc = 0; sum = 0; bassSum = 0
+            #endif
             return
         }
         let rate = description.mSampleRate
         room.configure(rate: rate, channels: Int(description.mChannelsPerFrame))
+        #if !NW_RUST_CORE
         window = max(1, Int(rate / 20)); frames = 0; low = 0; dc = 0; sum = 0; bassSum = 0
         lowAlpha = 1 - exp(-2 * .pi * 220 / rate); dcAlpha = 1 - exp(-2 * .pi * 30 / rate)
         midAlpha = 1 - exp(-2 * .pi * 1500 / rate)
         highAlpha = 1 - exp(-2 * .pi * 4500 / rate)
+        #endif
     }
     private func consume(_ pointer: UnsafeMutablePointer<AudioBufferList>, frames count: Int, generation: UUID) {
         // Leave the original samples untouched if another tap is being
@@ -177,6 +194,19 @@ final class LocalAudioMeter {
             }
             guard channels > 0 else { continue }
             mono /= Double(channels); power /= Double(channels)
+            #if NW_RUST_CORE
+            var snapshot = NWMeterSnapshot()
+            if nw_meter_frame(meterCore, mono, power, &snapshot), lock.try() {
+                value = snapshot.level
+                rawRMS = snapshot.rms
+                levels[0] = snapshot.voice
+                levels[1] = snapshot.bass
+                levels[2] = snapshot.mid
+                levels[3] = snapshot.treble
+                updated = ProcessInfo.processInfo.systemUptime
+                lock.unlock()
+            }
+            #else
             dc += dcAlpha * (mono - dc); low += lowAlpha * (mono - dc - low)
             midFilter += midAlpha * (mono - midFilter)
             highFilter += highAlpha * (mono - highFilter)
@@ -200,6 +230,7 @@ final class LocalAudioMeter {
                 }
                 frames = 0; sum = 0; bassSum = 0; bandSums = [0,0,0,0]
             }
+            #endif
         }
     }
     func frequencyLevels(playing: Bool) -> [Double] { lock.lock(); defer { lock.unlock() }; return playing && ProcessInfo.processInfo.systemUptime - updated < 2 ? levels : [0,0,0,0] }

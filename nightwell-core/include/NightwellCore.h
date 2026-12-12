@@ -128,6 +128,18 @@ size_t nw_envelope_finish(void *core, float *out, size_t capacity, double *fps, 
 double nw_envelope_level(const float *values, size_t n, double fps, double duration, double seconds, bool playing);
 bool nw_artwork_palette(const uint8_t *pixels, size_t count, size_t width, size_t height, double *out, size_t capacity);
 
+typedef struct NWShuffleRow { uint64_t id; size_t offset; bool same_artist, recent_artist; double noise; } NWShuffleRow;
+size_t nw_smart_shuffle(const NWShuffleRow *rows, size_t count, const uint64_t *recent, size_t history);
+typedef struct NWArtistEvidenceRow { uint64_t id, isrc; double duration; bool authoritative; } NWArtistEvidenceRow;
+int64_t nw_artist_evidence(const NWArtistEvidenceRow *rows, size_t count, uint64_t code, double duration);
+bool nw_artist_should_swap(int64_t forward, int64_t reverse, bool confirmed, bool artist_evidence);
+bool nw_payment_confirmed(bool same_account, bool premium, double expiry, double previous, double now);
+typedef struct NWMeterSnapshot { double level, rms, voice, bass, mid, treble; } NWMeterSnapshot;
+void *nw_meter_create(void);
+void nw_meter_destroy(void *core);
+void nw_meter_configure(void *core, double rate);
+bool nw_meter_frame(void *core, double mono, double power, NWMeterSnapshot *out);
+
 #ifdef __cplusplus
 }
 #endif

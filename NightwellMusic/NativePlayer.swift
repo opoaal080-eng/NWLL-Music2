@@ -725,6 +725,23 @@ final class NativePlayer {
         let recentArtists = Set(shuffleHistory.suffix(6).compactMap { id in
             tracks.first(where: { $0.id == id })?.artist.lowercased()
         })
+        #if NW_RUST_CORE
+        var tokens = RustLogicTokens()
+        let recent = tokens.tokens(recentIDs)
+        let rows = options.map { candidate -> NWShuffleRow in
+            let track = tracks[candidate]
+            let artist = track.artist.lowercased()
+            return NWShuffleRow(id: tokens.token(track.id), offset: candidate,
+                same_artist: current?.artist.lowercased() == artist,
+                recent_artist: recentArtists.contains(artist), noise: Double.random(in: 0..<2))
+        }
+        let selected = rows.withUnsafeBufferPointer { input in
+            recent.withUnsafeBufferPointer { history in
+                nw_smart_shuffle(input.baseAddress, input.count, history.baseAddress, history.count)
+            }
+        }
+        return tracks.indices.contains(selected) ? selected : options[0]
+        #else
         var best = -Double.infinity
         var selected = options[0]
         for candidate in options {
@@ -740,6 +757,7 @@ final class NativePlayer {
             if value > best { best = value; selected = candidate }
         }
         return selected
+        #endif
     }
     private var error = ""
     private var waveSettings = WaveSettings()

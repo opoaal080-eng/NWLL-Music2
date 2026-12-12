@@ -1,4 +1,7 @@
 import Foundation
+#if NW_RUST_CORE
+import NightwellCore
+#endif
 
 /// Display metadata only: preserve recording IDs and retain supplied credits unless stronger evidence corrects them.
 enum ArtistAttribution {
@@ -203,6 +206,17 @@ enum ArtistAttribution {
                               isrc: String?, duration: Double?) -> Int {
             let pair = key(presentation(title).core) + "|" + key(artist)
             let refs = (byPair[pair] ?? []).filter { $0.id != id }
+            #if NW_RUST_CORE
+            var tokens = RustLogicTokens()
+            let code = isrc?.uppercased().trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let codeID = code.isEmpty ? 0 : tokens.token(code)
+            let rows = refs.map { ref -> NWArtistEvidenceRow in
+                let other = ref.isrc?.uppercased().trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return NWArtistEvidenceRow(id: tokens.token(ref.id), isrc: other.isEmpty ? 0 : tokens.token(other),
+                    duration: ref.duration ?? 0, authoritative: ref.authoritative)
+            }
+            return Int(rows.withUnsafeBufferPointer { nw_artist_evidence($0.baseAddress, $0.count, codeID, duration ?? 0) })
+            #else
             var score = 0
             let code = isrc?.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
             for ref in refs {
@@ -218,6 +232,7 @@ enum ArtistAttribution {
             }
             if Set(refs.map(\.id)).count > 1, score >= 30 { score += 12 }
             return score
+            #endif
         }
 
         func correct(title: String, artist: String, id: String = "",
@@ -242,8 +257,12 @@ enum ArtistAttribution {
             // use the same local evidence engine, without name-specific rules.
             let confirmed = key(primary) == "fbm" && artistKey == "asteria" &&
                 Set(parts.dropFirst().map(key)).isSuperset(of: ["6arelyhuman", "kets4eki"])
+            #if NW_RUST_CORE
+            guard nw_artist_should_swap(Int64(forward), Int64(reverse), confirmed, artistEvidence) else { return nil }
+            #else
             guard confirmed || (reverse >= 50 && reverse > forward + 20) ||
                 (forward == 0 && artistEvidence) else { return nil }
+            #endif
             let song = candidate.tag.isEmpty ? primary : primary + " (" + candidate.tag + ")"
             return (song, mergedCredit(candidate.core, Array(parts.dropFirst())))
         }
