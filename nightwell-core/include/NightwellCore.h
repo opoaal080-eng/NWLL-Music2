@@ -218,6 +218,16 @@ typedef struct NWFavoriteSource { uint64_t id; size_t offset; bool has_cover; } 
 typedef struct NWFavoriteChoice { size_t primary, cover; } NWFavoriteChoice;
 size_t nw_favorite_sources(const NWFavoriteSource *rows, size_t n, const uint64_t *preferred, size_t pn, const uint64_t *allowed, size_t an, NWFavoriteChoice *out, size_t capacity);
 
+/* Typed JSON wire responses. Borrowed strings live until nw_wire_free. */
+void *nw_wire_parse(uint32_t kind, const uint8_t *bytes, size_t count);
+void nw_wire_free(void *response);
+const uint8_t *nw_wire_string(void *response, size_t field, size_t *length);
+size_t nw_wire_rows(void *response);
+const uint8_t *nw_wire_row(void *response, size_t row, size_t column, size_t *length);
+int32_t nw_wire_flag(void *response, size_t field);
+bool nw_wire_integer(void *response, size_t field, int64_t *out);
+bool nw_wire_number(void *response, size_t field, double *out);
+
 #ifdef __cplusplus
 }
 #endif

@@ -433,13 +433,22 @@ actor MusicAPI: LyricsService {
             let success = (200..<300).contains(http.statusCode)
             #endif
             guard success else {
+                #if NW_RUST_CORE
+                let payload = RustAPIResponse(data, kind: 0)
+                let message = payload?.string(0)
+                let code = payload?.string(1)
+                #else
                 let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                 let message = payload?["error"] as? String ?? payload?["detail"] as? String
+                let code = payload?["code"] as? String
+                #endif
                 throw RequestRetry.HTTPFailure(status: http.statusCode,
-                    message: message ?? "Сервер недоступен. Повтори попытку.",
-                    code: payload?["code"] as? String)
+                    message: message ?? "Сервер недоступен. Повтори попытку.", code: code)
             }
             if data.isEmpty, method != "GET", let empty = OK(ok: true) as? T { return empty }
+            #if NW_RUST_CORE
+            if let decoded: T = RustAPIResponse.decode(T.self, data: data) { return decoded }
+            #endif
             return try JSONDecoder().decode(T.self, from: data)
         }
     }
