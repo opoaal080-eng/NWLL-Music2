@@ -28,6 +28,28 @@ private struct TogetherRoomResponse: Decodable {
 
 enum TogetherRhythm {
     static func diverse(_ tracks: [Track], excluding: Set<String> = [], limit: Int = 5) -> [Track] {
+        #if NW_RUST_CORE
+        guard limit > 0 else { return [] }
+        var tokens = RustLogicTokens()
+        let excluded = tokens.tokens(Array(excluding))
+        let rows = tracks.enumerated().map { entry -> NWTogetherRow in
+            let track = entry.element
+            let artist = RecommendationOrder.key(track.artist)
+            return NWTogetherRow(id: tokens.token(track.id),
+                artist: artist.isEmpty ? 0 : tokens.token(artist),
+                offset: entry.offset, invalid: track.id.isEmpty || track.id.hasPrefix("local_"))
+        }
+        var result = [Int](repeating: 0, count: min(limit, rows.count))
+        let count = rows.withUnsafeBufferPointer { input in
+            excluded.withUnsafeBufferPointer { skip in
+                result.withUnsafeMutableBufferPointer { output in
+                    nw_together_diverse(input.baseAddress, input.count, skip.baseAddress, skip.count,
+                        output.baseAddress, output.count)
+                }
+            }
+        }
+        return result.prefix(count).map { tracks[$0] }
+        #else
         var seen = excluding
         let available = tracks.filter {
             !$0.id.isEmpty && !$0.id.hasPrefix("local_") && seen.insert($0.id).inserted
@@ -40,13 +62,27 @@ enum TogetherRhythm {
             else { rest.append(track) }
         }
         return Array((first + rest).prefix(max(0, limit)))
+        #endif
     }
 
     static func seedArtists(_ tracks: [Track]) -> [String] {
+        #if NW_RUST_CORE
+        let names = tracks.reversed().map(\.artist).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var tokens = RustLogicTokens()
+        let ids = names.map { name in name.isEmpty ? 0 : tokens.token(RecommendationOrder.key(name)) }
+        var out = [Int](repeating: 0, count: min(5, names.count))
+        let count = ids.withUnsafeBufferPointer { input in
+            out.withUnsafeMutableBufferPointer { output in
+                nw_together_seeds(input.baseAddress, input.count, output.baseAddress, output.count)
+            }
+        }
+        return out.prefix(count).map { names[$0] }
+        #else
         var seen = Set<String>()
         return Array(tracks.reversed().map(\.artist)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert(RecommendationOrder.key($0)).inserted }.prefix(5))
+        #endif
     }
 }
 

@@ -190,6 +190,17 @@ bool nw_catalog_refresh_lyrics(bool current, int64_t revision, int64_t old);
 bool nw_catalog_visibility_due(bool force, double now, double last);
 bool nw_checkpoint_accept(double position, double latest, double saved, double now);
 
+void *nw_offline_scan(const char *root, bool all_accounts, size_t *count);
+const char *nw_offline_scan_path(void *list, size_t index);
+void nw_offline_scan_free(void *list);
+uint8_t *nw_offline_metadata(const char *path, size_t *count);
+void nw_offline_metadata_free(uint8_t *bytes, size_t count);
+bool nw_offline_copy(const char *source, const char *staging, int64_t expected);
+bool nw_offline_remove(const char *directory, const char *id);
+typedef struct NWTogetherRow { uint64_t id, artist; size_t offset; bool invalid; } NWTogetherRow;
+size_t nw_together_diverse(const NWTogetherRow *rows, size_t count, const uint64_t *skip, size_t skip_count, size_t *out, size_t capacity);
+size_t nw_together_seeds(const uint64_t *ids, size_t count, size_t *out, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

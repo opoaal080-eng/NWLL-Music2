@@ -25,7 +25,12 @@ enum OfflineStore {
         if let hit = metadataSizes[meta.path], hit.bytes == size, hit.changed == attrs.contentModificationDate {
             return hit.expected
         }
-        let expected = (try? Data(contentsOf: meta))
+        #if NW_RUST_CORE
+        let rawMetadata = RustOfflineFiles.metadata(meta)
+        #else
+        let rawMetadata = try? Data(contentsOf: meta)
+        #endif
+        let expected = rawMetadata
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             .flatMap { ($0["offline_bytes"] as? NSNumber)?.intValue }
         metadataSizes[meta.path] = (size, attrs.contentModificationDate, expected)
@@ -101,6 +106,25 @@ enum OfflineStore {
     }
     private static func allTracks() throws -> (tracks: [[String: Any]], damaged: [[String: Any]]) {
         let root = try storageRoot()
+        #if NW_RUST_CORE
+        var tracks: [[String: Any]] = [], damaged: [[String: Any]] = []
+        let files = RustOfflineFiles.scan(root, allAccounts: true)
+        for file in files {
+            guard let data = RustOfflineFiles.metadata(file),
+                  var item = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let id = item["id"] as? String, valid(id) else { continue }
+            let dir = file.deletingLastPathComponent()
+            lock.lock()
+            let available = storedAudio(dir.appendingPathComponent(id + ".m4a"),
+                expectedBytes: (item["offline_bytes"] as? NSNumber)?.intValue) != nil
+            lock.unlock()
+            if available {
+                item["_offline"] = true
+                item["_offline_account"] = "local_" + dir.lastPathComponent
+                tracks.append(item)
+            } else { damaged.append(item) }
+        }
+        #else
         guard let dirs = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return ([], []) }
         var tracks: [[String: Any]] = [], damaged: [[String: Any]] = []
         for dir in dirs where dir.lastPathComponent.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil {
@@ -127,6 +151,7 @@ enum OfflineStore {
                 }
             }
         }
+        #endif
         return (tracks, damaged)
     }
     private static func directory(_ origin: URL, _ account: String) throws -> URL {
@@ -199,7 +224,11 @@ enum OfflineStore {
         let metadata = try JSONSerialization.data(withJSONObject: item)
         let staging = dir.appendingPathComponent("." + UUID().uuidString + ".m4a")
         defer { try? FileManager.default.removeItem(at: staging) }
+        #if NW_RUST_CORE
+        guard RustOfflineFiles.copy(file, to: staging, expected: size) else { throw URLError(.cannotWriteToFile) }
+        #else
         try FileManager.default.copyItem(at: file, to: staging)
+        #endif
         guard inspectAudio(staging) else { throw URLError(.cannotDecodeContentData) }
         // Store the original M4A without any additional compression.
         lock.lock(); defer { lock.unlock() }
@@ -236,23 +265,38 @@ enum OfflineStore {
         let account = body["account"] as? String ?? "device"
         let dir = try directory(origin, account)
         if op == "list" {
+            #if NW_RUST_CORE
+            let files = RustOfflineFiles.scan(dir, allAccounts: false)
+            let tracks = files.compactMap { file -> [String: Any]? in
+                guard let data = RustOfflineFiles.metadata(file),
+                      let item = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let id = item["id"] as? String,
+                      audio(origin: origin, account: account, id: id) != nil else { return nil }
+                return item
+            }
+            #else
             let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
             let tracks = files.filter { $0.pathExtension == "json" }.compactMap { file -> [String: Any]? in
                 guard let data = try? Data(contentsOf: file), let item = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let id = item["id"] as? String, audio(origin: origin, account: account, id: id) != nil else { return nil }; return item
             }
+            #endif
             return ["tracks": tracks]
         }
         guard let id = body["id"] as? String, valid(id) else { throw URLError(.badURL) }
         let target = dir.appendingPathComponent(id + ".m4a"), meta = dir.appendingPathComponent(id + ".json")
         if op == "remove" {
-            try? FileManager.default.removeItem(at: meta)
-            metadataSizes.removeValue(forKey: meta.path)
-            try? FileManager.default.removeItem(at: target)
             let archive = target.deletingPathExtension().appendingPathExtension("nwz")
+            #if NW_RUST_CORE
+            guard RustOfflineFiles.remove(dir, id: id) else { throw URLError(.cannotRemoveFile) }
+            #else
+            try? FileManager.default.removeItem(at: meta)
+            try? FileManager.default.removeItem(at: target)
             try? FileManager.default.removeItem(at: archive)
-            archiveValidation.removeValue(forKey: archive.path)
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(id + ".cover-original-v2.jpg"))
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(id + ".cover.jpg"))
+            #endif
+            metadataSizes.removeValue(forKey: meta.path)
+            archiveValidation.removeValue(forKey: archive.path)
             validated.removeValue(forKey: target.path)
             return ["ok": true]
         }
