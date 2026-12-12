@@ -429,6 +429,7 @@ impl Draw<'_> {
             Support | SupportCompose | SupportTicket(_) => return self.support(),
             Premium => return self.premium(),
             Together => return self.together(),
+            Transfer => return self.transfer(),
             Identity => return self.identity(),
             Stories(i) => return self.stories(*i),
             StoryPicker => return self.story_picker(),

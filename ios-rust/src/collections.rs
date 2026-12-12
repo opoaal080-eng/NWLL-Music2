@@ -158,6 +158,7 @@ pub struct SessionData {
     pub premium: crate::premium::Session,
     pub live: crate::live::Session,
     pub together: crate::together::Session,
+    pub transfer: crate::transfer::Session,
     pub family_busy: bool,
     pub family_confirmation: Option<crate::api::FamilyAction>,
     pub family_invite: Option<String>,

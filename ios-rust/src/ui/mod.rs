@@ -38,6 +38,7 @@ pub enum Page {
     Support,
     Premium,
     Together,
+    Transfer,
     SupportCompose,
     SupportTicket(String),
     Identity,
@@ -67,6 +68,7 @@ impl Page {
                     | Support
                     | Premium
                     | Together
+                    | Transfer
                     | SupportCompose
                     | SupportTicket(_)
                     | Identity
@@ -115,6 +117,12 @@ pub enum Action {
     TogetherCommand(crate::together::Command),
     TogetherAdd(String),
     TogetherSettings(bool),
+    TransferMode(crate::transfer::Mode),
+    TransferNeural,
+    TransferStart,
+    TransferCancel,
+    TransferSave,
+    TransferReset,
     TogetherRhythmMenu,
     TogetherTastePreview,
     TogetherTasteToggle(String),
@@ -257,6 +265,7 @@ mod screens;
 mod support;
 mod premium;
 mod together;
+mod transfer;
 
 // All geometry is in iOS points. The scroll view and persistent chrome
 // have independent coordinate spaces and hit targets.
@@ -480,6 +489,7 @@ impl Draw<'_> {
                 Support => "Поддержка",
                 Premium => "Nightwell Premium",
                 Together => "Слушать вместе",
+                Transfer => "Перенос плейлистов",
                 SupportCompose => "Новое обращение",
                 SupportTicket(_) => "Обращение",
                 Identity | Stories(_) => "Music Identity",

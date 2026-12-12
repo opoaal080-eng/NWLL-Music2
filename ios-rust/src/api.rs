@@ -132,6 +132,8 @@ pub enum Job {
     TogetherLeave(String),
     TogetherRhythm(String,String),
     TogetherBatchAdd(String),
+    TransferCatalog(u64),
+    TransferCommit(u64),
 
     Statistics,
     Access,
@@ -228,6 +230,8 @@ impl Request {
             TogetherLeave(code) => ("POST",format!("together/rooms/{}/leave",encode(code))),
             TogetherRhythm(_,query) => ("GET",format!("wave?{query}")),
             TogetherBatchAdd(code) => ("POST",format!("together/rooms/{}/queue",encode(code))),
+            TransferCatalog(_) => ("GET","v2/transfer/catalog".into()),
+            TransferCommit(_) => ("POST","v2/transfer/commit".into()),
             Access => ("GET", "account/access".into()),
             Rename(id) => ("PATCH", format!("playlists/{}", encode(id))),
             DeleteList(id) => ("DELETE", format!("playlists/{}", encode(id))),

@@ -351,6 +351,7 @@ impl Draw<'_> {
         self.center(f, "Сохранить ник", 15., 0.3, WHITE);
         self.tap(f, SaveNickname, "Сохранить ник");
         self.y = y + 256.;
+        self.entry("square.and.arrow.down", "Перенос плейлистов", "", Go(Transfer));
         self.entry("person.2.wave.2", "Слушать вместе", "", Go(Together));
         self.entry("person.2", "Устройства и семья", "", Go(Devices));
         self.entry("chart.bar", "Music Identity", "", Go(Identity));

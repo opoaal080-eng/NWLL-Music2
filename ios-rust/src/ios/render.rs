@@ -582,7 +582,7 @@ impl App {
                     }
                     self.buttons.push(action)
                 }
-                Item::Input(_, text, _) if matches!(self.page, Page::SupportCompose | Page::SupportTicket(_)) && f[3] >= 80. => {
+                Item::Input(_, text, _) if matches!(self.page, Page::SupportCompose | Page::SupportTicket(_) | Page::Transfer) && f[3] >= 80. => {
                     let v = add(parent, msg_send![class!(UITextView), new], f);
                     let _: () = msg_send![v,setBackgroundColor:color(0)];
                     let _: () = msg_send![v,setTextColor:color(0xffffffff)];

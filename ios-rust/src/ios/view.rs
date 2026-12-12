@@ -164,6 +164,7 @@ impl App {
     pub(super) unsafe fn act(&mut self, action: Action) {
         self.notice.clear();
         self.capture_support_draft();
+        if self.page==Page::Transfer && self.inputs.len()>=2 && !self.db.session.transfer.busy && self.db.session.transfer.commit.is_none(){self.db.session.transfer.name=self.input(0);self.db.session.transfer.input=self.input(1);}
         if self.page==Page::Together && !self.inputs.is_empty() {self.db.session.together.invite=self.input(0);}
         if let Some(c) = &self.db.session.replacement.pending {
             use crate::replacement::Target;
@@ -220,6 +221,12 @@ impl App {
                     else{let paste:Obj=msg_send![class!(UIPasteboard),generalPasteboard];let _:()=msg_send![paste,setString:&*ns(&url)];self.notice="Приглашение скопировано".into();}
                 }
             }
+            TransferMode(mode)=>{if !self.db.session.transfer.busy{self.db.session.transfer.mode=mode;}},
+            TransferNeural=>{let s=&mut self.db.session.transfer;if !s.busy{s.neural=if s.initialized{!s.neural}else{false};s.initialized=true;}},
+            TransferStart=>{let s=&mut self.db.session.transfer;if !s.initialized{s.neural=true;s.initialized=true;}self.offset=0;self.transfer_start();},
+            TransferCancel=>self.transfer_cancel(),
+            TransferSave=>self.transfer_commit(),
+            TransferReset=>{if !self.db.session.transfer.busy{let serial=self.db.session.transfer.serial.wrapping_add(1);self.db.session.transfer=Default::default();self.db.session.transfer.serial=serial;self.offset=0;}},
             TogetherRhythmMenu=>{if self.db.session.together.joined(){self.db.session.together.rhythm_open=!self.db.session.together.rhythm_open;}}
             TogetherTastePreview=>self.together_taste_preview(),
             TogetherTasteToggle(id)=>{
