@@ -22,11 +22,11 @@ fn split_events_mirror_without_echo_and_recover_conflict() {
     assert!(r.observe(state, "ios"));
     assert!(state.mirror(&mut db.queue));
     assert_eq!(db.queue.current(), Some("b"));
-    assert_eq!(db.queue.position, 13.5);
+    assert_eq!(db.queue.position, 0.); // A legacy offset is never imported.
     assert!(!r.observe(state, "ios"));
-    assert!(r.write(&db.queue, "ios", true, true).is_none());
+    assert!(r.write(&db.queue, "ios", true).is_none());
     r.play();
-    let body = r.write(&db.queue, "ios", true, false).unwrap();
+    let body = r.write(&db.queue, "ios", true).unwrap();
     assert_eq!(body["revision"], 2);
     assert_eq!(body["takeover"], true);
     r.complete(409, None);
@@ -34,7 +34,7 @@ fn split_events_mirror_without_echo_and_recover_conflict() {
     assert!(!r.publishing());
     assert!(r.observe(state, "ios"));
     r.play();
-    assert!(r.write(&db.queue, "ios", true, false).is_some());
+    assert!(r.write(&db.queue, "ios", true).is_some());
     r.complete(200, Some(3));
     assert!(r.publishing());
     assert!(!r.observe(state, "ios"));
@@ -178,7 +178,7 @@ fn route_changes_follow_owner_without_echo_or_clock_reset() {
     assert!(!r.observe(&richer, "here"));
     assert_eq!(r.remote().unwrap().label(None), "iPad");
     r.changed();
-    assert!(r.write(&db.queue, "here", false, true).is_none());
+    assert!(r.write(&db.queue, "here", false).is_none());
     s.revision = 7;
     s.playing = false;
     assert!(r.observe(&s, "here"));
@@ -188,12 +188,12 @@ fn route_changes_follow_owner_without_echo_or_clock_reset() {
     assert!(r.observe(&s, "here"));
     r.play();
     assert!(r.remote().is_none());
-    let first = r.write(&db.queue, "here", true, false).unwrap();
+    let first = r.write(&db.queue, "here", true).unwrap();
     assert_eq!(first["takeover"], true);
     assert!(first.get("device_name").is_none());
-    r.changed();
+    r.output_changed();
     r.complete(200, Some(9));
-    let change = r.write(&db.queue, "here", true, false).unwrap();
+    let change = r.write(&db.queue, "here", true).unwrap();
     assert_eq!(change["takeover"], false);
 }
 
@@ -233,4 +233,61 @@ fn legacy_device_ids_use_only_matching_visible_account_entries() {
         assert!(r.observe(&s, "here"));
         assert_eq!(r.remote().unwrap().label(Some(&registry)), label);
     }
+}
+
+#[test]
+fn compact_session_sends_changes_only_and_never_serializes_queue() {
+    let mut r = Replica::default();
+    let mut db = Library::default();
+    let ids: Vec<_> = (0..10000).map(|i| format!("track-{i}")).collect();
+    db.queue.start(&ids, 8700, true);
+    let q = &mut db.queue;
+    r.observe(
+        &Snapshot::parse(json!({"compact":true,"revision":0})).unwrap(),
+        "here",
+    );
+    r.play();
+    assert_eq!(
+        r.write(q, "here", true).unwrap(),
+        json!({"revision":0,"device_id":"here","track_id":"track-8700","takeover":true,"playing":true})
+    );
+    r.complete(200, Some(1));
+    for second in 1..=600 {
+        q.position = second as f64;
+        q.shuffle = !q.shuffle;
+        r.changed();
+        assert!(r.write(q, "here", true).is_none());
+    }
+    r.changed();
+    assert_eq!(r.write(q, "here", false).unwrap()["playing"], false);
+    r.complete(200, Some(2));
+    q.select(8701);
+    r.play();
+    let next = r.write(q, "here", true).unwrap();
+    assert_eq!(next["track_id"], "track-8701");
+    assert_eq!(next.as_object().unwrap().len(), 5);
+    assert_eq!(q.ids, ids);
+}
+#[test]
+fn compact_updates_keep_local_order_and_settings() {
+    let mut db = Library::default();
+    let q = &mut db.queue;
+    q.start(&["a".into(), "b".into(), "c".into()], 0, true);
+    q.repeat = 2;
+    q.shuffle = true;
+    q.position = 18.;
+    let mut state = Snapshot::parse(
+        json!({"revision":4,"device_id":"remote","track_id":"a","playing":false,"compact":true}),
+    )
+    .unwrap();
+    assert!(!state.mirror(q));
+    assert_eq!(q.position, 18.);
+    state.track_id = "b".into();
+    assert!(state.mirror(q));
+    assert_eq!(q.ids, ["a", "b", "c"]);
+    state.track_id = "new".into();
+    assert!(state.mirror(q));
+    assert_eq!(q.ids, ["a", "b", "new", "c"]);
+    assert_eq!(q.position, 0.);
+    assert!(q.shuffle && q.wave && q.repeat == 2);
 }

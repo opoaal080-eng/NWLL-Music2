@@ -4,6 +4,7 @@ use super::*;
 use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Artwork {
+    pub(super) lighting: render::Lighting,
     slots: Vec<Slot>,
     system: Option<(String, Owned)>,
     pending: HashSet<String>,
@@ -60,6 +61,7 @@ impl Artwork {
         self.slots.truncate(n)
     }
     pub fn reset(&mut self) {
+        self.lighting.unmount();
         self.slots.clear()
     }
     pub fn bind(&mut self, view: Obj, id: &str, y: Option<f64>, side: f64) {
@@ -177,6 +179,7 @@ impl App {
         let Some((_, _, scroll)) = self.visible else {
             return;
         };
+        self.art.lighting.update(&self.dir);
         let bounds: NSRect = msg_send![scroll, bounds];
         for i in 0..self.art.slots.len() {
             let slot = &self.art.slots[i];
@@ -266,6 +269,7 @@ impl App {
         let file = cover(&self.dir, id);
         let mut valid = ok;
         if ok {
+            self.art.lighting.invalidate(id);
             self.art.cache.retain(|(key, _), _| key != id);
             for i in 0..self.art.slots.len() {
                 if self.art.slots[i].id == id {

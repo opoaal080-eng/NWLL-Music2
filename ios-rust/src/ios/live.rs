@@ -13,17 +13,13 @@ pub(super) struct Connection {
     registry_after: Option<Instant>,
     generation: u64,
     reading: bool,
-    metadata: bool,
-    fetching_after: Option<Instant>,
     pending: Option<Snapshot>,
     last_data: Option<Instant>,
     streaming: bool,
     reconnect: Option<Instant>,
     failures: u8,
     poll: Option<Instant>,
-    last_write: Option<Instant>,
     write_after: Option<Instant>,
-    remote_clock: Option<(Instant, f64)>,
     pub(super) background: bool,
     pub(super) disabled: bool,
 }
@@ -36,8 +32,10 @@ impl Connection {
     pub(super) fn changed(&mut self) {
         self.replica.changed()
     }
+    pub(super) fn output_changed(&mut self) {
+        self.replica.output_changed();
+    }
     pub(super) fn play(&mut self) {
-        self.remote_clock = None;
         self.replica.play();
     }
     unsafe fn cancel(&mut self) {
@@ -73,7 +71,7 @@ impl Connection {
             _ => 1u64 << self.failures.min(5),
         };
         self.reconnect = Some(Instant::now() + Duration::from_secs(delay));
-        self.poll = None;
+        self.poll.get_or_insert_with(Instant::now);
     }
     unsafe fn connect(&mut self, delegate: Obj, device: &str, token: &str) {
         let session=self.session.get_or_insert_with(||{
@@ -89,6 +87,7 @@ impl Connection {
         let _: () = msg_send![r,setTimeoutInterval:26f64];
         for (key, value) in [
             ("Accept", "text/event-stream"),
+            ("X-NW-Playback-Mode", "compact"),
             ("Cache-Control", "no-cache"),
             ("X-NW-Device-ID", device),
             ("X-NW-Device-Platform", "ios"),
@@ -190,7 +189,6 @@ impl App {
                     self.now_playing();
                     redraw = true
                 }
-                self.live.remote_clock = None;
                 if !s.track_id.is_empty() {
                     let new_id = self.db.queue.current() != Some(&s.track_id);
                     redraw |= s.mirror(&mut self.db.queue);
@@ -198,15 +196,11 @@ impl App {
                     if new_id && !self.db.lyrics.contains_key(&s.track_id) {
                         self.get(Job::Lyrics(s.track_id.clone()))
                     }
-                    if s.playing {
-                        self.live.remote_clock = Some((time, s.position))
-                    }
-                    if !self.live.metadata
-                        && self.live.fetching_after.is_none_or(|t| t <= time)
-                        && s.queue.iter().any(|id| !self.db.tracks.contains_key(id))
+                    if !self.db.tracks.contains_key(&s.track_id)
+                        && !self.art.checked.contains(&s.track_id)
+                        && self.art.metadata.insert(s.track_id.clone())
                     {
-                        self.live.metadata = true;
-                        self.get(Job::ReadQueue(self.live.generation));
+                        self.get(Job::Metadata(s.track_id.clone()));
                     }
                     if !redraw {
                         self.progress()
@@ -225,15 +219,6 @@ impl App {
             {
                 self.live.registry_after = Some(time + Duration::from_secs(60));
                 self.get(Job::PlaybackDevices(self.live.generation));
-            }
-        }
-        if let Some((at, pos)) = self.live.remote_clock {
-            let duration = self.duration();
-            let elapsed = at.elapsed().as_secs_f64().min(7.);
-            self.db.queue.position =
-                (pos + elapsed).min(if duration > 0. { duration } else { 86400. });
-            if !redraw {
-                self.progress()
             }
         }
         let live = &mut self.live;
@@ -259,35 +244,26 @@ impl App {
                 || self
                     .live
                     .last_data
-                    .is_some_and(|t| t.elapsed() >= Duration::from_secs(3))
-                || self.live.replica.publishing())
+                    .is_some_and(|t| t.elapsed() >= Duration::from_secs(3)))
         {
             self.live.reading = true;
-            self.live.poll = Some(time + Duration::from_secs(5));
+            self.live.poll = Some(time + Duration::from_secs(30));
             self.get(Job::ReadPlayback(generation))
         }
-        let periodic = self
-            .live
-            .last_write
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
         if !self.refill.waiting && self.live.write_after.is_none_or(|t| t <= time) {
             if let Some(body) =
                 self.live
                     .replica
-                    .write(&self.db.queue, &self.device, self.player.playing, periodic)
+                    .write(&self.db.queue, &self.device, self.player.playing)
             {
-                self.live.last_write = Some(time);
+                self.live.write_after = Some(time + Duration::from_millis(450));
                 self.send(Job::PublishPlayback(generation), body)
             }
         }
         redraw
     }
     pub(super) unsafe fn live_reply(&mut self, job: Job, status: isize, v: Value) -> bool {
-        let (Job::ReadPlayback(g)
-        | Job::PlaybackDevices(g)
-        | Job::ReadQueue(g)
-        | Job::PublishPlayback(g)) = job
-        else {
+        let (Job::ReadPlayback(g) | Job::PlaybackDevices(g) | Job::PublishPlayback(g)) = job else {
             return false;
         };
         if g != self.live.generation || !self.live_allowed() {
@@ -316,28 +292,17 @@ impl App {
                     }
                 }
             }
-            Job::ReadQueue(_) => {
-                self.live.metadata = false;
-                self.live.fetching_after = Some(Instant::now() + Duration::from_secs(8));
-                if status == 200 && !self.live.replica.publishing() {
-                    if let Ok(mut rows) = serde_json::from_value::<Vec<Track>>(v["tracks"].clone())
-                    {
-                        let wanted: HashSet<_> = self.db.queue.ids.iter().collect();
-                        rows.retain(|t| wanted.contains(&t.id));
-                        if !rows.is_empty() {
-                            self.db.merge(rows);
-                            self.dirty = true;
-                            return true;
-                        }
-                    }
-                }
-            }
             Job::PublishPlayback(_) => {
                 let revision = v["revision"].as_u64().filter(|_| v["ok"] != false);
                 self.live.replica.complete(status, revision);
                 if !(200..300).contains(&status) || revision.is_none() {
-                    self.live.write_after = Some(Instant::now() + Duration::from_secs(3));
-                    self.live.poll = None;
+                    let retry = if status == 429 || status >= 500 {
+                        30
+                    } else {
+                        5
+                    };
+                    self.live.write_after = Some(Instant::now() + Duration::from_secs(retry));
+                    self.live.poll = Some(Instant::now() + Duration::from_secs(30));
                     if !self.live.reading {
                         self.live.reading = true;
                         self.get(Job::ReadPlayback(g));

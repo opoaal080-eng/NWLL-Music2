@@ -33,11 +33,11 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream_delivers_changed_state_on_write_signal(self):
         m = self.middleware
         _, initial = await m.read_state(scope())
-        signal = m.changed
+        signal = asyncio.Event()
         events = m.events(scope(),initial,signal)
         self.assertIn(b'"track_id":"a"',await anext(events))
         self.states[b"one"] = {"revision":2,"track_id":"c"}
-        m.notify()
+        m.notify(None)
         self.assertIn(b'"track_id":"c"',await asyncio.wait_for(anext(events),1))
         await events.aclose()
 
@@ -83,7 +83,7 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
 
         sub = request(b"one")
         _, first = await adapter.read_state(sub)
-        stream = adapter.events(sub, first, adapter.changed)
+        stream = adapter.events(sub, first, asyncio.Event())
         self.assertNotIn(b"device_name", await anext(stream))
         await publish(b"AirPods%20Pro")
         event = json.loads((await asyncio.wait_for(anext(stream), 1))[6:])
@@ -112,6 +112,92 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
                                (b"x-nw-playback-name", b"Fake")])
         await m(put, None, send)
         self.assertFalse(m.labels)
+
+    async def test_compact_write_and_stream_keep_original_auth_and_strip_queue(self):
+        requests = []
+        device = b"ios_12345678"
+        async def host(scope, receive, send):
+            self.assertEqual(scope["path"], STATE)
+            self.assertEqual(dict(scope["headers"])[b"x-csrf-token"], b"test")
+            scope.setdefault("state", {})["_nw_session"] = {"user_id": "one"}
+            if scope["method"] == "PUT":
+                body = (await receive())["body"]
+                self.assertEqual(int(dict(scope["headers"])[b"content-length"]),len(body))
+                requests.append(json.loads(body))
+                result = {"ok": True, "revision": 8}
+            else:
+                result = dict(revision=8, track_id="song", playing=True, queue=["other"]*950,
+                              device_id=device.decode(), position=45, repeat=2, shuffle=True, wave=True)
+            await send({"type":"http.response.start","status":200,"headers":[]})
+            await send({"type":"http.response.body","body":json.dumps(result).encode()})
+        m = PlaybackEvents(host)
+        sub = scope()
+        sub["headers"].extend([(b"x-csrf-token",b"test"),(b"x-nw-playback-mode",b"compact")])
+        data = json.dumps(dict(track_id="song", playing=True, revision=7, device_id=device.decode(),
+                               takeover=True)).encode()
+        put = dict(sub, method="PUT", path=STATE, headers=sub["headers"]+[
+            (b"content-type",b"application/json"),(b"content-length",str(len(data)).encode()),
+            (b"x-nw-device-id",device),(b"x-nw-playback-name",b"Phone")])
+        fragments = iter([data[:12],data[12:]])
+        async def receive():
+            part = next(fragments)
+            return {"type":"http.request","body":part,"more_body":part==data[:12]}
+        sent = []
+        async def send(message):
+            sent.append(message)
+        await m(put, receive, send)
+        self.assertEqual(requests[0]["queue"],["song"])
+        self.assertTrue(requests[0]["takeover"])
+        self.assertEqual(requests[0]["revision"],7)
+        _, initial = await m.read_state(sub)
+        expected = dict(compact=True, revision=8, device_id=device.decode(), playing=True,
+                        track_id="song",device_name="Phone",output_name="")
+        self.assertEqual(json.loads(initial),expected)
+        self.assertLess(len(initial),200)
+        await m(dict(sub, path=STATE), receive, send)
+        self.assertEqual(json.loads(sent[-1]["body"]),expected)
+        await m(dict(put, headers=put["headers"]+[(b"transfer-encoding", b"chunked")]),receive,send)
+        self.assertEqual(sent[-2]["status"],400)
+        self.assertEqual(len(requests),1)
+
+    async def test_idle_heartbeats_skip_reads_and_notifications_are_scoped(self):
+        from unittest.mock import patch as override
+        m = self.middleware
+        sub = scope()
+        sub["headers"].append((b"x-nw-playback-mode",b"compact"))
+        _, first = await m.read_state(sub)
+        sub["nw.playback.owner"] = "one"
+        signal = asyncio.Event()
+        stream = m.events(sub,first,signal)
+        with override("playback_events.HEARTBEAT",0.005), override.object(m,"read_state", wraps=m.read_state) as read:
+            await anext(stream)
+            m.notify("two")
+            self.assertFalse(signal.is_set())
+            for _ in range(3):
+                self.assertEqual(await asyncio.wait_for(anext(stream),1),b": keepalive\n\n")
+            self.assertEqual(read.await_count,0)
+            m.notify("one")
+            self.assertTrue(signal.is_set())
+        await stream.aclose()
+        self.assertFalse(m.listeners)
+
+    async def test_progress_alone_does_not_emit_compact_events(self):
+        from unittest.mock import patch as override
+        m = self.middleware
+        sub = scope()
+        sub["headers"].append((b"x-nw-playback-mode",b"compact"))
+        _, first=await m.read_state(sub)
+        signal=asyncio.Event()
+        stream=m.events(sub,first,signal)
+        with override("playback_events.HEARTBEAT",0.05):
+            await anext(stream)
+            self.states[b"one"].update(revision=2,position=10,queue=["a","b"])
+            m.notify(None)
+            self.assertEqual(await asyncio.wait_for(anext(stream),1),b": keepalive\n\n")
+            self.states[b"one"].update(revision=3,playing=True)
+            m.notify(None)
+            self.assertIn(b'"playing":true',await asyncio.wait_for(anext(stream),1))
+        await stream.aclose()
 
     def test_install_checks_routes_and_idempotence(self):
         app = FastAPI()

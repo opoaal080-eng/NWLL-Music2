@@ -13,6 +13,7 @@ pub mod live;
 pub mod lyrics;
 pub mod nwz;
 pub mod offline;
+pub mod palette;
 pub mod personal;
 pub mod playback;
 pub mod portrait;

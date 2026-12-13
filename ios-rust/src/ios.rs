@@ -719,10 +719,7 @@ impl App {
         }
         if matches!(
             request.job,
-            Job::ReadPlayback(_)
-                | Job::PlaybackDevices(_)
-                | Job::ReadQueue(_)
-                | Job::PublishPlayback(_)
+            Job::ReadPlayback(_) | Job::PlaybackDevices(_) | Job::PublishPlayback(_)
         ) {
             return self.live_reply(request.job, status, v);
         }
@@ -1283,7 +1280,6 @@ impl App {
             Job::ReadPlayback(_)
             | Job::Refill(..)
             | Job::PlaybackDevices(_)
-            | Job::ReadQueue(_)
             | Job::PublishPlayback(_)
             | Job::Together(..)
             | Job::WidgetState

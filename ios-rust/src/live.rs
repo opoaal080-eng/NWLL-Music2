@@ -146,19 +146,9 @@ pub struct Snapshot {
     #[serde(default)]
     pub track_id: String,
     #[serde(default)]
-    pub queue: Vec<String>,
-    #[serde(default)]
-    pub position: f64,
-    #[serde(default)]
     pub playing: bool,
-    #[serde(default)]
-    pub repeat: u8,
-    #[serde(default)]
-    pub shuffle: bool,
-    #[serde(default)]
-    pub wave: bool,
-    #[serde(default)]
-    pub holiday_wave: bool,
+    #[serde(default, skip_serializing)]
+    pub compact: bool,
 }
 impl Snapshot {
     pub fn parse(v: Value) -> Option<Self> {
@@ -174,80 +164,48 @@ impl Snapshot {
         }
         let state: Self = serde_json::from_value(v).ok()?;
         if state.track_id.is_empty() {
-            return (state.queue.is_empty() && !state.playing).then_some(state);
+            return (!state.playing).then_some(state);
         }
-        (!state.device_id.is_empty()
-            && state.repeat <= 2
-            && (0.0..=86400.).contains(&state.position)
-            && state.queue.contains(&state.track_id)
-            && state.queue.iter().all(|id| !id.is_empty() && !local(id)))
-        .then_some(state)
+        (!state.device_id.is_empty() && !local(&state.track_id)).then_some(state)
     }
     pub fn local_state(q: &Queue, device: &str, playing: bool, revision: u64) -> Option<Self> {
         let id = q.current().filter(|id| !local(id) && !id.is_empty())?;
-        // The server accepts at most 950 IDs. Keep the playing item even in
-        // a long playlist, without shortening the actual local queue.
-        let mut queue: Vec<_> = q.ids[..q.index]
-            .iter()
-            .rev()
-            .filter(|id| !local(id))
-            .take(949)
-            .cloned()
-            .collect();
-        queue.reverse();
-        queue.extend(
-            q.ids[q.index..]
-                .iter()
-                .filter(|id| !local(id))
-                .take(950)
-                .cloned(),
-        );
-        let trim = queue.len().saturating_sub(950);
-        queue.drain(..trim);
         Some(Self {
             revision,
             device_id: device.into(),
             device_name: None,
             output_name: None,
             track_id: id.into(),
-            queue,
             playing,
-            position: if q.position.is_finite() {
-                q.position.clamp(0., 86400.)
-            } else {
-                0.
-            },
-            repeat: q.repeat.min(2),
-            shuffle: q.shuffle,
-            wave: q.wave,
-            holiday_wave: false,
+            compact: true,
         })
     }
     pub fn mirror(&self, q: &mut Queue) -> bool {
-        let Some(index) = self.queue.iter().position(|v| *v == self.track_id) else {
+        if self.track_id.is_empty() || q.current() == Some(&self.track_id) {
             return false;
-        };
-        let changed =
-            q.ids != self.queue || q.current() != Some(&self.track_id) || q.wave != self.wave;
-        let redraw = changed
-            || q.shuffle != self.shuffle
-            || q.repeat != self.repeat
-            || q.smart_shuffle
-            || q.remaining != 0;
-        if changed {
-            q.start(&self.queue, index, self.wave)
         }
-        q.position = self.position;
-        q.shuffle = self.shuffle;
-        q.smart_shuffle = false;
-        q.repeat = self.repeat;
+        // Only the selection is shared. Never replace the listener's queue,
+        // playback modes or pending manual requests with another device's.
+        q.generation = q.generation.wrapping_add(1);
+        q.index = q
+            .ids
+            .iter()
+            .position(|v| v == &self.track_id)
+            .unwrap_or_else(|| {
+                let at = q.index.saturating_add(1).min(q.ids.len());
+                q.ids.insert(at, self.track_id.clone());
+                at
+            });
+        q.position = 0.;
         q.remaining = 0;
-        q.manual.clear();
-        redraw
+        q.manual.remove(&self.track_id);
+        true
     }
 }
 #[derive(Default)]
 pub struct Replica {
+    compact: bool,
+    last: Option<(String, bool)>,
     remote: Option<RemoteDevice>,
     revision: Option<u64>,
     owner: bool,
@@ -270,6 +228,10 @@ impl Replica {
     pub fn changed(&mut self) {
         self.dirty = true
     }
+    pub fn output_changed(&mut self) {
+        self.last = None;
+        self.dirty = true;
+    }
     pub fn needs_read(&self) -> bool {
         self.refresh
     }
@@ -280,6 +242,7 @@ impl Replica {
         if self.revision.is_some_and(|r| s.revision < r) {
             return false;
         }
+        self.compact = s.compact;
         let labels = || {
             PlaybackDevice::new(
                 s.device_name.as_deref().unwrap_or_default(),
@@ -313,6 +276,7 @@ impl Replica {
         if self.claim && !self.pending {
             return false;
         }
+        self.last = None;
         self.remote = s.playing.then(|| RemoteDevice {
             id: s.device_id.clone(),
             device: labels(),
@@ -322,25 +286,29 @@ impl Replica {
         self.dirty = false;
         true
     }
-    pub fn write(
-        &mut self,
-        q: &Queue,
-        device: &str,
-        playing: bool,
-        periodic: bool,
-    ) -> Option<Value> {
-        if self.pending
-            || self.refresh
-            || !self.publishing()
-            || !(self.dirty || periodic && playing)
-        {
+    pub fn write(&mut self, q: &Queue, device: &str, playing: bool) -> Option<Value> {
+        if self.pending || self.refresh || !self.publishing() || !self.dirty {
             return None;
         }
         let snapshot = Snapshot::local_state(q, device, playing, self.revision?)?;
-        let mut v = serde_json::to_value(snapshot).ok()?;
+        let key = (snapshot.track_id.clone(), playing);
+        self.dirty = false;
+        if !self.claim && self.last.as_ref() == Some(&key) {
+            return None;
+        }
+        self.last = Some(key);
+        let mut v = serde_json::to_value(&snapshot).ok()?;
+        if !self.compact {
+            // Old live_sync validates membership. Never send the actual queue.
+            v["queue"] = serde_json::json!([snapshot.track_id]);
+            v["position"] = 0.into();
+            v["repeat"] = 0.into();
+            for key in ["shuffle", "wave", "holiday_wave"] {
+                v[key] = false.into()
+            }
+        }
         v["takeover"] = self.claim.into();
         self.pending = true;
-        self.dirty = false;
         Some(v)
     }
     pub fn complete(&mut self, status: isize, revision: Option<u64>) {
@@ -354,6 +322,7 @@ impl Replica {
                 self.claim = false
             }
         } else {
+            self.last = None;
             if status == 409 {
                 self.owner = false;
                 self.claim = false

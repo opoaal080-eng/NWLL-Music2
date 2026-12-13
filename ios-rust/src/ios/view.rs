@@ -182,18 +182,6 @@ impl App {
             self.autoplay_wave = false;
             self.db.session.browse.rhythm = None;
         }
-        if matches!(
-            action,
-            Repeat
-                | Shuffle
-                | Insert(..)
-                | Remove(..)
-                | MoveNext(..)
-                | ConfirmQueueClear
-                | SetCount(_)
-        ) {
-            self.live.changed();
-        }
         match action {
             Help(c) => self.help_action(c),
             RefreshAccess => {

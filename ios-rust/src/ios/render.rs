@@ -2,6 +2,8 @@
 //! retains its children until the next draw. Playback updates touch only the
 //! small controls and artwork slots, never the entire scroll hierarchy.
 use super::*;
+mod lighting;
+pub(super) use lighting::Lighting;
 mod menu;
 mod rows;
 mod surface;
@@ -513,33 +515,10 @@ impl App {
                 | Page::Features
                 | Page::Equalizer
         );
-        if theme == Theme::Standard && main {
-            let home = self.page == Page::Home;
-            surface::gradient(
-                parent,
-                f,
-                if home {
-                    &[0x091329ff, 0x040d21ff, 0x010919ff]
-                } else {
-                    &[0x08142bff, 0x060609ff, 0x000000ff]
-                },
-                false,
-            );
-            glow(
-                parent,
-                [-0.65 * w, -0.36 * h, w * 2.7, h * 0.72],
-                0x002f8b86,
-                9.,
-            );
-            if home {
-                glow(parent, [-w, 0.28 * h, w * 2., 0.64 * h], 0x00298165, 13.);
-                glow(
-                    parent,
-                    [0.3 * w, 0.18 * h, w * 1.6, h * 0.56],
-                    0x00267750,
-                    9.,
-                )
-            }
+        let player = self.page.is_player();
+        if theme == Theme::Standard && (main || player) {
+            let base = if player { 0x161616ff } else { 0x0e1013ff };
+            surface::gradient(parent, f, &[base, 0x060606ff, 0x000000ff], true);
         } else if theme == Theme::Standard && profile {
             surface::gradient(parent, f, &[0x292929ff, 0x070707ff, 0x000000ff], true);
             glow(parent, [-w, -h * 0.3, w * 2.2, h * 0.8], 0xffffff10, 0.);
@@ -599,9 +578,14 @@ impl App {
         } else {
             glow(parent, [-0.4 * w, -0.6 * h, w * 1.6, h], 0x41345377, 0.)
         }
-        if let Some(id) = current
-            .filter(|_| !main && !profile && (theme == Theme::Standard || self.page.is_player()))
-        {
+        if let Some(id) = current.filter(|_| {
+            !main
+                && !profile
+                && ((!player && theme == Theme::Standard)
+                    || (self.page == Page::Full
+                        && self.db.settings.immersive
+                        && theme != Theme::Terminal))
+        }) {
             let v = add(parent, msg_send![class!(UIImageView), new], f);
             let _: () = msg_send![v,setContentMode:2isize];
             let _: () = msg_send![v,setClipsToBounds:true];
@@ -618,6 +602,19 @@ impl App {
                 if ambient { 0x06041340 } else { 0x08080c99 },
                 0,
             );
+        }
+        if let Some(id) = current.filter(|_| (main || player) && theme != Theme::Terminal) {
+            use crate::palette::Placement;
+            let mode = if player {
+                Placement::Bottom
+            } else if self.page == Page::Home {
+                Placement::Perimeter
+            } else {
+                Placement::Top
+            };
+            self.art
+                .lighting
+                .mount(parent, f, mode, id, theme == Theme::Winter);
         }
         if self.page == Page::Home || theme == Theme::Winter {
             for i in 1..68 {

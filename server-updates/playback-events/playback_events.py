@@ -11,12 +11,77 @@ import unicodedata
 from collections import OrderedDict
 from urllib.parse import unquote
 
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import JSONResponse, StreamingResponse, Response
 
 STATE = "/api/playback/state"
 EVENTS = "/api/playback/events"
 MAX_BODY = 1024 * 1024
 MAX_STREAMS = 128
+HEARTBEAT = 10
+RECHECK = 60
+MODE = b"x-nw-playback-mode"
+
+
+def compact(scope):
+    return dict(scope.get("headers", ())).get(MODE) == b"compact"
+
+
+def project(value):
+    # Explicit allowlist. Metadata (including artwork) is resolved locally by ID.
+    result = {k: value[k] for k in ("revision", "track_id", "playing", "device_id",
+                                   "device_name", "output_name") if k in value}
+    result["compact"] = True
+    return result
+
+
+async def adapt_write(scope, receive):
+    """Expand only a small application/json request for the old live_sync handler.
+    Authentication, CSRF, revision and device checks still run inside app.py.
+    """
+    headers = dict(scope["headers"])
+    if (b"transfer-encoding" in headers or b"content-encoding" in headers
+            or headers.get(b"content-type", b"").split(b";", 1)[0].strip().lower() != b"application/json"):
+        raise ValueError
+    size = int(headers.get(b"content-length", b"0"))
+    if not 0 < size <= 4096:
+        raise ValueError
+    body = bytearray()
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            raise ValueError
+        body.extend(message.get("body", b""))
+        if len(body) > size:
+            raise ValueError
+        if not message.get("more_body"):
+            break
+    if len(body) != size:
+        raise ValueError
+    payload = json.loads(body)
+    if not isinstance(payload, dict) or set(payload) != {"device_id", "track_id", "playing", "revision", "takeover"}:
+        raise ValueError
+    if (type(payload["playing"]) is not bool or type(payload["takeover"]) is not bool
+            or type(payload["revision"]) is not int or payload["revision"] < 0
+            or not isinstance(payload["track_id"], str) or not payload["track_id"]
+            or not isinstance(payload["device_id"], str) or not payload["device_id"]):
+        raise ValueError
+    payload.update(queue=[payload["track_id"]], position=0, repeat=0, shuffle=False,
+                   wave=False, holiday_wave=False)
+    data = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
+    updated = [(k, v) for k, v in scope["headers"] if k != b"content-length"]
+    updated.append((b"content-length", str(len(data)).encode()))
+    inner_scope = dict(scope, headers=updated)
+    delivered = False
+
+    async def adapted():
+        nonlocal delivered
+        if not delivered:
+            delivered = True
+            return {"type":"http.request", "body":data, "more_body":False}
+        return await receive()
+
+    return inner_scope, adapted
+
 HEADERS = {"Cache-Control": "private, no-store, no-transform",
            "X-Accel-Buffering": "no"}
 
@@ -43,7 +108,7 @@ def _label(raw):
 class PlaybackEvents:
     def __init__(self, app):
         self.app = app
-        self.changed = asyncio.Event()
+        self.listeners = {}
         self.active = 0
         # Bounded, process-local, short-lived metadata only. Never cache
         # credentials, audio, queue contents or an authenticated response.
@@ -72,7 +137,7 @@ class PlaybackEvents:
         while self.labels and (len(self.labels) >= 2048 or next(iter(self.labels.values()))[0] <= now):
             self.labels.popitem(last=False)
         key = (account, device, revision)
-        self.labels[key] = (now + 90, name, output)
+        self.labels[key] = (now + 86400, name, output)
         self.labels.move_to_end(key)
 
     def attach_labels(self, scope, value):
@@ -84,10 +149,12 @@ class PlaybackEvents:
         if entry and entry[0] > time.monotonic():
             value["device_name"], value["output_name"] = entry[1:]
 
-    def notify(self):
-        previous = self.changed
-        self.changed = asyncio.Event()
-        previous.set()
+    def notify(self, account):
+        # A signal never carries data. A newly connected client may still be
+        # inside its first authenticated GET, so allow it to recheck once.
+        for signal, owner in self.listeners.items():
+            if owner is None or owner == account:
+                signal.set()
 
     async def read_state(self, original):
         # Dispatch an ordinary authenticated GET, not a direct route call.
@@ -129,36 +196,56 @@ class PlaybackEvents:
             if (not isinstance(value, dict) or type(value.get("revision")) is not int
                     or value["revision"] < 0 or value.get("ok") is False):
                 return 502, None
+            original["nw.playback.owner"] = _account(scope)
             self.attach_labels(scope, value)
+            if compact(original):
+                value = project(value)
             return 200, json.dumps(value, ensure_ascii=False, separators=(",", ":"),
                                    allow_nan=False).encode("utf-8")
         except (ValueError, TypeError, UnicodeError, asyncio.TimeoutError):
             return 503, None
 
     async def events(self, scope, initial, signal):
-        last = initial
-        heartbeat = time.monotonic()
-        yield b"data: " + initial + b"\n\n"
-        while True:
-            try:
-                await asyncio.wait_for(signal.wait(), timeout=2)
-                # Coalesce simultaneous writes and bound wakeups across accounts.
-                await asyncio.sleep(0.20)
-            except asyncio.TimeoutError:
-                pass
-            signal = self.changed
-            status, state = await self.read_state(scope)
-            if status != 200 or state is None:
-                # A revoked session, disabled device or server outage must end
-                # the stream; the client reconnects or falls back to normal GET.
-                return
-            if state != last:
-                last = state
-                heartbeat = time.monotonic()
-                yield b"data: " + state + b"\n\n"
-            elif time.monotonic() - heartbeat >= 10:
-                heartbeat = time.monotonic()
-                yield b": keepalive\n\n"
+        def signature(data):
+            if not compact(scope):
+                return data
+            # Ignore legacy players' seek, shuffle, queue and progress writes.
+            value = json.loads(data)
+            value.pop("revision", None)
+            return value
+
+        owner = scope.get("nw.playback.owner")
+        self.listeners[signal] = owner
+        last = signature(initial)
+        check_at = time.monotonic() + RECHECK
+        heartbeat_at = time.monotonic() + HEARTBEAT
+        try:
+            yield b"data: " + initial + b"\n\n"
+            while True:
+                delay = min(check_at, heartbeat_at) - time.monotonic()
+                if delay > 0:
+                    try:
+                        await asyncio.wait_for(signal.wait(), timeout=delay)
+                    except asyncio.TimeoutError:
+                        pass
+                if signal.is_set() or time.monotonic() >= check_at:
+                    if signal.is_set():
+                        await asyncio.sleep(0.15)
+                    signal.clear()
+                    status, state = await self.read_state(scope)
+                    if status != 200 or state is None or scope.get("nw.playback.owner") != owner:
+                        return
+                    check_at = time.monotonic() + RECHECK
+                    current = signature(state)
+                    if current != last:
+                        last = current
+                        heartbeat_at = time.monotonic() + HEARTBEAT
+                        yield b"data: " + state + b"\n\n"
+                if time.monotonic() >= heartbeat_at:
+                    heartbeat_at = time.monotonic() + HEARTBEAT
+                    yield b": keepalive\n\n"
+        finally:
+            self.listeners.pop(signal, None)
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -170,19 +257,35 @@ class PlaybackEvents:
                 return await JSONResponse({"error": "Playback stream busy"}, status_code=429,
                                           headers=HEADERS)(scope, receive, send)
             self.active += 1
+            signal = asyncio.Event()
+            self.listeners[signal] = None
             try:
-                signal = self.changed
                 status, state = await self.read_state(scope)
                 if status != 200 or state is None:
                     return await JSONResponse({"error": "Playback stream unavailable"},
                                               status_code=status, headers=HEADERS)(scope, receive, send)
+                self.listeners[signal] = scope.get("nw.playback.owner")
                 response = StreamingResponse(self.events(scope, state, signal),
                                              media_type="text/event-stream", headers=HEADERS)
                 await response(scope, receive, send)
             finally:
+                self.listeners.pop(signal, None)
                 self.active -= 1
             return
+        if path == STATE and method == "GET" and compact(scope):
+            status, state = await self.read_state(scope)
+            if status != 200 or state is None:
+                return await JSONResponse({"error":"Playback state unavailable"},
+                                          status_code=status, headers=HEADERS)(scope, receive, send)
+            return await Response(state, media_type="application/json",
+                                  headers=HEADERS)(scope, receive, send)
         if path == STATE and method == "PUT":
+            if compact(scope):
+                try:
+                    scope, receive = await asyncio.wait_for(adapt_write(scope, receive), timeout=5)
+                except (ValueError, RecursionError, asyncio.TimeoutError):
+                    return await JSONResponse({"error":"Invalid compact playback state"},
+                                              status_code=400, headers=HEADERS)(scope, receive, send)
             status = 0
             reply = bytearray()
 
@@ -203,7 +306,7 @@ class PlaybackEvents:
                 # Notification contains NO account data. Each subscriber must
                 # re-read their own authenticated state. Timeout also handles
                 # writes made by other workers.
-                self.notify()
+                self.notify(_account(scope))
             return
         return await self.app(scope, receive, send)
 

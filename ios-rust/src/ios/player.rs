@@ -273,7 +273,6 @@ impl App {
             self.pending_draw = true;
         }
         self.reposition(position);
-        self.live.changed();
     }
     pub(super) unsafe fn report(&mut self, skipped: bool) {
         let seconds = std::mem::take(&mut self.player.listened);
@@ -544,7 +543,9 @@ impl App {
             return false;
         }
         self.output = output;
-        self.live.changed();
+        if self.player.playing {
+            self.live.output_changed();
+        }
         self.page.is_player()
     }
     pub(super) unsafe fn run_commands(&mut self) -> bool {
