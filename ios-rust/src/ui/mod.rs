@@ -124,6 +124,8 @@ pub enum Action {
     TogetherSettings(bool),
     TransferMode(crate::transfer::Mode),
     TransferNeural,
+    TransferMethod(bool),
+    PickTransferFile,
     TransferStart,
     TransferCancel,
     TransferSave,
@@ -344,6 +346,18 @@ struct Draw<'a> {
 impl Draw<'_> {
     fn node(&mut self, f: Frame, item: Item) {
         self.n.push((f, item))
+    }
+    fn feature_segments(&mut self, options:&[(&str,bool,Action)]) {
+        let w=self.w-40.;let y=self.y;
+        self.panel([20.,y,w,40.],13.,GLASS,0);
+        let cell=(w-6.)/options.len() as f64;
+        for (i,(label,selected,action)) in options.iter().enumerate(){
+            let f=[23.+cell*i as f64,y+3.,cell,34.];
+            if *selected{self.panel(f,10.,0xffffff32,0);}
+            self.center(f,*label,if options.len()>2{12.}else{14.},0.3,if *selected{WHITE}else{SOFT});
+            self.tap(f,action.clone(),*label);
+        }
+        self.y+=49.;
     }
     fn panel(&mut self, f: Frame, r: f64, c: Color, border: Color) {
         self.node(f, Item::Panel(c, r, border))
@@ -858,6 +872,14 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
 
 /// Only the Nightwell API receives session credentials. Known public CDNs
 /// are loaded over HTTPS using an isolated session without a cookie jar.
+pub fn artist_portrait_url(raw:&str)->Option<String>{
+    use crate::api::ORIGIN;
+    let raw=raw.trim();
+    if raw.contains(['\\','@','#'])||raw.chars().any(|c|c.is_control()||c.is_whitespace()){return None;}
+    if raw.starts_with('/')&&!raw.starts_with("//"){return Some(format!("{ORIGIN}{raw}"));}
+    if raw.starts_with(&format!("{ORIGIN}/")){return Some(raw.into());}
+    cover_url(raw)
+}
 pub fn cover_url(raw: &str) -> Option<String> {
     use crate::api::ORIGIN;
     let raw = raw.trim();

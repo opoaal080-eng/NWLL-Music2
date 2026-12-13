@@ -19,9 +19,23 @@ pub fn mini_transition(page: usize, offset: f64, stride: f64, reduced: bool) -> 
     let shift = if reduced {0.} else {distance.clamp(-1.,1.)*8.};
     (alpha,shift)
 }
+/// Lay out the inline lyric between the unchanged cover and lifted metadata.
+pub fn inline_player_spacing(art_bottom:f64, original_title:f64)->(f64,f64,f64){
+    let available=(original_title-art_bottom).max(0.);
+    let height=42_f64.min(available);
+    let margin=((available-height)/2.).clamp(0.,6.);
+    (art_bottom+margin,height,art_bottom+height+2.*margin)
+}
 #[cfg(test)]
 mod transition_tests {
     use super::*;
+    #[test] fn inline_spacing_preserves_artwork_and_equal_gaps(){
+        for (bottom,title) in [(300.,396.),(420.,490.),(500.,550.)]{
+            let (y,h,t)=inline_player_spacing(bottom,title);
+            assert!((y-bottom-(t-y-h)).abs()<1e-8);
+            assert!(t<=title&&y>=bottom);
+        }
+    }
     #[test] fn mini_cover_stays_inside_slot_and_reverses() {
         for width in [180.,250.,360.] {
             assert_eq!(mini_transition(0,0.,width,false),(1.,0.));
@@ -138,6 +152,7 @@ impl Draw<'_> {
         let karaoke = *self.m.page == Karaoke;
         let lyrics = self.m.db.lyrics.get(id);
         let timed = lyrics.is_some_and(|l| !l.timed().is_empty());
+        let mut controls_start = start;
         if karaoke {
             if timed {
                 let n = if box_h >= 338. {
@@ -204,11 +219,18 @@ impl Draw<'_> {
                 );
                 self.tap(f, ClearClip, "Играть трек целиком")
             } else if inline && timed {
-                let f = [inset, y + side + 6., box_w, 54.];
+                // Keep artwork and bottom toolbar fixed. Raise only the
+                // lyric/metadata/seek/transport group, with equal clear gaps.
+                let art_bottom = y + side;
+                let (line_y, line_height, title_y) = inline_player_spacing(art_bottom, start);
+                controls_start = title_y;
+                let f = [inset, line_y, box_w, line_height];
                 self.node(f, Item::LiveLine);
                 self.tap(f, ToggleLyrics, "Текст песни")
             }
         }
+        let toolbar_y = start + details + seek + button + 3. * gap;
+        let start = controls_start;
         self.y = start;
         let (name, artist) = self.names(id);
         let tw = width - 106.;
@@ -349,7 +371,7 @@ impl Draw<'_> {
         let circle = [cx - button / 2., self.y, button, button];
         self.panel(circle, button / 2., 0xffffff32, 0xffffff36);
         self.play(circle, if compact { 21. } else { 25. }, WHITE, Toggle);
-        self.y += button + gap;
+        self.y = toolbar_y;
         let tools = [left, self.y, width, pill];
         self.panel(tools, pill / 2., GLASS, 0xffffff28);
         let mut actions = vec![(

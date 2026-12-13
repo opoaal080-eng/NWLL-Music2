@@ -9,6 +9,7 @@ pub(super) struct Artwork {
     pub metadata: HashSet<String>,
     pub checked: HashSet<String>,
     failed: HashMap<String, Instant>,
+    portrait_checked: HashMap<String, Instant>,
     cache: HashMap<(String, bool), Owned>,
 }
 struct Slot {
@@ -113,15 +114,20 @@ impl App {
             {
                 continue;
             }
+            if let Some(name) = id.strip_prefix("portrait:") {
+                self.art.paint(i,&cover(&self.dir,&id));
+                if self.connected&&self.art.pending.len()<4&&
+                    !self.art.portrait_checked.get(&id).is_some_and(|t|t.elapsed()<Duration::from_secs(30)){
+                    self.art.portrait_checked.insert(id.clone(),Instant::now());
+                    self.art.pending.insert(id.clone());
+                    self.get(Job::Portrait(name.into()));
+                }
+                continue;
+            }
             if self.art.paint(i, &cover(&self.dir, &id))
                 || !self.connected
                 || self.art.pending.len() >= 4
             {
-                continue;
-            }
-            if let Some(name) = id.strip_prefix("portrait:") {
-                self.art.pending.insert(id.clone());
-                self.get(Job::Portrait(name.into()));
                 continue;
             }
             let mut req = Request::new(Job::Cover(id.clone()), Value::Null);
@@ -138,6 +144,7 @@ impl App {
         let file = cover(&self.dir, id);
         let mut valid = ok;
         if ok {
+            if id.starts_with("portrait:"){self.art.cache.retain(|(key,_),_|key!=id);}
             for i in 0..self.art.slots.len() {
                 if self.art.slots[i].id == id {
                     valid &= self.art.paint(i, &file)

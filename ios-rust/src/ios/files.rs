@@ -29,6 +29,7 @@ struct Scan {
 pub(super) struct Files {
     picker: Option<Owned>,
     support_ticket: Option<String>,
+    transfer_picker: bool,
     support_preview: Option<Staging>,
     pending: Option<Receiver<Outcome>>,
     audit: Option<Receiver<Scan>>,
@@ -40,6 +41,19 @@ impl Drop for Files {
     }
 }
 impl App {
+    pub(super) unsafe fn pick_transfer_file(&mut self) {
+        if self.page!=Page::Transfer||self.db.session.transfer.busy||self.db.session.transfer.commit.is_some(){return;}
+        let vc:Obj=msg_send![&*self.window,rootViewController];
+        let current:Obj=msg_send![vc,presentedViewController];if !current.is_null(){return;}
+        let types:Obj=msg_send![class!(NSArray),arrayWithObject:&*ns("public.data")];
+        let raw:Obj=msg_send![class!(UIDocumentPickerViewController),alloc];
+        let picker:Option<Owned>=Retained::from_raw(msg_send![raw,initWithDocumentTypes:types,inMode:0usize]);
+        let Some(picker)=picker else{return;};
+        let _:()=msg_send![&*picker,setAllowsMultipleSelection:false];
+        let _:()=msg_send![&*picker,setDelegate:self.delegate];
+        let _:()=msg_send![vc,presentViewController:&*picker,animated:true,completion:null_mut::<AnyObject>()];
+        self.files.picker=Some(picker);self.files.support_ticket=None;self.files.transfer_picker=true;
+    }
     pub(super) unsafe fn pick_support_file(&mut self, id: String) {
         let s = &self.db.session.support;
         if !self.connected || self.page != Page::SupportTicket(id.clone()) || s.writing || s.attachment_busy || s.opening.is_some()
@@ -223,6 +237,7 @@ pub(super) extern "C" fn cancelled(_: &AnyObject, _: Sel, picker: Obj) {
         {
             app.files.picker = None;
             app.files.support_ticket = None;
+            app.files.transfer_picker = false;
         }
     })
 }
@@ -237,6 +252,30 @@ pub(super) extern "C" fn picked(_: &AnyObject, _: Sel, picker: Obj, urls: Obj) {
             return;
         }
         app.files.picker = None;
+        if std::mem::take(&mut app.files.transfer_picker){
+            let count:usize=msg_send![urls,count];
+            if count==0||app.page!=Page::Transfer{return;}
+            let url:Obj=msg_send![urls,objectAtIndex:0usize];
+            let path=PathBuf::from(string(msg_send![url,path]));
+            let extension=path.extension().and_then(|v|v.to_str()).unwrap_or("").to_ascii_lowercase();
+            let input=if matches!(extension.as_str(),"json"|"csv"|"txt") {
+                use std::io::Read;
+                let mut bytes=Vec::new();
+                fs::File::open(&path).and_then(|f|f.take(1024*1024+1).read_to_end(&mut bytes)).ok()
+                    .filter(|&n|n>0&&n<=1024*1024)
+                    .and_then(|_|String::from_utf8(bytes).ok())
+            }else{None};
+            if let Some(input)=input{
+                let s=&mut app.db.session.transfer;
+                if !s.busy&&s.commit.is_none(){
+                    s.input=input.trim_start_matches('\u{feff}').to_owned();
+                    s.filename=path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    s.results.clear();s.request_id.clear();s.progress=0;s.total=0;s.manual=None;s.options.clear();s.attempted.clear();s.message.clear();
+                    app.persist_transfer();
+                }
+            }else{app.notice="Выбери текстовый JSON, CSV или TXT до 1 МБ".into();}
+            app.draw();return;
+        }
         if let Some(ticket) = app.files.support_ticket.take() {
             app.upload_support_file(ticket, urls);
             return;

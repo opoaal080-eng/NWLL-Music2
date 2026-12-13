@@ -680,9 +680,8 @@ impl App {
                     self.controls.lines.views[(relative + 2) as usize] = v;
                 }
                 Item::Portrait(name) => {
-                    let tile = panel(parent, f, 18., 0xffffff11, 0xffffff24);
+                    let tile = panel(parent, f, f[2].min(f[3])/2., 0, 0);
                     let local = [0., 0., f[2], f[3]];
-                    symbol(tile, local, "person.fill", f[2] * 0.42, 0xffffff77);
                     let v = add(tile, msg_send![class!(UIImageView), new], local);
                     let _: () = msg_send![v,setContentMode:2isize];
                     self.art

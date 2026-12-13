@@ -28,20 +28,30 @@ impl Draw<'_> {
         let connected = self.m.connected;
         match self.m.page {
             Support => {
-                self.heading("Мы на связи");
-                self.caption("Вопросы, ошибки и предложения");
+                let y=self.y;let w=self.w;
+                self.panel([20.,y,64.,64.],22.,GLASS,0);
+                self.symbol([20.,y,64.,64.],"bubble.left.and.bubble.right",28.,WHITE);
+                self.text([98.,y+3.,w-118.,32.],"Мы на связи",24.,0.4,WHITE);
+                self.text([98.,y+35.,w-118.,30.],"Вопросы, ошибки и предложения",13.,0.,SOFT);
+                self.y+=82.;
                 if connected && s.is_admin && !s.loading && s.opening.is_none() && !s.writing && !s.attachment_busy {
-                    self.entry("person.crop.circle", "Мои", if !s.admin_mode {"Выбрано"} else {""}, SupportMode(false));
-                    self.entry("person.badge.key", "Администрирование", if s.admin_mode {"Выбрано"} else {""}, SupportMode(true));
+                    self.feature_segments(&[("Мои",!s.admin_mode,SupportMode(false)),("Администрирование",s.admin_mode,SupportMode(true))]);
                 }
                 if connected && !s.writing {
                     if !s.admin_mode { self.primary("Создать обращение", Go(SupportCompose)); }
-                    self.entry("arrow.clockwise", "Обновить обращения", "", RefreshSupport);
                 }
-                self.heading(if s.admin_mode {"Все обращения"} else {"Мои обращения"});
+                let y=self.y;let w=self.w;
+                self.text([20.,y,w-126.,44.],if s.admin_mode {"Все обращения"} else {"Мои обращения"},17.,0.34,WHITE);
+                self.center([w-110.,y,40.,44.],s.tickets.len().to_string(),13.,0.,SOFT);
+                if connected&&!s.loading&&!s.writing{self.icon([w-64.,y,44.,44.],"arrow.clockwise",17.,WHITE,RefreshSupport,"Обновить обращения");}
+                self.y+=50.;
                 if s.loading { self.caption("Загружаем обращения…"); }
                 if !connected { self.caption("Нет подключения к серверу"); }
-                if s.tickets.is_empty() && !s.loading { self.caption("Нет обращений"); }
+                if s.tickets.is_empty() && !s.loading {
+                    let y=self.y;let w=self.w;self.symbol([20.,y+10.,w-40.,44.],"tray",28.,SOFT);
+                    self.center([20.,y+56.,w-40.,28.],"Нет обращений",15.,0.32,WHITE);
+                    self.center([20.,y+86.,w-40.,30.],if s.admin_mode{"Новые обращения появятся здесь"}else{"Твои обращения появятся здесь"},13.,0.,SOFT);self.y+=132.;
+                }
                 for ticket in s.tickets.iter().skip(self.m.offset).take(40) {
                     let y = self.y;
                     let w = self.w;
@@ -61,9 +71,12 @@ impl Draw<'_> {
                     self.caption("Отправляем обращение…");
                     return;
                 }
+                self.caption("После создания обращения можно прикрепить изображения и документы до 10 МБ.");
+                self.text([20.,self.y,self.w-40.,24.],"Тема",13.,0.2,SOFT);self.y+=28.;
                 self.field("textformat", "Тема обращения", &s.subject, false, None);
                 let category = s.category.min(CATEGORIES.len()-1);
-                self.entry(CATEGORIES[category].2, "Категория", CATEGORIES[category].0, SupportCategories);
+                self.text([20.,self.y,self.w-40.,24.],"Категория",13.,0.2,SOFT);self.y+=28.;
+                self.entry(CATEGORIES[category].2, CATEGORIES[category].0, "", SupportCategories);
                 if s.choose_category {
                     for (i, (name, _, icon)) in CATEGORIES.iter().enumerate() {
                         self.entry(if i==category {"checkmark"} else {*icon}, name, "", SupportCategory(i));

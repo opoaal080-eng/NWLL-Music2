@@ -768,7 +768,7 @@ impl App {
         }
         if let Job::Portrait(name) = &request.job {
             let id = format!("portrait:{name}");
-            if let Some(url) = v["image_url"].as_str().and_then(crate::ui::cover_url) {
+            if let Some(url) = v["image_url"].as_str().and_then(crate::ui::artist_portrait_url) {
                 let mut req = Request::new(Job::Cover(id), Value::Null);
                 req.path = url;
                 network::send(self, req, 0)

@@ -223,6 +223,8 @@ impl App {
             }
             TransferMode(mode)=>{if !self.db.session.transfer.busy{self.db.session.transfer.mode=mode;self.persist_transfer();}},
             TransferNeural=>{let s=&mut self.db.session.transfer;if !s.busy{s.neural=if s.initialized{!s.neural}else{false};s.initialized=true;}self.persist_transfer();},
+            TransferMethod(neural)=>{let s=&mut self.db.session.transfer;if !s.busy{s.neural=neural;s.initialized=true;}self.persist_transfer();},
+            PickTransferFile=>self.pick_transfer_file(),
             TransferStart=>{let s=&mut self.db.session.transfer;if !s.initialized{s.neural=true;s.initialized=true;}self.offset=0;self.transfer_start();},
             TransferCancel=>{self.transfer_cancel();self.persist_transfer();},
             TransferSave=>self.transfer_commit(),
