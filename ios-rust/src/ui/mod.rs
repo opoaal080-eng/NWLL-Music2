@@ -480,11 +480,15 @@ impl Draw<'_> {
                 Back,
                 "Свернуть",
             );
-            if self.m.notice.is_empty() {
-                self.node([w / 2. - 22., y, 44., 44.], Item::Route);
-            } else {
-                self.node([66., y, 44., 44.], Item::Route);
-                self.center([112., y, w - 178., 44.], self.m.notice, 13., 0.18, WHITE);
+            self.node([72., y, w - 144., 44.], Item::Route);
+            if !self.m.notice.is_empty() {
+                self.center(
+                    [72., y + 23., w - 144., 20.],
+                    self.m.notice,
+                    12.,
+                    0.12,
+                    SOFT,
+                );
             }
             if let Some(id) = self.m.db.queue.current() {
                 self.panel([w - 64., y, 44., 44.], 22., GLASS, 0xffffff20);

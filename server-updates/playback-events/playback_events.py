@@ -7,6 +7,9 @@ and its middleware, with the subscriber's own credentials.
 import asyncio
 import json
 import time
+import unicodedata
+from collections import OrderedDict
+from urllib.parse import unquote
 
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -18,11 +21,68 @@ HEADERS = {"Cache-Control": "private, no-store, no-transform",
            "X-Accel-Buffering": "no"}
 
 
+def _account(scope):
+    # app.py caches the authenticated session here. Never use a query
+    # parameter, device ID or caller-provided account header as identity.
+    session = (scope.get("state") or {}).get("_nw_session")
+    if isinstance(session, dict) and session.get("user_id"):
+        return str(session["user_id"])
+    return None
+
+
+def _label(raw):
+    try:
+        text = unquote(raw[:768].decode("ascii"), errors="strict")
+    except UnicodeError:
+        return ""
+    text = "".join(c for c in text if unicodedata.category(c) != "Cc"
+                   and not 0x202A <= ord(c) <= 0x202E and not 0x2066 <= ord(c) <= 0x2069)
+    return " ".join(text[:64].split())
+
+
 class PlaybackEvents:
     def __init__(self, app):
         self.app = app
         self.changed = asyncio.Event()
         self.active = 0
+        # Bounded, process-local, short-lived metadata only. Never cache
+        # credentials, audio, queue contents or an authenticated response.
+        self.labels = OrderedDict()
+
+    def remember(self, scope, reply):
+        account = _account(scope)
+        if not account:
+            return
+        try:
+            result = json.loads(reply)
+            headers = dict(scope.get("headers", ()))
+            device = headers.get(b"x-nw-device-id", b"").decode("ascii")
+        except (ValueError, RecursionError):
+            return
+        if not isinstance(result, dict) or result.get("ok") is False:
+            return
+        revision = result.get("revision")
+        if type(revision) is not int or revision < 0 or not 1 <= len(device) <= 100:
+            return
+        name = _label(headers.get(b"x-nw-playback-name", b""))
+        if not name:
+            return
+        output = _label(headers.get(b"x-nw-playback-output", b""))
+        now = time.monotonic()
+        while self.labels and (len(self.labels) >= 2048 or next(iter(self.labels.values()))[0] <= now):
+            self.labels.popitem(last=False)
+        key = (account, device, revision)
+        self.labels[key] = (now + 90, name, output)
+        self.labels.move_to_end(key)
+
+    def attach_labels(self, scope, value):
+        account = _account(scope)
+        device = value.get("device_id")
+        if not account or not isinstance(device, str) or not value.get("playing"):
+            return
+        entry = self.labels.get((account, device, value["revision"]))
+        if entry and entry[0] > time.monotonic():
+            value["device_name"], value["output_name"] = entry[1:]
 
     def notify(self):
         previous = self.changed
@@ -69,6 +129,7 @@ class PlaybackEvents:
             if (not isinstance(value, dict) or type(value.get("revision")) is not int
                     or value["revision"] < 0 or value.get("ok") is False):
                 return 502, None
+            self.attach_labels(scope, value)
             return 200, json.dumps(value, ensure_ascii=False, separators=(",", ":"),
                                    allow_nan=False).encode("utf-8")
         except (ValueError, TypeError, UnicodeError, asyncio.TimeoutError):
@@ -123,11 +184,18 @@ class PlaybackEvents:
             return
         if path == STATE and method == "PUT":
             status = 0
+            reply = bytearray()
 
             async def wrapped(message):
                 nonlocal status
                 if message["type"] == "http.response.start":
                     status = message["status"]
+                elif message["type"] == "http.response.body" and 200 <= status < 300:
+                    # Only inspect the small acknowledgement after the original
+                    # handler accepts this write. Forward all ASGI frames intact.
+                    reply.extend(message.get("body", b"")[:max(0, MAX_BODY + 1 - len(reply))])
+                    if not message.get("more_body") and len(reply) <= MAX_BODY:
+                        self.remember(scope, reply)
                 await send(message)
 
             await self.app(scope, receive, wrapped)

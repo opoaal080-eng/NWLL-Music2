@@ -1015,3 +1015,20 @@ fn transfer_is_a_sheet_and_all_support_pages_share_one_centered_popup() {
         )
     )));
 }
+
+#[test]
+fn output_label_stays_between_the_player_buttons() {
+    for page in [Page::Full, Page::Karaoke] {
+        for width in [320., 375., 393., 430., 852.] {
+            let p = build(page.clone(), width, 852., 63., 34.);
+            let f = p
+                .fixed
+                .iter()
+                .find(|(_, item)| matches!(item, Item::Route))
+                .unwrap()
+                .0;
+            assert_eq!(f[0] + f[2] / 2., width / 2.);
+            assert!(f[2] >= 176. && f[0] >= 64. && f[3] >= 44.);
+        }
+    }
+}

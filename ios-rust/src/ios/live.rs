@@ -9,6 +9,8 @@ pub(super) struct Connection {
     task: Option<Owned>,
     parser: Events,
     replica: Replica,
+    registry: Option<crate::access::Registry>,
+    registry_after: Option<Instant>,
     generation: u64,
     reading: bool,
     metadata: bool,
@@ -26,6 +28,11 @@ pub(super) struct Connection {
     pub(super) disabled: bool,
 }
 impl Connection {
+    pub(super) fn remote_label(&self) -> Option<String> {
+        self.replica
+            .remote()
+            .map(|r| r.label(self.registry.as_ref()))
+    }
     pub(super) fn changed(&mut self) {
         self.replica.changed()
     }
@@ -97,11 +104,11 @@ impl Connection {
         self.task = Some(task);
     }
     fn offer(&mut self, s: Snapshot) {
-        if self
-            .pending
-            .as_ref()
-            .is_none_or(|old| s.revision >= old.revision)
-        {
+        if self.pending.as_ref().is_none_or(|old| {
+            s.revision > old.revision
+                || (s.revision == old.revision
+                    && (old.device_name.is_none() || s.device_name.is_some()))
+        }) {
             self.pending = Some(s)
         }
     }
@@ -165,13 +172,15 @@ impl App {
             if self.live.session.is_some() || self.live.replica.publishing() {
                 let disabled = self.live.disabled;
                 self.live.reset();
-                self.live.disabled = disabled
+                self.live.disabled = disabled;
+                return self.page.is_player();
             }
             return false;
         }
         let time = Instant::now();
         let mut redraw = false;
         if let Some(s) = self.live.pending.take() {
+            let previous = self.live.replica.remote().cloned();
             if self.live.replica.observe(&s, &self.device) {
                 self.refill = Default::default();
                 if self.player.playing || !self.player.session.is_empty() {
@@ -203,6 +212,19 @@ impl App {
                         self.progress()
                     }
                 }
+            }
+            redraw |= self.page.is_player() && previous.as_ref() != self.live.replica.remote();
+            // Older servers only send device_id. Resolve it once per minute
+            // without opening or mutating the account management screen.
+            if self
+                .live
+                .replica
+                .remote()
+                .is_some_and(|d| d.device.name.is_empty())
+                && self.live.registry_after.is_none_or(|t| t <= time)
+            {
+                self.live.registry_after = Some(time + Duration::from_secs(60));
+                self.get(Job::PlaybackDevices(self.live.generation));
             }
         }
         if let Some((at, pos)) = self.live.remote_clock {
@@ -261,16 +283,29 @@ impl App {
         redraw
     }
     pub(super) unsafe fn live_reply(&mut self, job: Job, status: isize, v: Value) -> bool {
-        let (Job::ReadPlayback(g) | Job::ReadQueue(g) | Job::PublishPlayback(g)) = job else {
+        let (Job::ReadPlayback(g)
+        | Job::PlaybackDevices(g)
+        | Job::ReadQueue(g)
+        | Job::PublishPlayback(g)) = job
+        else {
             return false;
         };
         if g != self.live.generation || !self.live_allowed() {
             return false;
         }
+        if matches!(job, Job::PlaybackDevices(_)) {
+            let previous = self.live.remote_label();
+            self.live.registry = if status == 200 && v["ok"] != false {
+                serde_json::from_value(v).ok()
+            } else {
+                None
+            };
+            return self.page.is_player() && previous != self.live.remote_label();
+        }
         if matches!(status, 401 | 403) {
             self.live.reset();
             self.live.disabled = true;
-            return false;
+            return self.page.is_player();
         }
         match job {
             Job::ReadPlayback(_) => {

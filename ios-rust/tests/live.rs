@@ -146,3 +146,91 @@ fn blank_search_never_shows_stale_catalog() {
         )
     }
 }
+
+#[test]
+fn route_changes_follow_owner_without_echo_or_clock_reset() {
+    let mut r = Replica::default();
+    let mut db = Library::default();
+    let mut s = Snapshot::parse(
+        json!({"revision":5,"device_id":"ios_12345678","track_id":"x",
+        "queue":["x"],"playing":true,"position":3.0}),
+    )
+    .unwrap();
+    assert!(r.observe(&s, "here"));
+    s.mirror(&mut db.queue);
+    assert_eq!(r.remote().unwrap().label(None), "iPhone / iPad");
+    let raw = "data: {\"revision\":5,\"device_id\":\"ios_12345678\",\"device_name\":\"iPhone Иры\",\"output_name\":\"AirPods Pro\",\"track_id\":\"x\",\"queue\":[\"x\"],\"playing\":true}\n\n";
+    let mut parser = Events::default();
+    let richer = raw
+        .as_bytes()
+        .chunks(1)
+        .find_map(|b| parser.push(b).unwrap())
+        .unwrap();
+    assert!(!r.observe(&richer, "here"));
+    assert_eq!(r.remote().unwrap().label(None), "iPhone Иры · AirPods Pro");
+    assert!(!r.observe(&s, "here"));
+    assert_eq!(r.remote().unwrap().label(None), "iPhone Иры · AirPods Pro");
+    s.revision = 6;
+    s.device_name = Some("iPad".into());
+    s.device_id = "another".into();
+    assert!(r.observe(&s, "here"));
+    assert!(!s.mirror(&mut db.queue));
+    assert!(!r.observe(&richer, "here"));
+    assert_eq!(r.remote().unwrap().label(None), "iPad");
+    r.changed();
+    assert!(r.write(&db.queue, "here", false, true).is_none());
+    s.revision = 7;
+    s.playing = false;
+    assert!(r.observe(&s, "here"));
+    assert!(r.remote().is_none());
+    s.revision = 8;
+    s.playing = true;
+    assert!(r.observe(&s, "here"));
+    r.play();
+    assert!(r.remote().is_none());
+    let first = r.write(&db.queue, "here", true, false).unwrap();
+    assert_eq!(first["takeover"], true);
+    assert!(first.get("device_name").is_none());
+    r.changed();
+    r.complete(200, Some(9));
+    let change = r.write(&db.queue, "here", true, false).unwrap();
+    assert_eq!(change["takeover"], false);
+}
+
+#[test]
+fn output_labels_are_bounded_and_headers_are_ascii() {
+    use nightwell_ios::live::PlaybackDevice;
+    let local = PlaybackDevice::new(" iPhone  ", "iPhone");
+    assert_eq!(local.local_label(), "iPhone");
+    let bt = PlaybackDevice::new("iPhone  Иры", "🎧\r\n\u{202e} AirPods");
+    assert_eq!(bt.local_label(), "🎧 AirPods");
+    assert_eq!(bt.headers()[1].1, "%F0%9F%8E%A7%20AirPods");
+    assert_eq!(bt.headers()[0].1, "iPhone%20%D0%98%D1%80%D1%8B");
+    let s = Snapshot::parse(json!({"revision":2,"device_id":"opaque","device_name":1234,
+        "output_name":"ю".repeat(500),"track_id":"x","queue":["x"],"playing":true}))
+    .unwrap();
+    assert_eq!(s.output_name.unwrap().chars().count(), 64);
+    assert_eq!(s.device_name.as_deref(), Some(""));
+}
+
+#[test]
+fn legacy_device_ids_use_only_matching_visible_account_entries() {
+    let registry = serde_json::from_value(json!({"count":2,"limit":5,"devices":[
+        {"id":"opaque","platform":"windows","name":"Рабочий ПК","blocked":false,"current":false},
+        {"id":"blocked","platform":"ios","name":"Hidden","blocked":true,"current":false}
+    ]}))
+    .unwrap();
+    let mut r = Replica::default();
+    for (revision, id, label) in [
+        (1, "opaque", "Рабочий ПК"),
+        (2, "blocked", "Другое устройство"),
+        (3, "android_token", "Android"),
+    ] {
+        let s = Snapshot::parse(
+            json!({"revision":revision,"device_id":id,"track_id":"x","queue":["x"],"playing":true}),
+        )
+        .unwrap();
+        assert!(r.observe(&s, "here"));
+        assert_eq!(r.remote().unwrap().label(Some(&registry)), label);
+    }
+}

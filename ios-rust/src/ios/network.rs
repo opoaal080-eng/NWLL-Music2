@@ -177,6 +177,11 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
         header("X-NW-Device-ID", &app.device);
         header("X-NW-Device-Platform", "ios");
         header("X-NW-Device-Token", &app.token);
+        if matches!(request.job, Job::PublishPlayback(_)) {
+            for (key, value) in app.output.headers() {
+                header(key, &value);
+            }
+        }
     } else {
         let _: () = msg_send![r,setHTTPShouldHandleCookies:false];
     }

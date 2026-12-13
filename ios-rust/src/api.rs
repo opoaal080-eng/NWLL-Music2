@@ -17,6 +17,7 @@ pub enum Job {
     Premium,
     Renewal,
     ReadPlayback(u64),
+    PlaybackDevices(u64),
     ReadQueue(u64),
     PublishPlayback(u64),
     Refill(u64, String),
@@ -166,7 +167,7 @@ impl Request {
             }
             Portrait(name) => ("GET", format!("artists/avatar?name={}", encode(name))),
             Manage(_, change) => change.endpoint(),
-            Devices(_) => ("GET", "devices".into()),
+            Devices(_) | PlaybackDevices(_) => ("GET", "devices".into()),
             Family(_) => ("GET", "family".into()),
             Tracks => ("GET", "tracks".into()),
             Likes => ("GET", "likes".into()),

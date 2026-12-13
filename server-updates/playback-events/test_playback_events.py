@@ -41,6 +41,78 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b'"track_id":"c"',await asyncio.wait_for(anext(events),1))
         await events.aclose()
 
+    async def test_device_labels_from_accepted_write_reach_only_matching_stream(self):
+        # Same device/revision for two accounts. Only the authenticated
+        # account of the accepted PUT should see the output name.
+        from fastapi import Request
+        app = FastAPI()
+        state = dict(revision=1, device_id="ios_12345678", playing=True,
+                     track_id="song", queue=["song"])
+
+        @app.middleware("http")
+        async def guard(request, call_next):
+            request.state._nw_session = {"user_id": request.headers["authorization"]}
+            return await call_next(request)
+
+        @app.get(STATE)
+        async def read():
+            return state
+
+        @app.put(STATE)
+        async def write(request: Request):
+            state["revision"] += 1
+            return {"ok": True, "revision": state["revision"]}
+
+        adapter = PlaybackEvents(app)
+        def request(token):
+            return dict(scope(token), http_version="1.1", scheme="https",
+                        server=("localhost", 443), client=("localhost", 1),
+                        asgi={"version":"3.0","spec_version":"2.4"})
+
+        async def publish(output):
+            put = dict(request(b"one"), path=STATE, method="PUT")
+            put["headers"] += [(b"x-nw-device-id", b"ios_12345678"),
+                               (b"x-nw-playback-name", b"iPhone%20%D0%98%D1%80%D1%8B"),
+                               (b"x-nw-playback-output", output)]
+            async def receive():
+                await asyncio.Future()
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    self.assertEqual(message["status"], 200)
+            await asyncio.wait_for(adapter(put, receive, send), 2)
+
+        sub = request(b"one")
+        _, first = await adapter.read_state(sub)
+        stream = adapter.events(sub, first, adapter.changed)
+        self.assertNotIn(b"device_name", await anext(stream))
+        await publish(b"AirPods%20Pro")
+        event = json.loads((await asyncio.wait_for(anext(stream), 1))[6:])
+        self.assertEqual(event["device_name"], "iPhone Иры")
+        self.assertEqual(event["output_name"], "AirPods Pro")
+        _, other = await adapter.read_state(request(b"two"))
+        self.assertNotIn(b"device_name", other)
+        await publish(b"")
+        event = json.loads((await asyncio.wait_for(anext(stream), 1))[6:])
+        self.assertEqual(event["output_name"], "")
+        self.assertEqual(event["revision"], 3)
+        await stream.aclose()
+        state["revision"] += 1
+        self.assertNotIn(b"device_name", (await adapter.read_state(sub))[1])
+
+    async def test_rejected_writes_never_set_labels(self):
+        async def rejected(scope, receive, send):
+            scope["state"] = {"_nw_session": {"user_id": "one"}}
+            await send({"type":"http.response.start", "status":409, "headers":[]})
+            await send({"type":"http.response.body", "body":b'{"revision":7}'})
+        async def send(message):
+            pass
+        m = PlaybackEvents(rejected)
+        put = dict(scope(), path=STATE, method="PUT")
+        put["headers"].extend([(b"x-nw-device-id", b"ios_12345678"),
+                               (b"x-nw-playback-name", b"Fake")])
+        await m(put, None, send)
+        self.assertFalse(m.labels)
+
     def test_install_checks_routes_and_idempotence(self):
         app = FastAPI()
         with self.assertRaises(RuntimeError):

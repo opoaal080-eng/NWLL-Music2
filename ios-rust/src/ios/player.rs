@@ -443,6 +443,27 @@ extern "C" {
     static MPNowPlayingInfoPropertyElapsedPlaybackTime: *const NSString;
     static MPNowPlayingInfoPropertyPlaybackRate: *const NSString;
 }
+pub(super) unsafe fn current_output() -> crate::live::PlaybackDevice {
+    let hardware: Obj = msg_send![class!(UIDevice), currentDevice];
+    let mut name = string(msg_send![hardware, name]);
+    if name.trim().is_empty() {
+        name = string(msg_send![hardware, model]);
+    }
+    let session: Obj = msg_send![class!(AVAudioSession), sharedInstance];
+    let route: Obj = msg_send![session, currentRoute];
+    let outputs: Obj = msg_send![route, outputs];
+    let port: Obj = msg_send![outputs, firstObject];
+    let output = if port.is_null()
+        || matches!(
+            string(msg_send![port, portType]).as_str(),
+            "Speaker" | "Receiver"
+        ) {
+        String::new()
+    } else {
+        string(msg_send![port, portName])
+    };
+    crate::live::PlaybackDevice::new(&name, &output)
+}
 pub(super) enum Command {
     Play,
     Pause,
@@ -452,7 +473,7 @@ pub(super) enum Command {
     Position(f64),
     Interrupted,
     EndInterruption(bool),
-    Unplugged,
+    RouteChanged(bool),
 }
 pub(super) unsafe fn controls() -> Receiver<Command> {
     let (tx, rx) = channel();
@@ -476,10 +497,7 @@ pub(super) unsafe fn controls() -> Receiver<Command> {
                 }
             };
             let event = if route {
-                if number(AVAudioSessionRouteChangeReasonKey) != 2 {
-                    return;
-                }
-                Command::Unplugged
+                Command::RouteChanged(number(AVAudioSessionRouteChangeReasonKey) == 2)
             } else if number(AVAudioSessionInterruptionTypeKey) == 1 {
                 Command::Interrupted
             } else {
@@ -520,6 +538,15 @@ pub(super) unsafe fn controls() -> Receiver<Command> {
     rx
 }
 impl App {
+    pub(super) unsafe fn refresh_output(&mut self) -> bool {
+        let output = current_output();
+        if self.output == output {
+            return false;
+        }
+        self.output = output;
+        self.live.changed();
+        self.page.is_player()
+    }
     pub(super) unsafe fn run_commands(&mut self) -> bool {
         let mut changed = false;
         while let Ok(command) = self.commands.try_recv() {
@@ -541,7 +568,11 @@ impl App {
                         }
                     }
                 }
-                Command::Unplugged => {
+                Command::RouteChanged(unplugged) => {
+                    changed |= self.refresh_output();
+                    if !unplugged {
+                        continue;
+                    }
                     self.player.interrupted = false;
                     if self.player.playing {
                         self.toggle()

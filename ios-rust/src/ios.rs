@@ -95,6 +95,7 @@ struct App {
     session: Owned,
     public_session: Owned,
     device: String,
+    output: crate::live::PlaybackDevice,
     account: String,
     email: String,
     csrf: String,
@@ -285,7 +286,10 @@ extern "C" fn background(_: &AnyObject, _: Sel, _: Obj) {
     })
 }
 extern "C" fn foreground(_: &AnyObject, _: Sel, _: Obj) {
-    with_app(|a| a.live.background = false)
+    with_app(|a| unsafe {
+        a.live.background = false;
+        a.pending_draw |= a.refresh_output();
+    })
 }
 fn with_app(f: impl FnOnce(&mut App)) {
     APP.with(|s| {
@@ -522,6 +526,7 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
                 msg_send![class!(NSURLSession),sessionWithConfiguration:config,delegate:delegate,delegateQueue:null_mut::<AnyObject>()]
             },
             device,
+            output: player::current_output(),
             account: String::new(),
             email: String::new(),
             csrf: String::new(),
@@ -714,7 +719,10 @@ impl App {
         }
         if matches!(
             request.job,
-            Job::ReadPlayback(_) | Job::ReadQueue(_) | Job::PublishPlayback(_)
+            Job::ReadPlayback(_)
+                | Job::PlaybackDevices(_)
+                | Job::ReadQueue(_)
+                | Job::PublishPlayback(_)
         ) {
             return self.live_reply(request.job, status, v);
         }
@@ -1159,7 +1167,7 @@ impl App {
                     self.challenge = None;
                     self.email = v["user"]["email"].as_str().unwrap_or("").into();
                     let mut body =
-                        json!({"name":"Nightwell iOS","platform":"ios","device_id":self.device});
+                        json!({"name":self.output.name,"platform":"ios","device_id":self.device});
                     if !self.token.is_empty() {
                         body["device_token"] = json!(self.token)
                     }
@@ -1274,6 +1282,7 @@ impl App {
             Job::CreateSmart => self.get(Job::Smart),
             Job::ReadPlayback(_)
             | Job::Refill(..)
+            | Job::PlaybackDevices(_)
             | Job::ReadQueue(_)
             | Job::PublishPlayback(_)
             | Job::Together(..)

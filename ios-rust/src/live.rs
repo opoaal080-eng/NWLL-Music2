@@ -4,6 +4,87 @@ use crate::{offline::local, playback::Queue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+// Display-only metadata. Never use a name to establish playback ownership.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaybackDevice {
+    pub name: String,
+    pub output: String,
+}
+
+fn clean(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(64)
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl PlaybackDevice {
+    pub fn new(name: &str, output: &str) -> Self {
+        let name = clean(name);
+        let mut output = clean(output);
+        if output == name {
+            output.clear()
+        }
+        Self { name, output }
+    }
+    pub fn local_label(&self) -> &str {
+        if self.output.is_empty() {
+            &self.name
+        } else {
+            &self.output
+        }
+    }
+    pub fn headers(&self) -> [(&'static str, String); 2] {
+        // Keep the original /state body compatible with strict validators.
+        [
+            ("X-NW-Playback-Name", crate::api::encode(&self.name)),
+            ("X-NW-Playback-Output", crate::api::encode(&self.output)),
+        ]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteDevice {
+    pub id: String,
+    pub device: PlaybackDevice,
+}
+impl RemoteDevice {
+    pub fn label(&self, registry: Option<&crate::access::Registry>) -> String {
+        let name = if !self.device.name.is_empty() {
+            self.device.name.clone()
+        } else {
+            registry
+                .and_then(|r| {
+                    r.devices
+                        .iter()
+                        .find(|d| d.id == self.id && !d.blocked && !d.current)
+                })
+                .map(|d| clean(&d.name))
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| {
+                    match self.id.split_once('_').map(|(prefix, _)| prefix) {
+                        Some("ios") => "iPhone / iPad",
+                        Some("android") => "Android",
+                        Some("win" | "windows") => "Windows",
+                        Some("web") => "Браузер",
+                        _ => "Другое устройство",
+                    }
+                    .into()
+                })
+        };
+        if self.device.output.is_empty() || self.device.output == name {
+            name
+        } else {
+            format!("{name} · {}", self.device.output)
+        }
+    }
+}
+
 pub const MAX_EVENT: usize = 1024 * 1024;
 #[derive(Default)]
 pub struct Events {
@@ -58,6 +139,10 @@ pub struct Snapshot {
     pub revision: u64,
     #[serde(default)]
     pub device_id: String,
+    #[serde(default, skip_serializing)]
+    pub device_name: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub output_name: Option<String>,
     #[serde(default)]
     pub track_id: String,
     #[serde(default)]
@@ -79,6 +164,13 @@ impl Snapshot {
     pub fn parse(v: Value) -> Option<Self> {
         if v["ok"] == false {
             return None;
+        }
+        let mut v = v;
+        // A malformed optional label must never interrupt audio synchronization.
+        for key in ["device_name", "output_name"] {
+            if let Some(value) = v.get_mut(key) {
+                *value = Value::String(clean(value.as_str().unwrap_or_default()));
+            }
         }
         let state: Self = serde_json::from_value(v).ok()?;
         if state.track_id.is_empty() {
@@ -115,6 +207,8 @@ impl Snapshot {
         Some(Self {
             revision,
             device_id: device.into(),
+            device_name: None,
+            output_name: None,
             track_id: id.into(),
             queue,
             playing,
@@ -154,6 +248,7 @@ impl Snapshot {
 }
 #[derive(Default)]
 pub struct Replica {
+    remote: Option<RemoteDevice>,
     revision: Option<u64>,
     owner: bool,
     claim: bool,
@@ -162,7 +257,11 @@ pub struct Replica {
     refresh: bool,
 }
 impl Replica {
+    pub fn remote(&self) -> Option<&RemoteDevice> {
+        self.remote.as_ref()
+    }
     pub fn play(&mut self) {
+        self.remote = None;
         if !self.owner {
             self.claim = true
         }
@@ -178,15 +277,32 @@ impl Replica {
         self.owner || self.claim
     }
     pub fn observe(&mut self, s: &Snapshot, device: &str) -> bool {
-        if self
-            .revision
-            .is_some_and(|r| s.revision < r || s.revision == r && !self.refresh)
-        {
+        if self.revision.is_some_and(|r| s.revision < r) {
+            return false;
+        }
+        let labels = || {
+            PlaybackDevice::new(
+                s.device_name.as_deref().unwrap_or_default(),
+                s.output_name.as_deref().unwrap_or_default(),
+            )
+        };
+        if self.revision == Some(s.revision) && !self.refresh {
+            // A plain GET can win the race with a richer SSE snapshot. Update
+            // only its label, without rewinding the clock or replaying audio.
+            if let Some(remote) = &mut self.remote {
+                if remote.id == s.device_id && s.playing && s.device_name.is_some() {
+                    let richer = labels();
+                    if !richer.name.is_empty() {
+                        remote.device = richer
+                    }
+                }
+            }
             return false;
         }
         self.revision = Some(s.revision);
         self.refresh = false;
         if s.device_id == device {
+            self.remote = None;
             // A restored queue on cold launch must not overwrite live state.
             if self.claim && self.pending {
                 self.owner = true;
@@ -197,6 +313,10 @@ impl Replica {
         if self.claim && !self.pending {
             return false;
         }
+        self.remote = s.playing.then(|| RemoteDevice {
+            id: s.device_id.clone(),
+            device: labels(),
+        });
         self.owner = false;
         self.claim = false;
         self.dirty = false;

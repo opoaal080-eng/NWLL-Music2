@@ -1179,7 +1179,24 @@ impl App {
                 }
                 Item::Route => {
                     let v = add(parent, msg_send![class!(AVRoutePickerView), new], f);
-                    let _: () = msg_send![v,setTintColor:color(0xffffffff)];
+                    let _: () = msg_send![v,setTintColor:color(0)];
+                    let _: () = msg_send![v,setActiveTintColor:color(0)];
+                    let name = self
+                        .live
+                        .remote_label()
+                        .unwrap_or_else(|| self.output.local_label().to_owned());
+                    let caption = ns(&name);
+                    let _: () = msg_send![v,setAccessibilityLabel:&*caption];
+                    let _: () = msg_send![v,setAccessibilityHint:&*ns("Выбрать аудиовыход на этом устройстве")];
+                    let mut line = f;
+                    if !self.scene_model().notice.is_empty() {
+                        line[3] = 24.;
+                    }
+                    let text = label(parent, line, 15., 0.3, 0xffffffff, 1);
+                    let _: () = msg_send![text,setText:&*caption];
+                    let _: () = msg_send![text,setMinimumScaleFactor:0.8f64];
+                    let _: () = msg_send![text,setIsAccessibilityElement:false];
+                    let _: () = msg_send![text,setUserInteractionEnabled:false];
                 }
             }
         }
