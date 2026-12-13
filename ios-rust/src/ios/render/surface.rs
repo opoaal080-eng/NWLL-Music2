@@ -12,6 +12,28 @@ pub(super) unsafe fn gradient(parent: Obj, f: Frame, palette: &[u32], diagonal: 
     let _: () = msg_send![l,setEndPoint:NSPoint::new(if diagonal{1.}else{0.},1.)];
     let _: () = msg_send![layer(parent),addSublayer:l];
 }
+// Short rim reflections stay inside the capsule as its width changes.
+pub(super) unsafe fn search_glass(view: Obj, w: f64, h: f64) {
+    for (x, y, alpha) in [(0.47, 0., 0xffffffae), (0.41, h - 2., 0xffffff78)] {
+        let l: Obj = msg_send![class!(CAGradientLayer), layer];
+        let _: () = msg_send![l,setFrame:rect([w*(x-0.14),y,w*0.28,2.])];
+        let colors: Obj = msg_send![class!(NSMutableArray), array];
+        for c in [0xffffff00, alpha, 0xffffff00] {
+            let _: () = msg_send![colors,addObject:cg(c)];
+        }
+        let _: () = msg_send![l,setColors:colors];
+        let _: () = msg_send![l,setStartPoint:NSPoint::new(0.,0.5)];
+        let _: () = msg_send![l,setEndPoint:NSPoint::new(1.,0.5)];
+        let _: () = msg_send![layer(view),addSublayer:l];
+        glow(
+            view,
+            [w * (x - 0.16), y - 9., w * 0.32, 20.],
+            0xffffff26,
+            0.,
+        );
+    }
+}
+
 pub(super) unsafe fn theme_art(parent: Obj, f: Frame, t: Theme, selected: bool) {
     let host = panel(parent, f, 17., 0, if selected { 0xffffffff } else { 0 });
     let (_, _, w, h) = (f[0], f[1], f[2], f[3]);
@@ -157,7 +179,24 @@ impl App {
         if settings {
             panel(host, local, 0., 0x30303655, 0);
         } else {
-            gradient(host, local, &[0x242424bc, 0x000000ed, 0x101010ee], true);
+            gradient(
+                host,
+                local,
+                &[0x303030ee, 0x070707f4, 0x000000fa, 0x141414fa],
+                true,
+            );
+            glow(
+                host,
+                [
+                    -frame[2] * 0.60,
+                    -frame[3] * 0.44,
+                    frame[2] * 1.3,
+                    frame[3] * 1.05,
+                ],
+                0xffffff12,
+                0.,
+            );
+
             panel(
                 host,
                 [(frame[2] - 56.) / 2., 7., 56., 4.],

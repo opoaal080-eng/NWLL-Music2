@@ -59,6 +59,23 @@ pub enum Page {
     Rule(String),
 }
 impl Page {
+    /// The services sheet is transient. Selecting an action replaces it,
+    /// preserving the caller and its scroll position as the back destination.
+    pub fn record_navigation(
+        &self,
+        offset: usize,
+        destination: &Self,
+        stack: &mut Vec<(Page, usize)>,
+    ) {
+        if matches!(destination, Home | Search | Library) {
+            stack.clear()
+        } else if self != destination && *self != Services {
+            if stack.len() >= 32 {
+                stack.remove(0);
+            }
+            stack.push((self.clone(), offset))
+        }
+    }
     pub fn collection(&self) -> bool {
         matches!(
             self,

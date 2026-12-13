@@ -135,6 +135,19 @@ pub(super) unsafe fn animation(l: Obj, key: &str, from: f64, to: f64, seconds: f
 }
 unsafe fn heart_art(parent: Obj, f: Frame, size: f64, theme: Theme) {
     let frame = [0., 0., f[2], f[3]];
+    if theme == Theme::Standard {
+        glow(
+            parent,
+            [
+                f[0] - f[2] * 0.55,
+                f[1] - f[3] * 0.37,
+                f[2] * 2.1,
+                f[3] * 2.,
+            ],
+            0x773bca59,
+            0.,
+        );
+    }
     let host = panel(parent, f, 0., 0, 0);
     let mask = symbol(host, frame, "heart.fill", size, 0xffffffff);
     let keep = Retained::retain(mask).unwrap();
@@ -630,7 +643,17 @@ impl App {
                     self.controls.adjustments.push((key, slider, text));
                 }
                 Item::Panel(c, r, b) => {
-                    panel(parent, f, r, c, b);
+                    let pane = panel(parent, f, r, c, b);
+                    if scrolling && self.page == Page::Search && r == 27. {
+                        surface::search_glass(pane, f[2], f[3]);
+                    } else if scrolling && self.page == Page::Services {
+                        surface::gradient(
+                            pane,
+                            [0., 0., f[2], f[3]],
+                            &[0xffffff12, 0xffffff04, 0xffffff0a],
+                            true,
+                        );
+                    }
                 }
                 Item::Text(s, size, weight, c, center) => {
                     let marquee = !center

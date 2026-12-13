@@ -210,3 +210,17 @@ fn replacement_player_cannot_erase_the_playhead_before_seek_completes() {
     assert!(reached(57.5, 57., f64::NAN));
     assert!(reached(55., 57., 55.));
 }
+
+#[test]
+fn diagnostics_keep_only_codes_and_the_last_error_per_route() {
+    let mut d = Diagnostics::default();
+    assert!(d.summary().is_none());
+    d.record(Route::File, 401, "ignored", 4);
+    d.record(Route::Hls, 0, "https://host/path?token=secret", -1009);
+    d.record(Route::Legacy, 0, "AVFoundationErrorDomain", -11800);
+    d.record(Route::File, 503, "ignored", 5);
+    let s = d.summary().unwrap();
+    assert_eq!(s.lines().count(), 3);
+    assert!(s.contains("HTTP 503") && s.contains("AVFoundationErrorDomain -11800"));
+    assert!(!s.contains("secret") && !s.contains("401"));
+}

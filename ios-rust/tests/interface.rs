@@ -783,3 +783,83 @@ fn swift_reference_layout_at_393_points() {
         assert_eq!(destinations, expected)
     }
 }
+
+#[test]
+fn services_are_dismissed_before_opening_a_destination() {
+    use Page::*;
+    let menu = build(Services, 393., 852., 63., 34.);
+    let targets: Vec<_> = menu
+        .content
+        .iter()
+        .filter_map(|(_, node)| match node {
+            Item::Tap(Action::Go(page), _) => Some(page.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets, [Together, TransferList, Support]);
+    for root in [Library, Home, Search] {
+        for target in targets
+            .iter()
+            .chain([Account, Menu, Devices, Subscription].iter())
+        {
+            let mut stack = vec![];
+            root.record_navigation(7, &Services, &mut stack);
+            Services.record_navigation(0, target, &mut stack);
+            if *target == Support {
+                target.record_navigation(3, &Ticket("test".into()), &mut stack);
+                assert_eq!(stack.pop(), Some((Support, 3)));
+            }
+            assert_eq!(stack.pop(), Some((root.clone(), 7)));
+            assert!(stack.is_empty());
+        }
+    }
+    let mut stack = vec![(Library, 0)];
+    Services.record_navigation(0, &Search, &mut stack);
+    assert!(stack.is_empty());
+}
+
+#[test]
+fn swift_library_preview_and_action_sheet_alignment() {
+    let library = build(Page::Library, 393., 852., 63., 34.);
+    let covers: Vec<_> = library
+        .content
+        .iter()
+        .filter_map(|(f, node)| {
+            matches!(node, Item::Cover(..)).then_some([
+                f[0],
+                library.viewport[1] + f[1],
+                f[2],
+                f[3],
+            ])
+        })
+        .collect();
+    assert_eq!(
+        covers,
+        [
+            [28., 245., 56., 56.],
+            [28., 325., 56., 56.],
+            [28., 405., 56., 56.]
+        ]
+    );
+    let menu = build(Page::Services, 393., 852., 63., 34.);
+    let rows: Vec<_> = menu
+        .content
+        .iter()
+        .filter_map(|(f, node)| {
+            matches!(node, Item::Tap(Action::Go(_), _)).then_some([
+                f[0] + menu.viewport[0],
+                f[1] + menu.viewport[1],
+                f[2],
+                f[3],
+            ])
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            [27., 463., 339., 46.5],
+            [27., 517.5, 339., 46.5],
+            [27., 572., 339., 46.5]
+        ]
+    );
+}

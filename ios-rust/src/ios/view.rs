@@ -654,13 +654,10 @@ impl App {
                 if page == Page::Search && !self.query.is_empty() {
                     self.lookup(String::new());
                 }
-                if matches!(page, Page::Home | Page::Search | Page::Library) {
-                    self.stack.clear();
-                } else if self.page != page {
-                    if self.stack.len() >= 32 {
-                        self.stack.remove(0);
-                    }
-                    self.stack.push((self.page.clone(), self.offset));
+                self.page
+                    .record_navigation(self.offset, &page, &mut self.stack);
+                if page == Page::Services {
+                    self.positions.remove(&(Page::Services, 0));
                 }
                 self.offset = 0;
                 if page == Page::Devices && (self.connected || self.db.session.access.limited) {

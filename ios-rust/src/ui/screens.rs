@@ -115,14 +115,14 @@ impl Draw<'_> {
         self.panel(
             f,
             18.,
-            if active {
-                0xffffff17
-            } else if preview {
+            if preview {
                 0
+            } else if active {
+                0xffffff17
             } else {
                 0xffffff0a
             },
-            if active { 0xffffff88 } else { 0 },
+            if active && !preview { 0xffffff88 } else { 0 },
         );
         self.cover(
             [28., cy - size / 2., size, size],
@@ -199,7 +199,7 @@ impl Draw<'_> {
         let n = self.m.ids.len();
         let compact = self.h < 650.;
         let (sw, sh, card, gap) = if compact {
-            (70., 72., 96., 8.)
+            (70., 72., 94., 9.)
         } else {
             (80., 84., 112., 12.)
         };
@@ -230,7 +230,7 @@ impl Draw<'_> {
         for i in 0..n.min(3) {
             self.track(i, true)
         }
-        self.y += if compact { 10. } else { 24. };
+        self.y += if compact { 10. } else { 20. };
         self.text(
             [20., self.y, w - 40., 26.],
             "Ещё в медиатеке",
@@ -238,7 +238,7 @@ impl Draw<'_> {
             0.4,
             WHITE,
         );
-        self.y += 26. + gap;
+        self.y += if compact { 32. } else { 38. };
         let db = self.m.db;
         let items = [
             (
@@ -278,18 +278,17 @@ impl Draw<'_> {
             } else {
                 48.
             };
-            let height = if i < 2 { 54. } else { 65. };
+            let height = if compact { 64. } else { 68. };
             let f = [x, self.y + (height - size) / 2., size, size];
             self.panel(f, 12., 0xffffff0c, 0);
-            self.symbol(
-                f,
-                if i == 3 { "waveform" } else { icon },
-                if w < 360. { 20. } else { 24. },
-                0xffffffe6,
-            );
+            self.symbol(f, icon, if w < 360. { 20. } else { 24. }, 0xffffffe6);
             let tx = x + size + 8.;
             let tw = cell - size - 8.;
-            let th = if i == 3 { 38. } else { 20. };
+            let th = if i == 3 || (i == 2 && w < 375.) {
+                38.
+            } else {
+                20.
+            };
             let dh = if i == 4 { 32. } else { 16. };
             let ty = self.y + (height - th - dh - 4.) / 2.;
             self.text(

@@ -215,3 +215,43 @@ pub fn reached(position: f64, requested: f64, duration: f64) -> bool {
     };
     position.is_finite() && position >= 0. && position + 0.25 >= goal
 }
+
+/// Only show structured codes. Descriptions and URLs can contain signed links.
+#[derive(Default)]
+pub struct Diagnostics {
+    failures: Vec<(Route, String)>,
+}
+impl Diagnostics {
+    pub fn record(&mut self, route: Route, http: isize, domain: &str, code: isize) {
+        let detail = if (400..=599).contains(&http) {
+            format!("HTTP {http}")
+        } else if domain == "timeout" {
+            "Время ожидания истекло".into()
+        } else if code == 0 {
+            "Код недоступен".into()
+        } else {
+            let kind = match domain {
+                "AVFoundationErrorDomain"
+                | "NSURLErrorDomain"
+                | "CoreMediaErrorDomain"
+                | "NSOSStatusErrorDomain" => domain,
+                _ => "iOS",
+            };
+            format!("{kind} {code}")
+        };
+        if let Some((_, previous)) = self.failures.iter_mut().find(|(r, _)| *r == route) {
+            *previous = detail
+        } else {
+            self.failures.push((route, detail))
+        }
+    }
+    pub fn summary(&self) -> Option<String> {
+        (!self.failures.is_empty()).then(|| {
+            self.failures
+                .iter()
+                .map(|(r, message)| format!("{} · {message}", r.name()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    }
+}

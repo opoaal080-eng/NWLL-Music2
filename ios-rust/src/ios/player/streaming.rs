@@ -7,6 +7,7 @@ use objc2_foundation::NSValue;
 pub(super) struct Transport {
     pub(super) route: Option<Route>,
     watch: Monitor,
+    diagnostics: stream::Diagnostics,
     pub(super) next: Option<Prepared>,
     last_sample: Option<Instant>,
     pub(super) retrying: bool,
@@ -225,6 +226,12 @@ impl App {
         let ahead = buffered(item, self.db.queue.position);
         let state = self.player.stream.watch.poll(now, advancing, ahead);
         if state == State::Timeout {
+            if let Some(route) = self.player.stream.route {
+                self.player
+                    .stream
+                    .diagnostics
+                    .record(route, 0, "timeout", 0);
+            }
             self.stream_failed(true);
             return true;
         }
@@ -248,7 +255,44 @@ impl App {
     }
     pub(super) unsafe fn failed_item(&mut self, item: Obj, av: Obj) {
         let error: Obj = msg_send![item, error];
-        let retry = network_error(error) || network_error(msg_send![av, error]);
+        let player_error: Obj = msg_send![av, error];
+        let retry = network_error(error) || network_error(player_error);
+        if let Some(route) = self.player.stream.route {
+            let error = if error.is_null() { player_error } else { error };
+            let (mut domain, mut code) = if error.is_null() {
+                (String::new(), 0)
+            } else {
+                (string(msg_send![error, domain]), msg_send![error, code])
+            };
+            let log: Obj = msg_send![item, errorLog];
+            let mut http = 0;
+            if !log.is_null() {
+                let events: Obj = msg_send![log, events];
+                let last: Obj = msg_send![events, lastObject];
+                if !last.is_null() {
+                    let event_domain = string(msg_send![last, errorDomain]);
+                    let status: isize = msg_send![last, errorStatusCode];
+                    if event_domain.eq_ignore_ascii_case("HTTP")
+                        || event_domain.eq_ignore_ascii_case("HTTPErrorDomain")
+                    {
+                        http = status;
+                    } else if status != 0
+                        && (code == 0
+                            || matches!(
+                                event_domain.as_str(),
+                                "CoreMediaErrorDomain" | "NSURLErrorDomain"
+                            ))
+                    {
+                        domain = event_domain;
+                        code = status;
+                    }
+                }
+            }
+            self.player
+                .stream
+                .diagnostics
+                .record(route, http, &domain, code)
+        }
         self.stream_failed(retry)
     }
     unsafe fn stream_failed(&mut self, retry: bool) {
@@ -271,6 +315,7 @@ impl App {
                 return;
             }
         }
+        self.db.session.last_stream_failure = self.player.stream.diagnostics.summary();
         self.report(false);
         self.stop_audio();
         self.notice = "Нет аудио. Нажми ▶ для повтора".into();

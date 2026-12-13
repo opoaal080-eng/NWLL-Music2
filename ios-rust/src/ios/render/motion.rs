@@ -229,6 +229,10 @@ impl App {
             )
         {
             ("reveal", "fromBottom")
+        } else if *old == Page::Services
+            && !matches!(self.page, Page::Home | Page::Library | Page::Search)
+        {
+            ("moveIn", "fromTop")
         } else if matches!(self.page, Page::Home | Page::Library | Page::Search) {
             ("fade", "fromRight")
         } else {

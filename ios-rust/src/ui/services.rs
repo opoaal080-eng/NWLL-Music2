@@ -4,16 +4,39 @@ impl Draw<'_> {
     fn sheet_row(&mut self, icon: &'static str, name: &str, a: Action, h: f64) {
         let w = self.w;
         let y = self.y;
-        let f = [18., y, w - 36., h];
-        self.panel(f, if h > 50. { 24. } else { 19. }, 0xffffff22, 0xffffff36);
-        self.symbol([32., y, 25., h], icon, 17., WHITE);
-        self.text([67., y, w - 120., h], name, 15., 0.22, WHITE);
+        let services = *self.m.page == Services;
+        let inset = if services { 19. } else { 18. };
+        let f = [inset, self.y, w - 2. * inset, h];
+        self.panel(
+            f,
+            if h > 50. { 24. } else { 19. },
+            if services { 0xffffff24 } else { 0xffffff22 },
+            if services { 0xffffff4a } else { 0xffffff36 },
+        );
+        self.symbol(
+            [if services { 34. } else { 30. }, y, 25., h],
+            icon,
+            if services { 18. } else { 16. },
+            WHITE,
+        );
+        self.text(
+            [
+                if services { 73. } else { 68. },
+                y,
+                w - if services { 126. } else { 120. },
+                h,
+            ],
+            name,
+            15.,
+            0.22,
+            WHITE,
+        );
         if !matches!(a, Logout) {
             self.symbol(
-                [w - 48., y, 20., h],
+                [if services { w - 48. } else { w - 49. }, y, 20., h],
                 "chevron.right",
-                13.,
-                if *self.m.page == Services { DIM } else { WHITE },
+                if services { 11. } else { 13. },
+                if services { 0xffffff62 } else { WHITE },
             )
         }
         self.tap(f, a, name);
@@ -102,6 +125,7 @@ impl Draw<'_> {
         let s = &db.session.services;
         match self.m.page {
             Services => {
+                self.y += 2.;
                 self.symbol(
                     [17., self.y, 26., 36.],
                     if self.m.connected {
@@ -141,7 +165,7 @@ impl Draw<'_> {
                     ("square.and.arrow.down", "Перенос плейлистов", TransferList),
                     ("envelope", "Обращения и поддержка", Support),
                 ] {
-                    self.sheet_row(icon, title, Go(page), 46.)
+                    self.sheet_row(icon, title, Go(page), 46.5)
                 }
                 if db.settings.menu_navigation {
                     self.sheet_row("person.crop.circle", "Профиль", Go(Account), 46.)

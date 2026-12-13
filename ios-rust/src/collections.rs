@@ -175,6 +175,7 @@ pub struct SessionData {
     pub editor: crate::personal::Editor,
     pub audio_status: Option<(String, String)>,
     pub transport: Option<String>,
+    pub last_stream_failure: Option<String>,
     pub clip_label: Option<(String, String)>,
     pub identity: crate::identity::Identity,
     pub imports: crate::offline::Progress,

@@ -18,7 +18,7 @@ impl Draw<'_> {
         let w = self.w;
         let y = self.y;
         let mid = y + height / 2.;
-        let lines = if height > 62. { 2. } else { 1. };
+        let lines = if height > 64. { 2. } else { 1. };
         self.symbol([25., y, 34., height], icon, 21., WHITE);
         self.text(
             [76., mid - 12. - 8. * lines, w - 122., 22.],
@@ -124,7 +124,7 @@ impl Draw<'_> {
                 );
                 self.y += 82.;
                 self.text([20., self.y, w - 40., 22.], "Разделы", 17., 0.3, WHITE);
-                self.y += 36.;
+                self.y += 33.;
                 self.choice_row(
                     "paintpalette",
                     "Темы",
@@ -153,7 +153,7 @@ impl Draw<'_> {
                     About,
                     60.,
                 );
-                self.y += 21.;
+                self.y += 24.;
                 self.center(
                     [20., self.y, w - 40., 22.],
                     crate::preferences::VERSION,
@@ -272,6 +272,13 @@ impl Draw<'_> {
                     12.,
                     2,
                 );
+                if let Some(message) = &db.session.last_stream_failure {
+                    self.note(
+                        &format!("Последний сбой\n{message}"),
+                        12.,
+                        1 + message.lines().count(),
+                    );
+                }
             }
             _ => {
                 self.text(
