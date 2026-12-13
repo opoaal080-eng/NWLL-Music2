@@ -10,12 +10,12 @@ const DEFAULT:[Color32;2]=[Color32::from_rgb(90,120,165),Color32::from_rgb(75,85
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Pane{Profile,Settings}
 pub struct Desktop{
-    pub full:bool, sidebar:bool, pane:Option<Pane>, terminal:bool, motion:bool,
+    pub full:bool, sidebar:bool, pane:Option<Pane>, terminal:bool, motion:bool, monochrome:bool, terminal_color:Color32, karaoke:bool, lyric_marker:Option<(String,usize)>, nickname_edit:Option<String>, remove_device:Option<String>,
     palette:[Color32;2], target:[Color32;2], page_key:String, reveal:f32,
     search_at:Option<std::time::Instant>, search_kind:u8, artist_filter:String,
 }
 impl Default for Desktop{
-    fn default()->Self{Self{full:false,sidebar:false,pane:None,terminal:false,motion:true,palette:DEFAULT,target:DEFAULT,page_key:String::new(),reveal:1.,search_at:None,search_kind:0,artist_filter:String::new()}}
+    fn default()->Self{Self{full:false,sidebar:false,pane:None,terminal:false,motion:true,monochrome:false,terminal_color:Color32::from_rgb(55,255,140),karaoke:false,lyric_marker:None,nickname_edit:None,remove_device:None,palette:DEFAULT,target:DEFAULT,page_key:String::new(),reveal:1.,search_at:None,search_kind:0,artist_filter:String::new()}}
 }
 pub fn configure(ctx:&egui::Context){
     let mut v=egui::Visuals::dark();v.panel_fill=Color32::TRANSPARENT;v.window_fill=Color32::from_rgb(25,28,35);v.window_stroke=Stroke::NONE;v.extreme_bg_color=Color32::from_white_alpha(12);
@@ -43,16 +43,16 @@ fn background(ctx:&egui::Context,d:&mut Desktop){
     let rect=ctx.screen_rect();let painter=ctx.layer_painter(egui::LayerId::background());
     if d.terminal{
         painter.rect_filled(rect,0.,Color32::from_rgb(5,12,10));
-        let phase=ctx.input(|i|i.time);let width=rect.width();let height=rect.height();
+        let phase=if d.motion{ctx.input(|i|i.time)}else{0.};let width=rect.width();let height=rect.height();
         for x in 0..(width/38.) as usize{for y in 0..(height/24.) as usize{
             let yy=((y as f64*24.+phase*10.+(x*17) as f64)%height.max(1.) as f64) as f32;
             let ch=if (x*7+y*13)%3==0{"1"}else{"0"};
-            painter.text(rect.min+egui::vec2(x as f32*38.,yy),Align2::LEFT_TOP,ch,FontId::monospace(11.),Color32::from_rgba_unmultiplied(55,255,140,20));
+            painter.text(rect.min+egui::vec2(x as f32*38.,yy),Align2::LEFT_TOP,ch,FontId::monospace(11.),Color32::from_rgba_unmultiplied(d.terminal_color.r(),d.terminal_color.g(),d.terminal_color.b(),20));
         }}
         if d.motion{ctx.request_repaint_after(Duration::from_millis(40));}return
     }
     let mut mesh=Mesh::default();let n=20;
-    for y in 0..=n{for x in 0..=n{let (u,v)=(x as f32/n as f32,y as f32/n as f32);mesh.colored_vertex(rect.min+egui::vec2(rect.width()*u,rect.height()*v),gradient_color(d.palette,u,v));}}
+    for y in 0..=n{for x in 0..=n{let (u,v)=(x as f32/n as f32,y as f32/n as f32);mesh.colored_vertex(rect.min+egui::vec2(rect.width()*u,rect.height()*v),gradient_color(if d.monochrome{[Color32::from_gray(100),Color32::from_gray(65)]}else{d.palette},u,v));}}
     for y in 0..n{for x in 0..n{let i=(y*(n+1)+x) as u32;let row=(n+1) as u32;mesh.add_triangle(i,i+1,i+row);mesh.add_triangle(i+1,i+row+1,i+row);}}
     painter.add(Shape::mesh(mesh));
     if d.palette!=d.target{ctx.request_repaint_after(Duration::from_millis(16));}
@@ -112,6 +112,14 @@ fn cover(app:&mut App,ui:&mut egui::Ui,t:&Track,size:f32,radius:f32)->egui::Resp
         icon_draw(ui.painter(),Rect::from_center_size(r.center(),Vec2::splat(size*0.35)),Icon::Music,MUTED);
     }response
 }
+fn utf16_boundary(s:&str,n:usize)->usize{
+    let mut total=0;for (i,c) in s.char_indices(){total+=c.len_utf16();if total>n{return i}}
+    s.len()
+}
+#[cfg(test)]
+mod tests{
+    #[test]fn word_boundaries(){assert_eq!(super::utf16_boundary("я😀",1),2);assert_eq!(super::utf16_boundary("я😀",2),2);assert_eq!(super::utf16_boundary("я😀",3),6);}
+}
 fn duration(t:&Track)->String{t.duration.filter(|x|x.is_finite()&&*x>0.).map(clock).unwrap_or_default()}
 impl App{
     fn paused(&self)->bool{self.player.as_ref().and_then(|p|p.sink.as_ref()).map(|s|s.is_paused()).unwrap_or(true)}
@@ -120,9 +128,14 @@ impl App{
         else if !self.loading{if self.db.queue.current().is_some(){self.start()}else{self.request(Job::Wave(self.db.wave_settings.clone()),json!({}));}}
     }
     fn previous(&mut self){self.db.queue.position=self.position();self.db.queue.previous();self.start();}
-    fn open(&mut self,page:Page){self.desktop.pane=None;self.desktop.artist_filter.clear();self.show(page);}
-    fn lyrics_toggle(&mut self){self.desktop.full=true;self.lyrics_visible=!self.lyrics_visible;if self.lyrics_visible{if let Some(id)=self.db.queue.current().map(str::to_owned){self.request(Job::Lyrics(id),json!({}));}}}
+    fn open(&mut self,page:Page){self.desktop.pane=None;self.desktop.artist_filter.clear();self.desktop.lyric_marker=None;self.show(page);}
+    fn lyrics_toggle(&mut self){self.desktop.full=true;self.desktop.karaoke=false;self.desktop.lyric_marker=None;self.lyrics_visible=!self.lyrics_visible;if self.lyrics_visible{if let Some(id)=self.db.queue.current().map(str::to_owned){self.request(Job::Lyrics(id),json!({}));}}}
     fn current_like(&mut self){if let Some(id)=self.db.queue.current().map(str::to_owned){self.request(Job::Like(id.clone(),!self.db.likes.contains(&id)),json!({}));}}
+    fn karaoke_toggle(&mut self){
+        self.desktop.full=true;
+        self.desktop.karaoke=!self.desktop.karaoke;self.lyrics_visible=self.desktop.karaoke;self.desktop.lyric_marker=None;
+        if self.lyrics_visible{if let Some(id)=self.db.queue.current().map(str::to_owned){self.request(Job::Lyrics(id),json!({}));}}
+    }
     fn seek_ui(&mut self,ui:&mut egui::Ui,width:f32){
         let mut pos=self.position();let total=self.current().and_then(|t|t.duration).filter(|d|d.is_finite()&&*d>0.).unwrap_or(0.);
         ui.horizontal(|ui|{
@@ -291,6 +304,17 @@ impl App{
         });
     }
     fn dialogs(&mut self,ctx:&egui::Context){
+        if let Some(id)=self.desktop.remove_device.take(){
+            let mut keep=true;egui::Window::new("Отключить устройство?").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{
+                ui.label("Потребуется повторный вход на этом устройстве.");ui.horizontal(|ui|{
+                    if ui.button("Отключить").clicked(){
+                        if self.db.session.devices["devices"].as_array().is_some_and(|rows|rows.iter().any(|d|nightwell_ios::api::removable_device(d)==Some(id.as_str()))){self.request(Job::RemoveDevice(id.clone()),json!({}));}
+                        keep=false;
+                    }
+                    if ui.button("Отмена").clicked(){keep=false;}
+                });
+            });if keep{self.desktop.remove_device=Some(id);}
+        }
         if let Some((id,mut name))=self.rename.take(){
             let mut keep=true;egui::Window::new("Переименовать плейлист").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{
                 ui.text_edit_singleline(&mut name);ui.horizontal(|ui|{
@@ -308,12 +332,27 @@ impl App{
             });if keep{self.delete=Some(id);}
         }
     }
+    fn portrait(&mut self,ui:&mut egui::Ui,name:&str,fallback:Option<&Track>,size:f32)->egui::Response{
+        self.ensure_portrait(name);
+        if let Some(url)=self.portraits.get(name).and_then(|v|v.clone()){
+            let t=Track{id:format!("portrait:{name}"),title:name.to_owned(),cover_url:Some(url),..Default::default()};
+            cover(self,ui,&t,size,size/2.)
+        }else if let Some(t)=fallback{cover(self,ui,t,size,size/2.)}
+        else{let (r,hit)=ui.allocate_exact_size(Vec2::splat(size),Sense::click());icon_draw(ui.painter(),r.shrink(size*0.25),Icon::User,MUTED);hit}
+    }
     fn artists(&mut self,ui:&mut egui::Ui,ids:&[String]){
-        let mut groups=std::collections::BTreeMap::<String,Track>::new();for id in ids{if let Some(t)=self.db.tracks.get(id){if !t.artist.trim().is_empty(){groups.entry(t.artist.clone()).or_insert_with(||t.clone());}}}
+        let mut groups=std::collections::BTreeMap::<String,Option<Track>>::new();
+        if self.page==Page::Artists{
+            for name in &self.db.artists.names{groups.insert(name.clone(),None);}
+        }
+        for id in ids{if let Some(t)=self.db.tracks.get(id){for name in nightwell_ios::collections::performers(&t.artist){
+            if self.page!=Page::Artists||self.db.artists.contains(&name){groups.insert(name,Some(t.clone()));}
+        }}}
+        if groups.is_empty()&&self.page==Page::Artists{subtitle(ui,"Добавляй любимых исполнителей на их страницах.");}
         let query=self.desktop.artist_filter.to_lowercase();ui.add(egui::TextEdit::singleline(&mut self.desktop.artist_filter).hint_text("Найти исполнителя").desired_width(300.));
         egui::ScrollArea::vertical().show(ui,|ui|{ui.horizontal_wrapped(|ui|for (name,t) in groups.into_iter().filter(|(n,_)|n.to_lowercase().contains(&query)).take(250){
             ui.allocate_ui_with_layout(egui::vec2(138.,174.),egui::Layout::top_down(egui::Align::Min),|ui|{
-                if cover(self,ui,&t,132.,66.).clicked(){self.open(Page::Artist(name.clone()));}
+                if self.portrait(ui,&name,t.as_ref(),132.).clicked(){self.open(Page::Artist(name.clone()));}
                 if ui.add(egui::Label::new(RichText::new(&name).size(14.)).truncate().sense(Sense::click())).clicked(){self.open(Page::Artist(name));}
             });
         });});
@@ -331,20 +370,43 @@ impl App{
                 }
             }
             Page::Playlists=>self.directory(ui),
-            Page::Artists=>{heading(ui,"Исполнители",34.);let ids=self.db.catalog.clone();self.artists(ui,&ids);}
+            Page::Artists=>{heading(ui,"Любимые артисты",34.);let ids=self.db.catalog.clone();self.artists(ui,&ids);}
             Page::Artist(name)=>{
-                let ids:Vec<_>=self.db.tracks.values().filter(|t|t.artist==name).map(|t|t.id.clone()).collect();let mut ids=ids;ids.sort();
+                let key=nightwell_ios::collections::key(&name);
+                let mut ids=self.artist_tracks.get(&key).cloned().unwrap_or_default();
+                let mut seen:std::collections::HashSet<_>=ids.iter().cloned().collect();
+                for id in &self.db.catalog{if self.db.tracks.get(id).is_some_and(|t|nightwell_ios::collections::performers(&t.artist).iter().any(|a|nightwell_ios::collections::key(a)==key))&&seen.insert(id.clone()){ids.push(id.clone());}}
                 ui.horizontal(|ui|{if icon(ui,Icon::Back,"Назад",36.,true,false).clicked(){self.open(Page::Artists);}
-                    if let Some(t)=ids.first().and_then(|id|self.db.tracks.get(id)).cloned(){cover(self,ui,&t,156.,16.);}
-                    ui.vertical(|ui|{heading(ui,&name,32.);subtitle(ui,&format!("{} треков",ids.len()));if icon(ui,Icon::Play,"Слушать всё",52.,true,true).clicked()&&!ids.is_empty(){self.start_rows(&ids,0);}});
-                });ui.add_space(16.);heading(ui,"Все треки",20.);self.rows_desktop(ui,ids);
+                    let fallback=ids.first().and_then(|id|self.db.tracks.get(id)).cloned();self.portrait(ui,&name,fallback.as_ref(),156.);
+                    ui.vertical(|ui|{heading(ui,&name,32.);subtitle(ui,&format!("{} треков",ids.len()));ui.horizontal(|ui|{
+                    if icon(ui,Icon::Heart,"Любимый исполнитель",40.,self.db.artists.contains(&name),false).clicked(){if self.db.artists.toggle(&name){self.sync_artists();}}
+                    if icon(ui,Icon::Shuffle,"Перемешать",40.,true,false).clicked()&&!ids.is_empty(){self.db.queue.shuffle=true;self.start_rows(&ids,0);}
+                    if icon(ui,Icon::Play,"Слушать всё",52.,true,true).clicked()&&!ids.is_empty(){self.start_rows(&ids,0);}
+                    });});
+                });ui.add_space(16.);heading(ui,"Все треки",20.);
+                ui.add(egui::TextEdit::singleline(&mut self.desktop.artist_filter).hint_text("Найти трек исполнителя").desired_width(300.));
+                let q=self.desktop.artist_filter.to_lowercase();if !q.is_empty(){ids.retain(|id|self.db.tracks.get(id).is_some_and(|t|t.title.to_lowercase().contains(&q)));}
+                self.rows_desktop(ui,ids);
             }
             Page::Daily=>{
-                heading(ui,"Подборки дня",34.);
-                if self.daily.is_empty(){subtitle(ui,"Нет доступных подборок");}
-                for d in &self.daily{if let Some(n)=d["name"].as_str().or(d["title"].as_str()){ui.label(n);}}
-                subtitle(ui,"Открытие и сохранение подборок ещё не перенесено.");
+                heading(ui,"Подборки дня",34.);subtitle(ui,&self.db.daily.date);
+                let rows:Vec<_>=self.db.daily.playlists.iter().map(|p|(p.id.clone(),p.name.clone(),p.ids.len(),p.saved_playlist_id.clone())).collect();
+                if rows.is_empty(){subtitle(ui,"Нет доступных подборок");}
+                for (id,name,count,saved) in rows{ui.horizontal(|ui|{
+                    if ui.add(egui::Button::new(RichText::new(name).size(18.)).frame(false)).clicked(){self.open(Page::Selection(id.clone()));}
+                    subtitle(ui,&format!("{count} треков"));
+                    if ui.button(if saved.is_some(){"Убрать из медиатеки"}else{"Сохранить"}).clicked(){self.request(Job::SaveDaily(id,saved),json!({}));}
+                });}
             }
+            Page::Selection(id)=>{
+                let item=self.db.daily.playlists.iter().find(|p|p.id==id).map(|p|(p.name.clone(),p.ids.clone(),p.saved_playlist_id.clone()));
+                if let Some((name,ids,saved))=item{
+                    ui.horizontal(|ui|{if icon(ui,Icon::Back,"Назад",36.,true,false).clicked(){self.open(Page::Daily);}heading(ui,&name,34.);});
+                    if ui.button(if saved.is_some(){"Убрать из медиатеки"}else{"Сохранить подборку"}).clicked(){self.request(Job::SaveDaily(id,saved),json!({}));}
+                    self.rows_desktop(ui,ids);
+                }
+            }
+            Page::Devices=>self.devices(ui),
             page=>{
                 let (title,mut ids)=match &page{
                     Page::Likes=>("Избранное".to_owned(),self.db.likes.clone()),Page::History=>("Недавно слушали".to_owned(),self.db.history.clone()),Page::Catalog=>("Все треки".to_owned(),self.db.catalog.clone()),
@@ -367,7 +429,16 @@ impl App{
                         let q=self.search.to_lowercase();for p in self.db.lists.clone().into_iter().filter(|p|p.name.to_lowercase().contains(&q)){if ui.button(p.name).clicked(){self.open(Page::Playlist(p.id));}}return
                     }
                 }
-                subtitle(ui,&format!("{} треков",ids.len()));ui.add_space(8.);self.rows_desktop(ui,ids);
+                ui.horizontal(|ui|{
+                    subtitle(ui,&format!("{} треков",ids.len()));
+                    use nightwell_ios::browse::Order;
+                    let order=match page{Page::Likes=>&mut self.db.browse.likes_order,Page::Playlist(_)=>&mut self.db.browse.playlist_order,_=>return};
+                    ui.menu_button("Сортировка",|ui|for (o,n) in [(Order::Original,"По порядку"),(Order::Title,"По названию"),(Order::Artist,"По исполнителю")]{if ui.selectable_label(*order==o,n).clicked(){*order=o;ui.close_menu();}});
+                });
+                use nightwell_ios::browse::Order;
+                let order=match page{Page::Likes=>self.db.browse.likes_order,Page::Playlist(_)=>self.db.browse.playlist_order,_=>Order::Original};
+                if order!=Order::Original{ids.sort_by_cached_key(|id|self.db.tracks.get(id).map(|t|if order==Order::Title{t.title.to_lowercase()}else{t.artist.to_lowercase()}).unwrap_or_default());}
+                ui.add_space(8.);self.rows_desktop(ui,ids);
             }
         }
     }
@@ -386,12 +457,22 @@ impl App{
             ui.add_space(18.);
             ui.vertical(|ui|{
                 if self.lyrics_visible{
-                    heading(ui,"Текст песни",24.);
+                    heading(ui,if self.desktop.karaoke{"Караоке"}else{"Текст песни"},24.);
                     if let Some(l)=self.db.lyrics.get(&t.id){
-                        let active=l.active(self.position());
+                        let pos=self.position();let active=l.active(pos);let marker=active.map(|i|(t.id.clone(),i));let moved=self.desktop.lyric_marker!=marker;self.desktop.lyric_marker=marker;
                         egui::ScrollArea::vertical().max_height((h-180.).max(100.)).show(ui,|ui|{
                             if l.timed().is_empty(){ui.label(l.plain.as_deref().unwrap_or("Текст недоступен"));}
-                            else{for (i,line) in l.timed().iter().enumerate(){let response=ui.label(RichText::new(&line.text).size(24.).color(if active==Some(i){WHITE}else{MUTED}));if active==Some(i){response.scroll_to_me(Some(egui::Align::Center));}}}
+                            else{for (i,line) in l.timed().iter().enumerate(){
+                                let response=if self.desktop.karaoke&&active==Some(i){
+                                    let n=l.cues(i,t.duration.unwrap_or(0.)).highlighted(pos);
+                                    let split=utf16_boundary(&line.text,n);
+                                    let mut job=egui::text::LayoutJob::default();
+                                    job.append(&line.text[..split],0.,egui::TextFormat{font_id:FontId::proportional(27.),color:WHITE,..Default::default()});
+                                    job.append(&line.text[split..],0.,egui::TextFormat{font_id:FontId::proportional(27.),color:MUTED,..Default::default()});
+                                    ui.label(job)
+                                }else{ui.label(RichText::new(&line.text).size(24.).color(if active==Some(i){WHITE}else{MUTED}))};
+                                if moved&&active==Some(i){response.scroll_to_me(Some(egui::Align::Center));}
+                            }}
                         });
                     }else{subtitle(ui,"Загружаем текст…");}
                 }else{
@@ -409,6 +490,7 @@ impl App{
                 ui.horizontal(|ui|{
                     if icon(ui,Icon::Heart,"Избранное",36.,self.db.likes.contains(&t.id),false).clicked(){self.current_like();}
                     if icon(ui,Icon::Music,"Текст",36.,self.lyrics_visible,false).clicked(){self.lyrics_toggle();}
+                    if ui.selectable_label(self.desktop.karaoke,"Караоке").clicked(){self.karaoke_toggle();}
                     if icon(ui,Icon::Queue,"Очередь",36.,self.queue_visible,false).clicked(){self.queue_visible=!self.queue_visible;}
                     self.volume_ui(ui,100.);
                 });
@@ -435,15 +517,39 @@ impl App{
             });
         });
     }
+    fn devices(&mut self,ui:&mut egui::Ui){
+        ui.horizontal(|ui|{if icon(ui,Icon::Back,"Назад",36.,true,false).clicked(){self.desktop.pane=Some(Pane::Profile);self.page=Page::Library;}heading(ui,"Устройства",34.);});
+        if ui.button("Обновить").clicked(){self.request(Job::Devices,json!({}));}
+        let rows=self.db.session.devices["devices"].as_array().cloned().unwrap_or_default();
+        for d in rows{
+            ui.horizontal(|ui|{
+                ui.vertical(|ui|{heading(ui,d["name"].as_str().unwrap_or("Устройство"),18.);subtitle(ui,d["platform"].as_str().unwrap_or(""));if d["current"]==true{subtitle(ui,"Это устройство");}});
+                if let Some(id)=nightwell_ios::api::removable_device(&d){if ui.button("Отключить").clicked(){self.desktop.remove_device=Some(id.to_owned());}}
+            });
+        }
+    }
     fn pane(&mut self,ui:&mut egui::Ui,pane:Pane){
         ui.horizontal(|ui|{if icon(ui,Icon::Back,"Назад",36.,true,false).clicked(){self.desktop.pane=None;}heading(ui,if pane==Pane::Profile{"Профиль"}else{"Настройки"},34.);});
         if pane==Pane::Profile{
-            subtitle(ui,"Аккаунт Nightwell Music");ui.label(&self.email);
+            subtitle(ui,"Аккаунт Nightwell Music");
+            heading(ui,if self.db.nickname.is_empty(){"Твой профиль"}else{&self.db.nickname},28.);
+            if ui.button("Изменить имя").clicked(){self.desktop.nickname_edit=Some(self.db.nickname.clone());}
+            if let Some(mut name)=self.desktop.nickname_edit.take(){
+                ui.text_edit_singleline(&mut name);if ui.button("Сохранить").clicked()&&!name.trim().is_empty(){self.request(Job::Nickname,json!({"nickname":name.trim()}));}
+                else if !ui.button("Отмена").clicked(){self.desktop.nickname_edit=Some(name);}
+            }
+            if ui.button("Устройства").clicked(){self.open(Page::Devices);}
             if ui.button("Обновить медиатеку").clicked(){self.hydrating.clear();self.send(Command::Refresh);}
             if ui.button("Настройки").clicked(){self.desktop.pane=Some(Pane::Settings);}
             if ui.button("Выйти из аккаунта").clicked(){self.send(Command::Logout);}
         }else{
-            heading(ui,"Оформление",22.);ui.checkbox(&mut self.desktop.terminal,"Тема терминала");ui.checkbox(&mut self.desktop.motion,"Плавные анимации");
+            heading(ui,"Оформление",22.);ui.horizontal(|ui|{
+                if ui.selectable_label(!self.desktop.terminal&&!self.desktop.monochrome,"Nightwell").clicked(){self.desktop.terminal=false;self.desktop.monochrome=false;}
+                if ui.selectable_label(self.desktop.monochrome&&!self.desktop.terminal,"Чёрно-белая").clicked(){self.desktop.monochrome=true;self.desktop.terminal=false;}
+                if ui.selectable_label(self.desktop.terminal,"Терминал").clicked(){self.desktop.terminal=true;}
+            });
+            if self.desktop.terminal{ui.horizontal(|ui|{ui.label("Цвет кода");ui.color_edit_button_srgba(&mut self.desktop.terminal_color);});}
+            ui.checkbox(&mut self.desktop.motion,"Плавные анимации");
             heading(ui,"Воспроизведение",22.);ui.horizontal(|ui|{ui.label("Громкость");self.volume_ui(ui,180.);});
             if ui.button("Перемешивание").clicked(){self.db.queue.cycle_shuffle();}
             if ui.button("Профиль").clicked(){self.desktop.pane=Some(Pane::Profile);}

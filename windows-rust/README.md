@@ -22,3 +22,5 @@ Do not ship as a production build until Windows CI and runtime integration have 
 
 ## Desktop interface port
 Native layout follows the December 10 WPF reference: hidden rail, centered icon tabs, transparent surfaces, artwork-derived animated workspace gradient, thumbnail cache, home rhythm and recent cards, virtualized artwork rows, full player and persistent queue. Search is debounced. Artist view currently groups locally loaded catalog tracks (artist portraits and server profiles are not ported); daily selection listing is read-only. Settings currently cover local appearance and volume only. Exact WPF visual parity, offline screen, remote handoff, advanced settings and feature parity remain unverified/incomplete.
+
+Next UI milestone: server artist profiles, favorite artists sync, portrait requests, daily selection opening/saving, playlist/likes sorting, nickname editing and device removal confirmation, word-level karaoke and theme controls. Artwork for an unsupported external origin falls back to local track art; exact visual parity, persistence, full sound settings and runtime server testing remain incomplete.
