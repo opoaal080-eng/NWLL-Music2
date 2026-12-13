@@ -4,6 +4,12 @@ use super::{App,Page,Command,Job,Track,clock,Buffer};
 use eframe::egui::{self,Color32,Pos2,Rect,Vec2,Stroke,StrokeKind,RichText,Align2,Sense,Shape,Mesh,FontId};
 use serde_json::json;
 use std::time::Duration;
+// Shared visual tokens: transparent content, soft floating controls and rounded media.
+const CONTROL_RADIUS:u8=14;
+const ROW_RADIUS:u8=16;
+const PANEL_RADIUS:u8=24;
+const SMALL_COVER:f32=12.;
+const LARGE_COVER:f32=26.;
 const WHITE:Color32=Color32::from_rgb(245,245,248);
 const MUTED:Color32=Color32::from_rgb(168,173,185);
 const DEFAULT:[Color32;2]=[Color32::from_rgb(90,120,165),Color32::from_rgb(75,85,130)];
@@ -18,15 +24,39 @@ impl Default for Desktop{
     fn default()->Self{Self{full:false,sidebar:false,pane:None,terminal:false,motion:true,monochrome:false,terminal_color:Color32::from_rgb(55,255,140),karaoke:false,lyric_marker:None,nickname_edit:None,remove_device:None,palette:DEFAULT,target:DEFAULT,page_key:String::new(),reveal:1.,search_at:None,search_kind:0,artist_filter:String::new()}}
 }
 pub fn configure(ctx:&egui::Context){
-    let mut v=egui::Visuals::dark();v.panel_fill=Color32::TRANSPARENT;v.window_fill=Color32::from_rgb(25,28,35);v.window_stroke=Stroke::NONE;v.extreme_bg_color=Color32::from_white_alpha(12);
+    let mut v=egui::Visuals::dark();v.panel_fill=Color32::TRANSPARENT;v.window_fill=Color32::from_rgb(26,29,37);v.window_stroke=Stroke::NONE;v.extreme_bg_color=Color32::from_white_alpha(15);
     v.widgets.noninteractive.bg_fill=Color32::TRANSPARENT;v.widgets.noninteractive.bg_stroke=Stroke::NONE;
     v.widgets.inactive.bg_fill=Color32::TRANSPARENT;v.widgets.inactive.weak_bg_fill=Color32::TRANSPARENT;v.widgets.inactive.bg_stroke=Stroke::NONE;
     v.widgets.hovered.bg_fill=Color32::from_white_alpha(20);v.widgets.hovered.weak_bg_fill=Color32::from_white_alpha(20);v.widgets.hovered.bg_stroke=Stroke::NONE;
     v.widgets.active.bg_fill=Color32::from_white_alpha(33);v.widgets.active.weak_bg_fill=Color32::from_white_alpha(33);v.widgets.active.bg_stroke=Stroke::NONE;
-    v.selection.bg_fill=Color32::from_white_alpha(28);v.selection.stroke=Stroke::new(1.,WHITE);v.override_text_color=Some(WHITE);
-    ctx.set_visuals(v);ctx.style_mut(|s|{s.spacing.item_spacing=egui::vec2(8.,8.);s.spacing.button_padding=egui::vec2(10.,7.);s.animation_time=0.18;});
+    v.widgets.noninteractive.corner_radius=egui::CornerRadius::same(CONTROL_RADIUS);
+    v.widgets.inactive.corner_radius=egui::CornerRadius::same(CONTROL_RADIUS);
+    v.widgets.hovered.corner_radius=egui::CornerRadius::same(CONTROL_RADIUS);
+    v.widgets.active.corner_radius=egui::CornerRadius::same(CONTROL_RADIUS);
+    v.widgets.open.corner_radius=egui::CornerRadius::same(CONTROL_RADIUS);
+    v.widgets.open.bg_fill=Color32::from_white_alpha(24);v.widgets.open.bg_stroke=Stroke::NONE;
+    v.window_corner_radius=egui::CornerRadius::same(PANEL_RADIUS);
+    v.menu_corner_radius=egui::CornerRadius::same(18);
+    v.selection.bg_fill=Color32::from_white_alpha(22);v.selection.stroke=Stroke::new(1.,Color32::from_white_alpha(90));v.override_text_color=Some(WHITE);
+    ctx.set_visuals(v);ctx.style_mut(|s|{s.spacing.item_spacing=egui::vec2(8.,8.);s.spacing.button_padding=egui::vec2(12.,8.);s.spacing.interact_size.y=34.;s.spacing.menu_margin=egui::Margin::same(8);s.animation_time=0.18;});
 }
 fn transparent(m:i8)->egui::Frame{egui::Frame::default().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::same(m))}
+// Main workspace stays clear; only floating utility surfaces receive a faint tint.
+fn floating(m:i8,outer:i8)->egui::Frame{
+    egui::Frame::default().fill(Color32::from_white_alpha(7))
+        .corner_radius(egui::CornerRadius::same(PANEL_RADIUS))
+        .inner_margin(egui::Margin::same(m)).outer_margin(egui::Margin::same(outer))
+}
+fn modal()->egui::Frame{
+    egui::Frame::default().fill(Color32::from_rgb(29,32,41))
+        .corner_radius(egui::CornerRadius::same(PANEL_RADIUS))
+        .inner_margin(egui::Margin::same(20))
+}
+fn soft_hover(ui:&egui::Ui,rect:Rect,id:egui::Id,hovered:bool,selected:bool){
+    let a=ui.ctx().animate_bool(id.with("soft-hover"),hovered);
+    let alpha=((if selected{11.}else{0.})+a*13.).min(28.) as u8;
+    if alpha>0{ui.painter().rect_filled(rect,egui::CornerRadius::same(ROW_RADIUS),Color32::from_white_alpha(alpha));}
+}
 fn mix(a:Color32,b:Color32,t:f32)->Color32{
     let c=|a:u8,b:u8|(a as f32+(b as f32-a as f32)*t.clamp(0.,1.)).round() as u8;
     Color32::from_rgb(c(a.r(),b.r()),c(a.g(),b.g()),c(a.b(),b.b()))
@@ -91,7 +121,7 @@ fn icon_draw(p:&egui::Painter,r:Rect,icon:Icon,c:Color32){
 fn icon(ui:&mut egui::Ui,i:Icon,tip:&str,size:f32,selected:bool,filled:bool)->egui::Response{
     let (r,response)=ui.allocate_exact_size(Vec2::splat(size),Sense::click());
     let p=ui.painter();let a=ui.ctx().animate_bool(response.id.with("hover"),response.hovered());let press=ui.ctx().animate_bool(response.id.with("press"),response.is_pointer_button_down_on());
-    let target=r.shrink(2.+press*1.7);if filled{p.circle_filled(target.center(),target.width()/2.,WHITE);}else if a>0.01{p.rect_filled(target,9.,Color32::from_white_alpha((a*20.) as u8));}
+    let target=r.shrink(2.+press*1.7);if filled{p.circle_filled(target.center(),target.width()/2.,WHITE);}else if selected||a>0.01{p.rect_filled(target,egui::CornerRadius::same((target.width()/2.).clamp(0.,24.) as u8),Color32::from_white_alpha(((if selected{10.}else{0.})+a*17.) as u8));}
     let ir=Rect::from_center_size(target.center(),Vec2::splat((size*0.52).clamp(18.,32.)));
     icon_draw(p,ir,i,if filled{Color32::from_rgb(15,18,24)}else if selected||response.hovered(){WHITE}else{MUTED});
     response.on_hover_text(tip)
@@ -139,7 +169,7 @@ impl App{
     fn seek_ui(&mut self,ui:&mut egui::Ui,width:f32){
         let mut pos=self.position();let total=self.current().and_then(|t|t.duration).filter(|d|d.is_finite()&&*d>0.).unwrap_or(0.);
         ui.horizontal(|ui|{
-            subtitle(ui,&clock(pos));ui.spacing_mut().slider_width=(width-92.).max(60.);
+            subtitle(ui,&clock(pos));ui.spacing_mut().slider_width=(width-100.).max(60.);
             let enabled=total>0.&&self.player.as_ref().and_then(|p|p.buffer.as_ref()).is_some_and(Buffer::complete);
             let res=ui.add_enabled(enabled,egui::Slider::new(&mut pos,0.0..=total.max(0.001)).show_value(false));
             if res.drag_stopped()||res.clicked(){if let Some(s)=self.player.as_ref().and_then(|p|p.sink.as_ref()){let _=s.try_seek(Duration::from_secs_f64(pos.max(0.)));}}
@@ -151,15 +181,17 @@ impl App{
         if ui.add(egui::Slider::new(&mut self.volume,0.0..=1.0).show_value(false)).changed(){if let Some(s)=self.player.as_ref().and_then(|p|p.sink.as_ref()){s.set_volume(self.volume);}}
     }
     fn header(&mut self,ctx:&egui::Context){
-        egui::TopBottomPanel::top("desktop_header").exact_height(56.).frame(transparent(8)).show(ctx,|ui|{
+        egui::TopBottomPanel::top("desktop_header").exact_height(60.).frame(transparent(8)).show(ctx,|ui|{
             let r=ui.available_rect_before_wrap();let w=r.width();
             place(ui,Rect::from_min_size(r.min+egui::vec2(14.,0.),egui::vec2(150.,40.)),|ui|{
                 if ui.add(egui::Button::new(RichText::new("Nightwell").size(21.).strong()).frame(false)).clicked(){self.open(Page::Home)}
             });
-            place(ui,Rect::from_center_size(r.center(),egui::vec2(168.,40.)),|ui|{ui.horizontal(|ui|{
+            let nav=Rect::from_center_size(r.center(),egui::vec2(164.,44.));
+            ui.painter().rect_filled(nav,22.,Color32::from_white_alpha(7));
+            place(ui,nav.shrink(2.),|ui|{ui.horizontal(|ui|{
                 for (p,i,t) in [(Page::Home,Icon::Home,"Главная"),(Page::Search,Icon::Search,"Поиск"),(Page::Library,Icon::Library,"Медиатека")]{
                     let selected=if p==Page::Library{!matches!(self.page,Page::Home|Page::Search)}else{self.page==p};
-                    if icon(ui,i,t,48.,selected,false).clicked(){self.open(p);}
+                    if icon(ui,i,t,44.,selected,false).clicked(){self.open(p);}
                 }
             });});
             place(ui,Rect::from_min_size(r.right_top()-egui::vec2(104.,0.),egui::vec2(104.,40.)),|ui|{ui.horizontal(|ui|{
@@ -171,7 +203,7 @@ impl App{
     }
     fn sidebar(&mut self,ctx:&egui::Context){
         if !self.desktop.sidebar||self.desktop.full||ctx.screen_rect().width()<1040.{return}
-        egui::SidePanel::left("desktop_rail").exact_width(224.).resizable(false).frame(transparent(14)).show(ctx,|ui|{
+        egui::SidePanel::left("desktop_rail").exact_width(240.).resizable(false).frame(floating(12,6)).show(ctx,|ui|{
             heading(ui,"NIGHTWELL MUSIC",13.);ui.add_space(16.);subtitle(ui,"ОБЗОР");
             for (p,n) in [(Page::Home,"Главная"),(Page::Search,"Поиск"),(Page::Library,"Медиатека"),(Page::Likes,"Избранное"),(Page::Playlists,"Плейлисты"),(Page::Artists,"Исполнители"),(Page::History,"Недавно слушали")]{
                 if ui.add_sized([ui.available_width(),38.],egui::Button::new(RichText::new(n).color(if self.page==p{WHITE}else{MUTED})).frame(false)).clicked(){self.open(p);}
@@ -182,12 +214,12 @@ impl App{
         });
     }
     fn mini(&mut self,ctx:&egui::Context){
-        egui::TopBottomPanel::bottom("desktop_mini").exact_height(92.).frame(transparent(10)).show(ctx,|ui|{
+        egui::TopBottomPanel::bottom("desktop_mini").exact_height(112.).frame(floating(10,6)).show(ctx,|ui|{
             let r=ui.available_rect_before_wrap();let w=r.width();let row=Rect::from_min_size(r.min,egui::vec2(w,52.));
             let left=Rect::from_min_size(row.min,egui::vec2((w/3.-15.).max(180.),52.));
             place(ui,left,|ui|{ui.horizontal(|ui|{
                 if let Some(t)=self.current().cloned(){
-                    if cover(self,ui,&t,46.,7.).clicked(){self.desktop.full=true;}
+                    if cover(self,ui,&t,46.,SMALL_COVER).clicked(){self.desktop.full=true;}
                     let text_width=(left.width()-112.).max(65.);
                     ui.allocate_ui_with_layout(egui::vec2(text_width,46.),egui::Layout::top_down(egui::Align::Min),|ui|{
                         if ui.add(egui::Label::new(RichText::new(format!("{}{}",t.title,if t.explicit==Some(true){"  E"}else{""})).size(15.).strong()).truncate().sense(Sense::click())).clicked(){self.desktop.full=true;}
@@ -228,11 +260,14 @@ impl App{
             for index in range{
                 let Some(t)=self.db.tracks.get(&ids[index]).cloned()else{ui.allocate_ui(egui::vec2(ui.available_width(),58.),|ui|{subtitle(ui,"Загрузка данных трека…");});continue};
                 let active=self.db.queue.current()==Some(t.id.as_str());let w=ui.available_width();
+                let row_rect=Rect::from_min_size(ui.next_widget_position(),egui::vec2(w,58.));
+                let hovered=ui.rect_contains_pointer(row_rect);
+                soft_hover(ui,row_rect,ui.id().with(("track-row",index,&t.id)),hovered,active);
                 ui.allocate_ui_with_layout(egui::vec2(w,58.),egui::Layout::left_to_right(egui::Align::Center),|ui|{
-                    let cover_clicked=cover(self,ui,&t,44.,8.).clicked();
+                    let cover_clicked=cover(self,ui,&t,44.,SMALL_COVER).clicked();
                     let textw=(w-178.).max(70.);
                     let (r,hit)=ui.allocate_exact_size(egui::vec2(textw,50.),Sense::click());
-                    if hit.hovered(){ui.painter().rect_filled(r,8.,Color32::from_white_alpha(8));}
+                    
                     place(ui,r,|ui|{ui.vertical(|ui|{
                         ui.horizontal(|ui|{
                             if active{
@@ -268,8 +303,8 @@ impl App{
             egui::Grid::new("shortcuts").num_columns(cols).spacing(egui::vec2(12.,12.)).show(ui,|ui|{
                 for (index,(p,i,label)) in entries.into_iter().enumerate(){
                     let width=((ui.available_width()-30.)/((cols-index%cols) as f32)).clamp(130.,240.);
-                    let (r,hit)=ui.allocate_exact_size(egui::vec2(width,60.),Sense::click());
-                    if hit.hovered(){ui.painter().rect_filled(r,10.,Color32::from_white_alpha(12));}
+                    let (r,hit)=ui.allocate_exact_size(egui::vec2(width,64.),Sense::click());
+                    soft_hover(ui,r,hit.id,hit.hovered(),false);
                     icon_draw(ui.painter(),Rect::from_min_size(r.min+egui::vec2(12.,16.),Vec2::splat(28.)),i,WHITE);
                     ui.painter().text(r.left_center()+egui::vec2(54.,0.),Align2::LEFT_CENTER,label,FontId::proportional(15.),WHITE);
                     if hit.clicked(){self.open(p);}if (index+1)%cols==0{ui.end_row();}
@@ -281,7 +316,7 @@ impl App{
             let size=((ui.available_width()-50.)/6.).clamp(112.,160.);
             ui.horizontal_wrapped(|ui|{for (index,id) in ids.iter().enumerate(){
                 if let Some(t)=self.db.tracks.get(id).cloned(){ui.allocate_ui_with_layout(egui::vec2(size,size+48.),egui::Layout::top_down(egui::Align::Min),|ui|{
-                    if cover(self,ui,&t,size,10.).clicked(){self.start_rows(&ids,index);}
+                    if cover(self,ui,&t,size,18.).clicked(){self.start_rows(&ids,index);}
                     label_line(ui,&t.title,14.,WHITE);label_line(ui,&t.artist,12.,MUTED);
                 });}
             }});
@@ -290,7 +325,7 @@ impl App{
     fn directory(&mut self,ui:&mut egui::Ui){
         heading(ui,"Плейлисты",34.);
         ui.horizontal(|ui|{
-            ui.add(egui::TextEdit::singleline(&mut self.new_list).hint_text("Название нового плейлиста").desired_width(260.));
+            ui.add(egui::TextEdit::singleline(&mut self.new_list).margin(egui::Margin::symmetric(12,8)).hint_text("Название нового плейлиста").desired_width(260.));
             if ui.button("Создать").clicked()&&!self.new_list.trim().is_empty(){self.request(Job::Create,json!({"name":self.new_list.trim()}));self.new_list.clear();}
         });
         egui::ScrollArea::vertical().show(ui,|ui|for p in self.db.lists.clone(){
@@ -305,7 +340,7 @@ impl App{
     }
     fn dialogs(&mut self,ctx:&egui::Context){
         if let Some(id)=self.desktop.remove_device.take(){
-            let mut keep=true;egui::Window::new("Отключить устройство?").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{
+            let mut keep=true;egui::Window::new("Отключить устройство?").frame(modal()).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{
                 ui.label("Потребуется повторный вход на этом устройстве.");ui.horizontal(|ui|{
                     if ui.button("Отключить").clicked(){
                         if self.db.session.devices["devices"].as_array().is_some_and(|rows|rows.iter().any(|d|nightwell_ios::api::removable_device(d)==Some(id.as_str()))){self.request(Job::RemoveDevice(id.clone()),json!({}));}
@@ -316,7 +351,7 @@ impl App{
             });if keep{self.desktop.remove_device=Some(id);}
         }
         if let Some((id,mut name))=self.rename.take(){
-            let mut keep=true;egui::Window::new("Переименовать плейлист").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{
+            let mut keep=true;egui::Window::new("Переименовать плейлист").frame(modal()).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{
                 ui.text_edit_singleline(&mut name);ui.horizontal(|ui|{
                     if ui.button("Сохранить").clicked()&&!name.trim().is_empty(){self.request(Job::Rename(id.clone()),json!({"name":name.trim()}));keep=false;}
                     if ui.button("Отмена").clicked(){keep=false;}
@@ -324,7 +359,7 @@ impl App{
             });if keep{self.rename=Some((id,name));}
         }
         if let Some(id)=self.delete.take(){
-            let mut keep=true;egui::Window::new("Удалить плейлист?").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{
+            let mut keep=true;egui::Window::new("Удалить плейлист?").frame(modal()).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{
                 ui.label("Плейлист будет удалён из медиатеки.");ui.horizontal(|ui|{
                     if ui.button("Удалить").clicked(){self.request(Job::DeleteList(id.clone()),json!({}));self.open(Page::Playlists);keep=false;}
                     if ui.button("Отмена").clicked(){keep=false;}
@@ -349,7 +384,7 @@ impl App{
             if self.page!=Page::Artists||self.db.artists.contains(&name){groups.insert(name,Some(t.clone()));}
         }}}
         if groups.is_empty()&&self.page==Page::Artists{subtitle(ui,"Добавляй любимых исполнителей на их страницах.");}
-        let query=self.desktop.artist_filter.to_lowercase();ui.add(egui::TextEdit::singleline(&mut self.desktop.artist_filter).hint_text("Найти исполнителя").desired_width(300.));
+        let query=self.desktop.artist_filter.to_lowercase();ui.add(egui::TextEdit::singleline(&mut self.desktop.artist_filter).margin(egui::Margin::symmetric(12,8)).hint_text("Найти исполнителя").desired_width(300.));
         egui::ScrollArea::vertical().show(ui,|ui|{ui.horizontal_wrapped(|ui|for (name,t) in groups.into_iter().filter(|(n,_)|n.to_lowercase().contains(&query)).take(250){
             ui.allocate_ui_with_layout(egui::vec2(138.,174.),egui::Layout::top_down(egui::Align::Min),|ui|{
                 if self.portrait(ui,&name,t.as_ref(),132.).clicked(){self.open(Page::Artist(name.clone()));}
@@ -415,7 +450,7 @@ impl App{
                 subtitle(ui,if page==Page::Search{"НАХОДИ НОВОЕ"}else{"ТВОЯ МУЗЫКА"});heading(ui,&title,34.);
                 if page==Page::Search{
                     ui.horizontal(|ui|{
-                        let response=ui.add_sized([(ui.available_width()-40.).max(100.),44.],egui::TextEdit::singleline(&mut self.search).hint_text("Трек или исполнитель"));
+                        let response=ui.add_sized([(ui.available_width()-40.).max(100.),44.],egui::TextEdit::singleline(&mut self.search).margin(egui::Margin::symmetric(14,10)).hint_text("Трек или исполнитель"));
                         if response.changed(){self.desktop.search_at=Some(std::time::Instant::now());}
                         if icon(ui,Icon::Close,"Очистить поиск",36.,false,false).clicked(){self.search.clear();self.pending_search.clear();self.results.clear();self.desktop.search_at=None;ids.clear();}
                     });
@@ -452,7 +487,7 @@ impl App{
         let size=(w*0.43).min(h*0.82).clamp(190.,520.);
         ui.horizontal(|ui|{
             ui.allocate_ui_with_layout(egui::vec2(size+12.,h.max(size)),egui::Layout::top_down(egui::Align::Center),|ui|{
-                ui.add_space(((h-size)/2.).max(0.));cover(self,ui,&t,size,18.);
+                ui.add_space(((h-size)/2.).max(0.));cover(self,ui,&t,size,LARGE_COVER);
             });
             ui.add_space(18.);
             ui.vertical(|ui|{
@@ -499,14 +534,14 @@ impl App{
     }
     fn queue(&mut self,ctx:&egui::Context){
         if !self.queue_visible{return}
-        egui::SidePanel::right("desktop_queue").default_width(260.).width_range(220.0..=340.).frame(transparent(16)).show(ctx,|ui|{
+        egui::SidePanel::right("desktop_queue").default_width(280.).width_range(240.0..=360.).frame(floating(12,6)).show(ctx,|ui|{
             ui.horizontal(|ui|{heading(ui,"Очередь",22.);if icon(ui,Icon::Close,"Закрыть",30.,false,false).clicked(){self.queue_visible=false;}});
             let ids=self.db.queue.ids.clone();
             egui::ScrollArea::vertical().show_rows(ui,50.,ids.len().saturating_sub(self.db.queue.index),|ui,range|{
                 for i in range.map(|i|i+self.db.queue.index).collect::<Vec<_>>(){
                     let Some(t)=ids.get(i).and_then(|id|self.db.tracks.get(id)).cloned()else{continue};
                     ui.horizontal(|ui|{
-                        let clicked=cover(self,ui,&t,40.,6.).clicked();let mut clicked=clicked;
+                        let clicked=cover(self,ui,&t,40.,SMALL_COVER).clicked();let mut clicked=clicked;
                         ui.allocate_ui_with_layout(egui::vec2((ui.available_width()-28.).max(50.),45.),egui::Layout::top_down(egui::Align::Min),|ui|{
                             clicked|=ui.add(egui::Label::new(RichText::new(&t.title).color(if i==self.db.queue.index{WHITE}else{MUTED})).truncate().sense(Sense::click())).clicked();label_line(ui,&t.artist,11.,MUTED);
                         });
