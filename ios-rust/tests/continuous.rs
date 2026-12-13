@@ -1,6 +1,6 @@
 use nightwell_ios::{
     library::{Library, Track},
-    preferences::{gain, match_list, room_code, widget_code, Slider},
+    preferences::{gain, room_code, widget_code, Slider},
     ui::*,
 };
 
@@ -20,7 +20,7 @@ fn all_track_views_reach_the_last_song_with_a_bounded_number_of_views() {
     );
     db.queue.start(&ids, 5, false);
     db.settings.depth = true;
-    db.session.services.file_name = "import.csv".into();
+    db.session.services.import.file = "import.csv".into();
     db.session.services.imported = ids.clone();
     assert_eq!(
         nightwell_ios::browse::project(&db, &Page::History, &ids, true, 0),
@@ -127,7 +127,7 @@ fn player_settings_are_limited_and_persisted() {
     assert_eq!(gain(0.8, 100), 0.48);
 }
 #[test]
-fn service_inputs_are_validated_and_ambiguous_titles_are_skipped() {
+fn service_inputs_are_validated_and_duplicate_recordings_resolve_stably() {
     assert_eq!(
         widget_code("ab12-1234-ef56-1234").as_deref(),
         Some("AB121234EF561234")
@@ -155,8 +155,12 @@ fn service_inputs_are_validated_and_ambiguous_titles_are_skipped() {
             })
             .collect(),
     );
-    assert_eq!(
-        match_list(&db, "Artist,Title\nЛуна,A\nлуна — a\nЛуна,B"),
-        (vec!["0".into()], 1)
-    );
+    use nightwell_ios::transfer::{prepare, Catalog, Mode};
+    let index = Catalog::new(&db.tracks.into_values().collect::<Vec<_>>());
+    let tracks = prepare("Artist,Title\nЛуна,A\nлуна,a\nЛуна,B").unwrap();
+    let ids = tracks
+        .iter()
+        .filter_map(|t| index.find(t, Mode::Balanced, false).id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["0", "1"]);
 }

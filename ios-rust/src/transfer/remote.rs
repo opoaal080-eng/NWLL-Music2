@@ -146,7 +146,9 @@ impl Providers {
                     if h.exact() {
                         item.hit = h;
                         item.attempted = true;
-                        return primary.winner(&item.hit);
+                        all.merge(&primary.rows, 1000);
+                        item.hit = all.rank(t, m, neural);
+                        return all.winner(&item.hit);
                     }
                     evidence |= h.ambiguous || (!p.pending && h.id.is_some());
                 }
@@ -155,6 +157,7 @@ impl Providers {
                     all.merge(&primary.rows, 1000);
                     page.is_none_or(|p| p.pending)
                 } else if page.is_some_and(|p| p.pending) && attempt < 7 {
+                    all.merge(&primary.rows, 1000);
                     true
                 } else {
                     fallback = self.fallback.get(source, "audius", q);
@@ -162,7 +165,8 @@ impl Providers {
                         page = Some(p);
                         all.merge(&p.tracks, 1000);
                         p.pending
-                    } else if page.is_some() {
+                    } else if let Some(partial) = page {
+                        all.merge(&partial.tracks, 1000);
                         true
                     } else if attempt == 1 && source.pause(1.5) {
                         continue;

@@ -12,6 +12,7 @@ mod render;
 mod replacement;
 mod services;
 mod support;
+mod transfer;
 mod view;
 use crate::{api::*, library::*, playback::Recovery, search::Query};
 use network::Reply;
@@ -74,6 +75,7 @@ struct App {
     stack: Vec<(Page, usize)>,
     artist_tracks: Vec<String>,
     wave_loading: bool,
+    import: transfer::Import,
     refill: crate::wave::Refill,
     live: live::Connection,
     autoplay_wave: bool,
@@ -312,6 +314,7 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
         with_app(|a| {
             let mut redraw = a.run_commands();
             redraw |= a.poll_files();
+            redraw |= a.poll_import();
             redraw |= a.poll_replacements();
             if matches!(
                 a.db.session.identity.remote,
@@ -442,6 +445,7 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             stack: vec![],
             artist_tracks: vec![],
             wave_loading: false,
+            import: Default::default(),
             refill: Default::default(),
             live: Default::default(),
             autoplay_wave: false,
@@ -515,6 +519,7 @@ impl App {
     unsafe fn clear(&mut self) {
         self.stop_audio();
         self.live.reset();
+        self.import = Default::default();
         self.refill = Default::default();
         self.positions.clear();
         self.stack.clear();
@@ -569,6 +574,7 @@ impl App {
             self.notice = "Нет доступа к локальной медиатеке".into()
         }
         self.db = Library::load(&self.dir).unwrap_or_default();
+        self.db.session.services.imported = self.db.transfer.ids();
         self.audit_audio();
         self.page = Page::Home;
     }
@@ -654,6 +660,9 @@ impl App {
             retry_after,
             ..
         } = reply;
+        if let Job::Import(serial, task) = request.job {
+            return self.import_reply(serial, task, status, v);
+        }
         if matches!(
             request.job,
             Job::ReadPlayback(_) | Job::ReadQueue(_) | Job::PublishPlayback(_)
@@ -1493,7 +1502,8 @@ impl App {
                         }
                 }
             }
-            Job::Transfer(..)
+            Job::Import(..)
+            | Job::Transfer(..)
             | Job::ShareLink(_)
             | Job::Alternatives(..)
             | Job::CheckList(..)

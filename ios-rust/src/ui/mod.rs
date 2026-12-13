@@ -141,7 +141,7 @@ pub enum Action {
     LeaveRoom,
     SendToRoom,
     ImportList,
-    SaveListImport,
+    TransferCommand(crate::transfer::Command),
     GlobalSound,
     Navigation(bool),
     ChooseCover(bool),

@@ -163,7 +163,9 @@ impl App {
     pub(super) unsafe fn sync_playback(&mut self) -> bool {
         if !self.live_allowed() {
             if self.live.session.is_some() || self.live.replica.publishing() {
-                self.live.reset()
+                let disabled = self.live.disabled;
+                self.live.reset();
+                self.live.disabled = disabled
             }
             return false;
         }
@@ -171,6 +173,7 @@ impl App {
         let mut redraw = false;
         if let Some(s) = self.live.pending.take() {
             if self.live.replica.observe(&s, &self.device) {
+                self.refill = Default::default();
                 if self.player.playing || !self.player.session.is_empty() {
                     self.report(false);
                     self.stop_audio();
@@ -227,9 +230,10 @@ impl App {
         let generation = self.live.generation;
         if !idle
             && !self.live.reading
-            && !self.live.streaming
+            && (!self.live.streaming || self.live.replica.needs_read())
             && self.live.poll.is_none_or(|t| t <= time)
-            && (self.live.task.is_none()
+            && (self.live.replica.needs_read()
+                || self.live.task.is_none()
                 || self
                     .live
                     .last_data

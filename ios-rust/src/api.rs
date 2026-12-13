@@ -28,6 +28,7 @@ pub enum Job {
     Rename(String),
     DeleteList(String),
     LoadList(String),
+    Import(u64, crate::transfer::Task),
     Transfer(u64, crate::batch::Step),
     ShareLink(u64),
     CopySource(String),
@@ -121,6 +122,7 @@ impl Request {
             CheckList(_, id) | LoadList(id) | CopySource(id) | CopyVerify(id) => {
                 ("GET", format!("playlists/{}/tracks", encode(id)))
             }
+            Import(_, task) => task.endpoint(),
             Transfer(_, step) => step.endpoint(),
             ShareLink(_) => ("POST", "shares".into()),
             CopyCreate => ("POST", "playlists".into()),

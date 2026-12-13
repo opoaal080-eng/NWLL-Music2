@@ -171,6 +171,9 @@ impl Replica {
     pub fn changed(&mut self) {
         self.dirty = true
     }
+    pub fn needs_read(&self) -> bool {
+        self.refresh
+    }
     pub fn publishing(&self) -> bool {
         self.owner || self.claim
     }

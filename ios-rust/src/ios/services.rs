@@ -111,16 +111,6 @@ impl App {
                 s.room_busy = true;
                 self.send(Job::Together(code, task), body)
             }
-            SaveListImport if self.page == Page::TransferList => {
-                let name = input.trim();
-                if !(1..=80).contains(&name.chars().count()) {
-                    self.notice = "Введи название плейлиста от 1 до 80 символов".into();
-                    return;
-                }
-                s.import_name = name.into();
-                let ids = s.imported.clone();
-                self.begin_transfer(crate::batch::Step::Create(name.into()), ids)
-            }
             _ => {}
         }
     }
@@ -226,39 +216,5 @@ impl App {
             return true;
         }
         here
-    }
-    pub(super) unsafe fn read_list(&mut self, path: &Path) {
-        if self.page != Page::TransferList {
-            return;
-        }
-        let Ok(raw) = path.symlink_metadata().and_then(|m| {
-            if !m.is_file() || m.len() > 2 * 1024 * 1024 {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            fs::read_to_string(path)
-        }) else {
-            self.notice = "Нужен файл UTF-8 размером до 2 МБ".into();
-            self.draw();
-            return;
-        };
-        let (ids, miss) = crate::preferences::match_list(&self.db, &raw);
-        let s = &mut self.db.session.services;
-        s.imported = ids;
-        s.unmatched = miss;
-        s.file_name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        if s.import_name.is_empty() {
-            s.import_name = path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .chars()
-                .take(80)
-                .collect()
-        }
-        self.draw()
     }
 }

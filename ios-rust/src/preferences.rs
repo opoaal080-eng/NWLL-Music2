@@ -1,6 +1,5 @@
 //! Shared controls and transient state for the native settings sheets.
-use crate::{collections::Preferences, library::Library};
-use std::collections::{HashMap, HashSet};
+use crate::collections::Preferences;
 pub const VERSION: &str = "Nightwell Music 1.3.11 (117) · Rust";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slider {
@@ -67,10 +66,8 @@ pub struct Services {
     pub playing: bool,
     pub room_busy: bool,
     pub last_poll: Option<std::time::Instant>,
-    pub import_name: String,
+    pub import: crate::transfer::Panel,
     pub imported: Vec<String>,
-    pub unmatched: usize,
-    pub file_name: String,
 }
 pub fn widget_code(s: &str) -> Option<String> {
     let s = s.trim().replace(['-', ' '], "").to_ascii_uppercase();
@@ -106,82 +103,6 @@ pub fn room_position(v: &serde_json::Value) -> f64 {
     };
     ((ms("position_ms").max(0.) + lag) / 1000.).min(86400.)
 }
-// Only unambiguous exact matches are eligible for saving. Never upload the source document.
-pub fn match_list(db: &Library, raw: &str) -> (Vec<String>, usize) {
-    let key = |s: &str| {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
-    let mut index = HashMap::new();
-    for t in db.tracks.values().filter(|t| !crate::offline::local(&t.id)) {
-        let a = key(&t.artist);
-        let b = key(&t.title);
-        if a.is_empty() || b.is_empty() {
-            continue;
-        }
-        for name in [format!("{a}{b}"), format!("{b}{a}")] {
-            index
-                .entry(name)
-                .and_modify(|id: &mut &str| {
-                    if *id != t.id {
-                        *id = ""
-                    }
-                })
-                .or_insert(&t.id);
-        }
-    }
-    let raw = raw.trim_start_matches('\u{feff}').trim();
-    let rows = if raw.starts_with(['[', '{']) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
-            return (vec![], 1);
-        };
-        let Some(items) = v.as_array().or_else(|| v["tracks"].as_array()) else {
-            return (vec![], 1);
-        };
-        items
-            .iter()
-            .take(5000)
-            .map(|row| {
-                if let Some(s) = row.as_str() {
-                    return key(s);
-                }
-                format!(
-                    "{}{}",
-                    key(row["artist"].as_str().unwrap_or("")),
-                    key(row["title"].as_str().unwrap_or(""))
-                )
-            })
-            .collect::<Vec<_>>()
-    } else {
-        raw.lines()
-            .filter(|x| !x.trim().is_empty())
-            .take(5000)
-            .map(key)
-            .filter(|s| {
-                !matches!(
-                    s.as_str(),
-                    "artisttitle" | "titleartist" | "исполнительназвание" | "названиеисполнитель"
-                )
-            })
-            .collect()
-    };
-    let mut seen = HashSet::new();
-    let mut ids = vec![];
-    let mut missing = 0;
-    for name in rows {
-        if let Some(&id) = index.get(&name).filter(|x| !x.is_empty()) {
-            if seen.insert(id) {
-                ids.push(id.to_owned())
-            }
-        } else {
-            missing += 1
-        }
-    }
-    (ids, missing)
-}
-
 pub fn gain(rms: f64, percent: u8) -> f64 {
     if !rms.is_finite() || rms <= 0.018 {
         return 1.;

@@ -275,3 +275,32 @@ pub enum Command {
     Skip,
     Close,
 }
+
+/// Only the latest draft needs original metadata. History stores counts and links.
+#[derive(Serialize, Deserialize)]
+pub struct Summary {
+    pub request_id: String,
+    pub name: String,
+    pub matched: usize,
+    pub total: usize,
+    pub playlist: Option<String>,
+}
+impl Draft {
+    pub fn remember(&self, history: &mut Vec<Summary>) {
+        if self.items.is_empty() {
+            return;
+        }
+        history.retain(|e| e.request_id != self.request_id);
+        history.insert(
+            0,
+            Summary {
+                request_id: self.request_id.clone(),
+                name: self.name.clone(),
+                matched: self.items.iter().filter(|i| i.hit.id.is_some()).count(),
+                total: self.items.len(),
+                playlist: self.playlist.clone(),
+            },
+        );
+        history.truncate(10)
+    }
+}

@@ -826,6 +826,11 @@ impl App {
                             Some(Action::Find)
                         }
                         Page::Account if !self.account.is_empty() => Some(Action::SaveNickname),
+                        Page::TransferList if self.db.session.services.import.manual.is_some() => {
+                            Some(Action::TransferCommand(crate::transfer::Command::Lookup(
+                                false,
+                            )))
+                        }
                         Page::Smart => Some(Action::CreateRule),
                         Page::Lyrics(_) => Some(Action::SearchLyrics),
                         Page::Devices => Some(Action::AccessChange(crate::access::Change::Join)),

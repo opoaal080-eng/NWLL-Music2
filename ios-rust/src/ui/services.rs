@@ -273,37 +273,172 @@ impl Draw<'_> {
                 self.primary("Применить", GlobalSound);
             }
             TransferList => {
-                self.heading("Перенести музыку");
-                self.note("Сопоставление треков с каталогом выполняется на iPhone. Сервер получает только готовый плейлист.",15.,3);
-                self.field(
-                    "music.note.list",
-                    "Название плейлиста",
-                    &s.import_name,
-                    false,
-                    None,
-                );
-                self.entry(
-                    "doc.badge.plus",
-                    if s.file_name.is_empty() {
-                        "Выбрать JSON, CSV или TXT"
+                use crate::transfer::{Command as C, Mode};
+                let d = &db.transfer;
+                let p = &s.import;
+                if p.busy || p.saving {
+                    self.heading(if p.saving {
+                        "Сохраняем плейлист…"
                     } else {
-                        &s.file_name
-                    },
-                    "",
-                    ImportList,
-                );
-                self.note("Точное совпадение исполнителя и названия. Для TXT укажи по одному треку на строку в формате «Артист — Название».",13.,3);
-                if !s.file_name.is_empty() {
-                    self.caption(&format!(
-                        "Найдено {} · Пропущено {}",
-                        s.imported.len(),
-                        s.unmatched
-                    ));
-                    if !s.imported.is_empty() && db.session.browse.actions.transfer.is_none() {
-                        self.primary("Сохранить плейлист", SaveListImport)
+                        "Перенести музыку"
+                    });
+                    self.note(&p.progress, 15., 3);
+                    if !p.saving {
+                        self.primary("Остановить", TransferCommand(C::Stop))
                     }
-                    self.transfer_status();
-                    self.tracks(0, self.m.ids.len(), false);
+                    return;
+                }
+                if let Some(i) = p.manual {
+                    self.heading("Найти вручную");
+                    if let Some(row) = d.items.get(i) {
+                        self.note(&row.original.display(), 16., 3);
+                    }
+                    self.field(
+                        "magnifyingglass",
+                        "Трек или исполнитель",
+                        &p.query,
+                        false,
+                        Some(TransferCommand(C::Lookup(false))),
+                    );
+                    self.entry(
+                        "music.note.list",
+                        "В каталоге",
+                        "",
+                        TransferCommand(C::Lookup(false)),
+                    );
+                    self.entry(
+                        "globe",
+                        "В источниках",
+                        "",
+                        TransferCommand(C::Lookup(true)),
+                    );
+                    self.entry(
+                        "forward.end",
+                        "Пропустить этот трек",
+                        "",
+                        TransferCommand(C::Skip),
+                    );
+                    self.entry("xmark", "Закрыть", "", TransferCommand(C::Close));
+                    self.note(&p.progress, 14., 2);
+                    for (n, t) in p.choices.iter().enumerate() {
+                        self.entry(
+                            "plus.circle",
+                            &t.title,
+                            &t.artist,
+                            TransferCommand(C::Choose(n)),
+                        );
+                    }
+                    return;
+                }
+                self.heading("Перенести музыку");
+                self.note("Сопоставление выполняется на iPhone. Поиск недостающих треков в источниках запускается отдельно.",15.,3);
+                if d.editable() {
+                    self.field(
+                        "music.note.list",
+                        "Название плейлиста",
+                        &d.name,
+                        false,
+                        None,
+                    );
+                    self.caption("Способ переноса");
+                    self.segments(
+                        &["Обычный", "С нейросетью"],
+                        usize::from(d.neural),
+                        |i| TransferCommand(C::Neural(i)),
+                    );
+                    self.note(if d.neural{"Локальная модель учитывает опечатки, написание имён, версию и длительность."}else{"Быстрый локальный поиск совпадений. Меньше расходует заряд."},13.,3);
+                    self.segments(
+                        &["Точный", "Умный", "Максимальный"],
+                        match d.mode {
+                            Mode::Safe => 0,
+                            Mode::Balanced => 1,
+                            Mode::Wide => 2,
+                        },
+                        |i| TransferCommand(C::Mode(i)),
+                    );
+                    self.entry(
+                        "doc.badge.plus",
+                        if p.file.is_empty() {
+                            "Выбрать JSON, CSV или TXT"
+                        } else {
+                            &p.file
+                        },
+                        "",
+                        ImportList,
+                    );
+                    self.note("До 1 МБ и 1000 треков. Для TXT укажи по одному треку на строку в формате «Артист — Название».",13.,3);
+                    if !p.rows.is_empty() {
+                        self.primary("Найти треки", TransferCommand(C::Start))
+                    }
+                }
+                if !p.progress.is_empty() {
+                    self.note(&p.progress, 15., 3)
+                }
+                if !d.items.is_empty() {
+                    let count = d.items.iter().filter(|i| i.hit.id.is_some()).count();
+                    self.caption(&format!("Найдено {count} из {}", d.items.len()));
+                    if let Some(id) = &d.playlist {
+                        self.entry(
+                            "music.note.list",
+                            "Открыть плейлист",
+                            &format!("Добавлено {}", d.saved.len()),
+                            Go(Page::List(id.clone())),
+                        );
+                    } else {
+                        if d.frozen.is_none() && d.items.iter().any(|i| i.retryable()) {
+                            self.entry(
+                                "globe",
+                                "Повторить ненайденные",
+                                "До 10 треков",
+                                TransferCommand(C::Retry),
+                            )
+                        }
+                        if count > 0 {
+                            self.primary(
+                                if d.frozen.is_some() {
+                                    "Повторить сохранение"
+                                } else {
+                                    "Сохранить плейлист"
+                                },
+                                TransferCommand(C::Save),
+                            )
+                        }
+                    }
+                    if d.editable() {
+                        for (i, item) in d
+                            .items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, r)| r.hit.id.is_none())
+                        {
+                            self.note(item.reason(), 13., 2);
+                            self.entry(
+                                "magnifyingglass",
+                                &item.original.title,
+                                &item.original.artist,
+                                TransferCommand(C::Manual(i)),
+                            );
+                        }
+                    }
+                }
+                if !self.m.ids.is_empty() {
+                    self.tracks(0, self.m.ids.len(), false)
+                }
+                if !db.imports.is_empty() {
+                    self.heading("История переносов");
+                    for entry in &db.imports {
+                        let count = format!("{} из {}", entry.matched, entry.total);
+                        if let Some(id) = &entry.playlist {
+                            self.entry(
+                                "music.note.list",
+                                &entry.name,
+                                &count,
+                                Go(Page::List(id.clone())),
+                            )
+                        } else {
+                            self.caption(&format!("{} · {count}", entry.name))
+                        }
+                    }
                 }
             }
             Together => {

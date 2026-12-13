@@ -142,6 +142,14 @@ impl App {
         ) {
             actions.share = None;
         }
+        if matches!(action, Back | Go(_))
+            && self.page == Page::TransferList
+            && !self.db.session.services.import.saving
+        {
+            self.stop_import();
+            self.db.session.services.import.manual = None;
+        }
+        let actions = &mut self.db.session.browse.actions;
         if matches!(action, Back | Go(_)) {
             actions.selected = None;
             actions.report = None;
@@ -350,7 +358,7 @@ impl App {
             ChooseCover(value) => self.db.settings.immersive = value,
             Navigation(value) => self.db.settings.menu_navigation = value,
             ImportList => {
-                self.db.session.services.import_name = self.input(0);
+                self.db.transfer.name = self.input(0);
                 self.pick_files()
             }
             GlobalSound => {
@@ -358,8 +366,10 @@ impl App {
                 self.act(Back)
             }
             InviteRoom | RoomCommand(_) | ManagePremium | WidgetClaim | WidgetRevoke
-            | WidgetRefresh | PremiumRefresh | Room(_) | SendToRoom | LeaveRoom
-            | SaveListImport => self.service_action(action),
+            | WidgetRefresh | PremiumRefresh | Room(_) | SendToRoom | LeaveRoom => {
+                self.service_action(action)
+            }
+            TransferCommand(cmd) => self.import_action(cmd),
             HideArtist(name) => {
                 let key = crate::library::normalized(&name);
                 if !self.db.profile.hidden_artists.insert(key.clone()) {

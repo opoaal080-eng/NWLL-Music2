@@ -44,6 +44,8 @@ pub use crate::lyrics::{Line, Lyrics};
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Library {
+    pub transfer: crate::transfer::Draft,
+    pub imports: Vec<crate::transfer::Summary>,
     pub preferred: crate::replacement::Preferred,
     pub browse: crate::browse::Preferences,
     pub artists: crate::collections::Artists,
