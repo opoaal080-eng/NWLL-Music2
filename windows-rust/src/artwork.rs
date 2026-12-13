@@ -82,8 +82,8 @@ pub fn palette(pixels:impl Iterator<Item=[u8;4]>)->[Color32;2]{
         let k=((hue+6.).rem_euclid(6.)*2.) as usize%12;let w=c*c*(0.4+hi);
         weight[k]+=w;for (i,v) in [r,g,b].into_iter().enumerate(){sum[k][i]+=w*v;}
     }
-    let first=(0..12).max_by(|&a,&b|weight[a].total_cmp(&weight[b])).unwrap();
-    let second=(0..12).filter(|&i|{let d=i.abs_diff(first);d.min(12-d)>=2}).max_by(|&a,&b|weight[a].total_cmp(&weight[b])).unwrap();
+    let first=(0usize..12).max_by(|&a,&b|weight[a].total_cmp(&weight[b])).unwrap();
+    let second=(0usize..12).filter(|&i|{let d=i.abs_diff(first);d.min(12-d)>=2}).max_by(|&a,&b|weight[a].total_cmp(&weight[b])).unwrap();
     let pick=|i:usize|Color32::from_rgb((sum[i][0]/weight[i]*255.) as u8,(sum[i][1]/weight[i]*255.) as u8,(sum[i][2]/weight[i]*255.) as u8);
     if weight[first]<0.25{return [Color32::from_rgb(90,120,165),Color32::from_rgb(75,85,130)]}
     [pick(first),if weight[second]>=0.25{pick(second)}else{pick(first)}]
