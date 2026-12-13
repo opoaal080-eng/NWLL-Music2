@@ -216,7 +216,7 @@ impl App {
             )
         {
             ("moveIn", "fromTop")
-        } else if old.is_player()
+        } else if (old.is_player()
             && !matches!(
                 self.page,
                 Page::Queue
@@ -226,7 +226,8 @@ impl App {
                     | Page::Replacement(_)
                     | Page::Lyrics(_)
                     | Page::RepeatCount(_)
-            )
+            ))
+            || (old.profile_sheet() && self.stack.last().is_none_or(|(p, _)| p != old))
         {
             ("reveal", "fromBottom")
         } else if *old == Page::Services

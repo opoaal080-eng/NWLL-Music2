@@ -98,14 +98,14 @@ impl Draw<'_> {
             db.theme.accent(),
         );
         self.text(
-            [78., self.y + 19., w - 138., 24.],
+            [74., self.y + 20., w - 126., 24.],
             "Music Identity Stories",
-            if w < 360. { 14. } else { 16. },
+            if w < 360. { 14. } else { 17. },
             0.32,
             WHITE,
         );
         self.text(
-            [78., self.y + 44., w - 138., 20.],
+            [74., self.y + 44., w - 126., 20.],
             "Твои музыкальные итоги",
             13.,
             0.1,
@@ -113,7 +113,7 @@ impl Draw<'_> {
         );
         self.symbol([w - 56., self.y, 30., 82.], "chevron.right", 14., SOFT);
         self.tap(f, Go(Stories(0)), "Music Identity Stories");
-        self.y += 79.;
+        self.y += 76.;
         self.section("Твоя музыка");
         self.panel([20., self.y, w - 40., 116.], 18., 0xffffff0e, 0);
         for (i, (title, value)) in [
@@ -128,7 +128,7 @@ impl Draw<'_> {
             self.text([34., y, w - 140., 32.], title, 17., 0., WHITE);
             self.node([w - 110., y, 76., 32.], Item::Value(value, 17., WHITE))
         }
-        self.y += 112.;
+        self.y += 107.;
         self.section(if w < 360. {
             "Активность за 7 дней"
         } else {
@@ -139,7 +139,9 @@ impl Draw<'_> {
         for (i, &seconds) in stats.week.iter().enumerate() {
             let day = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][(s.clock.first_weekday + i) % 7];
             self.text([35., self.y, 30., 30.], day, 16., 0., WHITE);
-            let f = [84., self.y + 14., w - 174., 4.];
+            let minutes = minutes(seconds);
+            let value_width = (minutes.chars().count() as f64 * 7.).max(35.);
+            let f = [84., self.y + 14., w - 126. - value_width, 4.];
             self.panel(f, 2., 0xffffff27, 0);
             let width =
                 f[2] * (seconds / stats.week.iter().copied().fold(1., f64::max)).clamp(0., 1.);
@@ -147,8 +149,8 @@ impl Draw<'_> {
                 self.panel([f[0], f[1], width.max(4.), 4.], 2., db.theme.accent(), 0)
             }
             self.node(
-                [w - 86., self.y, 54., 30.],
-                Item::Value(minutes(seconds), 12., WHITE),
+                [w - 34. - value_width, self.y, value_width, 30.],
+                Item::Value(minutes, 12., WHITE),
             );
             self.y += 32.;
         }

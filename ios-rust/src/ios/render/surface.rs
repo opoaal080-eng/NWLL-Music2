@@ -130,7 +130,11 @@ impl App {
         bounds: NSRect,
     ) -> Obj {
         let settings = self.page.settings();
+        let profile = self.page.profile_sheet();
         let entering = previous.is_some_and(|p| {
+            if profile {
+                return *p != self.page && !matches!(p, Page::Stories(_) | Page::RevokeWidgets);
+            }
             !p.settings()
                 && !matches!(
                     p,
@@ -167,44 +171,74 @@ impl App {
         let host = add(parent, msg_send![class!(UIView), new], frame);
         style(
             host,
-            if settings { 35. } else { 42. },
+            if profile {
+                30.
+            } else if settings {
+                35.
+            } else {
+                42.
+            },
             0,
             if settings { 0xffffff55 } else { 0 },
         );
         let local = [0., 0., frame[2], frame[3]];
-        let pane = add(host, msg_send![class!(UIVisualEffectView), new], local);
-        let blur: Obj = msg_send![class!(UIBlurEffect),effectWithStyle:17isize];
-        let _: () = msg_send![pane,setEffect:blur];
-        let _: () = msg_send![pane,setUserInteractionEnabled:false];
-        if settings {
-            panel(host, local, 0., 0x30303655, 0);
+        if profile {
+            // Only the top edge of these full-width sheets is rounded.
+            let _: () = msg_send![layer(host),setMaskedCorners:3usize];
+            if self.page == Page::Identity {
+                gradient(host, local, &[0x202020ff, 0x101010ff, 0x000000ff], true);
+                panel(
+                    host,
+                    [(frame[2] - 60.) / 2., 6., 60., 4.],
+                    2.,
+                    0xffffff55,
+                    0,
+                );
+            } else {
+                panel(host, local, 0., 0x0b0b0bff, 0);
+            }
+            // Keep the content scroll view independent of the dismiss gesture.
+            let handle = add(
+                host,
+                msg_send![class!(UIView), new],
+                [0., 0., frame[2], 70.],
+            );
+            gesture(handle, self.delegate, 8);
         } else {
-            gradient(
-                host,
-                local,
-                &[0x303030ee, 0x070707f4, 0x000000fa, 0x141414fa],
-                true,
-            );
-            glow(
-                host,
-                [
-                    -frame[2] * 0.60,
-                    -frame[3] * 0.44,
-                    frame[2] * 1.3,
-                    frame[3] * 1.05,
-                ],
-                0xffffff12,
-                0.,
-            );
+            let pane = add(host, msg_send![class!(UIVisualEffectView), new], local);
+            let blur: Obj = msg_send![class!(UIBlurEffect),effectWithStyle:17isize];
+            let _: () = msg_send![pane,setEffect:blur];
+            let _: () = msg_send![pane,setUserInteractionEnabled:false];
+            if settings {
+                panel(host, local, 0., 0x30303655, 0);
+            } else {
+                gradient(
+                    host,
+                    local,
+                    &[0x303030ee, 0x070707f4, 0x000000fa, 0x141414fa],
+                    true,
+                );
+                glow(
+                    host,
+                    [
+                        -frame[2] * 0.60,
+                        -frame[3] * 0.44,
+                        frame[2] * 1.3,
+                        frame[3] * 1.05,
+                    ],
+                    0xffffff12,
+                    0.,
+                );
 
-            panel(
-                host,
-                [(frame[2] - 56.) / 2., 7., 56., 4.],
-                2.,
-                0xffffff60,
-                0,
-            );
-            gesture(host, self.delegate, 8);
+                panel(
+                    host,
+                    [(frame[2] - 56.) / 2., 7., 56., 4.],
+                    2.,
+                    0xffffff60,
+                    0,
+                );
+                gesture(host, self.delegate, 8);
+            }
         }
         if entering && !UIAccessibilityIsReduceMotionEnabled().as_bool() {
             animation(

@@ -6,7 +6,7 @@ impl Draw<'_> {
         let index = self.n.len();
         self.panel([18., y, self.w - 36., 0.], 26., 0xffffff22, 0xffffff30);
         self.symbol([31., y + 10., 32., 38.], icon, 19., WHITE);
-        self.text([70., y + 10., self.w - 104., 38.], title, 18., 0.32, WHITE);
+        self.text([75., y + 10., self.w - 110., 38.], title, 18., 0.32, WHITE);
         self.y += 46.;
         draw(self);
         self.n[index].0[3] = self.y - y + 2.;
@@ -24,10 +24,10 @@ impl Draw<'_> {
         destructive: bool,
     ) {
         let color = if destructive { 0xff9292ff } else { WHITE };
-        let f = [32., self.y, self.w - 64., 48.];
-        self.panel(f, 17., GLASS, 0xffffff18);
-        self.symbol([41., self.y, 29., 48.], icon, 17., color);
-        self.text([77., self.y, self.w - 119., 48.], title, 15., 0.22, color);
+        let f = [35., self.y, self.w - 70., 46.];
+        self.panel(f, 17., GLASS, 0xffffff38);
+        self.symbol([46., self.y, 29., 46.], icon, 17., color);
+        self.text([84., self.y, self.w - 130., 46.], title, 15., 0.22, color);
         self.tap(f, action, title);
         self.y += 58.;
     }
@@ -42,24 +42,24 @@ impl Draw<'_> {
         let y = self.y;
         let w = self.w;
         self.panel([35., y, w - 70., 64.], 18., 0xffffff0d, 0);
-        self.symbol([40., y, 34., 62.], icon, 19., WHITE);
-        self.text([81., y + 5., w - 165., 27.], name, 15., 0.23, WHITE);
+        self.symbol([45., y, 34., 64.], icon, 19., WHITE);
+        self.text([89., y + 10., w - 177., 25.], name, 15., 0.23, WHITE);
         self.text(
-            [81., y + 31., w - 165., 24.],
+            [89., y + 32., w - 177., 22.],
             detail,
             12.,
             0.,
             if warning { 0xffb05bff } else { SOFT },
         );
-        let f = [w - 80., y + 9., 44., 44.];
+        let f = [w - 89., y + 10., 44., 44.];
         if let Some(task) = change {
             if self.m.db.session.access.allows(&task) && !self.m.busy {
-                let icon = match &task {
-                    Change::Unlink(_) => "trash",
-                    Change::Remove(_) => "person.crop.circle.badge.minus",
-                    _ => "xmark",
+                let icon = if matches!(task, Change::Unlink(_)) {
+                    "trash"
+                } else {
+                    "xmark"
                 };
-                self.panel(f, 14., GLASS, 0xffffff14);
+                self.panel([f[0] + 2., f[1] + 2., 40., 40.], 14., GLASS, 0xffffff28);
                 let label = task.confirmation().map_or("", |p| p.0);
                 self.icon(
                     f,
@@ -77,7 +77,7 @@ impl Draw<'_> {
     }
     pub(super) fn account_details(&mut self) {
         let a = &self.m.db.session.access;
-        self.y += 15.;
+        self.y += 16.;
         if !self.m.signed_in || (!self.m.connected && !a.limited) {
             self.caption("Для управления устройствами и семьёй нужна сеть.");
             if !self.m.busy {
@@ -167,30 +167,56 @@ impl Draw<'_> {
             );
             d.text([69., d.y, d.w - 105., 34.], status, 16., 0.28, WHITE);
             d.y += 38.;
-            d.access_text("У каждого своя музыка, плейлисты и лимит устройств.");
+            d.access_text("У каждого аккаунта своя музыка, плейлисты и лимит устройств.");
             if let Some(group) = &state.family {
                 d.access_text(format!("Участники · {} из 3", group.members.len()));
                 for member in &group.members {
                     let owner = member.role == "owner";
-                    d.access_row(
+                    let task = Change::Remove(member.account_id.clone());
+                    let can_remove = !member.me && !owner && a.allows(&task) && !d.m.busy;
+                    let h = if can_remove { 62. } else { 42. };
+                    let y = d.y;
+                    d.panel([35., y, d.w - 70., h], 17., 0xffffff0d, 0);
+                    d.symbol(
+                        [43., y, 33., h],
                         if owner { "crown" } else { "person.crop.circle" },
-                        if member.me {
-                            "Вы"
-                        } else {
-                            &member.account_id
-                        },
-                        if owner {
-                            "Владелец"
-                        } else {
-                            "Участник"
-                        },
-                        Some(Change::Remove(member.account_id.clone())),
-                        false,
-                    )
+                        17.,
+                        WHITE,
+                    );
+                    let id = &member.account_id;
+                    let name = if member.me {
+                        "Вы".to_string()
+                    } else if id.chars().count() > 23 {
+                        let head: String = id.chars().take(10).collect();
+                        let tail: String = id.chars().skip(id.chars().count() - 10).collect();
+                        format!("{head}…{tail}")
+                    } else {
+                        id.clone()
+                    };
+                    d.text(
+                        [84., y, d.w - if can_remove { 180. } else { 132. }, h],
+                        &name,
+                        14.,
+                        0.12,
+                        WHITE,
+                    );
+                    if can_remove {
+                        let f = [d.w - 89., y + 9., 44., 44.];
+                        d.panel([f[0] + 2., f[1] + 2., 40., 40.], 14., GLASS, 0xffffff28);
+                        d.icon(
+                            f,
+                            "person.crop.circle.badge.minus",
+                            16.,
+                            WHITE,
+                            Go(ConfirmAccess(task)),
+                            &format!("Исключить из семьи · {name}"),
+                        );
+                    }
+                    d.y += h + 10.;
                 }
                 if group.role == "owner" {
                     d.access_text(format!(
-                        "Свободных приглашений · {}",
+                        "Свободных приглашений: {}",
                         group.available_invites.unwrap_or_default()
                     ));
                 }

@@ -863,3 +863,88 @@ fn swift_library_preview_and_action_sheet_alignment() {
         ]
     );
 }
+
+#[test]
+fn profile_sheets_match_swift_and_keep_navigation_outside_the_scroll_view() {
+    let render = |page| build(page, 393., 852., 63., 34.);
+    for page in [Page::Widgets, Page::Identity] {
+        let s = render(page);
+        assert_eq!(s.sheet, Some([0., 59., 393., 793.]));
+        assert_eq!(s.viewport, [0., 130., 393., 688.]);
+        assert!(s.fixed.iter().any(
+            |(f, item)| matches!(item,Item::Tap(Action::Back,title) if title=="Готово")
+                && *f == [290., 75., 86., 44.]
+        ));
+    }
+    let identity = render(Page::Identity);
+    for (y, h) in [
+        (145., 48.),
+        (209., 48.),
+        (273., 82.),
+        (402., 116.),
+        (562., 243.),
+    ] {
+        assert!(
+            identity
+                .content
+                .iter()
+                .any(|(f, item)| matches!(item, Item::Panel(..)) && *f == [20., y - 130., 353., h]),
+            "section at {y}"
+        );
+    }
+    let widgets = render(Page::Widgets);
+    assert!(widgets.content.iter().any(|(f, item)| matches!(
+        item,
+        Item::Tap(Action::WidgetClaim, _)
+    ) && *f == [37., 272., 319., 52.]));
+    let premium = render(Page::Subscription);
+    assert_eq!(premium.viewport[3], premium.height);
+    assert!(premium.content.iter().any(|(f, item)| matches!(
+        item,
+        Item::Tap(Action::Go(Page::Features), _)
+    ) && *f == [22., 158., 333., 46.]));
+    let profile = render(Page::Account);
+    assert!(profile
+        .content
+        .iter()
+        .any(|(f, item)| matches!(item, Item::Avatar) && profile.viewport[1] + f[1] == 186.));
+}
+#[test]
+fn widget_links_only_open_known_destinations_and_never_submit() {
+    use nightwell_ios::preferences::{nickname_changed, widget_destination as open};
+    assert_eq!(
+        open("nightwell://open/widget-setup?code=abcdefff12345678", false),
+        Some((Page::Widgets, "ABCD-EFFF-1234-5678".into()))
+    );
+    for (path, page) in [
+        ("home", Page::Home),
+        ("offline", Page::Downloads),
+        ("player", Page::Full),
+        ("search", Page::Search),
+        ("likes", Page::Likes),
+        ("widget-setup", Page::Widgets),
+    ] {
+        assert_eq!(
+            open(&format!("nightwell://open/{path}"), true),
+            Some((page, String::new()))
+        );
+    }
+    assert_eq!(
+        open("nightwell://open/player", false).unwrap().0,
+        Page::Home
+    );
+    for invalid in [
+        "nightwell://open/widget-setup?code=1234",
+        "nightwell://open/widget-setup?code=1234567890ABCDEF&code=1234567890ABCDEF",
+        "nightwell://open/logout",
+        "https://open/likes",
+        "nightwell://open/likes?code=abcd",
+        "nightwell://open@other/widget-setup",
+    ] {
+        assert!(open(invalid, true).is_none());
+    }
+    assert!(!nickname_changed("Ник", " Ник "));
+    assert!(!nickname_changed("Ник", "я"));
+    assert!(!nickname_changed("Ник", &"э".repeat(33)));
+    assert!(nickname_changed("Ник", &"э".repeat(32)));
+}

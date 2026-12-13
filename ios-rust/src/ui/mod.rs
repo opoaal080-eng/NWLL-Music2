@@ -82,6 +82,9 @@ impl Page {
             Likes | History | List(_) | Artist(_) | Downloads | Selection(_) | Rule(_)
         )
     }
+    pub fn profile_sheet(&self) -> bool {
+        matches!(self, Widgets | Identity)
+    }
     pub fn settings(&self) -> bool {
         matches!(self, Menu | Themes | Customize | Playback | About | Swipes)
     }
@@ -698,12 +701,29 @@ impl Draw<'_> {
                 self.m.page,
                 Account | Widgets | Daily | Artists | Smart | Timer | Identity
             ) {
-                if w < 390. && !matches!(self.m.page, Account | Daily | Widgets) {
+                if w < 390.
+                    && !self.m.page.profile_sheet()
+                    && !matches!(self.m.page, Account | Daily)
+                {
                     self.text([18., y, w - 128., 44.], title, 18., 0.3, WHITE);
                 } else {
-                    self.center([105., y, w - 210., 44.], title, 18., 0.3, WHITE);
+                    let inset = if self.m.page.profile_sheet() {
+                        102.
+                    } else {
+                        105.
+                    };
+                    let size = if self.m.page.profile_sheet() {
+                        17.
+                    } else {
+                        18.
+                    };
+                    self.center([inset, y, w - 2. * inset, 44.], title, size, 0.3, WHITE);
                 }
-                let f = [w - 106., y, 88., 44.];
+                let f = if self.m.page.profile_sheet() {
+                    [w - 103., y, 86., 44.]
+                } else {
+                    [w - 106., y, 88., 44.]
+                };
                 self.panel(f, 22., GLASS, 0xffffff22);
                 self.center(f, "Готово", 15., 0.3, WHITE);
                 self.tap(f, Back, "Готово");
@@ -896,6 +916,10 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
             height - (bottom + 69.).min(height * 0.14)
         };
         Some([(width - w) / 2., y, w, end - y])
+    } else if m.page.profile_sheet() {
+        let w = width.min(700.);
+        let y = if compact { top } else { (top - 4.).max(12.) };
+        Some([(width - w) / 2., y, w, height - y])
     } else if matches!(m.page, Services | Subscription) {
         let w = (width - 16.).min(510.);
         let goal: f64 = if *m.page == Subscription {
@@ -930,12 +954,10 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         y: 0.,
     };
     let top = if let Some(f) = sheet {
-        f[1] + 12.
+        f[1] + if m.page.profile_sheet() { 16. } else { 12. }
     } else if compact {
         top
-    } else if matches!(m.page, Account | Devices | Identity | Widgets) {
-        top + 9.
-    } else if full {
+    } else if full || matches!(m.page, Account | Devices) {
         top + 8.
     } else {
         top + 5.
@@ -955,6 +977,8 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
             5.
         } else if m.page.settings() {
             52.
+        } else if m.page.profile_sheet() {
+            55.
         } else if compact {
             46.
         } else if matches!(m.page, Home | Search | Library) {
@@ -966,7 +990,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         };
     let end = sheet.map_or(
         height - bottom - dock + if !compact && dock > 0. { 6. } else { 0. },
-        |f| f[1] + f[3],
+        |f| f[1] + f[3] - if m.page.profile_sheet() { bottom } else { 0. },
     );
     let h = (end - start).max(64.);
     d.h = h;
@@ -993,7 +1017,14 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         viewport: [x, start, w, h + overlap],
         fixed,
         content: d.n,
-        height: (d.y + if sheet.is_some() { 22. } else { 0. }).max(h) + overlap,
+        height: (d.y
+            + if sheet.is_some() && *m.page != Subscription {
+                22.
+            } else {
+                0.
+            })
+        .max(h)
+            + overlap,
         background: focus.map(str::to_string),
         ambient,
     }

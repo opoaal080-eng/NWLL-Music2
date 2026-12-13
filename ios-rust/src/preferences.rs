@@ -59,6 +59,8 @@ pub struct Services {
     pub now: u64,
     pub expiry: String,
     pub renewal: Option<bool>,
+    pub nickname_draft: Option<String>,
+    pub widget_draft: String,
     pub widget_message: String,
     pub widget_busy: bool,
     pub room: String,
@@ -69,6 +71,44 @@ pub struct Services {
     pub import: crate::transfer::Panel,
     pub imported: Vec<String>,
 }
+pub fn nickname_changed(saved: &str, input: &str) -> bool {
+    let name = input.trim();
+    name != saved && (2..=32).contains(&name.chars().count())
+}
+
+/// Widget URLs only navigate. The pairing POST requires a separate user action.
+pub fn widget_destination(raw: &str, has_track: bool) -> Option<(crate::ui::Page, String)> {
+    use crate::ui::Page::*;
+    if raw.len() > 512 || !raw.is_ascii() || raw.contains('#') {
+        return None;
+    }
+    let (path, query) = raw.split_once('?').unwrap_or((raw, ""));
+    let mut draft = String::new();
+    let page = match path.to_ascii_lowercase().as_str() {
+        "nightwell://open/home" => Home,
+        "nightwell://open/search" => Search,
+        "nightwell://open/offline" => Downloads,
+        "nightwell://open/likes" => Likes,
+        "nightwell://open/player" if has_track => Full,
+        "nightwell://open/player" => Home,
+        "nightwell://open/widget-setup" => {
+            if !query.is_empty() {
+                let code = widget_code(query.strip_prefix("code=")?)?;
+                draft = format!(
+                    "{}-{}-{}-{}",
+                    &code[..4],
+                    &code[4..8],
+                    &code[8..12],
+                    &code[12..]
+                );
+            }
+            Widgets
+        }
+        _ => return None,
+    };
+    (query.is_empty() || page == Widgets).then_some((page, draft))
+}
+
 pub fn widget_code(s: &str) -> Option<String> {
     let s = s.trim().replace(['-', ' '], "").to_ascii_uppercase();
     (s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit())).then_some(s)

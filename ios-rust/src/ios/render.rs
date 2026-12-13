@@ -23,6 +23,7 @@ extern "C" {}
 extern "C" {}
 #[derive(Default)]
 pub(super) struct Controls {
+    profile_button: Obj,
     deck: Obj,
     adjustments: Vec<(crate::preferences::Slider, Obj, Obj)>,
     parameters: Vec<(crate::personal::Parameter, Obj, Obj)>,
@@ -361,6 +362,49 @@ pub(super) extern "C" fn parameter(_: &AnyObject, _: Sel, v: Obj) {
             a.pending_draw = true
         }
     })
+}
+pub(super) extern "C" fn profile_changed(_: &AnyObject, _: Sel, field: Obj) {
+    with_app(|a| unsafe {
+        if a.inputs.first() != Some(&field) || a.account.is_empty() {
+            return;
+        }
+        let text = a.input(0);
+        let state = &mut a.db.session.services;
+        match a.page {
+            Page::Account => state.nickname_draft = Some(text),
+            Page::Widgets => state.widget_draft = text,
+            _ => return,
+        }
+        a.update_profile_button();
+    });
+}
+
+impl App {
+    unsafe fn update_profile_button(&self) {
+        let b = self.controls.profile_button;
+        if b.is_null() {
+            return;
+        }
+        let widget = self.page == Page::Widgets;
+        let s = &self.db.session.services;
+        let input = self.input(0);
+        let enabled = self.connected
+            && !self.account.is_empty()
+            && if widget {
+                !s.widget_busy && crate::preferences::widget_code(&input).is_some()
+            } else {
+                crate::preferences::nickname_changed(&self.db.nickname, &input)
+            };
+        let _: () = msg_send![b,setEnabled:enabled];
+        let (bg, fg) = match (widget, enabled) {
+            (true, true) => (self.db.theme.accent(), 0x15151aff),
+            (true, false) => (0x343439ff, 0x101014ff),
+            (false, true) => (0xffffff28, 0xffffffff),
+            (false, false) => (0xffffff0e, 0xffffff55),
+        };
+        let _: () = msg_send![b,setBackgroundColor:color(bg)];
+        let _: () = msg_send![b,setTitleColor:color(fg),forState:if enabled {0usize} else {2usize}];
+    }
 }
 unsafe fn fragment(e: &crate::personal::Editor, v: Obj) {
     let text = format!("Фрагмент · {}", crate::personal::timestamp(e.end - e.start));
@@ -761,6 +805,20 @@ impl App {
                     }
                     let b = add(parent, msg_send![class!(UIButton), new], f);
                     let _: () = msg_send![b,setAccessibilityLabel:&*ns(&title)];
+                    if matches!(action, Action::SaveNickname | Action::WidgetClaim) {
+                        let widget = matches!(action, Action::WidgetClaim);
+                        style(
+                            b,
+                            if widget { 26. } else { 14. },
+                            0,
+                            if widget { 0 } else { 0xffffff20 },
+                        );
+                        let _: () = msg_send![b,setTitle:&*ns(&title),forState:0usize];
+                        let title_label: Obj = msg_send![b, titleLabel];
+                        let _: () = msg_send![title_label,setFont:rounded(15.,0.3)];
+                        self.controls.profile_button = b;
+                        self.update_profile_button();
+                    }
                     if self.preference_menu(b, &action) {
                         continue;
                     }
@@ -848,7 +906,19 @@ impl App {
                             let _: () = msg_send![v,addTarget:self.delegate,action:sel!(searchChanged:),forControlEvents:1usize<<17];
                             Some(Action::Find)
                         }
-                        Page::Account if !self.account.is_empty() => Some(Action::SaveNickname),
+                        Page::Account | Page::Widgets if !self.account.is_empty() => {
+                            let _: () = msg_send![v,addTarget:self.delegate,action:sel!(profileChanged:),forControlEvents:1usize<<17];
+                            if self.page == Page::Widgets {
+                                let font: Obj = msg_send![class!(UIFont),monospacedSystemFontOfSize:17f64,weight:0.3f64];
+                                let _: () = msg_send![v,setFont:font];
+                                let _: () = msg_send![v,setAutocapitalizationType:3isize];
+                                let _: () =
+                                    msg_send![v,setEnabled:!self.db.session.services.widget_busy];
+                                None
+                            } else {
+                                Some(Action::SaveNickname)
+                            }
+                        }
                         Page::TransferList if self.db.session.services.import.manual.is_some() => {
                             Some(Action::TransferCommand(crate::transfer::Command::Lookup(
                                 false,
@@ -1319,7 +1389,14 @@ impl App {
             }
             host
         } else {
-            if !matches!(self.page, Page::Features | Page::Equalizer) {
+            if !matches!(
+                self.page,
+                Page::Features
+                    | Page::Equalizer
+                    | Page::RevokeWidgets
+                    | Page::Stories(_)
+                    | Page::StoryPicker
+            ) {
                 self.underlay = None;
             }
             parent

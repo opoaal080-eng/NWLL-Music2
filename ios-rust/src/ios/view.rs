@@ -276,7 +276,9 @@ impl App {
                 let name = self.input(0).trim().to_owned();
                 if !self.connected {
                     self.notice = "Нужно подключение к сети".into()
-                } else if !(2..=32).contains(&name.chars().count()) {
+                } else if name == self.db.nickname {
+                    return;
+                } else if !crate::preferences::nickname_changed(&self.db.nickname, &name) {
                     self.notice = "Ник должен содержать от 2 до 32 символов".into()
                 } else {
                     self.send(Job::Nickname, json!({"nickname":name}));
@@ -405,6 +407,11 @@ impl App {
                     && matches!(self.page, Page::Compose | Page::Ticket(_))
                 {
                     return;
+                }
+                if self.page == Page::Account {
+                    self.db.session.services.nickname_draft = None;
+                } else if self.page == Page::Widgets {
+                    self.db.session.services.widget_draft.clear();
                 }
                 self.capture_help();
                 if matches!(self.page, Page::Support | Page::Ticket(_)) {
@@ -656,8 +663,8 @@ impl App {
                 }
                 self.page
                     .record_navigation(self.offset, &page, &mut self.stack);
-                if page == Page::Services {
-                    self.positions.remove(&(Page::Services, 0));
+                if page == Page::Services || page.profile_sheet() || page == Page::Subscription {
+                    self.positions.remove(&(page.clone(), 0));
                 }
                 self.offset = 0;
                 if page == Page::Devices && (self.connected || self.db.session.access.limited) {

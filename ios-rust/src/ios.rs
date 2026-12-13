@@ -131,6 +131,14 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
         launch as extern "C" fn(&'static AnyObject, Sel, Obj, Obj) -> Bool,
     );
     builder.add_method(
+        sel!(application:openURL:options:),
+        open_widget as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj) -> Bool,
+    );
+    builder.add_method(
+        sel!(profileChanged:),
+        render::profile_changed as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
         sel!(searchChanged:),
         search_changed as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
@@ -277,6 +285,37 @@ fn with_app(f: impl FnOnce(&mut App)) {
             }
         }
     })
+}
+extern "C" fn open_widget(_: &AnyObject, _: Sel, _: Obj, url: Obj, _: Obj) -> Bool {
+    let mut handled = false;
+    with_app(|a| unsafe {
+        let raw = string(msg_send![url, absoluteString]);
+        let Some((page, draft)) =
+            crate::preferences::widget_destination(&raw, a.db.queue.current().is_some())
+        else {
+            return;
+        };
+        if a.db.session.support.writing()
+            || a.db.session.access.limited
+            || a.db.session.services.widget_busy
+            || a.db.session.services.import.saving
+        {
+            return;
+        }
+        if a.account.is_empty() {
+            a.notice = "Сначала войди в аккаунт и снова нажми на виджет".into();
+        } else {
+            if page == Page::Widgets {
+                a.db.session.services.widget_draft = draft;
+                a.db.session.services.widget_message.clear();
+                a.positions.remove(&(Page::Widgets, 0));
+            }
+            a.act(view::Action::Go(page));
+        }
+        a.draw();
+        handled = true;
+    });
+    Bool::new(handled)
 }
 // Clear visible rows synchronously. Keep the existing debounce for nonempty input.
 extern "C" fn search_changed(_: &AnyObject, _: Sel, field: Obj) {
@@ -800,6 +839,7 @@ impl App {
                     let s = &mut self.db.session.services;
                     s.widget_busy = false;
                     s.widget_message = if (200..300).contains(&status) && v["ok"] != false {
+                        s.widget_draft.clear();
                         if revoke {
                             "Доступ всех виджетов отозван."
                         } else {
@@ -1236,6 +1276,16 @@ impl App {
                     self.db.nickname = name.to_owned()
                 }
                 if job == Job::Nickname {
+                    if self
+                        .db
+                        .session
+                        .services
+                        .nickname_draft
+                        .as_deref()
+                        .is_some_and(|name| name.trim() == self.db.nickname)
+                    {
+                        self.db.session.services.nickname_draft = None;
+                    }
                     self.notice = "Ник сохранён".into()
                 }
                 self.db.avatar = v["avatar_url"].as_str().and_then(|path| {
