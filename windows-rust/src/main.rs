@@ -1,7 +1,9 @@
 #![cfg_attr(all(windows,not(debug_assertions)),windows_subsystem = "windows")]
 mod net;
 mod stream;
-use eframe::egui::{self, Color32, RichText};
+mod desktop;
+mod artwork;
+use eframe::egui;
 use nightwell_ios::{api::Job, library::{Library,Track}, playback::clock, lyrics::Lyrics};
 use net::{Command,Event};
 use rodio::{OutputStream, OutputStreamHandle, Sink};
@@ -11,7 +13,7 @@ use serde_json::json;
 use std::{sync::{mpsc::{Sender,Receiver},Arc,atomic::{AtomicU64,Ordering}},time::Duration};
 
 #[derive(Clone,PartialEq,Eq)]
-enum Page { Home, Search, Likes, History, Playlist(String) }
+enum Page { Home, Search, Library, Likes, History, Playlists, Playlist(String), Catalog, Artists, Artist(String), Daily }
 struct Player {
     _stream:OutputStream, handle:OutputStreamHandle, sink:Option<Sink>, buffer:Option<Buffer>,
 }
@@ -31,21 +33,22 @@ struct App {
     player:Option<Player>, page:Page, account:String, email:String,password:String,
     challenge:Option<(bool,String)>,code:String,search:String,results:Vec<String>,
     pending_search:String,status:String, volume:f32,loading:bool, queue_visible:bool,
-    hydrating:HashSet<String>,lyrics_visible:bool,new_list:String,rename:Option<(String,String)>,delete:Option<String>,
+    hydrating:HashSet<String>, desktop:desktop::Desktop, art:artwork::Artwork, daily:Vec<serde_json::Value>, lyrics_visible:bool,new_list:String,rename:Option<(String,String)>,delete:Option<String>,
 }
 impl App {
     fn new(cc:&eframe::CreationContext<'_>)->Self{
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        desktop::configure(&cc.egui_ctx);
         let active=Arc::new(AtomicU64::new(0));
         let (tx,rx)=net::worker(cc.egui_ctx.clone(),active.clone());
         let _=tx.send(Command::Refresh);
         let (player,status)=match Player::new(){Ok(p)=>(Some(p),String::new()),Err(e)=>(None,e)};
-        Self{tx,rx,active,db:Library::default(),player,page:Page::Home,account:String::new(),email:String::new(),password:String::new(),challenge:None,code:String::new(),search:String::new(),results:vec![],pending_search:String::new(),status,volume:0.8,loading:false,queue_visible:false,hydrating:HashSet::new(),lyrics_visible:false,new_list:String::new(),rename:None,delete:None}
+        Self{tx,rx,active,db:Library::default(),player,page:Page::Home,account:String::new(),email:String::new(),password:String::new(),challenge:None,code:String::new(),search:String::new(),results:vec![],pending_search:String::new(),status,volume:0.8,loading:false,queue_visible:false,hydrating:HashSet::new(),desktop:desktop::Desktop::default(),art:artwork::Artwork::default(),daily:vec![],lyrics_visible:false,new_list:String::new(),rename:None,delete:None}
     }
     fn send(&mut self,c:Command){if self.tx.send(c).is_err(){self.status="Сетевой модуль остановлен".into();}}
     fn request(&mut self,j:Job,v:serde_json::Value){self.send(Command::Request(j,v));}
     fn show(&mut self,page:Page){
-        self.page=page.clone();
+        self.page=page.clone();self.desktop.full=false;self.lyrics_visible=false;
+        if matches!(page,Page::Daily){self.request(Job::Daily,json!({}));}
         if let Page::Playlist(id)=page{self.request(Job::Playlist(id),json!({}));}
     }
     fn stop(&mut self){self.active.fetch_add(1,Ordering::AcqRel);if let Some(p)=&mut self.player{p.stop()}self.loading=false;}
@@ -72,11 +75,12 @@ impl App {
         while let Ok(e)=self.rx.try_recv(){
             match e{
                 Event::Account(id)=>{
-                    if self.account!=id{self.stop();self.db=Library::default();self.results.clear();self.hydrating.clear();self.page=Page::Home;self.account=id;}
+                    if self.account!=id{self.stop();self.db=Library::default();self.results.clear();self.hydrating.clear();self.art.clear();self.desktop=desktop::Desktop::default();self.daily.clear();self.page=Page::Home;self.account=id;}
                     self.password.clear();self.challenge=None;self.code.clear();
                 }
                 Event::Challenge(reg,id)=>{self.password.clear();self.challenge=Some((reg,id));self.status="Введи код из письма".into();}
                 Event::Error(e)=>self.status=e,
+                Event::Artwork(owner,id,result)=>if self.account==owner{self.art.receive(id,result);},
                 Event::AudioFailed(g,e)=>if self.active.load(Ordering::Acquire)==g{self.stop();self.status=e;},
                 Event::Metadata(owner,t)=>if self.account==owner{self.hydrating.remove(&t.id);self.db.tracks.entry(t.id.clone()).or_insert(t);},
                 Event::Audio(g,r)=>if self.active.load(Ordering::Acquire)==g {
@@ -86,6 +90,8 @@ impl App {
                     }
                 },
                 Event::Result(job,v)=>match job{
+                    Job::Wave(_)=>{let ids=self.db.merge(net::tracks(&v));if !ids.is_empty(){self.db.queue.start(&ids,0,true);self.start();}else{self.status="Не удалось получить подборку".into();}},
+                    Job::Daily=>{self.daily=v["playlists"].as_array().or_else(||v["selections"].as_array()).or_else(||v.as_array()).cloned().unwrap_or_default();},
                     Job::Tracks=>{self.db.catalog=self.db.merge(net::tracks(&v));self.hydrate_likes();}
                     Job::Likes=>{self.db.sync_likes(net::ids(&v));self.hydrate_likes();}
                     Job::Lists=>self.db.lists=net::lists(&v),
@@ -122,153 +128,8 @@ impl App {
             });
         }
     }
-    fn rows(&mut self,ui:&mut egui::Ui,ids:Vec<String>){
-        let height=54.;
-        egui::ScrollArea::vertical().id_salt("tracks").show_rows(ui,height,ids.len(),|ui,range|{
-            for i in range{
-                let id=&ids[i];
-                let Some(t)=self.db.tracks.get(id).cloned()else{
-                    ui.label("Загрузка данных трека…");continue
-                };
-                ui.horizontal(|ui|{
-                    let playing=self.db.queue.current()==Some(id.as_str());
-                    let label=if playing{format!("▶  {}",t.display())}else{t.display()};
-                    if ui.add_sized([((ui.available_width()-140.).max(80.)),44.],egui::Button::new(label).selected(playing)).clicked(){self.start_rows(&ids,i);}
-                    let liked=self.db.likes.contains(id);
-                    if ui.button(if liked{"♥"}else{"♡"}).clicked(){self.request(Job::Like(id.clone(),!liked),json!({}));}
-                    ui.menu_button("···",|ui|{
-                        if ui.button("Играть следующим").clicked(){self.db.queue.insert(id,true);ui.close_menu();}
-                        if ui.button("Добавить в очередь").clicked(){self.db.queue.insert(id,false);ui.close_menu();}
-                        let lists=self.db.lists.clone();
-                        for p in lists {
-                            if ui.button(format!("В {}",p.name)).clicked(){self.request(Job::Edit(p.id),json!({"add":true,"track":id}));ui.close_menu();}
-                        }
-                        if let Page::Playlist(p)=self.page.clone(){
-                            if ui.button("Убрать из плейлиста").clicked(){self.request(Job::Edit(p),json!({"add":false,"track":id}));ui.close_menu();}
-                        }
-                    });
-                });
-            }
-        });
-    }
-}
-impl eframe::App for App{
-    fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
-        self.events();ctx.request_repaint_after(Duration::from_millis(150));
-        egui::TopBottomPanel::top("nav").show(ctx,|ui|{
-            ui.horizontal(|ui|{
-                ui.heading(RichText::new("Nightwell Music").color(Color32::WHITE));
-                for (p,n) in [(Page::Home,"Главная"),(Page::Search,"Поиск"),(Page::Likes,"Избранное"),(Page::History,"Недавние")]{
-                    if ui.selectable_label(self.page==p,n).clicked(){self.show(p);}
-                }
-                if !self.account.is_empty(){
-                    if ui.button("Обновить").clicked(){self.hydrating.clear();self.send(Command::Refresh);}
-                    if ui.button("Выйти").clicked(){self.send(Command::Logout);}
-                }
-            });if !self.status.is_empty(){ui.label(&self.status);}
-        });
-        if self.account.is_empty(){egui::CentralPanel::default().show(ctx,|ui|self.login(ui));return;}
-        egui::SidePanel::left("library").resizable(true).default_width(215.).show(ctx,|ui|{
-            ui.heading("Медиатека");
-            ui.horizontal(|ui|{
-                ui.add(egui::TextEdit::singleline(&mut self.new_list).desired_width(135.).hint_text("Новый плейлист"));
-                if ui.button("+").clicked()&&!self.new_list.trim().is_empty(){self.request(Job::Create,json!({"name":self.new_list.trim()}));self.new_list.clear();}
-            });
-            let lists=self.db.lists.clone();
-            egui::ScrollArea::vertical().show(ui,|ui|for p in lists{
-                ui.horizontal(|ui|{
-                    if ui.selectable_label(self.page==Page::Playlist(p.id.clone()),&p.name).clicked(){self.show(Page::Playlist(p.id.clone()));}
-                    ui.menu_button("···",|ui|{
-                        if ui.button("Переименовать").clicked(){self.rename=Some((p.id.clone(),p.name.clone()));ui.close_menu();}
-                        if ui.button("Удалить").clicked(){self.delete=Some(p.id.clone());ui.close_menu();}
-                    });
-                });
-            });
-            if let Some((id,mut name))=self.rename.take(){
-                ui.text_edit_singleline(&mut name);
-                if ui.button("Сохранить имя").clicked()&&!name.trim().is_empty(){self.request(Job::Rename(id),json!({"name":name.trim()}));}
-                else if !ui.button("Отмена").clicked(){self.rename=Some((id,name));}
-            }
-            if let Some(id)=self.delete.take(){
-                ui.label("Удалить плейлист?");
-                if ui.button("Да, удалить").clicked(){self.request(Job::DeleteList(id),json!({}));self.page=Page::Home;}
-                else if !ui.button("Отмена").clicked(){self.delete=Some(id);}
-            }
-        });
-        egui::TopBottomPanel::bottom("transport").show(ctx,|ui|{
-            let title=self.current().map(Track::display).unwrap_or_else(||"Выбери трек".into());
-            ui.heading(title);
-            ui.horizontal(|ui|{
-                if ui.button("⏮").clicked(){self.db.queue.position=self.position();self.db.queue.previous();self.start();}
-                let paused=self.player.as_ref().and_then(|p|p.sink.as_ref()).map(|s|s.is_paused()).unwrap_or(true);
-                if ui.button(if paused{"▶"}else{"⏸"}).clicked(){
-                    if let Some(s)=self.player.as_ref().and_then(|p|p.sink.as_ref()){if paused{s.play()}else{s.pause()}}
-                    else if !self.loading{self.start();}
-                }
-                if ui.button("⏭").clicked(){self.advance(false);}
-                if ui.selectable_label(self.db.queue.shuffle,"Перемешать").clicked(){self.db.queue.cycle_shuffle();}
-                if ui.button(format!("Повтор: {}",self.db.queue.repeat)).clicked(){self.db.queue.repeat=(self.db.queue.repeat+1)%3;}
-                if ui.button("Очередь").clicked(){self.queue_visible=!self.queue_visible;}
-                if ui.button("Текст").clicked(){self.lyrics_visible=!self.lyrics_visible;if self.lyrics_visible{if let Some(id)=self.db.queue.current().map(str::to_owned){self.request(Job::Lyrics(id),json!({}));}}}
-                if ui.add(egui::Slider::new(&mut self.volume,0.0..=1.0).text("Громкость")).changed(){
-                    if let Some(s)=self.player.as_ref().and_then(|p|p.sink.as_ref()){s.set_volume(self.volume);}
-                }
-                if self.loading{ui.spinner();ui.label("Загрузка аудио");}
-            });
-            let mut pos=self.position();let duration=self.current().and_then(|t|t.duration).unwrap_or(0.).max(0.);
-            if duration>0. && duration.is_finite(){
-                let seekable=self.player.as_ref().and_then(|p|p.buffer.as_ref()).is_some_and(Buffer::complete);
-                let response=ui.add_enabled(seekable,egui::Slider::new(&mut pos,0.0..=duration).show_value(false));
-                if response.drag_stopped()||response.clicked(){if let Some(s)=self.player.as_ref().and_then(|p|p.sink.as_ref()){let _=s.try_seek(Duration::from_secs_f64(pos));}}
-            }
-            ui.label(format!("{} / {}",clock(pos),clock(duration)));
-        });
-        if self.queue_visible{
-            egui::SidePanel::right("queue").default_width(260.).show(ctx,|ui|{
-                ui.heading("Очередь");
-                let ids=self.db.queue.ids.clone();
-                egui::ScrollArea::vertical().show(ui,|ui|for (i,id) in ids.iter().enumerate(){
-                    if i<self.db.queue.index{continue;}
-                    let label=self.db.tracks.get(id).map(Track::display).unwrap_or_else(||id.clone());
-                    ui.horizontal(|ui|{
-                        if ui.selectable_label(i==self.db.queue.index,label).clicked(){self.db.queue.select(i);self.start();}
-                        if i>self.db.queue.index&&ui.button("×").clicked(){self.db.queue.remove(i);}
-                    });
-                });
-            });
-        }
-        egui::CentralPanel::default().show(ctx,|ui|{
-            if self.lyrics_visible{
-                ui.heading("Текст песни");
-                if let Some(l)=self.db.queue.current().and_then(|id|self.db.lyrics.get(id)){
-                    let active=l.active(self.position());
-                    egui::ScrollArea::vertical().show(ui,|ui|{
-                        if l.timed().is_empty(){ui.label(l.plain.as_deref().unwrap_or("Текст недоступен"));}
-                        else{for (i,line) in l.timed().iter().enumerate(){ui.label(RichText::new(&line.text).color(if active==Some(i){Color32::WHITE}else{Color32::GRAY}).size(20.));}}
-                    });
-                }else{ui.label("Текст не загружен");}
-                return;
-            }
-            let ids=match self.page.clone(){
-                Page::Home=>{ui.heading("Твоя музыка");self.db.catalog.clone()}
-                Page::Likes=>{ui.heading("Избранное");self.db.likes.clone()}
-                Page::History=>{ui.heading("Недавно прослушанные");self.db.history.clone()}
-                Page::Playlist(id)=>{ui.heading(self.db.lists.iter().find(|p|p.id==id).map(|p|p.name.as_str()).unwrap_or("Плейлист"));self.db.contents.get(&id).cloned().unwrap_or_default()}
-                Page::Search=>{
-                    ui.heading("Поиск");ui.horizontal(|ui|{
-                        let response=ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Название или исполнитель"));
-                        if ui.button("Найти").clicked()||(response.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter))){
-                            self.pending_search=self.search.trim().to_owned();self.results.clear();
-                            if !self.pending_search.is_empty(){self.request(Job::Search(self.pending_search.clone()),json!({}));}
-                        }
-                    });self.results.clone()
-                }
-            };
-            self.rows(ui,ids);
-        });
-    }
 }
 fn main()->eframe::Result<()>{
-    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1250.,800.]).with_min_inner_size([850.,550.]),..Default::default()};
-    eframe::run_native("Nightwell Music — Rust",options,Box::new(|cc|Ok(Box::new(App::new(cc)))))
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1280.,820.]).with_min_inner_size([850.,620.]),..Default::default()};
+    eframe::run_native("Nightwell Music",options,Box::new(|cc|Ok(Box::new(App::new(cc)))))
 }

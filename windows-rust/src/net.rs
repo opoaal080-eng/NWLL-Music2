@@ -5,11 +5,11 @@ use crate::stream::{Audio,Buffer};
 use std::{ sync::{mpsc::{self, Sender, Receiver}, Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
 
 pub enum Command {
-    Auth(bool, Value), Logout, Refresh, Request(Job, Value), Play(u64, String), Hydrate(Vec<String>)
+    Auth(bool, Value), Logout, Refresh, Request(Job, Value), Play(u64, String), Hydrate(Vec<String>), Cover(String, Option<String>)
 }
 pub enum Event {
     Account(String), Challenge(bool, String), Error(String),
-    Result(Job, Value), Audio(u64, Result<Audio, String>), AudioFailed(u64,String), Metadata(String,Track),
+    Result(Job, Value), Audio(u64, Result<Audio, String>), AudioFailed(u64,String), Metadata(String,Track), Artwork(String,String,Result<crate::artwork::Decoded,String>),
 }
 
 fn http() -> Result<Client, String> {
@@ -131,6 +131,17 @@ fn hydrate(client:Client,owner:String,device:String,ids:Vec<String>,tx:Sender<Ev
 pub fn worker(ctx:eframe::egui::Context, active:Arc<AtomicU64>)->(Sender<Command>,Receiver<Event>){
     let (cmd,rx)=mpsc::channel(); let (tx,events)=mpsc::channel();
     std::thread::spawn(move||{
+        let (cover_tx,cover_rx)=mpsc::sync_channel::<(Client,String,String,String,Option<String>)>(64);
+        let cover_rx=Arc::new(std::sync::Mutex::new(cover_rx));
+        for _ in 0..4 {
+            let (rx,tx,ctx)=(cover_rx.clone(),tx.clone(),ctx.clone());
+            std::thread::spawn(move||loop{
+                let item={rx.lock().unwrap().recv()};
+                let Ok((client,owner,device,id,url))=item else{break};
+                let result=crate::artwork::fetch(client,&device,&id,url.as_deref());
+                emit(&tx,&ctx,Event::Artwork(owner,id,result));
+            });
+        }
         let mut s=match Session::new(){Ok(s)=>s,Err(e)=>{emit(&tx,&ctx,Event::Error(e));return}};
         while let Ok(c)=rx.recv(){
             let result=match c {
@@ -147,6 +158,14 @@ pub fn worker(ctx:eframe::egui::Context, active:Arc<AtomicU64>)->(Sender<Command
                     emit(&tx,&ctx,Event::Account(String::new()));Ok(())
                 })(),
                 Command::Request(job,body)=>s.request(job.clone(),body).map(|v|emit(&tx,&ctx,Event::Result(job,v))),
+                Command::Cover(id,url)=>{
+                    if !s.owner.is_empty(){
+                        if let Err(e)=cover_tx.try_send((s.client.clone(),s.owner.clone(),s.device.clone(),id,url)){
+                            let (_,owner,_,id,_)=match e {mpsc::TrySendError::Full(v)|mpsc::TrySendError::Disconnected(v)=>v};
+                            emit(&tx,&ctx,Event::Artwork(owner,id,Err("Очередь обложек занята".into())));
+                        }
+                    } Ok(())
+                }
                 Command::Hydrate(ids)=>{
                     if !s.owner.is_empty()&&!ids.is_empty(){
                         hydrate(s.client.clone(),s.owner.clone(),s.device.clone(),ids,tx.clone(),ctx.clone());
