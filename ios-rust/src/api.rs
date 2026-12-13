@@ -57,6 +57,7 @@ pub enum Job {
     Manage(u64, crate::access::Change),
     Quality,
     Portrait(String),
+    PhotoSearch(String, crate::portrait::Lookup),
     Family(u64),
     Likes,
     Lists,
@@ -155,6 +156,14 @@ impl Request {
             Avatar => ("GET", "profile/avatar".into()),
             UploadAvatar => ("POST", "profile/avatar".into()),
             Quality => ("GET", "audio-quality/options".into()),
+            PhotoSearch(name, stage) => {
+                return Self {
+                    path: stage.url(name),
+                    method: "GET",
+                    body: Value::Null,
+                    job,
+                }
+            }
             Portrait(name) => ("GET", format!("artists/avatar?name={}", encode(name))),
             Manage(_, change) => change.endpoint(),
             Devices(_) => ("GET", "devices".into()),

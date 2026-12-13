@@ -15,6 +15,7 @@ pub mod nwz;
 pub mod offline;
 pub mod personal;
 pub mod playback;
+pub mod portrait;
 pub mod preferences;
 pub mod replacement;
 pub mod search;

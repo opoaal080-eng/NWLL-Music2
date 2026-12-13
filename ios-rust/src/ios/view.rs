@@ -142,7 +142,10 @@ impl App {
         ) {
             actions.share = None;
         }
+        let close_manual =
+            matches!(action, Back) && self.db.session.services.import.manual.is_some();
         if matches!(action, Back | Go(_))
+            && !close_manual
             && self.page == Page::TransferList
             && !self.db.session.services.import.saving
         {
@@ -402,6 +405,14 @@ impl App {
             }
             Share(id) => self.share(&id),
             ThemeChoice(choice) => self.db.theme = choice,
+            Back if self.page == Page::TransferList
+                && self.db.session.services.import.manual.is_some() =>
+            {
+                if !self.db.session.services.import.saving {
+                    self.stop_import();
+                    self.import_action(crate::transfer::Command::Close);
+                }
+            }
             Back => {
                 if self.db.session.support.writing()
                     && matches!(self.page, Page::Compose | Page::Ticket(_))
@@ -643,6 +654,9 @@ impl App {
                     );
                     self.positions.retain(|(p, _), _| p != &page);
                 }
+                if page == Page::TransferList && self.db.transfer.name.is_empty() {
+                    self.db.transfer.name = "Перенос музыки".into();
+                }
                 if page == Page::Identity {
                     self.db.session.identity.account = false
                 }
@@ -663,7 +677,11 @@ impl App {
                 }
                 self.page
                     .record_navigation(self.offset, &page, &mut self.stack);
-                if page == Page::Services || page.profile_sheet() || page == Page::Subscription {
+                if page == Page::Services
+                    || page.tall_sheet()
+                    || page == Page::Support
+                    || page == Page::Subscription
+                {
                     self.positions.remove(&(page.clone(), 0));
                 }
                 self.offset = 0;

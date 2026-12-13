@@ -3,35 +3,58 @@ use crate::support::{Command as C, CATEGORIES};
 
 impl Draw<'_> {
     fn help_title(&mut self, title: &str) {
-        self.text([20., self.y, self.w - 90., 44.], title, 19., 0.35, WHITE);
-        if !self.m.db.session.support.busy() {
-            self.icon(
-                [self.w - 62., self.y, 44., 44.],
-                "arrow.clockwise",
-                18.,
-                WHITE,
-                Help(C::Refresh),
-                "Обновить",
-            )
+        let s = &self.m.db.session.support;
+        let w = self.w;
+        let inbox = *self.m.page == Support;
+        let h = if inbox { 44. } else { 24. };
+        self.text(
+            [20., self.y, w - if inbox { 135. } else { 40. }, h],
+            title,
+            17.,
+            0.3,
+            WHITE,
+        );
+        if inbox {
+            self.node(
+                [w - 111., self.y, 39., h],
+                Item::Value(s.tickets.len().to_string(), 12., SOFT),
+            );
+            let f = [w - 64., self.y, 44., 44.];
+            if s.busy() {
+                self.symbol(f, "arrow.clockwise", 17., DIM)
+            } else {
+                self.icon(
+                    f,
+                    "arrow.clockwise",
+                    17.,
+                    WHITE,
+                    Help(C::Refresh),
+                    "Обновить обращения",
+                )
+            }
         }
-        self.y += 50.;
+        self.y += h + 16.;
+    }
+    fn help_caption(&mut self, title: &str) {
+        self.text([20., self.y, self.w - 40., 16.], title, 12., 0.2, SOFT);
+        self.y += 30.;
     }
     fn help_menu(&mut self, title: &str, icon: &'static str, cmd: C) {
         let f = [20., self.y, self.w - 40., 50.];
-        self.panel(f, 15., PANEL, 0xffffff22);
+        self.panel(f, 14., 0xffffff0e, 0);
         self.symbol([30., self.y, 31., 50.], icon, 17., self.m.db.theme.accent());
         self.text([68., self.y, self.w - 134., 50.], title, 15., 0.2, WHITE);
         self.symbol([self.w - 58., self.y, 30., 50.], "chevron.down", 13., SOFT);
         self.tap(f, Help(cmd), title);
-        self.y += 59.;
+        self.y += 64.;
     }
     fn help_editor(&mut self, text: &str, h: f64) {
-        self.panel([20., self.y, self.w - 40., h], 16., GLASS, 0xffffff18);
+        self.panel([20., self.y, self.w - 40., h], 14., 0xffffff0e, 0);
         self.node(
-            [30., self.y + 4., self.w - 60., h - 8.],
+            [29., self.y + 6., self.w - 58., h - 12.],
             Item::TextArea(text.into(), true),
         );
-        self.y += h + 12.;
+        self.y += h + if *self.m.page == Compose { 14. } else { 8. };
     }
     pub(super) fn support(&mut self) {
         let s = &self.m.db.session.support;
@@ -46,78 +69,105 @@ impl Draw<'_> {
         if !s.notice.is_empty() {
             self.caption(&s.notice)
         }
-        if s.busy() {
-            self.caption(if s.writing() {
-                "Отправляем…"
-            } else {
-                "Загружаем…"
-            })
+        if s.writing() {
+            self.caption("Отправляем…")
         }
         match self.m.page {
             Support => {
                 self.symbol(
-                    [20., self.y, 60., 75.],
+                    [20., self.y, 64., 70.],
                     "bubble.left.and.bubble.right",
-                    32.,
+                    35.,
                     accent,
                 );
                 self.text(
-                    [90., self.y + 3., w - 110., 30.],
+                    [98., self.y + 2., w - 118., 28.],
                     "Мы на связи",
                     22.,
                     0.4,
                     WHITE,
                 );
                 self.text(
-                    [90., self.y + 32., w - 110., 38.],
+                    [98., self.y + 32., w - 118., 38.],
                     "Вопросы, ошибки и предложения",
-                    14.,
+                    15.,
                     0.,
                     SOFT,
                 );
                 self.y += 86.;
                 if s.authorized {
-                    let half = (w - 40.) / 2.;
+                    let half = (w - 53.) / 2.;
+                    self.panel([20., self.y, w - 40., 48.], 22., 0xffffff0e, 0);
                     for (i, label) in ["Мои", "Администрирование"].into_iter().enumerate()
                     {
-                        let f = [20. + half * i as f64, self.y, half, 44.];
-                        if s.admin == (i == 1) {
-                            self.panel(f, 18., GLASS, 0xffffff20)
-                        }
-                        self.center(f, label, if w < 365. { 12. } else { 14. }, 0.25, WHITE);
-                        self.tap(f, Help(C::Switch(i == 1)), label)
+                        let f = [24. + (half + 5.) * i as f64, self.y + 4., half, 40.];
+                        let on = s.admin == (i == 1);
+                        self.panel(
+                            f,
+                            18.,
+                            if on {
+                                (accent & 0xffffff00) | 33
+                            } else {
+                                0xffffff0e
+                            },
+                            if on { (accent & 0xffffff00) | 148 } else { 0 },
+                        );
+                        self.center(
+                            f,
+                            label,
+                            if w < 330. { 11. } else { 14. },
+                            if on { 0.3 } else { 0.2 },
+                            if on { accent } else { 0xffffffbf },
+                        );
+                        self.tap(f, Help(C::Switch(i == 1)), label);
                     }
-                    self.y += 56.;
+                    self.y += 64.;
                 }
                 if !s.admin {
-                    self.primary("Создать обращение", Go(Compose))
-                }
-                self.help_title(&format!(
-                    "{} · {}",
-                    if s.admin {
-                        "Все обращения"
-                    } else {
-                        "Мои обращения"
-                    },
-                    s.tickets.len()
-                ));
-                if s.tickets.is_empty() && !s.busy() && s.notice.is_empty() {
-                    self.symbol([20., self.y + 24., w - 40., 46.], "tray", 28., SOFT);
+                    let f = [20., self.y, w - 40., 44.];
+                    self.panel(f, 22., accent, 0);
+                    self.symbol([w / 2. - 90., self.y, 24., 44.], "plus", 15., INK);
                     self.center(
-                        [20., self.y + 74., w - 40., 28.],
-                        "Нет обращений",
-                        16.,
+                        [46., self.y, w - 66., 44.],
+                        "Создать обращение",
+                        15.,
                         0.3,
-                        WHITE,
+                        INK,
                     );
-                    self.center(
-                        [20., self.y + 103., w - 40., 28.],
-                        "Новые обращения появятся здесь",
-                        13.,
-                        0.,
-                        SOFT,
-                    );
-                    self.y += 150.
+                    self.tap(f, Go(Compose), "Создать обращение");
+                    self.y += 60.;
+                }
+                self.help_title(if s.admin {
+                    "Все обращения"
+                } else {
+                    "Мои обращения"
+                });
+                if s.tickets.is_empty() {
+                    if s.busy() {
+                        self.node([w / 2. - 20., self.y + 20., 40., 40.], Item::Spinner);
+                        self.y += 80.;
+                    } else {
+                        self.symbol([20., self.y + 30., w - 40., 34.], "tray", 28., SOFT);
+                        self.center(
+                            [20., self.y + 73., w - 40., 20.],
+                            "Нет обращений",
+                            15.,
+                            0.3,
+                            WHITE,
+                        );
+                        self.center(
+                            [20., self.y + 102., w - 40., 18.],
+                            if s.admin {
+                                "Новые обращения появятся здесь"
+                            } else {
+                                "Твои обращения появятся здесь"
+                            },
+                            12.,
+                            0.,
+                            SOFT,
+                        );
+                        self.y += 150.;
+                    }
                 }
                 for t in &s.tickets {
                     let (label, icon) = t.status_label();
@@ -126,43 +176,66 @@ impl Draw<'_> {
                         "closed" => SOFT,
                         _ => accent,
                     };
-                    let f = [18., self.y, w - 36., 70.];
-                    self.symbol([22., self.y, 43., 70.], icon, 20., color);
+                    let h = if t.subject.chars().count() as f64 * 8. > w - 118. {
+                        79.
+                    } else {
+                        60.
+                    };
+                    let f = [20., self.y, w - 40., h];
+                    self.symbol([20., self.y, 44., h], icon, 21., color);
                     self.text(
-                        [74., self.y + 4., w - 132., 39.],
+                        [76., self.y + 8., w - 118., h - 37.],
                         &t.subject,
                         15.,
-                        0.23,
+                        0.3,
                         WHITE,
                     );
-                    self.text([74., self.y + 44., w - 132., 22.], label, 13., 0., color);
-                    self.symbol([w - 49., self.y, 27., 70.], "chevron.right", 12., DIM);
-                    self.tap(f, Go(Ticket(t.id.clone())), &t.subject);
-                    self.y += 72.;
+                    self.text(
+                        [76., self.y + h - 25., w - 118., 17.],
+                        label,
+                        12.,
+                        0.,
+                        color,
+                    );
+                    self.symbol([w - 42., self.y, 18., h], "chevron.right", 12., SOFT);
+                    if !s.busy() {
+                        self.tap(f, Go(Ticket(t.id.clone())), &t.subject);
+                    }
+                    self.y += h + 2.;
                 }
             }
             Compose => {
-                self.heading("Расскажи, чем помочь");
-                self.caption(
-                    "Фото и документы до 10 МБ можно прикрепить после создания обращения.",
+                self.text(
+                    [20., self.y, w - 40., 30.],
+                    "Расскажи, чем помочь",
+                    22.,
+                    0.4,
+                    WHITE,
                 );
-                if !s.busy() {
-                    self.caption("Тема");
-                    self.field(
-                        "text.alignleft",
-                        "Кратко опиши вопрос",
-                        &s.subject,
-                        false,
-                        None,
-                    );
-                    self.caption("Категория");
-                    let (_, label, icon) = CATEGORIES.get(s.category).unwrap_or(&CATEGORIES[0]);
-                    self.help_menu(label, icon, C::CategoryMenu);
-                    self.caption("Описание");
-                    self.help_editor(&s.body, 122.);
-                    self.primary("Отправить обращение", Help(C::Create));
-                    self.y += 255.;
-                }
+                self.y += 44.;
+                self.note(
+                    "После создания обращения можно прикрепить изображения и документы до 10 МБ.",
+                    15.,
+                    2,
+                );
+                self.help_caption("Тема");
+                self.panel([20., self.y, w - 40., 48.], 14., 0xffffff0e, 0);
+                self.node(
+                    [34., self.y, w - 68., 48.],
+                    Item::Input("Кратко опиши вопрос", s.subject.clone(), false),
+                );
+                self.y += 62.;
+                self.help_caption("Категория");
+                let (_, label, icon) = CATEGORIES.get(s.category).unwrap_or(&CATEGORIES[0]);
+                self.help_menu(label, icon, C::CategoryMenu);
+                self.help_caption("Описание");
+                self.help_editor(&s.body, 108.);
+                self.tap(
+                    [20., self.y, w - 40., 44.],
+                    Help(C::Create),
+                    "Отправить обращение",
+                );
+                self.y += 44. + 240.;
             }
             Ticket(id) => {
                 let Some(t) = s.selected.as_ref().filter(|t| t.id == *id) else {
@@ -177,10 +250,19 @@ impl Draw<'_> {
                     return;
                 };
                 let (label, icon) = t.status_label();
-                self.text([20., self.y, w - 40., 58.], &t.subject, 21., 0.36, WHITE);
-                self.y += 60.;
-                self.symbol([20., self.y, 26., 28.], icon, 15., accent);
-                self.text([52., self.y, w - 76., 28.], label, 14., 0.2, accent);
+                let title_h = (t.subject.chars().count() as f64 * 12. / (w - 40.))
+                    .ceil()
+                    .max(1.)
+                    * 28.;
+                self.text([20., self.y, w - 40., title_h], &t.subject, 22., 0.4, WHITE);
+                self.y += title_h + 8.;
+                let tint = match t.status.as_str() {
+                    "resolved" => 0x52d696ff,
+                    "closed" => SOFT,
+                    _ => accent,
+                };
+                self.symbol([20., self.y, 18., 20.], icon, 12., tint);
+                self.text([44., self.y, w - 64., 20.], label, 12., 0.2, tint);
                 self.y += 38.;
                 if s.admin && !s.busy() {
                     self.help_menu(
@@ -197,7 +279,14 @@ impl Draw<'_> {
                 for msg in entries {
                     let staff = msg.author_role == "admin";
                     let own = staff == s.admin;
-                    let x = if own { 46. } else { 20. };
+                    let widest = msg
+                        .body
+                        .lines()
+                        .map(|l| l.chars().count())
+                        .max()
+                        .unwrap_or(0);
+                    let width = (widest as f64 * 9. + 32.).clamp(124., w - 64.);
+                    let x = if own { w - 20. - width } else { 20. };
                     let lines: usize = msg
                         .body
                         .split('\n')
@@ -205,22 +294,22 @@ impl Draw<'_> {
                             l.chars()
                                 .count()
                                 .max(1)
-                                .div_ceil(((w - 100.) / 9.).max(1.) as usize)
+                                .div_ceil(((width - 30.) / 9.).max(1.) as usize)
                         })
                         .sum();
                     let h = lines.min(12) as f64 * 20. + 56.;
                     self.panel(
-                        [x, self.y, w - 66., h],
+                        [x, self.y, width, h],
                         16.,
                         if own {
-                            (accent & 0xffffff00) | 38
+                            (accent & 0xffffff00) | 31
                         } else {
-                            PANEL
+                            0xffffff0e
                         },
                         0,
                     );
                     self.text(
-                        [x + 14., self.y + 6., w - 94., 23.],
+                        [x + 12., self.y + 8., width - 24., 22.],
                         if staff {
                             "Поддержка"
                         } else if own {
@@ -233,32 +322,46 @@ impl Draw<'_> {
                         if own { accent } else { SOFT },
                     );
                     self.node(
-                        [x + 9., self.y + 26., w - 84., h - 30.],
+                        [x + 7., self.y + 25., width - 14., h - 30.],
                         Item::TextArea(msg.body.clone(), false),
                     );
-                    self.y += h + 12.;
+                    self.y += h + 16.;
                 }
                 let files = t.attachments.as_deref().unwrap_or_default();
                 if !files.is_empty() {
-                    self.heading("Вложения")
+                    self.help_title("Вложения")
                 }
                 for file in files {
-                    self.entry(
-                        "doc",
-                        &file.name,
-                        &format!("{} КБ", file.size.div_ceil(1024)),
+                    let f = [20., self.y, w - 40., 64.];
+                    self.symbol([20., self.y, 36., 64.], "doc", 22., accent);
+                    self.text([68., self.y, w - 122., 40.], &file.name, 15., 0., WHITE);
+                    self.text(
+                        [68., self.y + 42., w - 122., 18.],
+                        format!("{} КБ", file.size.div_ceil(1024)),
+                        12.,
+                        0.,
+                        SOFT,
+                    );
+                    self.symbol([w - 44., self.y, 24., 64.], "arrow.down.to.line", 15., SOFT);
+                    self.tap(
+                        f,
                         Help(C::Download(id.clone(), file.id.clone())),
-                    )
+                        &file.name,
+                    );
+                    self.y += 80.;
                 }
                 if t.status == "closed" {
-                    self.caption("Обращение закрыто")
+                    self.symbol([20., self.y, 22., 26.], "lock", 12., SOFT);
+                    self.text(
+                        [50., self.y, w - 70., 26.],
+                        "Обращение закрыто",
+                        12.,
+                        0.,
+                        SOFT,
+                    );
+                    self.y += 32.;
                 } else if !s.busy() {
-                    self.caption(if s.admin {
-                        "Ответ пользователю"
-                    } else {
-                        "Дополнить обращение"
-                    });
-                    self.help_editor(&s.reply, 87.);
+                    self.help_editor(&s.reply, 68.);
                     if let Some(file) = &s.upload {
                         self.caption(&format!(
                             "{} · {} КБ",
@@ -278,15 +381,7 @@ impl Draw<'_> {
                         );
                         self.text([66., self.y, w - 155., 44.], "До 10 МБ", 13., 0., SOFT);
                         let f = [w - 64., self.y, 44., 44.];
-                        self.panel(f, 22., WHITE, 0);
-                        self.icon(
-                            f,
-                            "arrow.up",
-                            19.,
-                            INK,
-                            Help(C::Reply(id.clone())),
-                            "Отправить сообщение",
-                        );
+                        self.tap(f, Help(C::Reply(id.clone())), "Отправить сообщение");
                         self.y += 54.;
                     }
                     self.y += 245.;

@@ -82,6 +82,12 @@ impl Page {
             Likes | History | List(_) | Artist(_) | Downloads | Selection(_) | Rule(_)
         )
     }
+    pub fn support_panel(&self) -> bool {
+        matches!(self, Support | Compose | Ticket(_))
+    }
+    pub fn tall_sheet(&self) -> bool {
+        self.profile_sheet() || *self == TransferList
+    }
     pub fn profile_sheet(&self) -> bool {
         matches!(self, Widgets | Identity)
     }
@@ -293,6 +299,7 @@ mod services;
 pub use player::page_stride;
 mod screens;
 mod support;
+mod transfer;
 
 // All geometry is in iOS points. The scroll view and persistent chrome
 // have independent coordinate spaces and hit targets.
@@ -527,7 +534,10 @@ impl Draw<'_> {
                 RevokeWidgets => "Отозвать доступ?",
                 Features => "Функции Premium",
                 Together => "Слушать вместе",
-                TransferList => "Перенос плейлистов",
+                TransferList if self.m.db.session.services.import.manual.is_some() => {
+                    "Найти вручную"
+                }
+                TransferList => "Перенос",
                 Equalizer => "Общий эквалайзер",
                 Support => "Поддержка",
                 Compose => "Новое обращение",
@@ -564,7 +574,15 @@ impl Draw<'_> {
                 Menu => "Настройки",
                 _ => "",
             };
-            if matches!(self.m.page, Support | Compose | Ticket(_)) {
+            if *self.m.page == TransferList {
+                self.center([105., y, w - 210., 44.], title, 17., 0.3, WHITE);
+                let f = [w - 113., y, 96., 44.];
+                self.panel(f, 22., GLASS, 0xffffff22);
+                self.center(f, "Закрыть", 16., 0.23, WHITE);
+                self.tap(f, Back, "Закрыть");
+                return;
+            }
+            if self.m.page.support_panel() {
                 let back = *self.m.page != Support;
                 let x = if back { 58. } else { 20. };
                 if back {
@@ -903,7 +921,17 @@ pub fn track_names(db: &MusicDb, id: &str) -> (String, String) {
 pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> Scene {
     let compact = height < 510.;
     let full = m.page.is_player();
-    let sheet = if m.page.settings() {
+    let sheet = if m.page.support_panel() {
+        let landscape = width > height;
+        let safe_height = height - top - bottom;
+        let h = (safe_height * if landscape { 0.94 } else { 0.88 }).min(618.);
+        let w = if landscape {
+            (width - 28.).min(760.)
+        } else {
+            (width - 40.).min(600.)
+        };
+        Some([(width - w) / 2., top + (safe_height - h) / 2., w, h])
+    } else if m.page.settings() {
         let w = (width - 40.).min(520.);
         let y = if compact {
             top + 6.
@@ -916,7 +944,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
             height - (bottom + 69.).min(height * 0.14)
         };
         Some([(width - w) / 2., y, w, end - y])
-    } else if m.page.profile_sheet() {
+    } else if m.page.tall_sheet() {
         let w = width.min(700.);
         let y = if compact { top } else { (top - 4.).max(12.) };
         Some([(width - w) / 2., y, w, height - y])
@@ -954,7 +982,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         y: 0.,
     };
     let top = if let Some(f) = sheet {
-        f[1] + if m.page.profile_sheet() { 16. } else { 12. }
+        f[1] + if m.page.tall_sheet() { 16. } else { 12. }
     } else if compact {
         top
     } else if full || matches!(m.page, Account | Devices) {
@@ -975,9 +1003,9 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
             0.
         } else if matches!(m.page, Services | Subscription) {
             5.
-        } else if m.page.settings() {
+        } else if m.page.settings() || m.page.support_panel() {
             52.
-        } else if m.page.profile_sheet() {
+        } else if m.page.tall_sheet() {
             55.
         } else if compact {
             46.
@@ -990,7 +1018,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         };
     let end = sheet.map_or(
         height - bottom - dock + if !compact && dock > 0. { 6. } else { 0. },
-        |f| f[1] + f[3] - if m.page.profile_sheet() { bottom } else { 0. },
+        |f| f[1] + f[3] - if m.page.tall_sheet() { bottom } else { 0. },
     );
     let h = (end - start).max(64.);
     d.h = h;
@@ -1046,6 +1074,7 @@ pub fn cover_url(raw: &str) -> Option<String> {
     }
     let host = raw.strip_prefix("https://")?.split_once('/')?.0;
     [
+        "dzcdn.net",
         "sndcdn.com",
         "mzstatic.com",
         "scdn.co",

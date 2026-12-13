@@ -12,9 +12,15 @@ use std::{
     time::Duration,
 };
 
+pub struct Progress {
+    pub label: String,
+    pub checked: usize,
+    pub total: usize,
+    pub matched: usize,
+}
 pub enum Event {
     Request(Task, Sender<(isize, Value)>),
-    Progress(String),
+    Progress(Progress),
     Matched(Draft, Vec<Track>),
     Choices(Vec<Track>),
     Failed(String),
@@ -102,9 +108,20 @@ impl Context {
         }
         Ok(cache)
     }
-    fn progress(&self, text: String) -> Result<(), &'static str> {
+    fn progress(
+        &self,
+        label: &str,
+        checked: usize,
+        total: usize,
+        matched: usize,
+    ) -> Result<(), &'static str> {
         self.tx
-            .send(Event::Progress(text))
+            .send(Event::Progress(Progress {
+                label: label.into(),
+                checked,
+                total,
+                matched,
+            }))
             .map_err(|_| "Остановлено")
     }
     fn run(&self, work: Work) -> Result<Event, &'static str> {
@@ -119,13 +136,13 @@ impl Context {
             }
             Work::Match(mut draft, rows) => {
                 let cache = self.catalog(true)?;
-                self.progress("Индексируем каталог на iPhone…".into())?;
+                self.progress("Индексируем каталог на iPhone…", 0, rows.len(), 0)?;
                 let index =
                     Catalog::build(&cache.tracks, || self.cancelled.load(Ordering::Relaxed))?;
                 let total = rows.len();
                 for (i, original) in rows.into_iter().enumerate() {
                     if i % 5 == 0 {
-                        self.progress(format!("Поиск совпадений · {i} из {total}"))?
+                        self.progress("Поиск совпадений", i, total, found.len())?
                     }
                     let hit = index.find(&original, draft.mode, draft.neural);
                     if let Some(id) = &hit.id {
@@ -145,7 +162,7 @@ impl Context {
                 let mut providers = remote::Providers::default();
                 let batch = draft.batch();
                 for (n, &i) in batch.iter().enumerate() {
-                    self.progress(format!("Поиск в источниках · {} из {}", n + 1, batch.len()))?;
+                    self.progress("Поиск в источниках", n, batch.len(), found.len())?;
                     if let Some(t) =
                         providers.search(self, &mut draft.items[i], draft.mode, draft.neural)
                     {

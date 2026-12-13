@@ -227,7 +227,7 @@ impl App {
                     | Page::Lyrics(_)
                     | Page::RepeatCount(_)
             ))
-            || (old.profile_sheet() && self.stack.last().is_none_or(|(p, _)| p != old))
+            || (old.tall_sheet() && self.stack.last().is_none_or(|(p, _)| p != old))
         {
             ("reveal", "fromBottom")
         } else if *old == Page::Services

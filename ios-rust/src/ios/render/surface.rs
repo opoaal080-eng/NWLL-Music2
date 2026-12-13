@@ -129,19 +129,26 @@ impl App {
         previous: Option<&Page>,
         bounds: NSRect,
     ) -> Obj {
-        let settings = self.page.settings();
-        let profile = self.page.profile_sheet();
+        let settings = self.page.settings() || self.page.support_panel();
+        let profile = self.page.tall_sheet();
         let entering = previous.is_some_and(|p| {
+            if *p == Page::Services
+                && (self.page.support_panel() || self.page == Page::TransferList)
+            {
+                // Use the library snapshot below Services, never the transient menu itself.
+                return true;
+            }
             if profile {
                 return *p != self.page && !matches!(p, Page::Stories(_) | Page::RevokeWidgets);
             }
             !p.settings()
+                && !p.support_panel()
                 && !matches!(
                     p,
                     Page::Services | Page::Subscription | Page::Features | Page::Equalizer
                 )
         });
-        if entering || self.underlay.is_none() {
+        if (entering && previous != Some(&Page::Services)) || self.underlay.is_none() {
             self.underlay = self
                 .scroll
                 .as_deref()
@@ -163,7 +170,9 @@ impl App {
         let _: () = msg_send![dim,setAccessibilityLabel:&*ns("Закрыть")];
         let _: () =
             msg_send![dim,addTarget:self.delegate,action:sel!(tap:),forControlEvents:64usize];
-        self.buttons.push(if settings {
+        self.buttons.push(if self.page.support_panel() {
+            Action::Help(crate::support::Command::Close)
+        } else if settings {
             Action::CloseSettings
         } else {
             Action::Back
@@ -173,6 +182,8 @@ impl App {
             host,
             if profile {
                 30.
+            } else if self.page.support_panel() {
+                32.
             } else if settings {
                 35.
             } else {
@@ -185,7 +196,7 @@ impl App {
         if profile {
             // Only the top edge of these full-width sheets is rounded.
             let _: () = msg_send![layer(host),setMaskedCorners:3usize];
-            if self.page == Page::Identity {
+            if matches!(self.page, Page::Identity | Page::TransferList) {
                 gradient(host, local, &[0x202020ff, 0x101010ff, 0x000000ff], true);
                 panel(
                     host,

@@ -158,6 +158,14 @@ pub struct Draft {
     pub saved: HashSet<String>,
 }
 impl Draft {
+    pub fn missing_text(&self) -> String {
+        self.items
+            .iter()
+            .filter(|item| item.hit.id.is_none())
+            .map(|item| format!("{} — {}", item.original.artist, item.original.title))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
     pub fn ids(&self) -> Vec<String> {
         let mut seen = HashSet::new();
         self.items
@@ -252,6 +260,9 @@ impl Draft {
 }
 #[derive(Default)]
 pub struct Panel {
+    pub history_open: bool,
+    pub missing_open: bool,
+    pub counts: Option<(usize, usize, usize)>,
     pub file: String,
     pub rows: Vec<Track>,
     pub busy: bool,
@@ -263,6 +274,9 @@ pub struct Panel {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    History,
+    Missing,
+    ShareMissing,
     Mode(usize),
     Neural(usize),
     Start,

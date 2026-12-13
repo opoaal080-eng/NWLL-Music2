@@ -134,6 +134,16 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
         sel!(application:openURL:options:),
         open_widget as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj) -> Bool,
     );
+    for event in [sel!(textViewDidChange:), sel!(helpChanged:)] {
+        builder.add_method(
+            event,
+            render::help_changed as extern "C" fn(&'static AnyObject, Sel, Obj),
+        );
+    }
+    builder.add_method(
+        sel!(helpRefresh:),
+        render::help_refresh as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
     builder.add_method(
         sel!(profileChanged:),
         render::profile_changed as extern "C" fn(&'static AnyObject, Sel, Obj),
@@ -736,6 +746,16 @@ impl App {
                 }
             }
         }
+        if status == 200
+            && matches!(
+                request.job,
+                Job::Search(_) | Job::Provider { .. } | Job::Artists(_)
+            )
+        {
+            for artist in v["artists"].as_array().into_iter().flatten().take(128) {
+                self.remember_portrait(artist);
+            }
+        }
         if let Job::Search(query) = &request.job {
             if crate::search::blank(&self.query) || query != &self.query || status != 200 {
                 return false;
@@ -814,6 +834,18 @@ impl App {
             self.finish_art(id, status == 200, &request.path);
             return false;
         }
+        match &request.job {
+            Job::Portrait(name) => {
+                self.portrait_reply(name, None, status, &v);
+                return false;
+            }
+            Job::PhotoSearch(name, stage) => {
+                self.portrait_reply(name, Some(*stage), status, &v);
+                return false;
+            }
+            Job::Artist(_) if status == 200 => self.remember_portrait(&v["artist"]),
+            _ => {}
+        }
         if request.retry(status, attempt) {
             self.delayed.push((
                 Instant::now() + Duration::from_millis(500),
@@ -884,17 +916,6 @@ impl App {
         }
         if matches!(&request.job, Job::Effects(..)) && status != 401 {
             return self.effect_ready(effect);
-        }
-        if let Job::Portrait(name) = &request.job {
-            let id = format!("portrait:{name}");
-            if let Some(url) = v["image_url"].as_str().and_then(crate::ui::cover_url) {
-                let mut req = Request::new(Job::Cover(id), Value::Null);
-                req.path = url;
-                network::send(self, req, 0)
-            } else {
-                self.finish_art(&id, false, "")
-            }
-            return false;
         }
         if request.job == Job::Quality {
             self.db.session.quality_available = v["options"]
@@ -1559,6 +1580,7 @@ impl App {
             | Job::CheckList(..)
             | Job::Replace(_)
             | Job::Effects(..)
+            | Job::PhotoSearch(..)
             | Job::Portrait(_)
             | Job::Quality
             | Job::Metadata(_)

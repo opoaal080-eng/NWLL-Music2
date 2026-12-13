@@ -7,6 +7,8 @@ pub(super) struct Artwork {
     slots: Vec<Slot>,
     system: Option<(String, Owned)>,
     pending: HashSet<String>,
+    portraits: HashMap<String, String>,
+    searching: HashSet<String>,
     pub metadata: HashSet<String>,
     pub checked: HashSet<String>,
     failed: HashMap<String, Instant>,
@@ -104,6 +106,73 @@ impl Artwork {
     }
 }
 impl App {
+    pub(super) fn remember_portrait(&mut self, artist: &Value) {
+        if let (Some(name), Some(url)) = (
+            artist["name"].as_str(),
+            artist["image_url"].as_str().and_then(crate::ui::cover_url),
+        ) {
+            if self.art.portraits.len() >= 512 {
+                self.art.portraits.clear();
+            }
+            self.art
+                .portraits
+                .insert(crate::collections::key(name), url);
+        }
+    }
+    pub(super) unsafe fn portrait_step(&mut self, name: &str, next: crate::portrait::Next) {
+        let id = format!("portrait:{name}");
+        if !self.art.pending.contains(&id) {
+            return;
+        }
+        match next {
+            crate::portrait::Next::Photo(url) => {
+                let mut req = Request::new(Job::Cover(id), Value::Null);
+                req.path = url;
+                network::send(self, req, 0);
+            }
+            crate::portrait::Next::Query(stage)
+                if self.connected && self.art.slots.iter().any(|slot| slot.id == id) =>
+            {
+                self.art.searching.insert(id);
+                self.get(Job::PhotoSearch(name.into(), stage));
+            }
+            _ => {
+                self.art.searching.remove(&id);
+                self.art.failed.insert(id.clone(), Instant::now());
+                self.art.pending.remove(&id);
+            }
+        }
+    }
+    pub(super) unsafe fn portrait_reply(
+        &mut self,
+        name: &str,
+        stage: Option<crate::portrait::Lookup>,
+        status: isize,
+        v: &Value,
+    ) {
+        use crate::portrait::{Lookup, Next};
+        let next = if let Some(stage) = stage {
+            if status == 200 {
+                crate::portrait::advance(stage, name, v)
+            } else {
+                Next::End
+            }
+        } else if matches!(status, 401 | 403 | 429) || name.trim().is_empty() {
+            Next::End
+        } else {
+            let url = (status == 200)
+                .then(|| v["image_url"].as_str().and_then(crate::ui::cover_url))
+                .flatten()
+                .or_else(|| {
+                    self.art
+                        .portraits
+                        .get(&crate::collections::key(name))
+                        .cloned()
+                });
+            url.map(Next::Photo).unwrap_or(Next::Query(Lookup::Artists))
+        };
+        self.portrait_step(name, next);
+    }
     pub(super) unsafe fn load_art(&mut self) {
         let Some((_, _, scroll)) = self.visible else {
             return;
@@ -136,18 +205,32 @@ impl App {
                 continue;
             }
             if self.art.pending.contains(&id)
-                || self
-                    .art
-                    .failed
-                    .get(&id)
-                    .is_some_and(|t| t.elapsed() < Duration::from_secs(90))
+                || self.art.failed.get(&id).is_some_and(|t| {
+                    t.elapsed()
+                        < Duration::from_secs(if id.starts_with("portrait:") { 25 } else { 90 })
+                })
             {
                 continue;
             }
-            if self.art.paint(i, &cover(&self.dir, &id))
-                || !self.connected
-                || self.art.pending.len() >= 4
+            let file = cover(&self.dir, &id);
+            if id.starts_with("portrait:")
+                && self.connected
+                && file
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > Duration::from_secs(86400))
             {
+                if self.art.pending.len() < 4 {
+                    self.art.cache.retain(|(key, _), _| key != &id);
+                    self.art.paint(i, &file);
+                    self.art.pending.insert(id.clone());
+                    self.get(Job::Portrait(id["portrait:".len()..].into()));
+                }
+                continue;
+            }
+            if self.art.paint(i, &file) || !self.connected || self.art.pending.len() >= 4 {
                 continue;
             }
             if let Some(name) = id.strip_prefix("portrait:") {
@@ -183,10 +266,21 @@ impl App {
         let file = cover(&self.dir, id);
         let mut valid = ok;
         if ok {
+            self.art.cache.retain(|(key, _), _| key != id);
             for i in 0..self.art.slots.len() {
                 if self.art.slots[i].id == id {
                     valid &= self.art.paint(i, &file)
                 }
+            }
+        }
+        if let Some(name) = id.strip_prefix("portrait:") {
+            let searched = self.art.searching.remove(id);
+            if !valid && !searched {
+                self.portrait_step(
+                    name,
+                    crate::portrait::Next::Query(crate::portrait::Lookup::Artists),
+                );
+                return;
             }
         }
         if !valid {

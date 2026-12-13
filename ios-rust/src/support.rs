@@ -170,6 +170,9 @@ pub enum Outcome {
     Created(String),
     Preview,
 }
+pub fn can_create(subject: &str, body: &str) -> bool {
+    subject.trim().chars().count() >= 4 && body.trim().chars().count() >= 5
+}
 impl Desk {
     pub fn busy(&self) -> bool {
         self.pending.is_some()
@@ -215,7 +218,7 @@ impl Desk {
                 if subject.chars().count() < 4 {
                     return Err("Тема должна содержать хотя бы 4 символа");
                 }
-                if body.chars().count() < 5 {
+                if !can_create(subject, body) {
                     return Err("Добавь описание от 5 символов");
                 }
                 let category = CATEGORIES.get(self.category).ok_or("Выбери категорию")?;

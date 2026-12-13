@@ -948,3 +948,70 @@ fn widget_links_only_open_known_destinations_and_never_submit() {
     assert!(!nickname_changed("Ник", &"э".repeat(33)));
     assert!(nickname_changed("Ник", &"э".repeat(32)));
 }
+
+#[test]
+fn player_keeps_build_118_layout_with_synced_lyrics() {
+    for (w, h, top, bottom) in [
+        (375., 667., 24., 10.),
+        (393., 852., 63., 34.),
+        (430., 932., 63., 34.),
+        (1024., 1366., 28., 21.),
+    ] {
+        let p = build(Page::Full, w, h, top, bottom);
+        let frame = |test: fn(&Item) -> bool| p.content.iter().find(|(_, n)| test(n)).unwrap().0;
+        let art = frame(|n| matches!(n, Item::Cover(..)));
+        let line = frame(|n| matches!(n, Item::LiveLine));
+        let title = frame(|n| matches!(n, Item::Text(_, 20., _, _, _)));
+        let bar = frame(|n| matches!(n, Item::Tap(Action::Go(Page::Queue), _)));
+        let play = frame(|n| matches!(n, Item::Tap(Action::Toggle, _)));
+        let old_title = p.viewport[3] - 226. - 42. - 4.;
+        let old_box = old_title - 14.;
+        let old_side = (p.viewport[2] - 52.).min(old_box - 60.).min(510.) * 0.9;
+        assert!((art[1] - (old_box - old_side - 60.) / 2.).abs() < 0.001);
+        assert!((art[2] - old_side).abs() < 0.001);
+        assert!((line[1] - art[1] - art[3] - 6.).abs() < 0.001);
+        assert_eq!(title[1], old_title);
+        assert!((play[1] - title[1] - 136.).abs() < 0.001);
+        assert_eq!(bar[1], p.viewport[3] - 54.);
+    }
+}
+#[test]
+fn transfer_is_a_sheet_and_all_support_pages_share_one_centered_popup() {
+    let render = |p| build(p, 393., 852., 63., 34.);
+    for page in [Page::Support, Page::Compose, Page::Ticket("t".into())] {
+        let s = render(page);
+        assert_eq!(s.sheet, Some([20., 131.5, 353., 618.]));
+        assert!(s.fixed.iter().any(|(_, n)| matches!(
+            n,
+            Item::Tap(Action::Help(nightwell_ios::support::Command::Close), _)
+        )));
+    }
+    let transfer = render(Page::TransferList);
+    assert_eq!(transfer.sheet, Some([0., 59., 393., 793.]));
+    assert!(transfer
+        .fixed
+        .iter()
+        .any(|(_, n)| matches!(n,Item::Text(t,..) if t=="Перенос")));
+    assert!(transfer
+        .content
+        .iter()
+        .any(|(_, n)| matches!(n,Item::Text(t,..) if t.starts_with("Умный:"))));
+    assert!(transfer
+        .content
+        .iter()
+        .any(|(_, n)| matches!(n, Item::Tap(Action::ImportList, _))));
+    assert!(transfer.content.iter().any(|(_, n)| matches!(
+        n,
+        Item::Tap(
+            Action::TransferCommand(nightwell_ios::transfer::Command::History),
+            _
+        )
+    )));
+    assert!(!transfer.content.iter().any(|(_, n)| matches!(
+        n,
+        Item::Tap(
+            Action::TransferCommand(nightwell_ios::transfer::Command::Start),
+            _
+        )
+    )));
+}

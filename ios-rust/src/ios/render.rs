@@ -24,6 +24,8 @@ extern "C" {}
 #[derive(Default)]
 pub(super) struct Controls {
     profile_button: Obj,
+    help_button: Obj,
+    help_hint: Obj,
     deck: Obj,
     adjustments: Vec<(crate::preferences::Slider, Obj, Obj)>,
     parameters: Vec<(crate::personal::Parameter, Obj, Obj)>,
@@ -363,6 +365,32 @@ pub(super) extern "C" fn parameter(_: &AnyObject, _: Sel, v: Obj) {
         }
     })
 }
+pub(super) extern "C" fn help_changed(_: &AnyObject, _: Sel, field: Obj) {
+    with_app(|a| unsafe {
+        if a.page == Page::TransferList && a.inputs.first() == Some(&field) {
+            let text = a.input(0);
+            let p = &mut a.db.session.services.import;
+            if p.manual.is_some() {
+                p.query = text;
+            } else if a.db.transfer.editable() {
+                a.db.transfer.name = text;
+            }
+            return;
+        }
+        if a.page.support_panel() && a.inputs.contains(&field) {
+            a.update_help_button();
+        }
+    })
+}
+pub(super) extern "C" fn help_refresh(_: &AnyObject, _: Sel, control: Obj) {
+    with_app(|a| unsafe {
+        let _: () = msg_send![control, endRefreshing];
+        if matches!(a.page, Page::Support | Page::Ticket(_)) && !a.db.session.support.busy() {
+            a.act(Action::Help(crate::support::Command::Refresh));
+            a.draw();
+        }
+    })
+}
 pub(super) extern "C" fn profile_changed(_: &AnyObject, _: Sel, field: Obj) {
     with_app(|a| unsafe {
         if a.inputs.first() != Some(&field) || a.account.is_empty() {
@@ -380,6 +408,26 @@ pub(super) extern "C" fn profile_changed(_: &AnyObject, _: Sel, field: Obj) {
 }
 
 impl App {
+    unsafe fn update_help_button(&self) {
+        let compose = self.page == Page::Compose;
+        let text = self.input(usize::from(compose));
+        let hint = self.controls.help_hint;
+        if !hint.is_null() {
+            let _: () = msg_send![hint,setHidden:!text.is_empty()];
+        }
+        let b = self.controls.help_button;
+        if b.is_null() {
+            return;
+        }
+        let valid = if compose {
+            crate::support::can_create(&self.input(0), &text)
+        } else {
+            !text.trim().is_empty()
+        };
+        let enabled = valid && self.connected && !self.db.session.support.busy();
+        let _: () = msg_send![b,setEnabled:enabled];
+        let _: () = msg_send![b,setAlpha:if enabled {1f64} else {0.38f64}];
+    }
     unsafe fn update_profile_button(&self) {
         let b = self.controls.profile_button;
         if b.is_null() {
@@ -749,6 +797,7 @@ impl App {
                     if scrolling
                         && f[3] >= size * 1.9
                         && (self.page.settings()
+                            || self.page.support_panel()
                             || matches!(
                                 self.page,
                                 Page::Widgets
@@ -761,6 +810,10 @@ impl App {
                     {
                         let _: () = msg_send![v,setNumberOfLines:0isize];
                         let _: () = msg_send![v,setLineBreakMode:0isize];
+                    }
+                    if self.page == Page::TransferList && size <= 14. && f[3] >= 40. && center {
+                        let _: () = msg_send![v,setNumberOfLines:1isize];
+                        let _: () = msg_send![v,setMinimumScaleFactor:0.68f64];
                     }
                     if center && self.page.is_player() && size == 13. {
                         let _: () = msg_send![v,setNumberOfLines:2isize];
@@ -818,6 +871,25 @@ impl App {
                         let _: () = msg_send![title_label,setFont:rounded(15.,0.3)];
                         self.controls.profile_button = b;
                         self.update_profile_button();
+                    }
+                    if matches!(
+                        action,
+                        Action::Help(
+                            crate::support::Command::Create | crate::support::Command::Reply(_)
+                        )
+                    ) {
+                        style(b, 22., self.db.theme.accent(), 0);
+                        if self.page == Page::Compose {
+                            let _: () = msg_send![b,setTitle:&*ns(&title),forState:0usize];
+                            let _: () =
+                                msg_send![b,setTitleColor:color(0x000000ff),forState:0usize];
+                            let l: Obj = msg_send![b, titleLabel];
+                            let _: () = msg_send![l,setFont:rounded(15.,0.3)];
+                        } else {
+                            symbol(b, [0., 0., 44., 44.], "arrow.up", 19., 0x000000ff);
+                        }
+                        self.controls.help_button = b;
+                        self.update_help_button();
                     }
                     if self.preference_menu(b, &action) {
                         continue;
@@ -880,6 +952,21 @@ impl App {
                     let _: () = msg_send![v,setSelectable:true];
                     let _: () = msg_send![v,setScrollsToTop:false];
                     if editable {
+                        if self.page.support_panel() {
+                            let title = if self.page == Page::Compose {
+                                "Что произошло?"
+                            } else if self.db.session.support.admin {
+                                "Ответ пользователю"
+                            } else {
+                                "Дополнить обращение"
+                            };
+                            let l = label(v, [5., 7., f[2] - 10., 20.], 15., 0., 0xffffff55, 0);
+                            let _: () = msg_send![l,setText:&*ns(title)];
+                            let _: () = msg_send![l,setHidden:!text.is_empty()];
+                            let _: () = msg_send![v,setAccessibilityLabel:&*ns(title)];
+                            self.controls.help_hint = l;
+                            let _: () = msg_send![v,setDelegate:self.delegate];
+                        }
                         self.inputs.push(v)
                     } else {
                         let needed: NSSize = msg_send![v,sizeThatFits:NSSize::new(f[2],1000000.)];
@@ -888,7 +975,11 @@ impl App {
                 }
                 Item::Input(hint, text, secret) => {
                     let v = add(parent, msg_send![class!(UITextField), new], f);
-                    let _: () = msg_send![v,setFont:rounded(17.,0.)];
+                    let _: () =
+                        msg_send![v,setFont:rounded(if self.page==Page::Compose{15.}else{17.},0.)];
+                    if matches!(self.page, Page::Compose | Page::TransferList) {
+                        let _: () = msg_send![v,addTarget:self.delegate,action:sel!(helpChanged:),forControlEvents:1usize<<17];
+                    }
                     let _: () = msg_send![v,setAutocapitalizationType:0isize];
                     let _: () = msg_send![v,setAutocorrectionType:1isize];
                     let _: () = msg_send![v,setSecureTextEntry:secret];
@@ -1048,9 +1139,26 @@ impl App {
                     self.controls.lines.views[(relative + 2) as usize] = v;
                 }
                 Item::Portrait(name) => {
-                    let tile = panel(parent, f, 18., 0xffffff11, 0xffffff24);
+                    let tile = panel(
+                        parent,
+                        f,
+                        if self.page == Page::Artists {
+                            18.
+                        } else {
+                            f[2] / 2.
+                        },
+                        0xffffff14,
+                        0,
+                    );
                     let local = [0., 0., f[2], f[3]];
-                    symbol(tile, local, "person.fill", f[2] * 0.42, 0xffffff77);
+                    let initial = label(tile, local, f[2] * 0.38, 0.3, 0xffffffa6, 1);
+                    let letter = name
+                        .trim()
+                        .chars()
+                        .take(1)
+                        .collect::<String>()
+                        .to_uppercase();
+                    let _: () = msg_send![initial,setText:&*ns(&letter)];
                     let v = add(tile, msg_send![class!(UIImageView), new], local);
                     let _: () = msg_send![v,setContentMode:2isize];
                     self.art
@@ -1406,9 +1514,15 @@ impl App {
         } else {
             let s = add(parent, msg_send![class!(UIScrollView), new], scene.viewport);
             let _: () = msg_send![s,setContentInsetAdjustmentBehavior:2isize];
-            let _: () = msg_send![s,setKeyboardDismissMode:1isize];
+            let _: () = msg_send![s,setKeyboardDismissMode:if self.page.support_panel(){2isize}else{1isize}];
+            if matches!(self.page, Page::Support | Page::Ticket(_)) {
+                let refresh: Owned = msg_send![class!(UIRefreshControl), new];
+                let _: () = msg_send![&*refresh,addTarget:self.delegate,action:sel!(helpRefresh:),forControlEvents:1usize<<12];
+                let _: () = msg_send![s,setRefreshControl:&*refresh];
+                let _: () = msg_send![s,setAlwaysBounceVertical:true];
+            }
             let _: () = msg_send![s,setDelegate:self.delegate];
-            let _: () = msg_send![s,setShowsVerticalScrollIndicator:self.page.settings()];
+            let _: () = msg_send![s,setShowsVerticalScrollIndicator:self.page.settings() || self.page.support_panel() || self.page==Page::TransferList];
             let _: () = msg_send![s,setContentSize:NSSize::new(scene.viewport[2],scene.height)];
             let key = (self.page.clone(), self.offset);
             if let Some(&offset) = self.positions.get(&key) {

@@ -56,6 +56,7 @@ impl App {
         };
         let p = &mut self.db.session.services.import;
         p.busy = false;
+        p.counts = None;
         p.progress.clear();
     }
     fn start_import(&mut self, work: Work) {
@@ -67,7 +68,9 @@ impl App {
     }
     fn close_manual(&mut self) {
         let s = &mut self.db.session.services;
-        s.import.manual = None;
+        if s.import.manual.take().is_some() && self.page == Page::TransferList {
+            self.offset = 0;
+        }
         s.import.choices.clear();
         s.import.query.clear();
         s.import.progress.clear();
@@ -83,7 +86,7 @@ impl App {
             return;
         }
         let d = &mut self.db.transfer;
-        if p.manual.is_none() && d.editable() && !input.trim().is_empty() {
+        if p.manual.is_none() && d.editable() && !self.inputs.is_empty() {
             d.name = input.trim().into()
         }
         if !self.connected && matches!(cmd, Start | Retry | Save | Lookup(true) | Choose(_)) {
@@ -91,6 +94,15 @@ impl App {
             return;
         }
         match cmd {
+            History => p.history_open = !p.history_open,
+            Missing => p.missing_open = !p.missing_open,
+            ShareMissing => {
+                let text = d.missing_text();
+                if !text.is_empty() {
+                    let value = ns(&text);
+                    self.share_item(Retained::as_ptr(&value) as Obj);
+                }
+            }
             Mode(i) => {
                 d.mode = [
                     engine::Mode::Safe,
@@ -140,6 +152,8 @@ impl App {
                 let Some(item) = d.items.get(i).filter(|i| i.hit.id.is_none()) else {
                     return;
                 };
+                self.offset = 1;
+                self.positions.remove(&(Page::TransferList, 1));
                 p.manual = Some(i);
                 p.query = format!("{} {}", item.original.artist, item.original.title);
                 let work = Work::Manual(p.query.clone(), false);
@@ -194,8 +208,9 @@ impl App {
                     self.get(Job::Import(self.import.serial, task));
                     break;
                 }
-                Event::Progress(text) => {
-                    p.progress = text;
+                Event::Progress(update) => {
+                    p.counts = Some((update.checked, update.total, update.matched));
+                    p.progress = update.label;
                     redraw = true;
                     continue;
                 }
@@ -211,6 +226,7 @@ impl App {
                 }
                 Event::Matched(draft, rows) => {
                     p.progress.clear();
+                    p.missing_open = false;
                     self.db.session.services.imported = draft.ids();
                     draft.remember(&mut self.db.imports);
                     self.db.transfer = draft;

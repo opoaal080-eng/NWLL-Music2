@@ -184,3 +184,18 @@ fn remote_fallback_and_pending_primary() {
         );
     }
 }
+
+#[test]
+fn missing_share_includes_only_unmatched_items_in_file_order() {
+    let mut draft = nightwell_ios::transfer::Draft::default();
+    for title in ["Один", "Два", "Три"] {
+        let mut item = nightwell_ios::transfer::Item::default();
+        item.original.title = title.into();
+        item.original.artist = "Группа".into();
+        if title == "Два" {
+            item.hit.id = Some("match".into())
+        }
+        draft.items.push(item);
+    }
+    assert_eq!(draft.missing_text(), "Группа — Один\nГруппа — Три");
+}
