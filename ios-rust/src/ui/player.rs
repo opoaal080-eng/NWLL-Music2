@@ -152,8 +152,20 @@ impl Draw<'_> {
         let karaoke = *self.m.page == Karaoke;
         let lyrics = self.m.db.lyrics.get(id);
         let timed = lyrics.is_some_and(|l| !l.timed().is_empty());
-        let mut controls_start = start;
+        // Derive the transport position from the same artwork geometry in
+        // both modes so switching karaoke never moves the controls.
+        let clip = self.m.db.session.clip_label.as_ref().filter(|(track, _)| track == id);
+        let inline = (clip.is_some() || !self.m.db.settings.hide_inline) && box_h >= 280. && !wide;
+        let reserved = if inline { 60. } else { 0. };
+        let side = box_w.min(box_h - reserved).min(510.)
+            * if self.m.db.settings.immersive { 1. } else if inline { 0.90 } else { 0.96 };
+        let y = art_y + (box_h - side - reserved) / 2.;
+        let inline_geometry = if inline && timed && clip.is_none() {
+            Some(inline_player_spacing(y + side, start))
+        } else { None };
+        let controls_start = inline_geometry.map_or(start, |(_, _, title_y)| title_y);
         if karaoke {
+            let box_h = if wide { box_h } else { (controls_start - gap).max(0.) };
             if timed {
                 let n = if box_h >= 338. {
                     5
@@ -186,26 +198,7 @@ impl Draw<'_> {
                 self.tap(f, Go(Lyrics(id.into())), "Открыть текст песни");
             }
         } else {
-            let clip = self
-                .m
-                .db
-                .session
-                .clip_label
-                .as_ref()
-                .filter(|(track, _)| track == id);
-            let inline =
-                (clip.is_some() || !self.m.db.settings.hide_inline) && box_h >= 280. && !wide;
-            let reserved = if inline { 60. } else { 0. };
-            let side = box_w.min(box_h - reserved).min(510.)
-                * if self.m.db.settings.immersive {
-                    1.
-                } else if inline {
-                    0.90
-                } else {
-                    0.96
-                };
-            let y = art_y + (box_h - side - reserved) / 2.;
-            let art = [middle - side / 2., y, side, side];
+             let art = [middle - side / 2., y, side, side];
             self.cover(art, id, 24f64.min(side * 0.12));
             if let Some((_, label)) = clip.filter(|_| inline) {
                 let f = [inset, y + side + 6., box_w, 54.];
@@ -218,12 +211,8 @@ impl Draw<'_> {
                     SOFT,
                 );
                 self.tap(f, ClearClip, "Играть трек целиком")
-            } else if inline && timed {
-                // Keep artwork and bottom toolbar fixed. Raise only the
-                // lyric/metadata/seek/transport group, with equal clear gaps.
-                let art_bottom = y + side;
-                let (line_y, line_height, title_y) = inline_player_spacing(art_bottom, start);
-                controls_start = title_y;
+            } else if let Some((line_y, line_height, _)) = inline_geometry {
+                // Keep the cover and bottom toolbar fixed.
                 let f = [inset, line_y, box_w, line_height];
                 self.node(f, Item::LiveLine);
                 self.tap(f, ToggleLyrics, "Текст песни")
