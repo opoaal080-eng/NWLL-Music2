@@ -5,13 +5,19 @@ extern "C" {
     fn UIImageJPEGRepresentation(image: Obj, quality: f64) -> Obj;
 }
 impl App {
-    pub(super) unsafe fn pick_avatar(&self) {
+    pub(super) unsafe fn pick_avatar(&mut self) {
         let vc: Obj = msg_send![&*self.window, rootViewController];
         let current: Obj = msg_send![vc, presentedViewController];
         if !current.is_null() {
             return;
         }
         let picker: Owned = msg_send![class!(UIImagePickerController), new];
+        let ticket = match &self.page {
+            Page::Ticket(id) => Some(id.clone()),
+            Page::Account => None,
+            _ => return,
+        };
+        self.photo_picker = Some((picker.clone(), ticket));
         let _: () = msg_send![&*picker,setDelegate:self.delegate];
         let _: () = msg_send![&*picker,setSourceType:0isize];
         let _: () = msg_send![&*picker,setModalPresentationStyle:0isize];
@@ -19,6 +25,14 @@ impl App {
     }
 }
 pub(super) extern "C" fn cancel(_: &AnyObject, _: Sel, picker: Obj) {
+    with_app(|a| {
+        if a.photo_picker
+            .as_ref()
+            .is_some_and(|(p, _)| Retained::as_ptr(p) == picker)
+        {
+            a.photo_picker = None;
+        }
+    });
     unsafe {
         let _: () =
             msg_send![picker,dismissViewControllerAnimated:true,completion:null_mut::<AnyObject>()];
@@ -27,6 +41,46 @@ pub(super) extern "C" fn cancel(_: &AnyObject, _: Sel, picker: Obj) {
 pub(super) extern "C" fn picked(sender: &AnyObject, selector: Sel, picker: Obj, info: Obj) {
     unsafe {
         let image: Obj = msg_send![info,objectForKey:UIImagePickerControllerOriginalImage];
+        let mut avatar = false;
+        with_app(|a| {
+            if !a
+                .photo_picker
+                .as_ref()
+                .is_some_and(|(p, _)| Retained::as_ptr(p) == picker)
+            {
+                return;
+            }
+            let Some((_, Some(id))) = a.photo_picker.take() else {
+                avatar = true;
+                return;
+            };
+            let upload = (|| {
+                if image.is_null() {
+                    return None;
+                }
+                let data = UIImageJPEGRepresentation(image, 0.85);
+                if data.is_null() {
+                    return None;
+                }
+                let len: usize = msg_send![data, length];
+                if !(1..=crate::support::LIMIT).contains(&len) {
+                    return None;
+                }
+                let bytes: *const u8 = msg_send![data, bytes];
+                if bytes.is_null() {
+                    return None;
+                }
+                crate::support::Upload::new(
+                    "Фото.jpg",
+                    std::slice::from_raw_parts(bytes, len).to_vec(),
+                )
+            })();
+            a.stage_support(&id, upload);
+        });
+        if !avatar {
+            cancel(sender, selector, picker);
+            return;
+        }
         let thumb: Option<Owned> = if image.is_null() {
             None
         } else {

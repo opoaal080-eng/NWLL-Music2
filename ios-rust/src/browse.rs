@@ -35,6 +35,8 @@ struct Listen {
 
 #[derive(Default)]
 pub struct Session {
+    pub actions: crate::batch::Actions,
+    pub failed_downloads: std::collections::BTreeMap<String, String>,
     pub task: Option<(String, ListTask)>,
     pub premium_until: u64,
     pub family_until: u64,
@@ -181,6 +183,25 @@ impl Preferences {
     }
 }
 pub fn project(db: &Library, page: &Page, ids: &[String], online: bool, now: u64) -> Vec<String> {
+    project_inner(db, page, ids, online, now, true)
+}
+pub fn unfiltered(
+    db: &Library,
+    page: &Page,
+    ids: &[String],
+    online: bool,
+    now: u64,
+) -> Vec<String> {
+    project_inner(db, page, ids, online, now, false)
+}
+fn project_inner(
+    db: &Library,
+    page: &Page,
+    ids: &[String],
+    online: bool,
+    now: u64,
+    filter: bool,
+) -> Vec<String> {
     if !page.collection() {
         return ids.to_vec();
     }
@@ -197,7 +218,11 @@ pub fn project(db: &Library, page: &Page, ids: &[String], online: bool, now: u64
         let offline: HashSet<_> = db.downloads.iter().collect();
         out.retain(|id| offline.contains(id))
     }
-    if let Some(q) = state.query.as_deref().filter(|q| !q.trim().is_empty()) {
+    if let Some(q) = state
+        .query
+        .as_deref()
+        .filter(|q| filter && !q.trim().is_empty())
+    {
         let q = key(q);
         out.retain(|id| {
             db.tracks.get(id).is_some_and(|t| {
@@ -227,9 +252,7 @@ pub fn project(db: &Library, page: &Page, ids: &[String], online: bool, now: u64
             }
         })
     }
-    if history {
-        out.truncate(if ranked { 50 } else { 150 })
-    }
+
     out
 }
 pub fn suggestions(db: &Library, ids: &[String], query: &str) -> (Vec<String>, Vec<String>) {

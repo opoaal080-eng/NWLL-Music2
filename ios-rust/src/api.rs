@@ -13,12 +13,23 @@ pub fn encode(s: &str) -> String {
 }
 #[derive(Clone, PartialEq, Eq)]
 pub enum Job {
+    Support(u64, crate::support::Task),
     Premium,
+    Renewal,
+    ReadPlayback(u64),
+    ReadQueue(u64),
+    PublishPlayback(u64),
+    Refill(u64, String),
+    Widget(bool),
+    WidgetState,
+    Together(String, &'static str),
     Statistics,
     Access,
     Rename(String),
     DeleteList(String),
     LoadList(String),
+    Transfer(u64, crate::batch::Step),
+    ShareLink(u64),
     CopySource(String),
     CopyCreate,
     CopyAdd(String, String),
@@ -41,10 +52,11 @@ pub enum Job {
     Nickname,
     Avatar,
     UploadAvatar,
-    Devices,
+    Devices(u64),
+    Manage(u64, crate::access::Change),
     Quality,
     Portrait(String),
-    Family,
+    Family(u64),
     Likes,
     Lists,
     Playlist(String),
@@ -79,7 +91,27 @@ impl Request {
     pub fn new(job: Job, body: Value) -> Self {
         use Job::*;
         let (method, path) = match &job {
+            Support(_, task) => task.endpoint(),
             Statistics => ("GET", "premium/statistics".into()),
+            ReadPlayback(_) => ("GET", "playback/state".into()),
+            ReadQueue(_) => ("GET", "playback/queue".into()),
+            PublishPlayback(_) => ("PUT", "playback/state".into()),
+            Renewal => ("GET", "premium/lava/renewal".into()),
+            WidgetState => ("POST", "widgets/state".into()),
+            Widget(revoke) => (
+                "POST",
+                if *revoke {
+                    "widgets/revoke-all"
+                } else {
+                    "widgets/device/claim"
+                }
+                .into(),
+            ),
+            Together(code, task) => match *task {
+                "create" => ("POST", "together/rooms".into()),
+                "read" => ("GET", format!("together/rooms/{}", encode(code))),
+                action => ("POST", format!("together/rooms/{}/{action}", encode(code))),
+            },
             Premium => ("GET", "premium/me".into()),
             Access => ("GET", "account/access".into()),
             Rename(id) => ("PATCH", format!("playlists/{}", encode(id))),
@@ -89,12 +121,14 @@ impl Request {
             CheckList(_, id) | LoadList(id) | CopySource(id) | CopyVerify(id) => {
                 ("GET", format!("playlists/{}/tracks", encode(id)))
             }
+            Transfer(_, step) => step.endpoint(),
+            ShareLink(_) => ("POST", "shares".into()),
             CopyCreate => ("POST", "playlists".into()),
             CopyAdd(id, track) => (
                 "POST",
                 format!("playlists/{}/tracks/{}", encode(id), encode(track)),
             ),
-            Seeded(_, query) => ("GET", format!("wave?{query}")),
+            Refill(_, query) | Seeded(_, query) => ("GET", format!("wave?{query}")),
             Me => ("GET", "me".into()),
             Auth(reg) => ("POST", if *reg { "register" } else { "login" }.into()),
             Register => ("POST", "devices/register".into()),
@@ -120,8 +154,9 @@ impl Request {
             UploadAvatar => ("POST", "profile/avatar".into()),
             Quality => ("GET", "audio-quality/options".into()),
             Portrait(name) => ("GET", format!("artists/avatar?name={}", encode(name))),
-            Devices => ("GET", "devices".into()),
-            Family => ("GET", "family".into()),
+            Manage(_, change) => change.endpoint(),
+            Devices(_) => ("GET", "devices".into()),
+            Family(_) => ("GET", "family".into()),
             Tracks => ("GET", "tracks".into()),
             Likes => ("GET", "likes".into()),
             Lists => ("GET", "playlists".into()),
@@ -160,7 +195,9 @@ impl Request {
             ),
             Report => ("POST", "listening".into()),
         };
-        let body = if matches!(job, Edit(_) | Like(..) | Logout) {
+        let body = if let Transfer(_, step) = &job {
+            step.body()
+        } else if matches!(job, Edit(_) | Like(..) | Logout) {
             json!({})
         } else {
             body

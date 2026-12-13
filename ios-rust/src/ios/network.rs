@@ -1,4 +1,5 @@
 use super::*;
+use crate::support::{safe_name, Task, LIMIT};
 use block2::RcBlock;
 use objc2_foundation::NSData;
 use security_framework::passwords::{get_generic_password, set_generic_password};
@@ -24,11 +25,29 @@ pub struct Reply {
     pub value: Value,
     pub retry_after: f64,
 }
+// Check the staged .m4a with the same decoder as Swift, before replacement.
+unsafe fn playable_export(path: &Path) -> bool {
+    let url: Obj = msg_send![class!(NSURL),fileURLWithPath:&*ns(&path.to_string_lossy())];
+    let raw: Obj = msg_send![class!(AVAudioFile), alloc];
+    let Some(file): Option<Owned> =
+        Retained::from_raw(msg_send![raw,initForReading:url,error:null_mut::<Obj>()])
+    else {
+        return false;
+    };
+    let n: i64 = msg_send![&*file, length];
+    let format: Obj = msg_send![&*file, processingFormat];
+    if n <= 0 || format.is_null() {
+        return false;
+    }
+    let channels: u32 = msg_send![format, channelCount];
+    channels > 0
+}
 unsafe fn read_response(
     file: Obj,
     response: Obj,
     error: Obj,
     destination: Option<&Path>,
+    attachment: bool,
 ) -> (isize, Value, f64) {
     if !error.is_null() {
         let code: isize = msg_send![error, code];
@@ -45,6 +64,37 @@ unsafe fn read_response(
     let retry = string(msg_send![response,valueForHTTPHeaderField:&*ns("Retry-After")])
         .parse()
         .unwrap_or_default();
+    let audio =
+        destination.is_some_and(|p| p.extension().is_some_and(|ext| ext == "m4a")) && !attachment;
+    if audio && (200..300).contains(&status) && status != 202 {
+        use crate::offline::{save_export_checked, ExportError};
+        let result = if status != 200 || file.is_null() {
+            Err(ExportError::Incomplete)
+        } else {
+            let path = string(msg_send![file, path]);
+            let encoding =
+                string(msg_send![response,valueForHTTPHeaderField:&*ns("Content-Encoding")]);
+            let expected =
+                string(msg_send![response,valueForHTTPHeaderField:&*ns("Content-Length")])
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|_| encoding.is_empty() || encoding.eq_ignore_ascii_case("identity"));
+            save_export_checked(
+                Path::new(&path),
+                destination.unwrap(),
+                expected,
+                &uuid(),
+                |file| playable_export(file),
+            )
+        };
+        return match result {
+            Ok(n) => (200, json!({"ok":true,"bytes":n}), 0.),
+            Err(issue) => {
+                let (code, message, wait) = issue.response();
+                (code, json!({"error":message}), wait.max(retry))
+            }
+        };
+    }
     if file.is_null() {
         return (status, Value::Null, retry);
     }
@@ -52,15 +102,21 @@ unsafe fn read_response(
     if let Some(target) = destination.filter(|_| status == 200) {
         let save = || -> std::io::Result<()> {
             let mut f = fs::File::open(&path)?;
-            let mut header = [0; 8];
-            f.read_exact(&mut header)?;
-            if target.extension().is_some_and(|s| s == "art") {
-                if f.metadata()?.len() > 8 * 1024 * 1024 {
+            if attachment {
+                if !(1..=LIMIT as u64).contains(&f.metadata()?.len()) {
                     return Err(std::io::ErrorKind::InvalidData.into());
                 }
-            } else if !(257..=128 * 1024 * 1024).contains(&f.metadata()?.len())
-                || crate::offline::inspect(Path::new(&path), None).is_err()
-            {
+                let mut out = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(target)?;
+                if let Err(e) = std::io::copy(&mut f, &mut out) {
+                    let _ = fs::remove_file(target);
+                    return Err(e);
+                }
+                return Ok(());
+            }
+            if !(8..=8 * 1024 * 1024).contains(&f.metadata()?.len()) {
                 return Err(std::io::ErrorKind::InvalidData.into());
             }
             let tmp = target.with_extension(format!(
@@ -75,7 +131,11 @@ unsafe fn read_response(
         return if save().is_ok() {
             (200, json!({"ok":true}), 0.)
         } else {
-            (-1, json!({"error":"Не удалось сохранить M4A"}), 0.)
+            (
+                -1,
+                json!({"error":if attachment {"Не удалось сохранить вложение"} else {"Не удалось сохранить обложку"}}),
+                0.,
+            )
         };
     }
     let value = fs::File::open(path)
@@ -85,6 +145,11 @@ unsafe fn read_response(
     (status, value, retry)
 }
 pub unsafe fn send(app: &App, request: Request, attempt: u8) {
+    if let Job::Support(serial, task) = &request.job {
+        if !app.db.session.support.matches(*serial, task) {
+            return;
+        }
+    }
     let url: Obj = msg_send![class!(NSURL),URLWithString:&*ns(&request.path)];
     if url.is_null() {
         let _ = app.tx.send(Reply {
@@ -102,7 +167,7 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
     let r: Obj = msg_send![class!(NSMutableURLRequest),requestWithURL:url];
     let _: () = msg_send![r,setHTTPMethod:&*ns(request.method)];
     let _: () = msg_send![r,setCachePolicy:1usize];
-    let _: () = msg_send![r,setTimeoutInterval:if matches!(request.job,Job::Download(_)|Job::Effects(..)){90f64}else{15f64}];
+    let _: () = msg_send![r,setTimeoutInterval:if matches!(request.job,Job::Download(_)|Job::Effects(..)|Job::Support(_,Task::Upload(_) | Task::Download(..))){90f64}else{15f64}];
     let header = |name: &str, value: &str| {
         if !value.is_empty() {
             let _: () = msg_send![r,setValue:&*ns(value),forHTTPHeaderField:&*ns(name)];
@@ -116,12 +181,37 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
         let _: () = msg_send![r,setHTTPShouldHandleCookies:false];
     }
     if request.method != "GET" {
-        header("Content-Type", "application/json");
         header("X-CSRF-Token", &app.csrf);
-        let data = NSData::with_bytes(request.body.to_string().as_bytes());
+        let data = if let Job::Support(serial, task @ Task::Upload(_)) = &request.job {
+            let desk = &app.db.session.support;
+            let Some(file) = desk.upload.as_ref().filter(|_| desk.matches(*serial, task)) else {
+                return;
+            };
+            let boundary = format!("Nightwell{}", uuid());
+            header(
+                "Content-Type",
+                &format!("multipart/form-data; boundary={boundary}"),
+            );
+            NSData::with_bytes(&file.multipart(&boundary))
+        } else {
+            header("Content-Type", "application/json");
+            NSData::with_bytes(request.body.to_string().as_bytes())
+        };
         let _: () = msg_send![r,setHTTPBody:&*data];
     }
+    let attachment = matches!(request.job, Job::Support(_, Task::Download(..)));
     let dest = match &request.job {
+        Job::Support(_, Task::Download(_, file)) => {
+            let name = app
+                .db
+                .session
+                .support
+                .selected
+                .as_ref()
+                .and_then(|t| t.file(file))
+                .map_or_else(|| "attachment".into(), |f| safe_name(&f.name));
+            Some(std::env::temp_dir().join(format!("nw-{}-{name}", uuid())))
+        }
         Job::Avatar => Some(app.dir.join("avatar.art")),
         Job::Cover(id) => Some(cover(&app.dir, id)),
         Job::Effects(_, key) => Some(std::env::temp_dir().join(format!("nw-eq-{key}.m4a"))),
@@ -132,14 +222,15 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
     let tx: Sender<Reply> = app.tx.clone();
     // NSURLSession owns the temporary file only until this block returns.
     let callback = RcBlock::new(move |file: Obj, response: Obj, error: Obj| {
-        let (status, value, retry_after) = read_response(file, response, error, dest.as_deref());
+        let (status, value, retry_after) =
+            read_response(file, response, error, dest.as_deref(), attachment);
         let request = Request {
             job: request.job.clone(),
             path: request.path.clone(),
             method: request.method,
             body: Value::Null,
         };
-        let effect = if matches!(request.job, Job::Effects(..)) && status == 200 {
+        let effect = if (attachment || matches!(request.job, Job::Effects(..))) && status == 200 {
             dest.clone()
                 .filter(|p| p.is_file())
                 .map(crate::offline::Staging)

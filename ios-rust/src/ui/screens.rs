@@ -82,16 +82,31 @@ impl Draw<'_> {
         let (name, artist) = self.names(id);
         let w = self.w;
         let y = self.y;
-        let active = self.m.db.queue.current() == Some(id);
+        if self.m.page.collection() {
+            if let Some(selected) = &self.m.db.session.browse.actions.selected {
+                self.selectable_track(id, selected.contains(id));
+                return;
+            }
+        }
+        let active = if *self.m.page == Queue {
+            i == self.m.db.queue.index
+        } else {
+            self.m.db.queue.current() == Some(id)
+        };
         let remove = match self.m.page {
-            Queue if i > self.m.db.queue.index => Some(Remove(i)),
+            Queue
+                if i > self.m.db.queue.index && self.m.db.session.browse.actions.editing_queue =>
+            {
+                Some(Remove(i, id.clone()))
+            }
+            Queue if i > self.m.db.queue.index + 1 => Some(MoveNext(i, id.clone())),
 
             _ => None,
         };
         let offline = self.m.db.downloads.contains(id);
         let pending =
             self.m.downloading.contains(id) || self.m.db.session.browse.downloads.contains(id);
-        let end = w - 62. - if remove.is_some() { 44. } else { 0. };
+        let end = w - if preview { 77. } else { 62. } - if remove.is_some() { 44. } else { 0. };
         let h = if preview { 72. } else { 68. };
         let size = if preview { 56. } else { 46. };
         let x = 28. + size + 12.;
@@ -118,11 +133,17 @@ impl Draw<'_> {
         self.text(
             [x, cy - 22., text_width, 22.],
             &name,
-            if preview { 16. } else { 15. },
+            if preview { 17. } else { 15. },
             0.25,
             WHITE,
         );
-        self.text([x, cy + 2., text_width, 19.], &artist, 13., 0., SOFT);
+        self.text(
+            [x, cy + 2., text_width, 21.],
+            &artist,
+            if preview { 15. } else { 13. },
+            0.,
+            SOFT,
+        );
         if offline || pending {
             self.symbol(
                 [end - 21., cy - 12., 21., 24.],
@@ -133,7 +154,7 @@ impl Draw<'_> {
                 } else {
                     "clock.arrow.circlepath"
                 },
-                15.,
+                if preview { 18. } else { 15. },
                 SOFT,
             )
         }
@@ -151,51 +172,79 @@ impl Draw<'_> {
             "Действия с треком",
         );
         if let Some(a) = remove {
-            self.icon(
-                [end + 44., y, 44., h],
-                "minus.circle",
-                20.,
-                0xff8080ff,
-                a,
-                "Убрать",
-            )
+            let (icon, tint, label) = if matches!(a, Remove(..)) {
+                ("minus.circle.fill", 0xff8080ff, "Убрать из очереди")
+            } else {
+                (
+                    "text.line.first.and.arrowtriangle.forward",
+                    WHITE,
+                    "Играть следующим",
+                )
+            };
+            self.icon([end + 44., y, 44., h], icon, 19., tint, a, label)
         }
-        self.y += h + if preview { 2. } else { 7. };
+        self.y += h + if preview {
+            if self.h < 650. {
+                8.
+            } else {
+                12.
+            }
+        } else {
+            7.
+        };
     }
     fn library(&mut self) {
         let w = self.w;
         let y = self.y;
         let n = self.m.ids.len();
-        let s = if self.h < 650. { 72. } else { 84. };
-        self.symbol([20., y + 6., s, s], "heart.fill", s * 0.7, 0xbc85ffff);
+        let compact = self.h < 650.;
+        let (sw, sh, card, gap) = if compact {
+            (70., 72., 96., 8.)
+        } else {
+            (80., 84., 112., 12.)
+        };
+        let cy = y + 4. + card / 2.;
+        self.symbol(
+            [20., cy - sh / 2., sw, sh],
+            "heart.fill",
+            sw * 0.83,
+            0xbc85ffff,
+        );
         self.text(
-            [s + 36., y + 9., w - s - 82., 33.],
+            [sw + 36., cy - 26., w - sw - 80., 28.],
             "Избранное",
             22.,
             0.4,
             WHITE,
         );
         self.text(
-            [s + 36., y + 43., w - s - 82., 24.],
+            [sw + 36., cy + 6., w - sw - 80., 21.],
             count(n),
             15.,
             0.,
-            SOFT,
+            0xffffff8c,
         );
-        self.symbol([w - 48., y, 28., s], "chevron.right", 15., DIM);
-        self.tap([16., y, w - 32., s + 12.], Go(Likes), "Избранное");
-        self.y += s + 18.;
+        self.symbol([w - 34., cy - 16., 18., 32.], "chevron.right", 14., DIM);
+        self.tap([20., y + 4., w - 40., card], Go(Likes), "Избранное");
+        self.y += 4. + card + gap;
         for i in 0..n.min(3) {
             self.track(i, true)
         }
-        self.y += 12.;
-        self.heading("Ещё в медиатеке");
+        self.y += if compact { 10. } else { 24. };
+        self.text(
+            [20., self.y, w - 40., 26.],
+            "Ещё в медиатеке",
+            20.,
+            0.4,
+            WHITE,
+        );
+        self.y += 26. + gap;
         let db = self.m.db;
         let items = [
             (
                 "Плейлисты",
                 "music.note.list",
-                db.lists.len().to_string(),
+                count(db.lists.len()).replace("трек", "плейлист"),
                 Lists,
             ),
             (
@@ -209,7 +258,7 @@ impl Draw<'_> {
             (
                 "История",
                 "clock.arrow.circlepath",
-                "Недавнее".into(),
+                "Недавнее и на повторе".into(),
                 History,
             ),
             (
@@ -219,32 +268,44 @@ impl Draw<'_> {
                 Artists,
             ),
         ];
-        let cell = (w - 36.) / 2.;
+        let cell = (w - 52.) / 2.;
         for (i, (label, icon, detail, page)) in items.into_iter().enumerate() {
-            let x = 18. + cell * (i % 2) as f64;
-            let width = if w < 354. { 32. } else { 40. };
-            let f = [x, self.y + (60. - width) / 2., width, width];
-            self.panel(f, 12., PANEL, 0);
-            self.symbol(f, icon, 21., WHITE);
+            let x = 20. + (cell + 12.) * (i % 2) as f64;
+            let size = if w < 360. {
+                34.
+            } else if compact {
+                44.
+            } else {
+                48.
+            };
+            let height = if i < 2 { 54. } else { 65. };
+            let f = [x, self.y + (height - size) / 2., size, size];
+            self.panel(f, 12., 0xffffff0c, 0);
+            self.symbol(
+                f,
+                if i == 3 { "waveform" } else { icon },
+                if w < 360. { 20. } else { 24. },
+                0xffffffe6,
+            );
+            let tx = x + size + 8.;
+            let tw = cell - size - 8.;
+            let th = if i == 3 { 38. } else { 20. };
+            let dh = if i == 4 { 32. } else { 16. };
+            let ty = self.y + (height - th - dh - 4.) / 2.;
             self.text(
-                [x + width + 8., self.y + 9., cell - width - 12., 21.],
+                [tx, ty, tw, th],
                 label,
-                if label.chars().count() > 13 { 12. } else { 14. },
-                0.27,
+                if w < 370. { 13. } else { 15. },
+                0.3,
                 WHITE,
             );
-            self.text(
-                [x + width + 8., self.y + 31., cell - width - 12., 19.],
-                detail,
-                12.,
-                0.,
-                SOFT,
-            );
-            self.tap([x, self.y, cell, 60.], Go(page), label);
+            self.text([tx, ty + th + 4., tw, dh], detail, 12., 0., 0xffffff80);
+            self.tap([x, self.y, cell, height], Go(page), label);
             if i % 2 == 1 {
-                self.y += 64.
+                self.y += height + gap
             }
         }
+        self.y += 14.;
     }
     fn auth(&mut self) {
         if self.m.signed_in {
@@ -378,54 +439,13 @@ impl Draw<'_> {
                 }
                 return;
             }
-            Themes => {
-                for theme in [Theme::Standard, Theme::Vice, Theme::Winter, Theme::Terminal] {
-                    let f = [16., self.y, self.w - 32., 74.];
-                    self.panel(
-                        f,
-                        18.,
-                        PANEL,
-                        if self.m.db.theme == theme {
-                            theme.accent()
-                        } else {
-                            0
-                        },
-                    );
-                    let art = [30., self.y + 13., 48., 48.];
-                    self.panel(art, 13., (theme.accent() & 0xffffff00) | 35, 0);
-                    self.symbol(
-                        art,
-                        match theme {
-                            Theme::Standard => "moon.stars",
-                            Theme::Vice => "sunset",
-                            Theme::Winter => "snowflake",
-                            Theme::Terminal => "terminal",
-                        },
-                        23.,
-                        theme.accent(),
-                    );
-                    self.text(
-                        [92., self.y, self.w - 155., 74.],
-                        theme.name(),
-                        17.,
-                        0.27,
-                        WHITE,
-                    );
-                    if self.m.db.theme == theme {
-                        self.symbol(
-                            [self.w - 62., self.y, 40., 74.],
-                            "checkmark.circle.fill",
-                            22.,
-                            theme.accent(),
-                        )
-                    }
-                    self.tap(f, ThemeChoice(theme), theme.name());
-                    self.y += 84.;
-                }
-                return;
-            }
+            Themes => return self.themes(),
+            Services | Widgets | RevokeWidgets | Subscription | Features | Together
+            | TransferList | Equalizer => return self.services(),
             Menu | Customize | Playback | About => return self.settings(),
+            Support | Compose | Ticket(_) => return self.support(),
             Devices => return self.account_details(),
+            ConfirmAccess(change) => return self.confirm_access(change),
             Identity => return self.identity(),
             Stories(i) => return self.stories(*i),
             StoryPicker => return self.story_picker(),
@@ -454,33 +474,28 @@ impl Draw<'_> {
                     );
                     self.y += 126.;
                 }
-                if self.m.offset > 0 {
-                    self.entry(
-                        "chevron.up",
-                        "Назад",
-                        "",
-                        More(self.m.offset.saturating_sub(40)),
-                    )
-                }
                 let side = (self.w - 56.) / 2.;
-                for (i, a) in artists.iter().skip(self.m.offset).take(40).enumerate() {
+                for (i, a) in artists.iter().enumerate() {
                     let x = 20. + (i % 2) as f64 * (side + 16.);
                     self.node([x, self.y, side, side], Item::Portrait(a.clone()));
                     self.text([x, self.y + side + 8., side, 24.], a, 16., 0.3, WHITE);
                     self.tap([x, self.y, side, side + 34.], OpenArtist(a.clone()), a);
-                    if i % 2 == 1 || i + self.m.offset + 1 == artists.len() {
+                    if i % 2 == 1 || i + 1 == artists.len() {
                         self.y += side + 54.;
                     }
-                }
-                if artists.len() > self.m.offset + 40 {
-                    self.primary("Ещё", More(self.m.offset + 40))
                 }
                 return;
             }
             page if page.collection() => self.collection(),
             Wave => return self.wave_options(),
-            Search => self.search_screen(),
+            Search => {
+                self.search_screen();
+                if crate::search::blank(self.m.query) {
+                    return;
+                }
+            }
             Queue => return self.queue(),
+            SaveQueue | ClearQueue => return self.queue_prompt(),
             _ => {}
         }
         let count_ids = self.m.ids.len();
@@ -510,10 +525,6 @@ impl Draw<'_> {
             self.y += 85.;
             return;
         }
-        let first = self.m.offset.min(count_ids.saturating_sub(1) / 40 * 40);
-        if first > 0 {
-            self.entry("chevron.up", "Предыдущие треки", "", More(first - 40))
-        }
         if *self.m.page == Catalog {
             self.text(
                 [20., self.y, self.w - 176., 50.],
@@ -529,21 +540,10 @@ impl Draw<'_> {
             self.tap(f, Play(0), "Слушать");
             self.y += 63.;
         }
-        if self.m.db.settings.cards
-            && matches!(
-                self.m.page,
-                Likes | List(_) | Downloads | Artist(_) | Selection(_) | Rule(_) | History
-            )
-        {
-            self.cards(first, count_ids.min(first + 40))
-        } else {
-            for i in first..count_ids.min(first + 40) {
-                self.track(i, false)
-            }
-        }
-        if count_ids > first + 40 {
-            self.entry("chevron.down", "Ещё треки", "", More(first + 40))
-        }
+        let cards = self.m.db.settings.cards
+            && self.m.db.session.browse.actions.selected.is_none()
+            && self.m.page.collection();
+        self.tracks(0, count_ids, cards);
         self.y += 10.;
     }
 }

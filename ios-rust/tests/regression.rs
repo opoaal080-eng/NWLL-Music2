@@ -33,15 +33,15 @@ fn manual_requests_keep_current_and_source_order() {
     assert!(q.manual.is_empty());
 }
 #[test]
-fn queue_limits() {
+fn long_queue_keeps_all_tracks_and_manual_additions() {
     let mut q = Queue::default();
     assert!(!q.insert("x", false));
     let list: Vec<_> = (0..2000).map(|i| i.to_string()).collect();
     q.start(&list, 1020, false);
     assert_eq!(q.current(), Some("1020"));
-    assert_eq!(q.ids.len(), 1000);
-    assert!(!q.insert("x", false));
-    assert!(!q.insert("500", false));
+    assert_eq!(q.ids, list);
+    assert!(q.insert("x", false));
+    assert!(q.insert("500", false));
     assert!(q.ids.contains(&"1021".to_string()));
     assert!(q.insert("1000", false));
     assert_eq!(q.current(), Some("1020"));

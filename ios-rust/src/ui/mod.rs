@@ -27,14 +27,29 @@ pub enum Page {
     Wave,
     Downloads,
     Queue,
+    SaveQueue,
+    ClearQueue,
     Track(String),
     Lyrics(String),
     Add(String),
     Account,
+    Services,
+    Widgets,
+    RevokeWidgets,
+    Subscription,
+    Features,
+    Together,
+    TransferList,
+    Equalizer,
+
     Customize,
     Playback,
     About,
+    Support,
+    Compose,
+    Ticket(String),
     Devices,
+    ConfirmAccess(crate::access::Change),
     Identity,
     Stories(usize),
     StoryPicker,
@@ -58,7 +73,19 @@ impl Page {
             || matches!(
                 self,
                 Account
+                    | Services
+                    | Widgets
+                    | RevokeWidgets
+                    | Subscription
+                    | Features
+                    | Together
+                    | TransferList
+                    | Equalizer
+                    | Support
+                    | Compose
+                    | Ticket(_)
                     | Devices
+                    | ConfirmAccess(_)
                     | Identity
                     | Stories(_)
                     | StoryPicker
@@ -75,6 +102,8 @@ impl Page {
                     | Wave
                     | Timer
                     | Lyrics(_)
+                    | SaveQueue
+                    | ClearQueue
                     | Queue
             )
     }
@@ -84,10 +113,14 @@ impl Page {
 }
 #[derive(Clone, Debug)]
 pub enum Action {
+    Help(crate::support::Command),
     ThemeChoice(Theme),
     Back,
     CloseSettings,
     SaveNickname,
+    RefreshAccess,
+    AccessChange(crate::access::Change),
+    ShareInvitation,
     Quality(usize),
     Mark(String),
     PlayMoment(String, u64),
@@ -97,6 +130,22 @@ pub enum Action {
     RefreshDaily,
     SaveSelection(String),
     Preference(Setting),
+    WidgetClaim,
+    WidgetRevoke,
+    WidgetRefresh,
+    PremiumRefresh,
+    InviteRoom,
+    ManagePremium,
+    RoomCommand(&'static str),
+    Room(bool),
+    LeaveRoom,
+    SendToRoom,
+    ImportList,
+    SaveListImport,
+    GlobalSound,
+    Navigation(bool),
+    ChooseCover(bool),
+
     SmartKind,
     CreateRule,
     HideArtist(String),
@@ -133,7 +182,7 @@ pub enum Action {
     LoopClip,
     Sleep(u64),
     Go(Page),
-    More(usize),
+
     Refresh,
     Login(bool),
     Code(bool),
@@ -156,6 +205,7 @@ pub enum Action {
     DownloadAll,
     PickFiles,
     RepairDownloads,
+    RetryDownloads,
     IdentitySource(bool),
     IdentityPeriod(usize),
     StoryPeriod(usize),
@@ -164,6 +214,19 @@ pub enum Action {
     ExportCards,
     ConfirmImportRemoval(String),
     ShareCollection,
+    ShareHosted(Option<String>),
+    SelectTracks,
+    ToggleTrack(String),
+    ToggleVisible,
+    SelectedMenu,
+    PlaySelected(bool),
+    DownloadSelected,
+    AddSelected(String),
+    QueueMenu,
+    EditQueue,
+    ConfirmQueueSave,
+    ConfirmQueueClear,
+    MoveNext(usize, String),
     Suggestion(String),
     ClearSearches,
     Change(String, String, bool),
@@ -175,7 +238,7 @@ pub enum Action {
     Repeat,
     Shuffle,
     Insert(String, bool),
-    Remove(usize),
+    Remove(usize, String),
     Like(String),
     Download(String),
     Delete(String),
@@ -185,24 +248,31 @@ use Action::*;
 use Page::*;
 #[derive(Clone, Copy, Debug)]
 pub enum Setting {
-    Tabs,
+    Depth,
+    Clean,
+    Seamless,
     Cards,
     HomeLyrics,
     InlineLyrics,
     Kinetic,
     AutoDownload,
-    Buffer,
-    CoverStyle,
 }
+mod access;
+mod batch;
 mod browse;
 mod identity;
 pub(crate) use screens::count as track_count;
+mod rows;
+pub use rows::Rows;
 mod panels;
 mod personal;
 mod player;
+mod preferences;
 mod replacement;
+mod services;
 pub use player::page_stride;
 mod screens;
+mod support;
 
 // All geometry is in iOS points. The scroll view and persistent chrome
 // have independent coordinate spaces and hit targets.
@@ -217,12 +287,21 @@ const PINK: Color = 0xff648aff;
 const INK: Color = 0x15151aff;
 #[derive(Debug)]
 pub enum Item {
+    Rows(Rows),
     Panel(Color, f64, Color),
+    ThemeArt(Theme, bool),
+    Logo,
+    Adjust(crate::preferences::Slider),
+    Value(String, f64, Color),
+    DockShade,
+    Spinner,
+    Deck,
     Text(String, f64, f64, Color, bool),
     Symbol(&'static str, f64, Color),
     Cover(String, f64),
     Tap(Action, String),
     Input(&'static str, String, bool),
+    TextArea(String, bool),
     Story(crate::identity::Card),
     Fragment,
     Parameter(crate::personal::Parameter),
@@ -255,6 +334,7 @@ pub struct Model<'a> {
     pub downloading: &'a HashSet<String>,
 }
 pub struct Scene {
+    pub sheet: Option<Frame>,
     pub viewport: Frame,
     pub fixed: Nodes,
     pub content: Nodes,
@@ -326,24 +406,26 @@ impl Draw<'_> {
         )
     }
     fn logo(&mut self, y: f64) {
-        self.panel([18., y + 1., 42., 42.], 12., 0x141418ff, 0xffffff36);
-        self.center([18., y, 42., 44.], "N", 29., 0.62, WHITE);
+        self.node([20., y + 1., 42., 42.], Item::Logo);
         self.text(
-            [70., y - 2., self.w - 173., 30.],
+            [71., y - 2., self.w - 182., 30.],
             "Nightwell",
             24.,
             0.4,
             WHITE,
         );
         self.text(
-            [71., y + 26., self.w - 173., 17.],
+            [71., y + 28., self.w - 174., 17.],
             "M U S I C",
-            11.,
+            12.,
             0.1,
             SOFT,
         );
+        if self.m.signed_in && self.m.connected {
+            self.panel([90., y + 4., 4., 4.], 2., 0x32cd65ff, 0)
+        }
         if self.m.signed_in {
-            self.tap([16., y, self.w - 126., 44.], Go(Home), "На главную")
+            self.tap([16., y, self.w - 134., 44.], Go(Home), "На главную")
         }
     }
     fn top(&mut self, y: f64) {
@@ -353,17 +435,13 @@ impl Draw<'_> {
         }
         if matches!(self.m.page, Home | Search) {
             self.logo(y);
-            for (x, name, action, title) in [
-                (w - 108., "gearshape", Go(Menu), "Настройки"),
-                (w - 58., "person.crop.circle", Go(Account), "Профиль"),
-            ] {
-                self.panel([x + 2., y + 2., 40., 40.], 20., GLASS, 0xffffff14);
-                if matches!(action, Go(Account)) && self.m.db.avatar.is_some() {
-                    self.node([x + 2., y + 2., 40., 40.], Item::Avatar);
-                    self.tap([x, y, 44., 44.], action, title);
-                } else {
-                    self.icon([x, y, 44., 44.], name, 21., WHITE, action, title)
-                }
+            let f = [w - 64., y, 44., 44.];
+            self.node(f, Item::Avatar);
+            self.tap(f, Go(Account), "Профиль");
+            if self.m.db.settings.menu_navigation {
+                let f = [w - 114., y, 44., 44.];
+                self.panel(f, 22., 0xffffff0a, 0);
+                self.icon(f, "line.3.horizontal", 20., WHITE, Go(Services), "Меню")
             }
         } else if self.m.page.is_player() {
             self.panel([20., y, 44., 44.], 22., GLASS, 0xffffff20);
@@ -415,6 +493,8 @@ impl Draw<'_> {
                 Wave => "Твой ритм",
                 Downloads => "Офлайн",
                 Queue => "Очередь",
+                SaveQueue => "Сохранить очередь",
+                ClearQueue => "Очистить очередь?",
                 Track(_) => "Трек",
                 Moments(_) => "Моменты",
                 Replacement(_) => "Найти замену",
@@ -422,7 +502,18 @@ impl Draw<'_> {
                 Lyrics(_) => "Текст песни",
                 Add(_) => "В плейлист",
                 Account => "Профиль",
+                Services | Subscription => return,
+                Widgets => "Виджеты",
+                RevokeWidgets => "Отозвать доступ?",
+                Features => "Функции Premium",
+                Together => "Слушать вместе",
+                TransferList => "Перенос плейлистов",
+                Equalizer => "Общий эквалайзер",
+                Support => "Поддержка",
+                Compose => "Новое обращение",
+                Ticket(_) => "Обращение",
                 Devices => "Устройства и семья",
+                ConfirmAccess(_) => "Подтверждение",
                 Identity | Stories(_) => "Music Identity",
                 StoryPicker => "Выбрать карточки",
                 Daily => "Подборки",
@@ -453,6 +544,65 @@ impl Draw<'_> {
                 Menu => "Настройки",
                 _ => "",
             };
+            if matches!(self.m.page, Support | Compose | Ticket(_)) {
+                let back = *self.m.page != Support;
+                let x = if back { 58. } else { 20. };
+                if back {
+                    self.icon(
+                        [10., y, 44., 44.],
+                        "chevron.left",
+                        19.,
+                        WHITE,
+                        Back,
+                        "К списку обращений",
+                    )
+                }
+                self.text(
+                    [x, y, w - x - 58., 44.],
+                    title,
+                    if w < 360. { 18. } else { 21. },
+                    0.4,
+                    WHITE,
+                );
+                self.icon(
+                    [w - 56., y, 44., 44.],
+                    "xmark",
+                    17.,
+                    WHITE,
+                    Help(crate::support::Command::Close),
+                    "Закрыть поддержку",
+                );
+                return;
+            }
+            if *self.m.page == Devices {
+                for (x, icon, action, label) in [
+                    (18., "chevron.left", Back, "Назад"),
+                    (
+                        w - 64.,
+                        "arrow.clockwise",
+                        RefreshAccess,
+                        "Обновить устройства и семью",
+                    ),
+                ] {
+                    let f = [x, y, 46., 46.];
+                    self.panel(f, 23., GLASS, 0xffffff22);
+                    if matches!(action, RefreshAccess)
+                        && (self.m.db.session.access.busy() || self.m.busy || !self.m.signed_in)
+                    {
+                        self.symbol(f, icon, 18., DIM)
+                    } else {
+                        self.icon(f, icon, 18., WHITE, action, label)
+                    }
+                }
+                self.center(
+                    [66., y, w - 132., 44.],
+                    title,
+                    if w < 360. { 15. } else { 18. },
+                    0.32,
+                    WHITE,
+                );
+                return;
+            }
             if matches!(self.m.page, Queue | Wave) {
                 let wave = *self.m.page == Wave;
                 let sub = if wave {
@@ -474,11 +624,11 @@ impl Draw<'_> {
                 } else {
                     self.icon(
                         [w - 110., y, 44., 44.],
-                        "moon.zzz",
+                        "ellipsis",
                         19.,
                         WHITE,
-                        Go(Timer),
-                        "Таймер сна",
+                        QueueMenu,
+                        "Действия с очередью",
                     )
                 }
                 self.icon([w - 60., y, 44., 44.], "xmark", 18., WHITE, Back, "Закрыть");
@@ -529,14 +679,14 @@ impl Draw<'_> {
             }
             if matches!(
                 self.m.page,
-                Account | Daily | Artists | Smart | Timer | Identity
+                Account | Widgets | Daily | Artists | Smart | Timer | Identity
             ) {
-                if w < 390. && !matches!(self.m.page, Account | Daily) {
+                if w < 390. && !matches!(self.m.page, Account | Daily | Widgets) {
                     self.text([18., y, w - 128., 44.], title, 18., 0.3, WHITE);
                 } else {
                     self.center([105., y, w - 210., 44.], title, 18., 0.3, WHITE);
                 }
-                let f = [w - 102., y, 84., 44.];
+                let f = [w - 106., y, 88., 44.];
                 self.panel(f, 22., GLASS, 0xffffff22);
                 self.center(f, "Готово", 15., 0.3, WHITE);
                 self.tap(f, Back, "Готово");
@@ -544,7 +694,7 @@ impl Draw<'_> {
             }
             if *self.m.page == Library {
                 self.icon(
-                    [10., y, 44., 44.],
+                    [20., y, 44., 44.],
                     "gearshape",
                     21.,
                     WHITE,
@@ -592,12 +742,12 @@ impl Draw<'_> {
                 );
             } else if *self.m.page == Library {
                 self.icon(
-                    [w - 54., y, 44., 44.],
-                    "person.crop.circle",
-                    22.,
+                    [w - 64., y, 44., 44.],
+                    "line.3.horizontal",
+                    21.,
                     WHITE,
-                    Go(Account),
-                    "Профиль",
+                    Go(Services),
+                    "Меню",
                 );
             } else if !self.m.page.modal() {
                 self.icon(
@@ -614,43 +764,42 @@ impl Draw<'_> {
     fn dock(&mut self, bottom: f64, compact: bool) {
         let w = self.w;
         let h = if compact { 54. } else { 68. };
-        let above = self.m.db.settings.tabs_above;
-        let tab = if above {
-            bottom - 50. - h
-        } else {
-            bottom - 46.
-        };
-        let slot = (w - 20.) / 3.;
+        let tabs = !self.m.db.settings.menu_navigation;
+        let tab = bottom - 46.;
+        let y = if tabs { tab - h - 7. } else { bottom - h };
+        self.node([0., y - 28., w, self.h - y + 28.], Item::DockShade);
+        let slot = (w - 16.) / 3.;
         let selected = match self.m.page {
             Home | Wave => 0,
             Search => 1,
             _ => 2,
         };
-        for (i, (page, icon, title)) in [
-            (
-                Home,
-                if selected == 0 { "house.fill" } else { "house" },
-                "Главная",
-            ),
-            (Search, "magnifyingglass", "Поиск"),
-            (Library, "books.vertical", "Медиатека"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            self.icon(
-                [10. + slot * i as f64, tab, slot, 46.],
-                icon,
-                if i == selected { 24. } else { 22. },
-                if i == selected { WHITE } else { DIM },
-                Go(page),
-                title,
-            );
+        if tabs {
+            for (i, (page, icon, title)) in [
+                (
+                    Home,
+                    if selected == 0 { "house.fill" } else { "house" },
+                    "Главная",
+                ),
+                (Search, "magnifyingglass", "Поиск"),
+                (Library, "books.vertical", "Медиатека"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.icon(
+                    [8. + slot * i as f64, tab, slot, 46.],
+                    icon,
+                    if i == selected { 24. } else { 22. },
+                    if i == selected { WHITE } else { DIM },
+                    Go(page),
+                    title,
+                );
+            }
         }
-        let y = if above { bottom - h } else { tab - h - 4. };
         let cy = y + h / 2.;
         let panel = [16., y, w - 32., h];
-        self.panel(panel, h / 2., 0xffffff13, 0xffffff45);
+        self.panel(panel, h / 2., 0xffffff06, 0xffffff42);
         let side = if compact { 34. } else { 42. };
         let id = self.m.db.queue.current();
         if id.is_none() {
@@ -661,16 +810,16 @@ impl Draw<'_> {
             self.text([x, cy + 2., tw, 17.], "Nightwell Music", 12., 0., SOFT);
         }
         self.tap(
-            [16., y, w - 129., h],
+            [16., y, w - 151., h],
             Go(if id.is_some() { Full } else { Catalog }),
             "Открыть плеер",
         );
         if let Some(id) = id {
-            self.heart([w - 113., cy - 22., 44., 44.], id)
+            self.heart([w - 123., cy - 22., 44., 44.], id)
         }
-        self.node([w - 64., cy - 18., 36., 36.], Item::Ring);
+        self.node([w - 74., cy - 22., 44., 44.], Item::Ring);
         self.play(
-            [w - 68., cy - 22., 44., 44.],
+            [w - 74., cy - 22., 44., 44.],
             16.,
             WHITE,
             if id.is_some() { Toggle } else { StartWave },
@@ -716,8 +865,46 @@ pub fn track_names(db: &MusicDb, id: &str) -> (String, String) {
 }
 pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> Scene {
     let compact = height < 510.;
-    let w = width.min(700.);
+    let full = m.page.is_player();
+    let sheet = if m.page.settings() {
+        let w = (width - 40.).min(520.);
+        let y = if compact {
+            top + 6.
+        } else {
+            (top + 67.).min(height * 0.17)
+        };
+        let end = if compact {
+            height - bottom
+        } else {
+            height - (bottom + 69.).min(height * 0.14)
+        };
+        Some([(width - w) / 2., y, w, end - y])
+    } else if matches!(m.page, Services | Subscription) {
+        let w = (width - 16.).min(510.);
+        let goal: f64 = if *m.page == Subscription {
+            380.
+        } else if m.db.settings.menu_navigation {
+            550.
+        } else {
+            446.
+        };
+        let h = goal.min(height - top - 12.);
+        Some([(width - w) / 2., height - h - 8., w, h])
+    } else {
+        None
+    };
+    let w = sheet.map_or(width.min(700.), |f| f[2]);
     let x = (width - w) / 2.;
+    let dock = if full || m.page.modal() || !m.signed_in {
+        0.
+    } else {
+        (if compact { 54. } else { 68. })
+            + if m.db.settings.menu_navigation {
+                0.
+            } else {
+                53.
+            }
+    };
     let mut d = Draw {
         m,
         n: vec![],
@@ -725,18 +912,20 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         h: height,
         y: 0.,
     };
-    let full = m.page.is_player();
-    let dock = if full || m.page.modal() || !m.signed_in {
-        0.
+    let top = if let Some(f) = sheet {
+        f[1] + 12.
     } else if compact {
-        108.
+        top
+    } else if matches!(m.page, Account | Devices | Identity | Widgets) {
+        top + 9.
+    } else if full {
+        top + 8.
     } else {
-        122.
+        top + 5.
     };
-    let top = top + if full && !compact { 8. } else { 0. };
     d.top(top);
     if dock > 0. {
-        d.dock(height - bottom, compact)
+        d.dock(height - bottom + if compact { 0. } else { 6. }, compact)
     }
     let mut fixed = std::mem::take(&mut d.n);
     for (f, _) in &mut fixed {
@@ -745,12 +934,24 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
     let start = top
         + if !m.signed_in {
             0.
+        } else if matches!(m.page, Services | Subscription) {
+            5.
+        } else if m.page.settings() {
+            52.
         } else if compact {
             46.
+        } else if matches!(m.page, Home | Search | Library) {
+            62.
+        } else if matches!(m.page, Account | Devices | Identity | Widgets) {
+            58.
         } else {
             56.
         };
-    let h = (height - bottom - start - dock).max(64.);
+    let end = sheet.map_or(
+        height - bottom - dock + if !compact && dock > 0. { 6. } else { 0. },
+        |f| f[1] + f[3],
+    );
+    let h = (end - start).max(64.);
     d.h = h;
     let focus = match m.page {
         Track(id) | Replacement(id) | Sound(id) | Moments(id) | Lyrics(id) => Some(id.as_str()),
@@ -764,11 +965,18 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
     d.body();
     m.db.theme.apply(&mut d.n);
     m.db.theme.apply(&mut fixed);
+    // Let library rows pass underneath the floating dock, keeping the last row reachable.
+    let overlap = if *m.page == Library {
+        dock.min(72.)
+    } else {
+        0.
+    };
     Scene {
-        viewport: [x, start, w, h],
+        sheet,
+        viewport: [x, start, w, h + overlap],
         fixed,
         content: d.n,
-        height: d.y.max(h),
+        height: (d.y + if sheet.is_some() { 22. } else { 0. }).max(h) + overlap,
         background: focus.map(str::to_string),
         ambient,
     }

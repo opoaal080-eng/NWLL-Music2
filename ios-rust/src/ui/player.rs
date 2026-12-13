@@ -13,61 +13,48 @@ impl Draw<'_> {
     pub(super) fn home(&mut self) {
         let w = self.w;
         let h = self.h - self.y;
-        let side = if h < 340. { 68. } else { 88. };
+        let wide = w > h * 1.12 && h < 450.;
+        let side = if wide { 68. } else { 88. };
         let current = self.m.db.queue.current().is_some();
-        let action = if current { Toggle } else { StartWave };
-        let (x, y) = if h < 235. {
-            let y = self.y + (h - 68.) / 2.;
-            self.center([0., y, w * 0.43, 68.], "Твой ритм", 29., 0.4, WHITE);
-            self.icon(
-                [w * 0.75, y + 10., 52., 48.],
-                "slider.horizontal.3",
-                23.,
-                WHITE,
-                Go(Wave),
-                "Настроить ритм",
-            );
-            (w / 2. - 34., y)
+        let x = (w - side) / 2.;
+        let cy = self.y + h / 2. + if wide { -10. } else { 31. };
+        let y = cy - side / 2.;
+        let title = if self.m.db.theme == Theme::Terminal {
+            "> Твой ритм"
         } else {
-            let y = self.y + h * 0.45 - side / 2. + 18.;
-            self.center(
-                [12., y - 76., w - 24., 56.],
-                "Твой ритм",
-                if w < 355. { 38. } else { 44. },
-                0.42,
-                WHITE,
-            );
-            let label = if self.m.wave_loading {
-                "Подбираем…"
-            } else {
-                "Настроить"
-            };
-            self.symbol(
-                [w / 2. - 62., y + side + 14., 30., 44.],
-                "slider.horizontal.3",
-                16.,
-                SOFT,
-            );
-            self.text(
-                [w / 2. - 26., y + side + 14., 113., 44.],
-                label,
-                15.,
-                0.12,
-                SOFT,
-            );
-            self.tap(
-                [w / 2. - 80., y + side + 14., 160., 44.],
-                Go(Wave),
-                "Настроить ритм",
-            );
-            if current && !self.m.db.settings.hide_home && h > 390. {
-                self.node([24., self.h - 78., w - 48., 60.], Item::LiveLine)
-            }
-            (w / 2. - side / 2., y)
+            "Твой ритм"
         };
-        self.panel([x, y, side, side], side / 2., 0xffffff22, 0xffffff55);
-        self.play([x, y, side, side], side * 0.36, WHITE, action);
-        self.y = (y + side + 58.).min(self.h);
+        if wide {
+            self.center([12., cy - 18., x - 24., 36.], title, 29., 0.4, WHITE);
+            if current && !self.m.db.settings.hide_home {
+                self.node([x + side + 12., cy - 35., x - 24., 70.], Item::LiveLine)
+            }
+        } else {
+            self.center([10., y - 76., w - 20., 54.], title, 44., 0.4, WHITE);
+            if current && !self.m.db.settings.hide_home && h > 370. {
+                self.node([18., self.h - 78., w - 36., 60.], Item::LiveLine)
+            }
+        }
+        let f = [x, y, side, side];
+        self.panel(f, side / 2., 0xffffff09, 0);
+        if self.m.wave_loading {
+            self.node(f, Item::Spinner);
+            self.center(
+                [x - 21., y + side + 3., side + 42., 20.],
+                "Подбираем…",
+                12.,
+                0.23,
+                SOFT,
+            )
+        } else {
+            self.play(
+                f,
+                if wide { 25. } else { 31. },
+                WHITE,
+                if current { Toggle } else { StartWave },
+            )
+        }
+        self.y = self.h;
     }
     pub(super) fn full(&mut self) {
         let q = &self.m.db.queue;

@@ -254,7 +254,7 @@ impl Draw<'_> {
         }
         self.y += 54.;
         self.text(
-            [20., self.y, w - 78., 44.],
+            [20., self.y, w - 132., 44.],
             if *page == History && state.days != 0 {
                 "На повторе"
             } else {
@@ -265,6 +265,16 @@ impl Draw<'_> {
             WHITE,
         );
         let open = state.query.is_some();
+        if !matches!(page, Likes | List(_)) && state.actions.selected.is_none() {
+            self.icon(
+                [w - 110., self.y, 44., 44.],
+                "checkmark.circle",
+                20.,
+                WHITE,
+                SelectTracks,
+                "Выбрать треки",
+            )
+        }
         self.icon(
             [w - 60., self.y, 44., 44.],
             if open {
@@ -291,21 +301,25 @@ impl Draw<'_> {
                 Some(ApplySearch),
             )
         }
+        self.transfer_status();
+        if state.actions.selected.is_some() {
+            self.selection_controls()
+        }
     }
     pub(super) fn search_screen(&mut self) {
         let w = self.w;
         let q = self.m.query;
         let db = self.m.db;
-        self.text([20., self.y, w - 40., 44.], "Поиск", 32., 0.44, WHITE);
-        self.y += 54.;
-        self.field(
-            "magnifyingglass",
-            "Трек или исполнитель",
-            q,
-            false,
-            Some(Find),
+        self.text([20., self.y, w - 40., 42.], "Поиск", 34., 0.4, WHITE);
+        self.y += 55.;
+        self.panel([20., self.y, w - 40., 54.], 27., 0xffffff0c, 0xffffff30);
+        self.symbol([30., self.y, 40., 54.], "magnifyingglass", 19., 0xffffffda);
+        self.node(
+            [74., self.y, w - 106., 54.],
+            Item::Input("Трек или исполнитель", q.into(), false),
         );
-        if q.is_empty() {
+        self.y += 65.;
+        if crate::search::blank(q) {
             if !db.browse.recent.is_empty() {
                 self.text([20., self.y, w - 140., 44.], "Недавние", 20., 0.35, WHITE);
                 let f = [w - 116., self.y, 100., 44.];
@@ -316,7 +330,23 @@ impl Draw<'_> {
                     self.suggestion("clock", s)
                 }
             }
-            self.heading("Все треки");
+            if db.browse.recent.is_empty() {
+                self.text(
+                    [20., self.y, w - 40., 21.],
+                    "Введи название трека или исполнителя",
+                    12.,
+                    0.,
+                    0xffffff8c,
+                );
+                self.center(
+                    [20., self.y + 52., w - 40., 40.],
+                    "Здесь пока нет треков",
+                    17.,
+                    0.,
+                    0xffffff8c,
+                );
+                self.y += 100.;
+            }
         } else {
             let (hints, people) = crate::browse::suggestions(db, self.m.ids, q);
             for s in hints {
@@ -415,6 +445,31 @@ impl Draw<'_> {
                 }
             }
         }
+        let failures = &db.session.browse.failed_downloads;
+        if !failures.is_empty() {
+            self.entry(
+                "arrow.clockwise",
+                "Повторить загрузки",
+                &failures.len().to_string(),
+                RetryDownloads,
+            );
+            for (id, why) in failures {
+                let (title, _) = self.names(id);
+                self.text([20., self.y, w - 92., 23.], title, 15., 0.24, WHITE);
+                self.text([20., self.y + 24., w - 92., 36.], why, 12., 0., 0xffb697ff);
+                if !self.m.downloading.contains(id) && !db.session.browse.downloads.contains(id) {
+                    self.icon(
+                        [w - 64., self.y + 6., 44., 44.],
+                        "arrow.clockwise",
+                        18.,
+                        WHITE,
+                        Download(id.clone()),
+                        "Повторить загрузку",
+                    )
+                }
+                self.y += 66.;
+            }
+        }
         if !db.damaged.is_empty() {
             let repair = db.repairable();
             self.text(
@@ -436,7 +491,7 @@ impl Draw<'_> {
             if repair.len() < db.damaged.len() {
                 self.caption("Добавь личные записи повторно через «Файлы».");
             }
-            for id in db.damaged.iter().take(6) {
+            for id in &db.damaged {
                 let (title, artist) = self.names(id);
                 let private = crate::offline::local(id);
                 let end = if private { w - 64. } else { w - 20. };

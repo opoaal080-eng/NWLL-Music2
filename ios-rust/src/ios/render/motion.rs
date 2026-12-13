@@ -84,6 +84,10 @@ impl App {
     }
     pub(crate) unsafe fn moving(&self) -> bool {
         self.controls.carousel.moving()
+            || self.controls.adjustments.iter().any(|&(_, v, _)| {
+                let tracking: bool = msg_send![v, isTracking];
+                tracking
+            })
             || self.controls.parameters.iter().any(|&(_, v, _)| {
                 let tracking: bool = msg_send![v, isTracking];
                 tracking
@@ -122,8 +126,8 @@ impl App {
                 let side = if height < 60. { 34. } else { 42. };
                 self.tile(
                     v,
-                    [x + 12., (height - side) / 2., side, side],
-                    side * 0.29,
+                    [x + 14., (height - side) / 2., side, side],
+                    side / 3.,
                     &track,
                     None,
                 );
@@ -132,7 +136,7 @@ impl App {
                     (title, -20., 14., 0.3, 0xffffffff),
                     (artist, 1., 12., 0., 0xffffffad),
                 ] {
-                    let frame = [x + side + 20., height / 2. + y, width - side - 26., 20.];
+                    let frame = [x + side + 21., height / 2. + y, width - side - 29., 20.];
                     let clip = panel(v, frame, 0., 0, 0);
                     let l = label(clip, [0., 0., frame[2], frame[3]], size, weight, color, 0);
                     let _: () = msg_send![l,setText:&*ns(&text)];

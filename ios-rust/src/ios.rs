@@ -1,12 +1,17 @@
 //! UIKit owns the event loop. Only the main thread touches App or view pointers.
 //! NSURLSession completion handlers send owned Rust data back through a channel.
+mod access;
 mod artwork;
+mod batch;
 mod files;
+mod live;
 mod network;
 mod player;
 mod profile;
 mod render;
 mod replacement;
+mod services;
+mod support;
 mod view;
 use crate::{api::*, library::*, playback::Recovery, search::Query};
 use network::Reply;
@@ -55,6 +60,7 @@ struct App {
     window: Owned,
     root: Owned,
     scroll: Option<Owned>,
+    underlay: Option<Owned>,
     visible: Option<(Page, usize, Obj)>,
     positions: std::collections::HashMap<(Page, usize), f64>,
     sleep_until: Option<Instant>,
@@ -63,9 +69,13 @@ struct App {
     controls: render::Controls,
     art: artwork::Artwork,
     files: files::Files,
+    support_file: Option<(Owned, crate::offline::Staging)>,
+    photo_picker: Option<(Owned, Option<String>)>,
     stack: Vec<(Page, usize)>,
     artist_tracks: Vec<String>,
     wave_loading: bool,
+    refill: crate::wave::Refill,
+    live: live::Connection,
     autoplay_wave: bool,
     page: Page,
     offset: usize,
@@ -119,8 +129,16 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
         launch as extern "C" fn(&'static AnyObject, Sel, Obj, Obj) -> Bool,
     );
     builder.add_method(
+        sel!(searchChanged:),
+        search_changed as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
         sel!(tap:),
         tap as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
+        sel!(blend:),
+        player::blend as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
     builder.add_method(
         sel!(tick:),
@@ -131,10 +149,31 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
         background as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
     builder.add_method(
+        sel!(applicationWillEnterForeground:),
+        foreground as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
+        sel!(URLSession:dataTask:didReceiveData:),
+        live::chunk as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj),
+    );
+    builder.add_method(
+        sel!(URLSession:task:didCompleteWithError:),
+        live::finished as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj),
+    );
+    builder.add_method(
         sel!(window),
         window as extern "C" fn(&'static AnyObject, Sel) -> Obj,
     );
-    for proto in [c"UIApplicationDelegate", c"NSURLSessionTaskDelegate"] {
+    builder.add_method(
+        sel!(documentInteractionControllerViewControllerForPreview:),
+        support::presenter as extern "C" fn(&'static AnyObject, Sel, Obj) -> Obj,
+    );
+    for proto in [
+        c"UIApplicationDelegate",
+        c"NSURLSessionTaskDelegate",
+        c"NSURLSessionDataDelegate",
+        c"UIDocumentInteractionControllerDelegate",
+    ] {
         if let Some(proto) = objc2::runtime::AnyProtocol::get(proto) {
             builder.add_protocol(proto);
         }
@@ -154,6 +193,10 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
     builder.add_method(
         sel!(swipe:),
         render::swipe as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
+        sel!(scrollViewDidScroll:),
+        render::scrolled as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
     builder.add_method(
         sel!(scrollViewDidEndDragging:willDecelerate:),
@@ -215,7 +258,14 @@ extern "C" fn window(_: &AnyObject, _: Sel) -> Obj {
     })
 }
 extern "C" fn background(_: &AnyObject, _: Sel, _: Obj) {
-    with_app(|a| a.save())
+    with_app(|a| unsafe {
+        a.live.background = true;
+        a.sync_playback();
+        a.save()
+    })
+}
+extern "C" fn foreground(_: &AnyObject, _: Sel, _: Obj) {
+    with_app(|a| a.live.background = false)
 }
 fn with_app(f: impl FnOnce(&mut App)) {
     APP.with(|s| {
@@ -223,6 +273,17 @@ fn with_app(f: impl FnOnce(&mut App)) {
             if let Some(a) = state.as_mut() {
                 f(a)
             }
+        }
+    })
+}
+// Clear visible rows synchronously. Keep the existing debounce for nonempty input.
+extern "C" fn search_changed(_: &AnyObject, _: Sel, field: Obj) {
+    with_app(|a| unsafe {
+        if a.page == Page::Search
+            && a.inputs.first() == Some(&field)
+            && crate::search::blank(&a.input(0))
+        {
+            a.refresh_results(true, true);
         }
     })
 }
@@ -295,7 +356,19 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
             if !a.moving() {
                 redraw |= a.commit_page()
             }
+            a.poll_room();
             redraw |= a.update_player();
+            redraw |= a.sync_playback();
+            if a.connected
+                && a.player.playing
+                && a.db.queue.wave
+                && !a.wave_loading
+                && a.db.session.services.room.is_empty()
+            {
+                if let Some((generation, query)) = a.refill.request(&a.db, now()) {
+                    a.get(Job::Refill(generation, query))
+                }
+            }
             let bounds: NSRect = msg_send![&*a.root, bounds];
             let editing = a.inputs.iter().any(|field| {
                 let focus: bool = msg_send![*field, isFirstResponder];
@@ -355,6 +428,7 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             window,
             root,
             scroll: None,
+            underlay: None,
             visible: None,
             positions: Default::default(),
             sleep_until: None,
@@ -363,9 +437,13 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             controls: Default::default(),
             art: Default::default(),
             files: Default::default(),
+            support_file: None,
+            photo_picker: None,
             stack: vec![],
             artist_tracks: vec![],
             wave_loading: false,
+            refill: Default::default(),
+            live: Default::default(),
             autoplay_wave: false,
             page: Page::Account,
             offset: 0,
@@ -436,13 +514,18 @@ impl App {
     }
     unsafe fn clear(&mut self) {
         self.stop_audio();
+        self.live.reset();
+        self.refill = Default::default();
         self.positions.clear();
         self.stack.clear();
         self.artist_tracks.clear();
         self.wave_loading = false;
         self.autoplay_wave = false;
         self.art = Default::default();
+        self.underlay = None;
         self.files = Default::default();
+        self.support_file = None;
+        self.photo_picker = None;
         self.visible = None;
         self.sleep_until = None;
         self.save();
@@ -514,6 +597,10 @@ impl App {
         }
     }
     fn search(&mut self, remote: &[String]) {
+        if crate::search::blank(&self.query) {
+            self.results.clear();
+            return;
+        }
         let mut ids = self.db.catalog.clone();
         ids.extend(
             self.db
@@ -554,7 +641,7 @@ impl App {
             ids.iter().filter_map(|id| self.db.tracks.get(id)),
             &owned,
             &providers,
-            140,
+            ids.len(),
         );
     }
     unsafe fn receive(&mut self, reply: Reply) -> bool {
@@ -567,8 +654,42 @@ impl App {
             retry_after,
             ..
         } = reply;
+        if matches!(
+            request.job,
+            Job::ReadPlayback(_) | Job::ReadQueue(_) | Job::PublishPlayback(_)
+        ) {
+            return self.live_reply(request.job, status, v);
+        }
+        if let Job::Refill(generation, _) = &request.job {
+            use crate::wave::RefillResult;
+            if status != 401 {
+                let rows = if status == 200 {
+                    serde_json::from_value(v["tracks"].clone()).unwrap_or_default()
+                } else {
+                    vec![]
+                };
+                match self.refill.receive(&mut self.db, *generation, rows, now()) {
+                    RefillResult::Ignore => return false,
+                    RefillResult::Exhausted => {
+                        self.stop_audio();
+                        self.notice =
+                            "Не удалось пополнить подборку. Нажми «Далее», чтобы повторить".into();
+                        return true;
+                    }
+                    RefillResult::Continue => {
+                        self.next(false);
+                        return true;
+                    }
+                    RefillResult::Added => {
+                        self.dirty = true;
+                        self.live.changed();
+                        return true;
+                    }
+                }
+            }
+        }
         if let Job::Search(query) = &request.job {
-            if query != &self.query || status != 200 {
+            if crate::search::blank(&self.query) || query != &self.query || status != 200 {
                 return false;
             }
         }
@@ -587,8 +708,11 @@ impl App {
                     .filter(|_| (200..300).contains(&status))
                 {
                     let query = Query::new(&self.query);
-                    let relevant = rows.iter().any(|t| query.score(&t.title, &t.artist) > 0);
                     let ids = self.db.merge(rows);
+                    let relevant = ids
+                        .iter()
+                        .filter_map(|id| self.db.tracks.get(id))
+                        .any(|t| query.score(&t.title, &t.artist) > 0);
                     self.plan.received(
                         *priority,
                         ids,
@@ -631,8 +755,8 @@ impl App {
             return false;
         }
         if let Job::Download(_) | Job::Effects(..) = &request.job {
-            if attempt < 7 && matches!(status, 202 | 429 | 503) {
-                let wait = Duration::from_secs_f64(delay(attempt + 1, retry_after, status == 202));
+            if let Some(seconds) = crate::offline::export_retry(status, attempt, retry_after) {
+                let wait = Duration::from_secs_f64(seconds);
                 self.delayed
                     .push((Instant::now() + wait, request, attempt + 1));
                 return false;
@@ -649,6 +773,57 @@ impl App {
                 attempt + 1,
             ));
             return false;
+        }
+        if status != 401 {
+            match request.job {
+                Job::WidgetState => {
+                    let s = &mut self.db.session.services;
+                    s.widget_busy = false;
+                    s.widget_message = if (200..300).contains(&status) && v["ok"] != false {
+                        "Данные отправлены на сервер Nightwell."
+                    } else {
+                        "Не удалось обновить данные виджета."
+                    }
+                    .into();
+                    return self.page == Page::Widgets;
+                }
+                Job::Widget(revoke) => {
+                    let s = &mut self.db.session.services;
+                    s.widget_busy = false;
+                    s.widget_message = if (200..300).contains(&status) && v["ok"] != false {
+                        if revoke {
+                            "Доступ всех виджетов отозван."
+                        } else {
+                            "Сервер подтвердил подключение."
+                        }
+                    } else {
+                        "Сервер не подтвердил изменение."
+                    }
+                    .into();
+                    return self.page == Page::Widgets;
+                }
+                Job::Together(code, task) => return self.room_reply(code, task, status, v),
+                Job::Renewal => {
+                    self.db.session.services.renewal = (status == 200).then(|| {
+                        v["has_lava_subscription"] == true && v["auto_renewal"] == "active"
+                    });
+                    return self.page == Page::Subscription;
+                }
+                Job::Support(n, task) => return self.support_result(n, task, status, v, effect),
+                Job::Devices(g) => {
+                    return self
+                        .db
+                        .session
+                        .access
+                        .read_devices(g, status, v, &self.device)
+                        && self.page == Page::Devices
+                }
+                Job::Family(g) => return self.family_result(g, status, v),
+                Job::Manage(g, change) => return self.access_result(g, change, status, v),
+                Job::Transfer(serial, step) => return self.batch_reply(serial, step, status, v),
+                Job::ShareLink(serial) => return self.share_reply(serial, status, v),
+                _ => {}
+            }
         }
         if status != 401
             && matches!(
@@ -684,6 +859,21 @@ impl App {
         }
         if let Job::Download(id) = &job {
             self.downloading.remove(id);
+            if status != 401 && status != 200 {
+                let b = &mut self.db.session.browse;
+                let message = if status == 202 {
+                    "Сервер не успел подготовить аудио".into()
+                } else {
+                    v["error"]
+                        .as_str()
+                        .map(|t| t.chars().take(100).collect())
+                        .unwrap_or_else(|| format!("Ошибка загрузки ({status})"))
+                };
+                self.notice = message.clone();
+                b.failed_downloads.insert(id.clone(), message);
+                self.pump_downloads();
+                return true;
+            }
             if status != 401 {
                 self.pump_downloads()
             }
@@ -697,7 +887,7 @@ impl App {
             if status == 200 && !self.db.tracks.contains_key(id) {
                 if let Ok(rows) = serde_json::from_value::<Vec<Track>>(v["tracks"].clone()) {
                     if let Some(t) = rows.into_iter().find(|t| t.id == *id) {
-                        self.db.tracks.insert(id.clone(), t);
+                        self.db.merge(vec![t]);
                         self.dirty = true;
                         return true;
                     }
@@ -762,10 +952,29 @@ impl App {
                 }
                 let rights = &self.db.session.browse;
                 let allowed = rights.premium_until.max(rights.family_until) > now();
+                let end = rights.premium_until.max(rights.family_until);
+                self.db.session.services.expiry = if end > now() + 300 && end < 253402300800 {
+                    let fmt: Owned = msg_send![class!(NSDateFormatter), new];
+                    let locale: Obj =
+                        msg_send![class!(NSLocale),localeWithLocaleIdentifier:&*ns("ru_RU")];
+                    let _: () = msg_send![&*fmt,setLocale:locale];
+                    let _: () = msg_send![&*fmt,setDateStyle:3usize];
+                    let date: Obj =
+                        msg_send![class!(NSDate),dateWithTimeIntervalSince1970:end as f64];
+                    format!(
+                        "Активна до {}",
+                        string(msg_send![&*fmt,stringFromDate:date])
+                    )
+                } else {
+                    String::new()
+                };
                 if self.db.session.identity.remote.checked(family, allowed) {
                     self.get(Job::Statistics)
                 }
-                return matches!(self.page, Page::Likes | Page::Identity);
+                return matches!(
+                    self.page,
+                    Page::Likes | Page::Identity | Page::Account | Page::Subscription
+                );
             }
             Job::Statistics if status != 401 => {
                 use crate::identity::Remote;
@@ -789,6 +998,18 @@ impl App {
                 self.db.session.changing_daily.remove(id);
             }
             _ => {}
+        }
+        if job == Job::Register
+            && status == 409
+            && v["code"] == "device_limit"
+            && !self.account.is_empty()
+        {
+            self.connected = false;
+            self.busy = false;
+            self.db.session.access.limited = true;
+            self.notice.clear();
+            self.act(view::Action::Go(Page::Devices));
+            return true;
         }
         let legacy_registration = job == Job::Register && status == 404;
         if !legacy_registration
@@ -860,6 +1081,11 @@ impl App {
                     );
                 } else if let Some(id) = v["user"]["id"].as_str().filter(|s| !s.is_empty()) {
                     self.open(id);
+                    let authorized = v["user"]["is_admin"] == true;
+                    if !authorized && self.db.session.support.admin {
+                        self.db.session.support.reset(false);
+                    }
+                    self.db.session.support.authorized = authorized;
                     self.challenge = None;
                     self.email = v["user"]["email"].as_str().unwrap_or("").into();
                     let mut body =
@@ -877,6 +1103,8 @@ impl App {
                 }
             }
             Job::Register => {
+                let was_limited = self.db.session.access.limited;
+                self.db.session.access.limited = false;
                 if let Some(token) = v["device_token"].as_str() {
                     self.token = token.into();
                     if !network::store(&format!("device:{}", self.account), token) {
@@ -887,6 +1115,16 @@ impl App {
                     self.token.clear()
                 }
                 self.connected = true;
+                self.live.disabled = false;
+                if self.page == Page::Devices {
+                    if was_limited {
+                        self.db.session.access.message = "Это устройство подключено".into();
+                    }
+                    self.refresh_access();
+                }
+                if self.page == Page::Support {
+                    self.help_inbox()
+                }
                 self.sync_artists();
                 for j in [
                     Job::Tracks,
@@ -916,15 +1154,14 @@ impl App {
             }
             Job::Artist(name) => {
                 if let Ok(rows) = tracks() {
-                    let ids = self.db.merge(
-                        rows.into_iter()
-                            .filter(|t| {
-                                crate::collections::performers(&t.artist).iter().any(|a| {
-                                    crate::collections::key(a) == crate::collections::key(&name)
-                                })
+                    let mut ids = self.db.merge(rows);
+                    ids.retain(|id| {
+                        self.db.tracks.get(id).is_some_and(|t| {
+                            crate::collections::performers(&t.artist).iter().any(|a| {
+                                crate::collections::key(a) == crate::collections::key(&name)
                             })
-                            .collect(),
-                    );
+                        })
+                    });
                     if self.page == Page::Artist(name) {
                         let mut seen: HashSet<_> = self.artist_tracks.iter().cloned().collect();
                         self.artist_tracks
@@ -965,8 +1202,18 @@ impl App {
                 }
             }
             Job::CreateSmart => self.get(Job::Smart),
-            Job::Devices => self.db.session.devices = v,
-            Job::Family => self.db.session.family = v,
+            Job::ReadPlayback(_)
+            | Job::Refill(..)
+            | Job::ReadQueue(_)
+            | Job::PublishPlayback(_)
+            | Job::Together(..)
+            | Job::WidgetState
+            | Job::Widget(_)
+            | Job::Renewal
+            | Job::Support(..)
+            | Job::Devices(_)
+            | Job::Family(_)
+            | Job::Manage(..) => unreachable!(),
             Job::Avatar => return self.page == Page::Account || self.page == Page::Home,
             Job::UploadAvatar => {
                 self.notice = "Аватар обновлён".into();
@@ -1000,6 +1247,9 @@ impl App {
             Job::Tracks => {
                 if let Ok(rows) = tracks() {
                     self.db.catalog = self.db.merge(rows);
+                    for track in self.db.tracks.values_mut() {
+                        self.db.session.credits.correct(track)
+                    }
                     if self.page == Page::Search {
                         self.search(&self.plan.results())
                     }
@@ -1164,13 +1414,25 @@ impl App {
                 if settings != self.db.wave_settings {
                     return false;
                 }
-                if let Ok(rows) = tracks() {
+                if let Ok(mut rows) = tracks() {
+                    for t in &mut rows {
+                        t.resolve_credit();
+                        self.db.session.credits.correct(t)
+                    }
                     self.wave = self.db.profile.arrange(
                         &rows,
                         self.db.queue.current().unwrap_or(""),
                         now(),
                     );
                     self.db.merge(rows);
+                    if self.db.settings.clean {
+                        self.wave.retain(|id| {
+                            self.db
+                                .tracks
+                                .get(id)
+                                .is_none_or(|t| t.explicit != Some(true))
+                        })
+                    }
                     if self.wave.is_empty() {
                         self.notice = "Подборка пока пуста".into()
                     } else if self.autoplay_wave {
@@ -1213,18 +1475,27 @@ impl App {
                 }
             }
             Job::Download(id) => {
+                self.db.session.browse.failed_downloads.remove(&id);
                 self.get(Job::Lyrics(id.clone()));
                 if let Ok(meta) = fs::metadata(audio(&self.dir, &id)) {
                     self.db.downloaded(id, meta.len());
                     let left = self.downloading.len() + self.db.session.browse.downloads.len();
-                    self.notice = if left == 0 {
-                        "Сохранено на устройстве".into()
-                    } else {
-                        format!("Осталось загрузить · {left}")
-                    }
+                    self.notice =
+                        if left == 0 && !self.db.session.browse.failed_downloads.is_empty() {
+                            format!(
+                                "Ошибок загрузки · {}. Подробнее в «Офлайн»",
+                                self.db.session.browse.failed_downloads.len()
+                            )
+                        } else if left == 0 {
+                            "Сохранено на устройстве".into()
+                        } else {
+                            format!("Осталось загрузить · {left}")
+                        }
                 }
             }
-            Job::Alternatives(..)
+            Job::Transfer(..)
+            | Job::ShareLink(_)
+            | Job::Alternatives(..)
             | Job::CheckList(..)
             | Job::Replace(_)
             | Job::Effects(..)

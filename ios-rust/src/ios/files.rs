@@ -28,6 +28,8 @@ struct Scan {
 #[derive(Default)]
 pub(super) struct Files {
     picker: Option<Owned>,
+    playlist: bool,
+    ticket: Option<String>,
     pending: Option<Receiver<Outcome>>,
     audit: Option<Receiver<Scan>>,
     cancelled: Arc<AtomicBool>,
@@ -47,7 +49,18 @@ impl App {
         if !current.is_null() {
             return;
         }
-        let types: Obj = msg_send![class!(NSArray),arrayWithObject:&*ns("public.audio")];
+        let ticket = if let Page::Ticket(id) = &self.page {
+            Some(id.clone())
+        } else {
+            None
+        };
+        self.files.playlist = self.page == Page::TransferList;
+        let kind = if ticket.is_some() || self.files.playlist {
+            "public.item"
+        } else {
+            "public.audio"
+        };
+        let types: Obj = msg_send![class!(NSArray),arrayWithObject:&*ns(kind)];
         let raw: Obj = msg_send![class!(UIDocumentPickerViewController), alloc];
         // UIDocumentPickerModeImport = 0. The source remains in the user's provider.
         let picker: Option<Owned> =
@@ -56,7 +69,9 @@ impl App {
             self.notice = "Не удалось открыть «Файлы»".into();
             return;
         };
-        let _: () = msg_send![&*picker,setAllowsMultipleSelection:true];
+        let _: () =
+            msg_send![&*picker,setAllowsMultipleSelection:ticket.is_none() && !self.files.playlist];
+        self.files.ticket = ticket;
         let _: () = msg_send![&*picker,setDelegate:self.delegate];
         let _: () = msg_send![vc,presentViewController:&*picker,animated:true,completion:null_mut::<AnyObject>()];
         self.files.picker = Some(picker)
@@ -167,6 +182,7 @@ pub(super) extern "C" fn cancelled(_: &AnyObject, _: Sel, picker: Obj) {
             .as_ref()
             .is_some_and(|p| Retained::as_ptr(p) == picker)
         {
+            app.files.ticket = None;
             app.files.picker = None
         }
     })
@@ -182,6 +198,7 @@ pub(super) extern "C" fn picked(_: &AnyObject, _: Sel, picker: Obj, urls: Obj) {
             return;
         }
         app.files.picker = None;
+        let ticket = app.files.ticket.take();
         let count: usize = msg_send![urls, count];
         if count == 0 || app.account.is_empty() {
             return;
@@ -193,6 +210,18 @@ pub(super) extern "C" fn picked(_: &AnyObject, _: Sel, picker: Obj, urls: Obj) {
             if file {
                 paths.push(PathBuf::from(string(msg_send![url, path])))
             }
+        }
+        if std::mem::take(&mut app.files.playlist) {
+            if let Some(path) = paths.first() {
+                app.read_list(path)
+            }
+            return;
+        }
+        if let Some(id) = ticket {
+            if let Some(path) = paths.first() {
+                app.stage_document(&id, path)
+            }
+            return;
         }
         app.db.session.imports = Progress {
             total: count,

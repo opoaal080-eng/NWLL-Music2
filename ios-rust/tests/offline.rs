@@ -161,3 +161,83 @@ fn deletion_preserves_queue_index_and_history_for_other_tracks() {
     db.forget_audio("local_b");
     assert_eq!(db.queue.current(), None);
 }
+
+#[test]
+fn preparing_http_200_is_not_audio_and_cannot_replace_the_previous_download() {
+    let dir = Dir::new("waiting");
+    let file = dir.0.join("response");
+    let out = audio(&dir.0, "song");
+    fs::write(&out, b"old").unwrap();
+    for status in ["loading", "pending", "processing", "PREPARING", "queued"] {
+        fs::write(
+            &file,
+            serde_json::json!({"status":status,"retry_after":15}).to_string(),
+        )
+        .unwrap();
+        let err = save_export(&file, &out, None, "test").unwrap_err();
+        assert_eq!(err, ExportError::Preparing(15.));
+        let (code, _, wait) = err.response();
+        assert_eq!(export_retry(code, 0, wait), Some(15.));
+        assert_eq!(export_retry(code, 7, wait), None);
+        assert_eq!(fs::read(&out).unwrap(), b"old");
+    }
+    fs::write(&file, media()).unwrap();
+    save_export(&file, &out, None, "test").unwrap();
+    assert_eq!(fs::read(&out).unwrap(), media());
+}
+#[test]
+fn truncated_and_failed_exports_do_not_destroy_files_or_loop_on_storage_errors() {
+    let dir = Dir::new("truncated");
+    let file = dir.0.join("response");
+    let out = audio(&dir.0, "song");
+    fs::write(&out, b"old").unwrap();
+    let mut bytes = media();
+    fs::write(&file, &bytes).unwrap();
+    assert_eq!(
+        save_export(&file, &out, Some(1234), "test"),
+        Err(ExportError::Incomplete)
+    );
+    bytes.pop();
+    fs::write(&file, bytes).unwrap();
+    assert_eq!(
+        save_export(&file, &out, None, "test"),
+        Err(ExportError::Incomplete)
+    );
+    assert_eq!(fs::read(&out).unwrap(), b"old");
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+    assert_eq!(export_retry(-1016, 2, 0.), Some(20.));
+    assert_eq!(export_retry(-1016, 3, 0.), None);
+    assert_eq!(export_retry(425, 1, 35.), Some(35.));
+    assert_eq!(export_retry(-1009, 6, 0.), Some(60.));
+    assert_eq!(export_retry(-3003, 0, 0.), None);
+    assert_eq!(export_retry(401, 0, 0.), None);
+    fs::write(&file, b"{\"error\":\"unavailable\"}").unwrap();
+    assert_eq!(
+        save_export(&file, &out, None, "test"),
+        Err(ExportError::Rejected)
+    );
+}
+
+#[test]
+fn fragmented_export_must_pass_the_decoder_before_replacing_the_previous_copy() {
+    let dir = Dir::new("fragmented");
+    let file = dir.0.join("response");
+    let out = audio(&dir.0, "long");
+    let mut bytes = media();
+    for _ in 0..2500 {
+        bytes.extend_from_slice(b"\0\0\0\x09moofX\0\0\0\x09mdatY");
+    }
+    fs::write(&file, &bytes).unwrap();
+    fs::write(&out, b"old").unwrap();
+    assert_eq!(
+        save_export_checked(&file, &out, None, "test", |_| false),
+        Err(ExportError::Incomplete)
+    );
+    assert_eq!(fs::read(&out).unwrap(), b"old");
+    let n = save_export_checked(&file, &out, None, "test", |path| {
+        path.is_file() && path != out
+    })
+    .unwrap();
+    assert_eq!(n, bytes.len() as u64);
+    assert_eq!(fs::read(&out).unwrap(), bytes);
+}

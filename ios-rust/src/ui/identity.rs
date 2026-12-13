@@ -1,15 +1,27 @@
 use super::*;
 use crate::identity::{hours, minutes, Remote};
 impl Draw<'_> {
-    fn segments(&mut self, labels: &[&str], selected: usize, action: impl Fn(usize) -> Action) {
+    pub(super) fn segments(
+        &mut self,
+        labels: &[&str],
+        selected: usize,
+        action: impl Fn(usize) -> Action,
+    ) {
         let w = self.w - 40.;
-        self.panel([20., self.y, w, 46.], 23., PANEL, 0xffffff17);
+        self.panel([20., self.y, w, 48.], 24., 0xffffff0e, 0);
         let width = (w - 4.) / labels.len() as f64;
         for (i, &title) in labels.iter().enumerate() {
             let x = 22. + width * i as f64;
-            if i == selected {
-                self.panel([x, self.y + 3., width, 40.], 20., 0xffffff29, 0xffffff18)
-            }
+            self.panel(
+                [x + 2., self.y + 4., width - 4., 40.],
+                20.,
+                if i == selected {
+                    0xffffff26
+                } else {
+                    0xffffff0b
+                },
+                if i == selected { 0xffffff87 } else { 0 },
+            );
             let f = [x, self.y + 1., width, 44.];
             self.center(
                 f,
@@ -20,7 +32,7 @@ impl Draw<'_> {
             );
             self.tap(f, action(i), title)
         }
-        self.y += 58.;
+        self.y += if *self.m.page == Identity { 64. } else { 60. };
     }
     fn stat(&mut self, name: &str, value: String) {
         let w = self.w;
@@ -43,6 +55,7 @@ impl Draw<'_> {
         let db = self.m.db;
         let s = &db.session.identity;
         let w = self.w;
+        self.y += 15.;
         self.segments(
             &["На устройстве", "Аккаунт"],
             s.account as usize,
@@ -76,71 +89,68 @@ impl Draw<'_> {
             2 => s.clock.year,
             _ => 0,
         });
-        let f = [20., self.y, w - 40., 74.];
-        self.panel(f, 18., 0x9762ef30, 0xcab1ff32);
+        let f = [20., self.y, w - 40., 82.];
+        self.panel(f, 18., 0xffffff0e, 0);
         self.symbol(
-            [25., self.y, 48., 74.],
+            [25., self.y, 48., 82.],
             "sparkles.rectangle.stack",
             24.,
             db.theme.accent(),
         );
         self.text(
-            [78., self.y + 13., w - 138., 24.],
+            [78., self.y + 19., w - 138., 24.],
             "Music Identity Stories",
             if w < 360. { 14. } else { 16. },
             0.32,
             WHITE,
         );
         self.text(
-            [78., self.y + 38., w - 138., 20.],
+            [78., self.y + 44., w - 138., 20.],
             "Твои музыкальные итоги",
             13.,
             0.1,
             SOFT,
         );
-        self.symbol([w - 56., self.y, 30., 74.], "chevron.right", 14., SOFT);
+        self.symbol([w - 56., self.y, 30., 82.], "chevron.right", 14., SOFT);
         self.tap(f, Go(Stories(0)), "Music Identity Stories");
-        self.y += 82.;
+        self.y += 79.;
         self.section("Твоя музыка");
-        self.panel([20., self.y, w - 40., 116.], 18., PANEL, 0xffffff15);
-        for (i, (icon, title, value)) in [
-            ("clock", "Время", hours(stats.seconds)),
-            ("play.fill", "Прослушивания", stats.plays.to_string()),
-            ("music.note", "Разные треки", stats.tracks.len().to_string()),
+        self.panel([20., self.y, w - 40., 116.], 18., 0xffffff0e, 0);
+        for (i, (title, value)) in [
+            ("Время", hours(stats.seconds)),
+            ("Прослушивания", stats.plays.to_string()),
+            ("Разные треки", stats.tracks.len().to_string()),
         ]
         .into_iter()
         .enumerate()
         {
-            let y = self.y + i as f64 * 38.;
-            self.symbol([26., y, 34., 38.], icon, 15., SOFT);
-            self.text([63., y, w - 178., 38.], title, 15., 0.16, WHITE);
-            self.center([w - 115., y, 90., 38.], value, 15., 0.3, WHITE)
+            let y = self.y + 8. + i as f64 * 32.;
+            self.text([34., y, w - 140., 32.], title, 17., 0., WHITE);
+            self.node([w - 110., y, 76., 32.], Item::Value(value, 17., WHITE))
         }
-        self.y += 125.;
+        self.y += 112.;
         self.section(if w < 360. {
             "Активность за 7 дней"
         } else {
             "Активность за последние 7 дней"
         });
-        self.panel([20., self.y, w - 40., 226.], 18., PANEL, 0xffffff15);
+        self.panel([20., self.y, w - 40., 243.], 18., 0xffffff0e, 0);
         self.y += 8.;
         for (i, &seconds) in stats.week.iter().enumerate() {
-            let day = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"][(s.clock.first_weekday + i) % 7];
-            self.text([35., self.y, 30., 30.], day, 14., 0.24, SOFT);
-            let f = [68., self.y + 12., w - 182., 6.];
-            self.panel(f, 3., GLASS, 0);
-            let width = f[2] * (seconds / 3600.).clamp(0., 1.);
+            let day = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][(s.clock.first_weekday + i) % 7];
+            self.text([35., self.y, 30., 30.], day, 16., 0., WHITE);
+            let f = [84., self.y + 14., w - 174., 4.];
+            self.panel(f, 2., 0xffffff27, 0);
+            let width =
+                f[2] * (seconds / stats.week.iter().copied().fold(1., f64::max)).clamp(0., 1.);
             if width > 0. {
-                self.panel([f[0], f[1], width.max(4.), 6.], 3., db.theme.accent(), 0)
+                self.panel([f[0], f[1], width.max(4.), 4.], 2., db.theme.accent(), 0)
             }
-            self.center(
-                [w - 109., self.y, 83., 30.],
-                minutes(seconds),
-                13.,
-                0.15,
-                SOFT,
+            self.node(
+                [w - 86., self.y, 54., 30.],
+                Item::Value(minutes(seconds), 12., WHITE),
             );
-            self.y += 30.;
+            self.y += 32.;
         }
         self.y += 18.;
         self.section("Любимые исполнители");
@@ -314,7 +324,7 @@ impl Draw<'_> {
                 if active { WHITE } else { DIM },
             );
             self.tap(f, SelectCards(selected ^ (1 << i)), card.title);
-            self.y += 82.;
+            self.y += 79.;
         }
         self.y += 8.;
         if selected != 0 {

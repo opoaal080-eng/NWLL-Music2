@@ -77,7 +77,15 @@ impl Library {
         targets
     }
     pub fn playlist_snapshot(&mut self, id: &str, rows: Vec<Track>, version: u64) -> Vec<String> {
-        let mut ids = self.merge(rows);
+        let ids = self.merge(rows);
+        self.store_playlist(id, ids, version)
+    }
+    pub(crate) fn store_playlist(
+        &mut self,
+        id: &str,
+        mut ids: Vec<String>,
+        version: u64,
+    ) -> Vec<String> {
         if version >= 2 {
             self.preferred.lists.remove(id);
         } else if let Some(order) = self.preferred.lists.get_mut(id) {

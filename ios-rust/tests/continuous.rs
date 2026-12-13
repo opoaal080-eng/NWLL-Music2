@@ -1,0 +1,162 @@
+use nightwell_ios::{
+    library::{Library, Track},
+    preferences::{gain, match_list, room_code, widget_code, Slider},
+    ui::*,
+};
+
+use std::collections::HashSet;
+#[test]
+fn all_track_views_reach_the_last_song_with_a_bounded_number_of_views() {
+    let mut db = Library::default();
+    let ids = db.merge(
+        (0..2001)
+            .map(|i| Track {
+                id: i.to_string(),
+                artist: "Артист".into(),
+                title: format!("Трек {i}"),
+                ..Default::default()
+            })
+            .collect(),
+    );
+    db.queue.start(&ids, 5, false);
+    db.settings.depth = true;
+    db.session.services.file_name = "import.csv".into();
+    db.session.services.imported = ids.clone();
+    assert_eq!(
+        nightwell_ios::browse::project(&db, &Page::History, &ids, true, 0),
+        ids
+    );
+    for page in [
+        Page::Likes,
+        Page::Downloads,
+        Page::List("p".into()),
+        Page::Artist("Артист".into()),
+        Page::History,
+        Page::Selection("d".into()),
+        Page::Rule("s".into()),
+        Page::Search,
+        Page::Catalog,
+        Page::Queue,
+        Page::TransferList,
+    ] {
+        for mode in 0..if page.collection() { 3 } else { 1 } {
+            db.settings.cards = mode > 0;
+            db.session.browse.actions.selected = (mode == 2).then(HashSet::new);
+            let model = Model {
+                db: &db,
+                page: &page,
+                ids: &ids,
+                offset: 0,
+                query: "Артист",
+                playing: false,
+                signed_in: true,
+                email: "",
+                challenge: false,
+                busy: false,
+                connected: true,
+                notice: "",
+                wave_loading: false,
+                minutes: None,
+                downloading: &HashSet::new(),
+            };
+            let screen = scene(&model, 393., 852., 63., 34.);
+            let (f, rows) = screen
+                .content
+                .iter()
+                .find_map(|(f, n)| {
+                    if let Item::Rows(rows) = n {
+                        Some((*f, *rows))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| panic!("{page:?}"));
+            assert_eq!(rows.end, ids.len());
+            assert_eq!(rows.first, if page == Page::Queue { 6 } else { 0 });
+            assert_eq!(
+                screen.content.iter().any(|(_, n)| matches!(n, Item::Deck)),
+                page == Page::Queue
+            );
+            assert_eq!(rows.columns, if mode == 1 { 2 } else { 1 });
+            assert_eq!(rows.height(), f[3]);
+            assert!(screen.height >= f[1] + f[3]);
+            for i in rows.first..rows.end {
+                let y = ((i - rows.first) / rows.columns) as f64 * rows.stride;
+                let visible = rows.window(y, 500.);
+                assert!(visible.contains(&i));
+                assert_eq!((visible.start - rows.first) % rows.columns, 0);
+                assert!(visible.len() < 55)
+            }
+            let last = rows.window(f[3] - 500., 500.);
+            assert_eq!(last.end, ids.len());
+            let painted = rows.paint(&model, f, last);
+            assert!(
+                painted.iter().any(|(frame, n)| {
+                    let correct = if mode == 2 {
+                        matches!(n,Item::Tap(Action::ToggleTrack(id),_) if id=="2000")
+                    } else {
+                        matches!(n, Item::Tap(Action::Play(2000), _))
+                    };
+                    correct
+                        && frame[1] >= f[1] + f[3] - rows.stride
+                        && frame[1] + frame[3] <= f[1] + f[3]
+                }),
+                "{page:?} mode {mode}"
+            );
+        }
+    }
+}
+#[test]
+fn player_settings_are_limited_and_persisted() {
+    let mut db = Library::default();
+    for (slider, val) in [
+        (Slider::Level, 125.),
+        (Slider::Buffer, 2.),
+        (Slider::Band(0), -10.),
+        (Slider::Fade, 5.4),
+    ] {
+        slider.set(&mut db.settings, val);
+        slider.set(&mut db.settings, f32::NAN);
+    }
+    let restored: Library = serde_json::from_slice(&serde_json::to_vec(&db).unwrap()).unwrap();
+    let s = &restored.settings;
+    assert_eq!((s.leveling, s.buffer, s.bands[0], s.fade), (100, 8, -6, 5));
+    assert_eq!(Slider::Buffer.label(s), "8 с");
+    assert_eq!(gain(0.8, 0), 1.);
+    assert_eq!(gain(0.01, 100), 1.);
+    assert_eq!(gain(0.8, 100), 0.48);
+}
+#[test]
+fn service_inputs_are_validated_and_ambiguous_titles_are_skipped() {
+    assert_eq!(
+        widget_code("ab12-1234-ef56-1234").as_deref(),
+        Some("AB121234EF561234")
+    );
+    assert_eq!(widget_code("bad"), None);
+    let code = "012345678901234567890123";
+    assert_eq!(
+        room_code(&format!("nightwell://together/{code}")).as_deref(),
+        Some(code)
+    );
+    assert_eq!(
+        room_code(&format!("https://example.com/?together={code}")),
+        None
+    );
+    let mut db = Library::default();
+    db.merge(
+        ["A", "B", "B"]
+            .iter()
+            .enumerate()
+            .map(|(i, title)| Track {
+                id: i.to_string(),
+                artist: "Луна".into(),
+                title: title.to_string(),
+                ..Default::default()
+            })
+            .collect(),
+    );
+    assert_eq!(
+        match_list(&db, "Artist,Title\nЛуна,A\nлуна — a\nЛуна,B"),
+        (vec!["0".into()], 1)
+    );
+}

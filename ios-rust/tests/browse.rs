@@ -176,7 +176,7 @@ fn search_hints_are_deduplicated_and_history_has_no_pending_session_data() {
     let mut db = library();
     let (hints, people) = suggestions(&db, &db.catalog, "Лу");
     assert_eq!(people, ["Луна"]);
-    assert_eq!(hints, ["Луна — Рассвет.mp3", "Луна"]);
+    assert_eq!(hints, ["Луна — Рассвет", "Луна"]);
     assert!(suggestions(&db, &db.catalog, "л").0.is_empty());
     db.browse.remember("Кино");
     db.browse.remember("Луна");

@@ -18,12 +18,13 @@ impl App {
                 .smart_tracks
                 .get(id)
                 .map_or(&[], Vec::as_slice),
+            Page::TransferList => &self.db.session.services.imported,
             Page::Library => &self.db.likes,
             Page::Catalog => &self.db.catalog,
             Page::History => &self.db.history,
             Page::Artist(_) => &self.artist_tracks,
             Page::Likes => &self.db.likes,
-            Page::Search if self.query.is_empty() => &self.db.catalog,
+            Page::Search if crate::search::blank(&self.query) => &[],
             Page::Search => &self.results,
             Page::Wave => &self.wave,
             Page::Downloads => &self.db.downloads,
@@ -61,7 +62,7 @@ impl App {
             self.share_item(url)
         }
     }
-    unsafe fn share_item(&self, item: Obj) {
+    pub(super) unsafe fn share_item(&self, item: Obj) {
         let items: Obj = msg_send![class!(NSArray),arrayWithObject:item];
         self.share_items(items)
     }
@@ -99,7 +100,7 @@ impl App {
         self.delayed
             .retain(|(_, req, _)| !matches!(req.job, Job::Provider { .. }));
         self.plan = crate::search::Plan::new(&self.query);
-        if self.query.is_empty() {
+        if crate::search::blank(&self.query) {
             self.results.clear();
             return;
         }
@@ -126,6 +127,31 @@ impl App {
     }
     pub(super) unsafe fn act(&mut self, action: Action) {
         self.notice.clear();
+        let actions = &mut self.db.session.browse.actions;
+        if let Some(t) = &actions.transfer {
+            if matches!(&action,Change(list,..)|ConfirmDelete(list) if t.step.dest()==Some(list.as_str()))
+                || matches!(action, ConfirmRecording)
+            {
+                self.notice = "Дождись завершения добавления треков".into();
+                return;
+            }
+        }
+        if matches!(
+            action,
+            Back | Go(_) | ShareCollection | ListAction(_, crate::browse::ListTask::Share)
+        ) {
+            actions.share = None;
+        }
+        if matches!(action, Back | Go(_)) {
+            actions.selected = None;
+            actions.report = None;
+            if self.page == Page::Queue {
+                actions.editing_queue = false
+            }
+            if matches!(self.page, Page::SaveQueue | Page::ClearQueue) {
+                actions.queue_snapshot.clear()
+            }
+        }
         if let Some(c) = &self.db.session.replacement.pending {
             use crate::replacement::Target;
             if match (&action, &c.target) {
@@ -138,11 +164,39 @@ impl App {
             }
         }
         self.db.session.browse.task = None;
-        if matches!(action, Toggle | Play(_) | Prev | Next | PlayOne(_)) {
+        if matches!(
+            action,
+            Toggle | Play(_) | Prev | Next | PlayOne(_) | PlaySelected(_) | ShuffleAll
+        ) {
             self.autoplay_wave = false;
             self.db.session.browse.rhythm = None;
         }
+        if matches!(
+            action,
+            Repeat
+                | Shuffle
+                | Insert(..)
+                | Remove(..)
+                | MoveNext(..)
+                | ConfirmQueueClear
+                | SetCount(_)
+        ) {
+            self.live.changed();
+        }
         match action {
+            Help(c) => self.help_action(c),
+            RefreshAccess => {
+                if self.page == Page::Devices && !self.db.session.access.busy() && !self.busy {
+                    self.db.session.access.dismiss();
+                    if self.connected || self.db.session.access.limited {
+                        self.refresh_access()
+                    } else {
+                        self.act(Refresh)
+                    }
+                }
+            }
+            AccessChange(change) => self.access_action(change),
+            ShareInvitation => self.share_invite(),
             IdentitySource(account) => {
                 use crate::identity::Remote;
                 let state = &mut self.db.session.identity;
@@ -283,23 +337,29 @@ impl App {
                 use crate::ui::Setting::*;
                 let s = &mut self.db.settings;
                 match setting {
-                    Tabs => s.tabs_above = !s.tabs_above,
+                    Clean => s.clean ^= true,
+                    Depth => s.depth ^= true,
+                    Seamless => s.seamless ^= true,
                     Cards => s.cards = !s.cards,
                     HomeLyrics => s.hide_home = !s.hide_home,
                     InlineLyrics => s.hide_inline = !s.hide_inline,
                     Kinetic => s.static_text = !s.static_text,
                     AutoDownload => s.auto_download = !s.auto_download,
-                    CoverStyle => s.immersive = !s.immersive,
-                    Buffer => {
-                        s.buffer = match s.buffer {
-                            0 => 4,
-                            4 => 8,
-                            8 => 12,
-                            _ => 0,
-                        }
-                    }
                 }
             }
+            ChooseCover(value) => self.db.settings.immersive = value,
+            Navigation(value) => self.db.settings.menu_navigation = value,
+            ImportList => {
+                self.db.session.services.import_name = self.input(0);
+                self.pick_files()
+            }
+            GlobalSound => {
+                self.configure_sound();
+                self.act(Back)
+            }
+            InviteRoom | RoomCommand(_) | ManagePremium | WidgetClaim | WidgetRevoke
+            | WidgetRefresh | PremiumRefresh | Room(_) | SendToRoom | LeaveRoom
+            | SaveListImport => self.service_action(action),
             HideArtist(name) => {
                 let key = crate::library::normalized(&name);
                 if !self.db.profile.hidden_artists.insert(key.clone()) {
@@ -324,11 +384,32 @@ impl App {
             }
             SetSwipe(choice) => {
                 self.db.swipe_up = choice;
-                self.act(Back);
+                if self.page == Page::Swipes {
+                    self.act(Back)
+                }
             }
             Share(id) => self.share(&id),
             ThemeChoice(choice) => self.db.theme = choice,
             Back => {
+                if self.db.session.support.writing()
+                    && matches!(self.page, Page::Compose | Page::Ticket(_))
+                {
+                    return;
+                }
+                self.capture_help();
+                if matches!(self.page, Page::Support | Page::Ticket(_)) {
+                    self.support_file = None;
+                    self.photo_picker = None;
+                }
+                if self.page == Page::Support {
+                    self.db.session.support.reset(false)
+                }
+                if matches!(self.page, Page::Ticket(_) | Page::Compose) {
+                    self.help_inbox();
+                }
+                if self.page == Page::Devices {
+                    self.db.session.access.dismiss();
+                }
                 if matches!(self.page, Page::Replacement(_)) {
                     let s = &mut self.db.session.replacement;
                     s.worker = None;
@@ -512,6 +593,23 @@ impl App {
                 }
             }
             Go(page) => {
+                if self.page == Page::Support {
+                    if page == Page::Compose && self.db.session.support.admin {
+                        return;
+                    }
+                    if matches!(page, Page::Ticket(_) | Page::Compose) {
+                        self.db.session.support.clear_ticket();
+                        self.positions.retain(|(p, _), _| p != &page);
+                    }
+                }
+                if matches!(page, Page::SaveQueue | Page::ClearQueue) {
+                    if self.page != Page::Queue {
+                        return;
+                    }
+                    self.db.session.browse.actions.queue_snapshot =
+                        self.db.queue.from_current().to_vec();
+                    self.positions.retain(|(p, _), _| p != &page);
+                }
                 if let Page::Sound(id) | Page::Moments(id) = &page {
                     let duration = if self.db.queue.current() == Some(id) {
                         self.duration()
@@ -543,6 +641,9 @@ impl App {
                 if matches!(page, Page::Lyrics(_)) {
                     self.lyric_query.clear();
                 }
+                if page == Page::Search && !self.query.is_empty() {
+                    self.lookup(String::new());
+                }
                 if matches!(page, Page::Home | Page::Search | Page::Library) {
                     self.stack.clear();
                 } else if self.page != page {
@@ -552,6 +653,9 @@ impl App {
                     self.stack.push((self.page.clone(), self.offset));
                 }
                 self.offset = 0;
+                if page == Page::Devices && (self.connected || self.db.session.access.limited) {
+                    self.refresh_access()
+                }
                 if self.connected {
                     match &page {
                         Page::Likes => {
@@ -561,11 +665,17 @@ impl App {
                         Page::Artists => self.sync_artists(),
                         Page::Artist(name) => self.get(Job::Artist(name.clone())),
                         Page::Daily => self.act(RefreshDaily),
-                        Page::Account => self.get(Job::Profile),
-                        Page::Devices => {
-                            self.get(Job::Devices);
-                            self.get(Job::Family)
+                        Page::Account => {
+                            self.get(Job::Profile);
+                            self.get(Job::Premium);
+                            self.get(Job::Access)
                         }
+                        Page::Subscription => self.service_action(PremiumRefresh),
+                        Page::Support => self.help_inbox(),
+                        Page::Ticket(id) => self.help_request(crate::support::Task::Open(
+                            self.db.session.support.admin,
+                            id.clone(),
+                        )),
                         Page::Smart => self.get(Job::Smart),
                         Page::Rule(id) => self.get(Job::SmartTracks(id.clone())),
                         Page::Lists => self.get(Job::Lists),
@@ -577,7 +687,7 @@ impl App {
 
                 self.page = page;
             }
-            More(i) => self.offset = i,
+
             Refresh => {
                 if !self.busy {
                     self.busy = true;
@@ -612,6 +722,8 @@ impl App {
             }
             Cancel => self.challenge = None,
             Logout => {
+                self.live.reset();
+                self.live.disabled = true;
                 self.busy = true;
                 self.send(Job::Logout, json!({}))
             }
@@ -643,7 +755,22 @@ impl App {
                 self.reset_collection()
             }
             Pin(id) => self.db.browse.toggle_pin(id),
-            CollectionMenu(_) | SortMenu => return,
+            CollectionMenu(_) | SortMenu | SelectedMenu | QueueMenu => return,
+            SelectTracks | ToggleTrack(_) | ToggleVisible | PlaySelected(_) | DownloadSelected
+            | AddSelected(_) => self.selected_action(action),
+            EditQueue if self.page == Page::Queue => {
+                self.db.session.browse.actions.editing_queue ^= true
+            }
+            EditQueue => return,
+            ConfirmQueueSave => self.confirm_queue(true),
+            ConfirmQueueClear => self.confirm_queue(false),
+            MoveNext(i, id) => {
+                if self.page == Page::Queue && self.db.queue.promote(i, &id) {
+                    self.reset_collection();
+                    self.notice = "Трек будет следующим".into()
+                }
+            }
+            ShareHosted(id) => self.hosted_share(id),
             Sort(order) => {
                 let prefs = &mut self.db.browse;
                 let state = &self.db.session.browse;
@@ -786,7 +913,14 @@ impl App {
                     .into()
                 }
             }
-            Remove(i) => self.db.queue.remove(i),
+            Remove(i, id) => {
+                if self.page == Page::Queue
+                    && self.db.session.browse.actions.editing_queue
+                    && self.db.queue.ids.get(i) == Some(&id)
+                {
+                    self.db.queue.remove(i)
+                }
+            }
             Like(id) => {
                 if self.connected && self.db.pending.contains_key(&id) {
                     self.notice = "Изменение ещё сохраняется".into();
@@ -799,6 +933,15 @@ impl App {
                 }
             }
             PickFiles => self.pick_files(),
+            RetryDownloads => self.enqueue_downloads(
+                self.db
+                    .session
+                    .browse
+                    .failed_downloads
+                    .keys()
+                    .cloned()
+                    .collect(),
+            ),
             RepairDownloads => self.enqueue_downloads(self.db.repairable()),
             ConfirmImportRemoval(id) => {
                 if !local(&id) || self.page != Page::RemoveImport(id.clone()) {
@@ -920,23 +1063,9 @@ impl App {
                 .chain(extra),
         )
     }
-    unsafe fn share_tracks(&mut self, playlist: Option<&str>, ids: &[String]) {
-        let title = if let Some(id) = playlist {
-            self.db
-                .lists
-                .iter()
-                .find(|p| p.id == id)
-                .map_or("Плейлист", |p| &p.name)
-        } else {
-            "Избранное"
-        };
-        let mut lines = vec![format!("{title} · Nightwell Music")];
-        for id in ids {
-            let (title, artist) = crate::ui::track_names(&self.db, id);
-            lines.push(format!("{artist} — {title}"))
-        }
-        if lines.len() > 1 {
-            self.share_item(&*ns(&lines.join("\n")) as *const _ as Obj)
+    pub(super) unsafe fn share_tracks(&mut self, playlist: Option<&str>, ids: &[String]) {
+        if let Some(text) = crate::batch::text_export(&self.db, playlist, ids) {
+            self.share_item(&*ns(&text) as *const _ as Obj)
         } else {
             self.notice = "В списке нет треков".into()
         }
@@ -1007,6 +1136,14 @@ impl App {
         true
     }
     unsafe fn play_mix(&mut self, seeds: Vec<String>, single: bool, mut ids: Vec<String>) {
+        if self.db.settings.clean {
+            ids.retain(|id| {
+                self.db
+                    .tracks
+                    .get(id)
+                    .is_none_or(|t| t.explicit != Some(true))
+            })
+        }
         if ids.is_empty() {
             self.notice = "Не нашлось похожих треков".into();
             return;

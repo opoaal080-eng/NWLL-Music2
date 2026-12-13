@@ -166,3 +166,158 @@ pub fn similar<'a>(
         .map(|(_, s)| s.clone())
         .collect()
 }
+
+/// Only the owner of the playing queue refills it. A queue generation survives
+/// skips but changes when a playlist, a new mix or a remote queue replaces it.
+#[derive(Default)]
+pub struct Refill {
+    generation: u64,
+    request: Option<Settings>,
+    retry_at: u64,
+    failures: u8,
+    pub waiting: bool,
+}
+impl Refill {
+    fn align(&mut self, db: &Library) {
+        if self.generation != db.queue.generation {
+            *self = Self {
+                generation: db.queue.generation,
+                ..Default::default()
+            }
+        }
+    }
+    pub fn wait(&mut self, db: &Library) {
+        self.align(db);
+        self.waiting = true;
+        self.failures = 0;
+        self.retry_at = 0;
+    }
+    pub fn request(&mut self, db: &Library, now: u64) -> Option<(u64, String)> {
+        self.align(db);
+        let q = &db.queue;
+        if !q.wave
+            || q.current().is_none()
+            || self.request.is_some()
+            || now < self.retry_at
+            || q.ids.len() - q.index - 1 > 16
+        {
+            return None;
+        }
+        self.request = Some(db.wave_settings.clone());
+        let mut seen = HashSet::new();
+        let exclude = q
+            .ids
+            .iter()
+            .rev()
+            .chain(db.history.iter().take(60))
+            .chain(db.profile.hidden.iter().take(70))
+            .filter(|s| valid_id(s) && seen.insert(*s))
+            .take(200)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(",");
+        let artists = seed_artists(
+            db,
+            &q.ids
+                .iter()
+                .rev()
+                .filter(|id| valid_id(id))
+                .take(30)
+                .cloned()
+                .collect::<Vec<_>>(),
+        )
+        .join(",");
+        Some((
+            self.generation,
+            format!(
+                "{}&exclude={}&artists={}",
+                db.wave_settings.query(),
+                crate::api::encode(&exclude),
+                crate::api::encode(&artists)
+            ),
+        ))
+    }
+    pub fn receive(
+        &mut self,
+        db: &mut Library,
+        generation: u64,
+        tracks: Vec<Track>,
+        now: u64,
+    ) -> RefillResult {
+        self.align(db);
+        if self.generation != generation
+            || self.request.take().as_ref() != Some(&db.wave_settings)
+            || !db.queue.wave
+            || db.queue.current().is_none()
+        {
+            return RefillResult::Ignore;
+        }
+        let q = &db.queue;
+        let existing: HashSet<_> = q.ids.iter().chain(db.history.iter().take(60)).collect();
+        let recording = |t: &Track| (normalized(&t.artist), normalized(&t.title));
+        let recordings: HashSet<_> = q
+            .ids
+            .iter()
+            .filter_map(|id| db.tracks.get(id))
+            .map(recording)
+            .collect();
+        let fresh = tracks
+            .into_iter()
+            .map(|mut t| {
+                t.resolve_credit();
+                db.session.credits.correct(&mut t);
+                t
+            })
+            .filter(|t| {
+                valid_id(&t.id)
+                    && !existing.contains(&t.id)
+                    && !db.profile.blocked(&t.id, now)
+                    && !(db.settings.clean && t.explicit == Some(true))
+                    && !recordings.contains(&recording(t))
+            })
+            .take(200)
+            .collect::<Vec<_>>();
+        let mut ids = db
+            .profile
+            .arrange(&fresh, q.current().unwrap_or_default(), now);
+        ids.truncate(20);
+        if ids.is_empty() {
+            self.failures = self.failures.saturating_add(1);
+            self.retry_at = now + if self.waiting { 1 } else { 8 };
+            if self.waiting && self.failures >= 4 {
+                self.waiting = false;
+                return RefillResult::Exhausted;
+            }
+            return RefillResult::Ignore;
+        }
+        db.merge(fresh);
+        db.queue.ids.extend(ids);
+        self.failures = 0;
+        self.retry_at = now
+            + if db.queue.ids.len() - db.queue.index - 1 < 8 {
+                2
+            } else {
+                30
+            };
+        if std::mem::take(&mut self.waiting) {
+            RefillResult::Continue
+        } else {
+            RefillResult::Added
+        }
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum RefillResult {
+    Ignore,
+    Added,
+    Continue,
+    Exhausted,
+}
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && !crate::offline::local(id)
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}

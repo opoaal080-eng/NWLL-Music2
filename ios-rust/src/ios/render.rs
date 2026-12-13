@@ -3,6 +3,9 @@
 //! small controls and artwork slots, never the entire scroll hierarchy.
 use super::*;
 mod menu;
+mod rows;
+mod surface;
+pub(super) use rows::scrolled;
 mod motion;
 mod stories;
 mod words;
@@ -20,6 +23,8 @@ extern "C" {}
 extern "C" {}
 #[derive(Default)]
 pub(super) struct Controls {
+    deck: Obj,
+    adjustments: Vec<(crate::preferences::Slider, Obj, Obj)>,
     parameters: Vec<(crate::personal::Parameter, Obj, Obj)>,
     fragment: Obj,
     elapsed: Obj,
@@ -33,6 +38,7 @@ pub(super) struct Controls {
     lines: words::Lines,
     carousel: motion::Carousel,
     results: Option<Results>,
+    rows: Option<rows::Window>,
 }
 struct Results {
     body: Owned,
@@ -92,14 +98,7 @@ unsafe fn symbol(parent: Obj, f: Frame, name: &str, size: f64, tint: u32) -> Obj
     v
 }
 unsafe fn rounded(size: f64, weight: f64) -> Obj {
-    let base: Obj = msg_send![class!(UIFont),systemFontOfSize:size,weight:weight];
-    let descriptor: Obj = msg_send![base, fontDescriptor];
-    let design: Obj =
-        msg_send![descriptor,fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
-    if design.is_null() {
-        return base;
-    }
-    msg_send![class!(UIFont),fontWithDescriptor:design,size:size]
+    msg_send![class!(UIFont),systemFontOfSize:size,weight:weight]
 }
 unsafe fn label(parent: Obj, f: Frame, size: f64, weight: f64, c: u32, alignment: isize) -> Obj {
     let v = add(parent, msg_send![class!(UILabel), new], f);
@@ -114,7 +113,6 @@ unsafe fn label(parent: Obj, f: Frame, size: f64, weight: f64, c: u32, alignment
 }
 #[link(name = "UIKit", kind = "framework")]
 extern "C" {
-    static UIFontDescriptorSystemDesignRounded: *const NSString;
     static NSForegroundColorAttributeName: *const NSString;
     static NSFontAttributeName: *const NSString;
     fn UIAccessibilityIsReduceMotionEnabled() -> Bool;
@@ -191,11 +189,29 @@ unsafe fn gesture(v: Obj, delegate: Obj, direction: usize) {
     }
     let _: () = msg_send![v,addGestureRecognizer:&*gesture];
 }
+unsafe fn long_press(b: Obj, delegate: Obj) {
+    let raw: Obj = msg_send![class!(UILongPressGestureRecognizer), alloc];
+    let hold: Owned =
+        Retained::from_raw(msg_send![raw,initWithTarget:delegate,action:sel!(hold:)]).unwrap();
+    let _: () = msg_send![&*hold,setMinimumPressDuration:0.38f64];
+    let _: () = msg_send![b,addGestureRecognizer:&*hold];
+}
 pub(super) extern "C" fn hold(_: &AnyObject, _: Sel, g: Obj) {
     unsafe {
         let state: isize = msg_send![g, state];
         if state == 1 {
             with_app(|a| {
+                if a.page == Page::Queue {
+                    let v: Obj = msg_send![g, view];
+                    let tag: usize = msg_send![v, tag];
+                    if let Some(Action::Play(i)) = a.buttons.get(tag).cloned() {
+                        if let Some(id) = a.db.queue.ids.get(i).cloned() {
+                            a.act(Action::MoveNext(i, id));
+                            a.draw()
+                        }
+                        return;
+                    }
+                }
                 if a.page.is_player() || a.page == Page::Queue {
                     let Some(id) = a.db.queue.current() else {
                         return;
@@ -227,6 +243,34 @@ pub(super) extern "C" fn swipe(_: &AnyObject, _: Sel, g: Obj) {
             msg_send![g, direction]
         };
         with_app(|a| {
+            if a.page == Page::Queue
+                && a.controls.deck == msg_send![g, view]
+                && matches!(direction, 1 | 2)
+            {
+                let q = &a.db.queue;
+                let i = if direction == 2 {
+                    q.index + 2
+                } else {
+                    (q.index + 3).min(q.ids.len().saturating_sub(1))
+                };
+                if let Some(id) = q.ids.get(i).cloned() {
+                    a.act(Action::MoveNext(i, id));
+                    a.draw();
+                    if !UIAccessibilityIsReduceMotionEnabled().as_bool()
+                        && !a.controls.deck.is_null()
+                    {
+                        animation(
+                            layer(a.controls.deck),
+                            "transform.translation.x",
+                            if direction == 2 { 36. } else { -36. },
+                            0.,
+                            0.22,
+                            false,
+                        )
+                    }
+                }
+                return;
+            }
             if let Page::Stories(i) = a.page {
                 let next = match direction {
                     1 if i > 0 => i - 1,
@@ -273,6 +317,14 @@ pub(super) extern "C" fn parameter(_: &AnyObject, _: Sel, v: Obj) {
     with_app(|a| unsafe {
         if matches!(a.page, Page::Moments(_)) && a.inputs.first() == Some(&v) {
             a.db.session.editor.name = a.input(0);
+            return;
+        }
+        if let Some(&(key, _, text)) = a.controls.adjustments.iter().find(|row| row.1 == v) {
+            let x: f32 = msg_send![v, value];
+            key.set(&mut a.db.settings, x);
+            let _: () = msg_send![v,setValue:key.read(&a.db.settings)];
+            let _: () = msg_send![text,setText:&*ns(&key.label(&a.db.settings))];
+            a.dirty = true;
             return;
         }
         let Some(&(key, ..)) = a.controls.parameters.iter().find(|row| row.1 == v) else {
@@ -346,7 +398,53 @@ impl App {
         let theme = self.db.theme;
         let scenic =
             theme == Theme::Vice && matches!(self.page, Page::Home | Page::Search | Page::Library);
-        if scenic {
+        let main = matches!(self.page, Page::Home | Page::Search | Page::Library);
+        let profile = matches!(
+            self.page,
+            Page::Account
+                | Page::Devices
+                | Page::Identity
+                | Page::Widgets
+                | Page::Features
+                | Page::Equalizer
+        );
+        if theme == Theme::Standard && main {
+            let home = self.page == Page::Home;
+            surface::gradient(
+                parent,
+                f,
+                if home {
+                    &[0x091329ff, 0x040d21ff, 0x010919ff]
+                } else {
+                    &[0x08142bff, 0x060609ff, 0x000000ff]
+                },
+                false,
+            );
+            glow(
+                parent,
+                [-0.65 * w, -0.36 * h, w * 2.7, h * 0.72],
+                0x002f8b86,
+                9.,
+            );
+            if home {
+                glow(parent, [-w, 0.28 * h, w * 2., 0.64 * h], 0x00298165, 13.);
+                glow(
+                    parent,
+                    [0.3 * w, 0.18 * h, w * 1.6, h * 0.56],
+                    0x00267750,
+                    9.,
+                )
+            }
+        } else if theme == Theme::Standard && profile {
+            surface::gradient(parent, f, &[0x292929ff, 0x070707ff, 0x000000ff], true);
+            glow(parent, [-w, -h * 0.3, w * 2.2, h * 0.8], 0xffffff10, 0.);
+            glow(
+                parent,
+                [w * 0.1, h * 0.63, w * 1.6, h * 0.67],
+                0xffffff13,
+                0.,
+            );
+        } else if scenic {
             let sky = add(parent, msg_send![class!(UIImageView), new], f);
             let image: Obj = msg_send![class!(UIImage),imageNamed:&*ns("ViceSunset")];
             let _: () = msg_send![sky,setImage:image];
@@ -396,7 +494,9 @@ impl App {
         } else {
             glow(parent, [-0.4 * w, -0.6 * h, w * 1.6, h], 0x41345377, 0.)
         }
-        if let Some(id) = current.filter(|_| theme == Theme::Standard || self.page.is_player()) {
+        if let Some(id) = current
+            .filter(|_| !main && !profile && (theme == Theme::Standard || self.page.is_player()))
+        {
             let v = add(parent, msg_send![class!(UIImageView), new], f);
             let _: () = msg_send![v,setContentMode:2isize];
             let _: () = msg_send![v,setClipsToBounds:true];
@@ -443,12 +543,13 @@ impl App {
         }
     }
     unsafe fn ring(&mut self, parent: Obj, f: Frame) {
-        panel(parent, f, f[2] / 2., 0, 0xffffff48);
+        let ring = panel(parent, f, f[2] / 2., 0x00000027, 0xffffff38);
+        let _: () = msg_send![layer(ring),setBorderWidth:2.2f64];
         let l: Obj = msg_send![class!(CAShapeLayer), layer];
         let path: Obj = msg_send![class!(UIBezierPath),bezierPathWithArcCenter:NSPoint::new(f[0]+f[2]/2.,f[1]+f[3]/2.),radius:f[2]/2.-0.8,startAngle:-std::f64::consts::FRAC_PI_2,endAngle:3.*std::f64::consts::FRAC_PI_2,clockwise:true];
         let p: *const std::ffi::c_void = msg_send![path, CGPath];
         let _: () = msg_send![l,setPath:p];
-        let _: () = msg_send![l,setLineWidth:2f64];
+        let _: () = msg_send![l,setLineWidth:2.7f64];
         let _: () = msg_send![l,setStrokeColor:cg(self.db.theme.accent())];
         let _: () = msg_send![l,setFillColor:cg(0)];
         let _: () = msg_send![layer(parent),addSublayer:l];
@@ -457,6 +558,77 @@ impl App {
     unsafe fn paint(&mut self, parent: Obj, nodes: Nodes, scrolling: bool) {
         for (f, item) in nodes {
             match item {
+                Item::Rows(layout) => self.controls.rows = Some(rows::Window::new(f, layout)),
+                Item::Logo => {
+                    let tile = panel(parent, f, 12., 0x131313ff, 0xffffff32);
+                    let v = label(tile, [0., 0., 42., 42.], 28., 0.62, 0xffffffff, 1);
+                    let _: () = msg_send![v,setText:&*ns("N")];
+                }
+                Item::ThemeArt(theme, selected) => surface::theme_art(parent, f, theme, selected),
+                Item::DockShade => {
+                    let shade = panel(parent, f, 0., 0, 0);
+                    let c = if self.page == Page::Home {
+                        0x171d2aff
+                    } else {
+                        0x151515ff
+                    };
+                    surface::gradient(
+                        shade,
+                        [0., 0., f[2], f[3]],
+                        &[c & 0xffffff00, c & 0xffffff80, c, c],
+                        false,
+                    )
+                }
+                Item::Value(value, size, c) => {
+                    let v = label(parent, f, size, 0., c, 2);
+                    let _: () = msg_send![v,setMinimumScaleFactor:0.65f64];
+                    let _: () = msg_send![v,setText:&*ns(&value)];
+                }
+                Item::Deck => {
+                    let deck = add(parent, msg_send![class!(UIView), new], f);
+                    self.controls.deck = deck;
+                    gesture(deck, self.delegate, 2);
+                    gesture(deck, self.delegate, 16);
+                    let first = self.db.queue.index + 1;
+                    let count = self.db.queue.ids.len().saturating_sub(first).min(3);
+                    for i in (0..count).rev() {
+                        let side = 136. - i as f64 * 12.;
+                        let x = (f[2] - side) * i as f64 / (count - 1).max(1) as f64;
+                        let frame = [x, (f[3] - side) / 2., side, side];
+                        let id = self.db.queue.ids[first + i].clone();
+                        self.tile(deck, frame, 16., &id, None);
+                        if i > 0 {
+                            let b = add(deck, msg_send![class!(UIButton), new], frame);
+                            let _: () = msg_send![b,setTag:self.buttons.len() as isize];
+                            let _: () = msg_send![b,setAccessibilityLabel:&*ns("Удерживай, чтобы сыграть следующим")];
+                            self.buttons.push(Action::Play(first + i));
+                            long_press(b, self.delegate)
+                        }
+                    }
+                }
+                Item::Spinner => {
+                    let v = add(parent, msg_send![class!(UIActivityIndicatorView), new], f);
+                    let _: () = msg_send![v,setColor:color(0xffffffff)];
+                    let _: () = msg_send![v, startAnimating];
+                }
+                Item::Adjust(key) => {
+                    let [x, y, w, _] = f;
+                    let text = label(parent, [x + w - 76., y, 76., 26.], 17., 0., 0xffffffff, 2);
+                    let _: () = msg_send![text,setText:&*ns(&key.label(&self.db.settings))];
+                    let slider = add(
+                        parent,
+                        msg_send![class!(UISlider), new],
+                        [x, y + 34., w, 44.],
+                    );
+                    let (lo, hi) = key.range();
+                    let _: () = msg_send![slider,setMinimumValue:lo];
+                    let _: () = msg_send![slider,setMaximumValue:hi];
+                    let _: () = msg_send![slider,setValue:key.read(&self.db.settings)];
+                    let _: () = msg_send![slider,setMinimumTrackTintColor:color(0xffffffbd)];
+                    let _: () = msg_send![slider,setMaximumTrackTintColor:color(0xffffff24)];
+                    let _: () = msg_send![slider,addTarget:self.delegate,action:sel!(parameter:),forControlEvents:1usize<<12];
+                    self.controls.adjustments.push((key, slider, text));
+                }
                 Item::Panel(c, r, b) => {
                     panel(parent, f, r, c, b);
                 }
@@ -483,17 +655,45 @@ impl App {
                         let _: () = msg_send![v,setNumberOfLines:0isize];
                         let _: () = msg_send![v,setLineBreakMode:0isize];
                     }
+                    if matches!(self.page, Page::Ticket(_)) && size == 21. && f[3] > 50. {
+                        let _: () = msg_send![v,setNumberOfLines:2isize];
+                    }
                     if self.page.collection() && size == 25. {
                         let _: () = msg_send![v,setNumberOfLines:2isize];
                         let _: () = msg_send![v,setMinimumScaleFactor:0.80f64];
                     }
                     if (self.page.settings()
                         || self.page == Page::Identity
-                        || matches!(self.page, Page::Downloads | Page::RemoveImport(_)))
+                        || matches!(
+                            self.page,
+                            Page::Support
+                                | Page::Compose
+                                | Page::Ticket(_)
+                                | Page::Downloads
+                                | Page::RemoveImport(_)
+                                | Page::Devices
+                                | Page::ConfirmAccess(_)
+                        ))
                         && f[3] >= 32.
                         && size <= 15.
                     {
                         let _: () = msg_send![v,setNumberOfLines:2isize];
+                    }
+                    if scrolling
+                        && f[3] >= size * 1.9
+                        && (self.page.settings()
+                            || matches!(
+                                self.page,
+                                Page::Widgets
+                                    | Page::Library
+                                    | Page::Subscription
+                                    | Page::Account
+                                    | Page::Together
+                                    | Page::TransferList
+                            ))
+                    {
+                        let _: () = msg_send![v,setNumberOfLines:0isize];
+                        let _: () = msg_send![v,setLineBreakMode:0isize];
                     }
                     if center && self.page.is_player() && size == 13. {
                         let _: () = msg_send![v,setNumberOfLines:2isize];
@@ -538,8 +738,24 @@ impl App {
                     }
                     let b = add(parent, msg_send![class!(UIButton), new], f);
                     let _: () = msg_send![b,setAccessibilityLabel:&*ns(&title)];
+                    if self.preference_menu(b, &action) {
+                        continue;
+                    }
+                    if let Action::Help(c) = &action {
+                        if self.help_menu(b, c) {
+                            continue;
+                        }
+                    }
                     if let Action::ReplacementMenu(id) = &action {
                         self.replacement_menu(b, id);
+                        continue;
+                    }
+                    if matches!(action, Action::SelectedMenu) {
+                        self.selected_menu(b);
+                        continue;
+                    }
+                    if matches!(action, Action::QueueMenu) {
+                        self.queue_menu(b);
                         continue;
                     }
                     if matches!(action, Action::SortMenu) {
@@ -564,23 +780,34 @@ impl App {
                     let _: () = msg_send![b,setTag:self.buttons.len() as isize];
                     let _: () = msg_send![b,addTarget:self.delegate,action:sel!(tap:),forControlEvents:64usize];
                     if matches!(action, Action::Repeat)
+                        || self.page == Page::Queue && matches!(action, Action::Play(_))
                         || self.page == Page::Home
                             && scrolling
                             && matches!(action, Action::Toggle | Action::StartWave)
                     {
-                        let raw: Obj = msg_send![class!(UILongPressGestureRecognizer), alloc];
-                        let hold: Owned = Retained::from_raw(
-                            msg_send![raw,initWithTarget:self.delegate,action:sel!(hold:)],
-                        )
-                        .unwrap();
-                        let _: () = msg_send![&*hold,setMinimumPressDuration:0.38f64];
-                        let _: () = msg_send![b,addGestureRecognizer:&*hold];
+                        long_press(b, self.delegate)
                     }
                     self.buttons.push(action)
                 }
+                Item::TextArea(text, editable) => {
+                    let v = add(parent, msg_send![class!(UITextView), new], f);
+                    let _: () = msg_send![v,setBackgroundColor:color(0)];
+                    let _: () = msg_send![v,setFont:rounded(15.,0.)];
+                    let _: () = msg_send![v,setTextColor:color(0xffffffff)];
+                    let _: () = msg_send![v,setText:&*ns(&text)];
+                    let _: () = msg_send![v,setEditable:editable];
+                    let _: () = msg_send![v,setSelectable:true];
+                    let _: () = msg_send![v,setScrollsToTop:false];
+                    if editable {
+                        self.inputs.push(v)
+                    } else {
+                        let needed: NSSize = msg_send![v,sizeThatFits:NSSize::new(f[2],1000000.)];
+                        let _: () = msg_send![v,setScrollEnabled:needed.height>f[3]];
+                    }
+                }
                 Item::Input(hint, text, secret) => {
                     let v = add(parent, msg_send![class!(UITextField), new], f);
-                    let _: () = msg_send![v,setFont:rounded(16.,0.12)];
+                    let _: () = msg_send![v,setFont:rounded(17.,0.)];
                     let _: () = msg_send![v,setAutocapitalizationType:0isize];
                     let _: () = msg_send![v,setAutocorrectionType:1isize];
                     let _: () = msg_send![v,setSecureTextEntry:secret];
@@ -594,10 +821,15 @@ impl App {
                             let _: () = msg_send![v,addTarget:self.delegate,action:sel!(parameter:),forControlEvents:1usize<<17];
                             Some(Action::SaveClip)
                         }
-                        Page::Search => Some(Action::Find),
+                        Page::Search => {
+                            let _: () = msg_send![v,addTarget:self.delegate,action:sel!(searchChanged:),forControlEvents:1usize<<17];
+                            Some(Action::Find)
+                        }
                         Page::Account if !self.account.is_empty() => Some(Action::SaveNickname),
                         Page::Smart => Some(Action::CreateRule),
                         Page::Lyrics(_) => Some(Action::SearchLyrics),
+                        Page::Devices => Some(Action::AccessChange(crate::access::Change::Join)),
+                        Page::SaveQueue => Some(Action::ConfirmQueueSave),
                         Page::Editor(_, false) => Some(Action::NewList),
                         ref p if p.collection() => Some(Action::ApplySearch),
                         Page::Account if self.challenge.is_some() => Some(Action::Code(false)),
@@ -727,15 +959,10 @@ impl App {
                         .bind(v, &format!("portrait:{name}"), Some(f[1]), f[2]);
                 }
                 Item::Avatar => {
-                    let tile = panel(parent, f, f[2] / 2., 0xffffff11, 0xffffff40);
+                    let tile = panel(parent, f, f[2] / 2., 0x000000ff, 0xffffff20);
                     let local = [0., 0., f[2], f[3]];
-                    symbol(
-                        tile,
-                        local,
-                        "person.crop.circle.fill",
-                        f[2] * 0.89,
-                        0xffffffbb,
-                    );
+                    let v = label(tile, local, f[2] * 0.48, 0.62, 0xffffffff, 1);
+                    let _: () = msg_send![v,setText:&*ns("N")];
                     if self.db.avatar.is_some() {
                         let file = self.dir.join("avatar.art");
                         let img: Obj = msg_send![class!(UIImage),imageWithContentsOfFile:&*ns(&file.to_string_lossy())];
@@ -850,39 +1077,43 @@ impl App {
         ) {
             self.db.session.identity.clock = calendar()
         }
+        self.db.session.services.now = now();
         self.db.session.browse.shown =
             crate::browse::project(&self.db, &self.page, self.ids(), self.connected, now());
-        ui::scene(
-            &Model {
-                db: &self.db,
-                page: &self.page,
-                ids: &self.db.session.browse.shown,
-                offset: self.offset,
-                query: if matches!(self.page, Page::Lyrics(_)) {
-                    &self.lyric_query
-                } else {
-                    &self.query
-                },
-                playing: self.player.playing,
-                signed_in: !self.account.is_empty(),
-                email: &self.email,
-                challenge: self.challenge.is_some(),
-                busy: self.busy,
-                connected: self.connected,
-                notice: &self.notice,
-                wave_loading: self.wave_loading,
-                minutes: self.sleep_until.map(|t| {
-                    t.saturating_duration_since(Instant::now())
-                        .as_secs()
-                        .div_ceil(60)
-                }),
-                downloading: &self.downloading,
+        ui::scene(&self.scene_model(), w, h, top, bottom)
+    }
+    fn scene_model(&self) -> Model<'_> {
+        Model {
+            db: &self.db,
+            page: &self.page,
+            ids: &self.db.session.browse.shown,
+            offset: self.offset,
+            query: if matches!(self.page, Page::Lyrics(_)) {
+                &self.lyric_query
+            } else {
+                &self.query
             },
-            w,
-            h,
-            top,
-            bottom,
-        )
+            playing: self.player.playing,
+            signed_in: !self.account.is_empty(),
+            email: &self.email,
+            challenge: self.challenge.is_some(),
+            busy: self.busy,
+            connected: self.connected,
+            notice: if self.refill.waiting {
+                "Пополняем «Твой ритм»…"
+            } else if self.notice.is_empty() && self.page.is_player() {
+                self.player.playback_note()
+            } else {
+                &self.notice
+            },
+            wave_loading: self.wave_loading || self.refill.waiting,
+            minutes: self.sleep_until.map(|t| {
+                t.saturating_duration_since(Instant::now())
+                    .as_secs()
+                    .div_ceil(60)
+            }),
+            downloading: &self.downloading,
+        }
     }
     // Keep the text field (including marked text and cursor) mounted while replacing rows.
     unsafe fn paint_results(
@@ -900,6 +1131,7 @@ impl App {
         };
         let tail = scene.content.split_off(i + 1);
         let y = scene.content[i].0[1];
+        self.controls.rows = None;
         if let Some(previous) = self.controls.results.take() {
             self.buttons.truncate(previous.buttons);
             self.art.truncate(previous.art);
@@ -925,6 +1157,7 @@ impl App {
             size,
         });
         self.paint(view, tail, true);
+        self.mount_rows();
         animation(layer(view), "opacity", 0.76, 1., 0.14, false)
     }
     pub(super) unsafe fn refresh_results(&mut self, editing: bool, redraw: bool) -> bool {
@@ -968,7 +1201,7 @@ impl App {
             };
             let _: () = msg_send![scroll,setContentOffset:NSPoint::new(0.,y)];
         }
-        if editing && (changed || redraw) {
+        if changed || editing && redraw {
             let mut scene = self.scene_at(size);
             // Keep the mounted input and the action at its trailing edge aligned
             // if a network status line appears during editing.
@@ -982,14 +1215,19 @@ impl App {
                 for (f, _) in &mut scene.content[i..] {
                     f[1] += dy
                 }
-                scene.height =
-                    (scene.height + dy).max(scene.viewport[3]) + (size.1 * 0.42).min(360.);
+                scene.height = (scene.height + dy).max(scene.viewport[3])
+                    + if editing {
+                        (size.1 * 0.42).min(360.)
+                    } else {
+                        0.
+                    };
             }
             self.paint_results(scroll, scene, size);
         }
         changed
     }
     pub(super) unsafe fn draw(&mut self) {
+        self.capture_help();
         let bounds: NSRect = msg_send![&*self.root, bounds];
         let (w, h) = (bounds.size.width, bounds.size.height);
         if w < 300. || h < 260. {
@@ -1042,13 +1280,30 @@ impl App {
             scene.ambient,
             scene.background.as_deref(),
         );
+        let scene_sheet_is_none = scene.sheet.is_none();
+        let parent = if let Some(frame) = scene.sheet {
+            let host = self.sheet(parent, frame, previous.as_ref(), bounds);
+            scene.viewport[0] -= frame[0];
+            scene.viewport[1] -= frame[1];
+            for (f, _) in &mut scene.fixed {
+                f[0] -= frame[0];
+                f[1] -= frame[1];
+            }
+            host
+        } else {
+            if !matches!(self.page, Page::Features | Page::Equalizer) {
+                self.underlay = None;
+            }
+            parent
+        };
         let s = if self.page.is_player() {
             add(parent, msg_send![class!(UIView), new], scene.viewport)
         } else {
             let s = add(parent, msg_send![class!(UIScrollView), new], scene.viewport);
             let _: () = msg_send![s,setContentInsetAdjustmentBehavior:2isize];
             let _: () = msg_send![s,setKeyboardDismissMode:1isize];
-            let _: () = msg_send![s,setShowsVerticalScrollIndicator:false];
+            let _: () = msg_send![s,setDelegate:self.delegate];
+            let _: () = msg_send![s,setShowsVerticalScrollIndicator:self.page.settings()];
             let _: () = msg_send![s,setContentSize:NSSize::new(scene.viewport[2],scene.height)];
             let key = (self.page.clone(), self.offset);
             if let Some(&offset) = self.positions.get(&key) {
@@ -1065,6 +1320,7 @@ impl App {
             self.paint_results(s, scene, (w, h, top, bottom))
         } else {
             self.paint(s, scene.content, true);
+            self.mount_rows();
         }
         if self.page == Page::Home {
             let _: () = msg_send![s,setScrollEnabled:false];
@@ -1078,10 +1334,10 @@ impl App {
         } else if !self.stack.is_empty() {
             gesture(parent, self.delegate, 1)
         }
-        if changed {
+        if changed && scene_sheet_is_none {
             self.transition(previous.as_ref());
         }
-        let _: () = msg_send![&*self.root,addSubview:parent];
+        let _: () = msg_send![&*self.root,addSubview:&*container];
         if let Some(old) = self.scroll.replace(container) {
             let _: () = msg_send![&*old, removeFromSuperview];
         }

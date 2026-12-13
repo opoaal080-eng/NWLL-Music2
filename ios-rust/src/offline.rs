@@ -33,7 +33,8 @@ pub fn inspect(path: &Path, expected: Option<u64>) -> io::Result<u64> {
     }
     let mut offset = 0;
     let (mut data, mut movie) = (false, false);
-    for _ in 0..4096 {
+    // Fragmented exports can have a moof/mdat pair every second.
+    for _ in 0..(len / 8).min(65536) {
         f.seek(SeekFrom::Start(offset))?;
         let mut h = [0; 8];
         f.read_exact(&mut h)?;
@@ -225,4 +226,104 @@ impl Library {
             *q = Default::default()
         }
     }
+}
+
+/// The export endpoint can respond with a progress JSON document even on HTTP 200.
+#[derive(Debug, PartialEq)]
+pub enum ExportError {
+    Preparing(f64),
+    Incomplete,
+    TooLarge,
+    Rejected,
+    Storage(io::ErrorKind),
+}
+impl From<io::Error> for ExportError {
+    fn from(e: io::Error) -> Self {
+        Self::Storage(e.kind())
+    }
+}
+impl ExportError {
+    pub fn response(&self) -> (isize, &'static str, f64) {
+        match *self {
+            Self::Preparing(wait) => (202, "Сервер ещё готовит аудио", wait),
+            Self::Incomplete => (-1016, "Не удалось получить целый файл M4A", 0.),
+            Self::TooLarge => (-1103, "Аудиофайл больше 128 МБ", 0.),
+            Self::Rejected => (-1011, "Сервер не предоставил аудио", 0.),
+            Self::Storage(io::ErrorKind::StorageFull) => {
+                (-3003, "Недостаточно места для загрузки", 0.)
+            }
+            Self::Storage(io::ErrorKind::PermissionDenied) => {
+                (-3003, "Нет доступа к папке загрузок", 0.)
+            }
+            Self::Storage(_) => (-3003, "Не удалось записать аудио на устройство", 0.),
+        }
+    }
+}
+pub fn export_retry(status: isize, attempt: u8, server: f64) -> Option<f64> {
+    let retries = match status {
+        202 | 408 | 425 | 429 | 500 | 502 | 503 | 504 | -1001 | -1003 | -1004 | -1005 | -1006
+        | -1009 | -997 => 7,
+        -1016 | 206 => 3,
+        _ => 0,
+    };
+    (attempt < retries).then(|| crate::api::delay(attempt + 1, server, status == 202))
+}
+pub fn save_export(
+    source: &Path,
+    target: &Path,
+    expected: Option<u64>,
+    serial: &str,
+) -> Result<u64, ExportError> {
+    save_export_checked(source, target, expected, serial, |_| true)
+}
+pub fn save_export_checked(
+    source: &Path,
+    target: &Path,
+    expected: Option<u64>,
+    serial: &str,
+    playable: impl FnOnce(&Path) -> bool,
+) -> Result<u64, ExportError> {
+    use ExportError::*;
+    let len = fs::metadata(source)?.len();
+    if len > 128 * 1024 * 1024 {
+        return Err(TooLarge);
+    }
+    if len < 65536 {
+        if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&fs::read(source)?) {
+            let state = doc["status"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if matches!(
+                state.as_str(),
+                "loading" | "pending" | "processing" | "preparing" | "queued"
+            ) {
+                return Err(Preparing(
+                    doc["retry_after"]
+                        .as_f64()
+                        .unwrap_or_default()
+                        .clamp(0., 300.),
+                ));
+            }
+            return Err(Rejected);
+        }
+    }
+    if expected.is_some_and(|n| n != len) || len <= 256 {
+        return Err(Incomplete);
+    }
+    let temp = Staging(target.with_extension(format!("{serial}.part.m4a")));
+    let n = fs::copy(source, &temp.0)?;
+    if n != len {
+        return Err(Incomplete);
+    }
+    inspect(&temp.0, Some(len)).map_err(|e| match e.kind() {
+        io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => Incomplete,
+        other => Storage(other),
+    })?;
+    if !playable(&temp.0) {
+        return Err(Incomplete);
+    }
+    fs::rename(&temp.0, target)?;
+    Ok(n)
 }

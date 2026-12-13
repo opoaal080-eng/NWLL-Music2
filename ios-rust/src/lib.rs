@@ -1,17 +1,25 @@
+pub mod access;
 pub mod api;
+pub mod batch;
 pub mod browse;
 pub mod collections;
+pub mod credits;
 pub mod dsp;
 pub mod identity;
 #[cfg(target_os = "ios")]
 mod ios;
 pub mod library;
+pub mod live;
 pub mod lyrics;
 pub mod nwz;
 pub mod offline;
 pub mod personal;
 pub mod playback;
+pub mod preferences;
 pub mod replacement;
 pub mod search;
+pub mod stream;
+pub mod support;
+pub mod transfer;
 pub mod ui;
 pub mod wave;

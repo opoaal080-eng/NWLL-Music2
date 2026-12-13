@@ -1,0 +1,242 @@
+//! Nightwell playback snapshots. The same decoder is used for SSE and GET.
+//! Only a local Play can take ownership. Mirroring never starts audio.
+use crate::{offline::local, playback::Queue};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const MAX_EVENT: usize = 1024 * 1024;
+#[derive(Default)]
+pub struct Events {
+    line: Vec<u8>,
+    data: Vec<u8>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidEvent;
+impl Events {
+    /// Network callbacks can split a UTF-8 scalar or contain several events.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Option<Snapshot>, InvalidEvent> {
+        let mut latest: Option<Snapshot> = None;
+        for &b in chunk {
+            if b != b'\n' {
+                if self.line.len() + self.data.len() >= MAX_EVENT + 16 {
+                    return Err(InvalidEvent);
+                }
+                self.line.push(b);
+                continue;
+            }
+            if self.line.last() == Some(&b'\r') {
+                self.line.pop();
+            }
+            if self.line.is_empty() && !self.data.is_empty() {
+                let incoming =
+                    Snapshot::parse(serde_json::from_slice(&self.data).map_err(|_| InvalidEvent)?)
+                        .ok_or(InvalidEvent)?;
+                self.data.clear();
+                if latest
+                    .as_ref()
+                    .is_none_or(|s| incoming.revision >= s.revision)
+                {
+                    latest = Some(incoming)
+                }
+            } else if let Some(line) = self.line.strip_prefix(b"data:") {
+                if !self.data.is_empty() {
+                    self.data.push(b'\n')
+                }
+                self.data
+                    .extend_from_slice(line.strip_prefix(b" ").unwrap_or(line));
+                if self.data.len() > MAX_EVENT {
+                    return Err(InvalidEvent);
+                }
+            }
+            self.line.clear();
+        }
+        Ok(latest)
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Snapshot {
+    pub revision: u64,
+    #[serde(default)]
+    pub device_id: String,
+    #[serde(default)]
+    pub track_id: String,
+    #[serde(default)]
+    pub queue: Vec<String>,
+    #[serde(default)]
+    pub position: f64,
+    #[serde(default)]
+    pub playing: bool,
+    #[serde(default)]
+    pub repeat: u8,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub wave: bool,
+    #[serde(default)]
+    pub holiday_wave: bool,
+}
+impl Snapshot {
+    pub fn parse(v: Value) -> Option<Self> {
+        if v["ok"] == false {
+            return None;
+        }
+        let state: Self = serde_json::from_value(v).ok()?;
+        if state.track_id.is_empty() {
+            return (state.queue.is_empty() && !state.playing).then_some(state);
+        }
+        (!state.device_id.is_empty()
+            && state.repeat <= 2
+            && (0.0..=86400.).contains(&state.position)
+            && state.queue.contains(&state.track_id)
+            && state.queue.iter().all(|id| !id.is_empty() && !local(id)))
+        .then_some(state)
+    }
+    pub fn local_state(q: &Queue, device: &str, playing: bool, revision: u64) -> Option<Self> {
+        let id = q.current().filter(|id| !local(id) && !id.is_empty())?;
+        // The server accepts at most 950 IDs. Keep the playing item even in
+        // a long playlist, without shortening the actual local queue.
+        let mut queue: Vec<_> = q.ids[..q.index]
+            .iter()
+            .rev()
+            .filter(|id| !local(id))
+            .take(949)
+            .cloned()
+            .collect();
+        queue.reverse();
+        queue.extend(
+            q.ids[q.index..]
+                .iter()
+                .filter(|id| !local(id))
+                .take(950)
+                .cloned(),
+        );
+        let trim = queue.len().saturating_sub(950);
+        queue.drain(..trim);
+        Some(Self {
+            revision,
+            device_id: device.into(),
+            track_id: id.into(),
+            queue,
+            playing,
+            position: if q.position.is_finite() {
+                q.position.clamp(0., 86400.)
+            } else {
+                0.
+            },
+            repeat: q.repeat.min(2),
+            shuffle: q.shuffle,
+            wave: q.wave,
+            holiday_wave: false,
+        })
+    }
+    pub fn mirror(&self, q: &mut Queue) -> bool {
+        let Some(index) = self.queue.iter().position(|v| *v == self.track_id) else {
+            return false;
+        };
+        let changed =
+            q.ids != self.queue || q.current() != Some(&self.track_id) || q.wave != self.wave;
+        let redraw = changed
+            || q.shuffle != self.shuffle
+            || q.repeat != self.repeat
+            || q.smart_shuffle
+            || q.remaining != 0;
+        if changed {
+            q.start(&self.queue, index, self.wave)
+        }
+        q.position = self.position;
+        q.shuffle = self.shuffle;
+        q.smart_shuffle = false;
+        q.repeat = self.repeat;
+        q.remaining = 0;
+        q.manual.clear();
+        redraw
+    }
+}
+#[derive(Default)]
+pub struct Replica {
+    revision: Option<u64>,
+    owner: bool,
+    claim: bool,
+    pending: bool,
+    dirty: bool,
+    refresh: bool,
+}
+impl Replica {
+    pub fn play(&mut self) {
+        if !self.owner {
+            self.claim = true
+        }
+        self.dirty = true;
+    }
+    pub fn changed(&mut self) {
+        self.dirty = true
+    }
+    pub fn publishing(&self) -> bool {
+        self.owner || self.claim
+    }
+    pub fn observe(&mut self, s: &Snapshot, device: &str) -> bool {
+        if self
+            .revision
+            .is_some_and(|r| s.revision < r || s.revision == r && !self.refresh)
+        {
+            return false;
+        }
+        self.revision = Some(s.revision);
+        self.refresh = false;
+        if s.device_id == device {
+            // A restored queue on cold launch must not overwrite live state.
+            if self.claim && self.pending {
+                self.owner = true;
+                self.claim = false
+            }
+            return false;
+        }
+        if self.claim && !self.pending {
+            return false;
+        }
+        self.owner = false;
+        self.claim = false;
+        self.dirty = false;
+        true
+    }
+    pub fn write(
+        &mut self,
+        q: &Queue,
+        device: &str,
+        playing: bool,
+        periodic: bool,
+    ) -> Option<Value> {
+        if self.pending
+            || self.refresh
+            || !self.publishing()
+            || !(self.dirty || periodic && playing)
+        {
+            return None;
+        }
+        let snapshot = Snapshot::local_state(q, device, playing, self.revision?)?;
+        let mut v = serde_json::to_value(snapshot).ok()?;
+        v["takeover"] = self.claim.into();
+        self.pending = true;
+        self.dirty = false;
+        Some(v)
+    }
+    pub fn complete(&mut self, status: isize, revision: Option<u64>) {
+        if !std::mem::take(&mut self.pending) {
+            return;
+        }
+        if let Some(r) = revision.filter(|_| (200..300).contains(&status)) {
+            if self.revision.is_none_or(|current| r >= current) && self.publishing() {
+                self.revision = Some(r);
+                self.owner = true;
+                self.claim = false
+            }
+        } else {
+            if status == 409 {
+                self.owner = false;
+                self.claim = false
+            }
+            self.dirty = true;
+            self.refresh = true;
+        }
+    }
+}

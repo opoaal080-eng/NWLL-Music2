@@ -1,7 +1,10 @@
 mod engine;
 mod personal;
+mod streaming;
+mod transition;
 use super::*;
 use crate::offline::local;
+pub(super) use transition::blend;
 
 use objc2_core_media::CMTime;
 #[link(name = "AVFoundation", kind = "framework")]
@@ -20,6 +23,10 @@ extern "C" {
 }
 #[derive(Default)]
 pub(super) struct Player {
+    tail: Option<transition::Tail>,
+    analysis: Option<Receiver<f64>>,
+    gain: Option<f64>,
+    rms: Option<f64>,
     av: Option<Owned>,
     engine: Option<engine::Engine>,
     active: Option<crate::personal::ActiveClip>,
@@ -29,15 +36,21 @@ pub(super) struct Player {
     pub playing: bool,
     pub(super) interrupted: bool,
     recovery: Recovery,
-    quality_requested: bool,
+    stream: streaming::Transport,
     pub(super) duration: f64,
     listened: f64,
-    session: String,
+    pub(super) session: String,
 }
 impl Player {
     pub(super) unsafe fn time(&self) -> Option<f64> {
         if let Some(e) = &self.engine {
             return Some(e.position());
+        }
+        if self.stream.retrying {
+            return None;
+        }
+        if let Some(target) = self.stream.resume_at {
+            return Some(target);
         }
         let av = self.av.as_deref()?;
         let t: CMTime = msg_send![av, currentTime];
@@ -53,14 +66,18 @@ impl Player {
 }
 impl App {
     fn profile(&self) -> crate::dsp::SoundProfile {
-        self.db
-            .queue
-            .current()
-            .and_then(|id| self.db.sound.get(id))
-            .copied()
-            .filter(|s| s.enabled)
-            .unwrap_or_default()
-            .safe()
+        let mut p = crate::preferences::combined(
+            self.db
+                .queue
+                .current()
+                .and_then(|id| self.db.sound.get(id))
+                .copied()
+                .filter(|s| s.enabled)
+                .unwrap_or_default(),
+            &self.db.settings,
+        );
+        p.volume *= self.player.gain.unwrap_or(1.);
+        p
     }
     unsafe fn apply_sound(&self) {
         if self.player.engine.is_some() {
@@ -68,19 +85,24 @@ impl App {
         }
         let s = self.profile();
         if let Some(av) = self.player.av.as_deref() {
-            let _: () = msg_send![av,setVolume:s.volume as f32];
+            let _: () =
+                msg_send![av,setVolume:if self.player.tail.is_some(){0f32}else{s.volume as f32}];
             if self.player.playing {
                 let _: () = msg_send![av,setRate:s.speed as f32];
             }
         }
     }
     pub(super) unsafe fn shuffle_all(&mut self) {
-        let mut ids = self.db.session.browse.shown.clone();
+        self.play_collection(self.db.session.browse.shown.clone(), true)
+    }
+    pub(super) unsafe fn play_collection(&mut self, mut ids: Vec<String>, shuffle: bool) {
         if ids.is_empty() {
             return;
         }
-        for i in (1..ids.len()).rev() {
-            ids.swap(i, arc4random_uniform((i + 1) as u32) as usize)
+        if shuffle {
+            for i in (1..ids.len()).rev() {
+                ids.swap(i, arc4random_uniform((i + 1) as u32) as usize)
+            }
         }
         self.report(true);
         self.db.queue.start(&ids, 0, false);
@@ -89,7 +111,11 @@ impl App {
         self.start()
     }
     pub(super) unsafe fn stop_audio(&mut self) {
+        if self.player.playing {
+            self.live.changed()
+        }
         self.player.stop();
+        self.db.session.transport = None;
         self.db.session.clip_label = None;
         self.db.session.audio_status = None;
     }
@@ -101,21 +127,34 @@ impl App {
         active: Option<crate::personal::ActiveClip>,
         playing: bool,
     ) {
+        self.refill.waiting = false;
         self.db.session.browse.rhythm = None;
         self.autoplay_wave = false;
+        let tail = if playing && active.is_none() {
+            self.take_tail()
+        } else {
+            None
+        };
+        let next = self.player.stream.next.take();
         self.stop_audio();
+        self.player.stream.next = next;
+        self.player.tail = tail;
         self.set_clip(active);
         self.player.session = uuid();
         self.player.seed = arc4random() as usize;
         if let Some(id) = self.db.queue.current() {
             self.db.history.retain(|v| v != id);
             self.db.history.insert(0, id.into());
-            self.db.history.truncate(200);
+
             if self.connected && !local(id) && !self.db.lyrics.contains_key(id) {
                 self.get(Job::Lyrics(id.into()))
             }
         }
         self.load_audio(playing);
+        if self.player.playing {
+            self.live.play()
+        }
+        self.schedule_blend();
         if self.player.av.is_none() {
             self.set_clip(None)
         }
@@ -125,66 +164,67 @@ impl App {
             return;
         };
         let file = audio(&self.dir, id);
-        let item: Obj = if file.is_file() && !self.db.damaged.iter().any(|v| v == id) {
+        let id = id.to_owned();
+        self.player.stream.retrying = false;
+        self.player.stream.resume_at = None;
+        let av: Owned = if file.is_file() && !self.db.damaged.contains(&id) {
+            self.analyze_local(file.clone());
+            self.player.stream = streaming::Transport::default();
+            self.db.session.transport = Some("На устройстве".into());
             let url: Obj = msg_send![class!(NSURL),fileURLWithPath:&*ns(&file.to_string_lossy())];
-            msg_send![class!(AVPlayerItem),playerItemWithURL:url]
+            let item: Obj = msg_send![class!(AVPlayerItem),playerItemWithURL:url];
+            msg_send![class!(AVPlayer),playerWithPlayerItem:item]
         } else {
-            if local(id) {
-                let missing = id.to_owned();
-                self.db.mark_damaged(&missing);
+            if local(&id) {
+                self.db.mark_damaged(&id);
                 self.notice = "Добавь файл повторно в разделе «Офлайн»".into();
                 self.dirty = true;
                 return;
             }
             if !self.connected {
+                self.stop_audio();
                 self.notice = "Трек не скачан. Проверьте подключение".into();
                 return;
             }
-            let requested = self.db.settings.quality;
-            let source = self
-                .db
-                .tracks
-                .get(id)
-                .and_then(|t| t.source.as_deref())
-                .unwrap_or_default();
-            let path = if self.db.session.quality_available
-                && !self.player.quality_requested
-                && requested > 0
-                && source.to_lowercase().contains("soundcloud")
-            {
-                self.player.quality_requested = true;
-                format!(
-                    "{ORIGIN}/api/audio-quality/stream/{}?quality={}&format=hls",
-                    encode(id),
-                    if requested == 1 { "economy" } else { "high" }
-                )
-            } else {
-                format!("{ORIGIN}/api/stream/{}?cache=1&format=file", encode(id))
+            let Some(av) = self.open_stream(&id) else {
+                self.stop_audio();
+                return;
             };
-            let url: Obj = msg_send![class!(NSURL),URLWithString:&*ns(&path)];
-            let jar: Obj = msg_send![class!(NSHTTPCookieStorage), sharedHTTPCookieStorage];
-            let cookies: Obj = msg_send![jar,cookiesForURL:url];
-            let options: Obj = msg_send![class!(NSMutableDictionary), dictionary];
-            if !cookies.is_null() {
-                let _: () = msg_send![options,setObject:cookies,forKey:AVURLAssetHTTPCookiesKey];
-            }
-            let asset: Obj = msg_send![class!(AVURLAsset),URLAssetWithURL:url,options:options];
-            msg_send![class!(AVPlayerItem),playerItemWithAsset:asset]
+            av
         };
-        let _: () =
-            msg_send![item,setPreferredForwardBufferDuration:self.db.settings.buffer as f64];
         let session: Obj = msg_send![class!(AVAudioSession), sharedInstance];
         let _: bool =
             msg_send![session,setCategory:AVAudioSessionCategoryPlayback,error:null_mut::<Obj>()];
         let _: bool = msg_send![session,setActive:true,error:null_mut::<Obj>()];
-        let av: Owned = msg_send![class!(AVPlayer),playerWithPlayerItem:item];
         self.player.av = Some(av);
         self.player.playing = playing;
         self.activate();
         self.dirty = true;
     }
     pub(super) unsafe fn toggle(&mut self) {
+        if self.refill.waiting {
+            self.refill.waiting = false;
+            self.stop_audio();
+            self.live.changed();
+            return;
+        }
+        if self.player.playing {
+            self.live.changed()
+        } else if self.player.av.is_some() || self.player.stream.retrying {
+            self.live.play()
+        }
+        self.player.tail = None;
         self.player.interrupted = false;
+        self.player.reset_wait();
+        self.player.stream.next = None;
+        if self.player.stream.retrying {
+            self.player.playing = !self.player.playing;
+            if self.player.playing {
+                self.player.recovery = Recovery::default();
+                self.load_audio(true)
+            }
+            return;
+        }
         if let Some(engine) = &mut self.player.engine {
             self.player.playing ^= true;
             if !self.player.playing {
@@ -233,6 +273,7 @@ impl App {
             self.pending_draw = true;
         }
         self.reposition(position);
+        self.live.changed();
     }
     pub(super) unsafe fn report(&mut self, skipped: bool) {
         let seconds = std::mem::take(&mut self.player.listened);
@@ -263,6 +304,15 @@ impl App {
         self.report(!automatic);
         if self.db.queue.advance(automatic, self.player.seed) {
             self.start()
+        } else if self.db.queue.wave
+            && self.connected
+            && self.db.queue.current().is_some()
+            && self.db.session.services.room.is_empty()
+        {
+            self.stop_audio();
+            self.refill.wait(&self.db);
+            self.player.playing = true;
+            self.pending_draw = true;
         } else {
             self.stop_audio();
             self.db.queue.position = 0.;
@@ -270,8 +320,17 @@ impl App {
         }
     }
     pub(super) unsafe fn update_player(&mut self) -> bool {
+        self.update_blend();
+        self.poll_level();
         if self.finish_segment() {
             return self.pending_draw;
+        }
+        if self.player.stream.retrying {
+            if self.player.playing && self.player.recovery.ready(now()) {
+                self.load_audio(true);
+                return true;
+            }
+            return false;
         }
         if let Some(e) = &self.player.engine {
             if self.player.playing && !e.running() {
@@ -279,7 +338,11 @@ impl App {
                 self.reposition(self.db.queue.position);
                 return true;
             }
-            return self.observe(e.position(), e.duration(), e.ended());
+            let (time, duration, ended) = (e.position(), e.duration(), e.ended());
+            if self.player.playing && !ended {
+                self.prepare_next(f64::INFINITY)
+            }
+            return self.observe(time, duration, ended);
         }
         let Some(av) = self.player.av.as_deref() else {
             return false;
@@ -289,41 +352,51 @@ impl App {
             return false;
         }
         let status: isize = msg_send![item, status];
-        if self.player.playing && status == 2 {
-            if let Some(id) = self
-                .db
-                .queue
-                .current()
-                .filter(|id| self.db.downloads.iter().any(|v| v == id))
-                .map(str::to_owned)
-            {
+        let av_status: isize = msg_send![av, status];
+        let network = self.player.stream.route.is_some();
+        if self.player.playing && (status == 2 || av_status == 2) {
+            if network {
+                let ptr = av as *const AnyObject as Obj;
+                self.failed_item(item, ptr);
+            } else if let Some(id) = self.db.queue.current().map(str::to_owned) {
                 self.db.mark_damaged(&id);
-                self.stop_audio();
                 self.dirty = true;
                 if !local(&id) && self.connected {
-                    self.start()
+                    self.load_audio(true)
+                } else {
+                    self.stop_audio();
+                    self.notice = "Файл недоступен. Открой раздел «Офлайн»".into();
                 }
-                self.notice = "Файл недоступен. Открой раздел «Офлайн»".into();
-                return true;
             }
-            if !self.player.recovery.schedule(now()) {
-                self.stop_audio();
-                self.notice = "Воспроизведение недоступно".into();
-                return true;
-            }
-            if self.player.recovery.ready(now()) {
-                self.load_audio(true)
-            }
-            return false;
+            return true;
         }
         if status != 1 {
-            return false;
+            return network && self.player.playing && self.poll_stream(item, false);
         }
         let time: CMTime = msg_send![av, currentTime];
         let duration: CMTime = msg_send![item, duration];
         let (t, d) = (time.seconds(), duration.seconds());
         let rate: f32 = msg_send![av, rate];
-        self.observe(t, d, rate == 0. && d.is_finite() && d > 0. && t >= d - 0.1)
+        let ended = rate == 0. && d.is_finite() && d > 0. && t >= d - 0.1;
+        if network {
+            // A replacement item can report zero before its initial seek
+            // completes. Keep the saved playhead until the seek takes effect.
+            if let Some(target) = self.player.stream.resume_at {
+                if !crate::stream::reached(t, target, d) {
+                    return self.player.playing && self.poll_stream(item, false);
+                }
+                self.player.stream.resume_at = None;
+            }
+            if self.player.playing && !ended {
+                let advancing = t.is_finite() && t > self.db.queue.position + 0.01;
+                if self.poll_stream(item, advancing) {
+                    return true;
+                }
+            }
+        } else if self.player.playing && !ended {
+            self.prepare_next(f64::INFINITY);
+        }
+        self.observe(t, d, ended)
     }
     unsafe fn observe(&mut self, t: f64, d: f64, ended: bool) -> bool {
         if !t.is_finite() || t < 0. {
@@ -360,6 +433,10 @@ impl App {
 
 #[link(name = "MediaPlayer", kind = "framework")]
 extern "C" {
+    static MPMediaItemPropertyArtwork: *const NSString;
+    static MPMediaItemPropertyAlbumTitle: *const NSString;
+    static MPNowPlayingInfoPropertyPlaybackQueueCount: *const NSString;
+    static MPNowPlayingInfoPropertyPlaybackQueueIndex: *const NSString;
     static MPMediaItemPropertyTitle: *const NSString;
     static MPMediaItemPropertyArtist: *const NSString;
     static MPMediaItemPropertyPlaybackDuration: *const NSString;
@@ -485,7 +562,7 @@ impl App {
         }
         changed
     }
-    pub(super) unsafe fn now_playing(&self) {
+    pub(super) unsafe fn now_playing(&mut self) {
         let center: Obj = msg_send![class!(MPNowPlayingInfoCenter), defaultCenter];
         let Some(t) = self
             .db
@@ -500,15 +577,36 @@ impl App {
         let dict: Obj = msg_send![class!(NSMutableDictionary), dictionary];
         let _: () = msg_send![dict,setObject:&*ns(&t.title),forKey:MPMediaItemPropertyTitle];
         let _: () = msg_send![dict,setObject:&*ns(&t.artist),forKey:MPMediaItemPropertyArtist];
+        if let Some(album) = t.album.as_deref().filter(|a| !a.trim().is_empty()) {
+            let _: () = msg_send![dict,setObject:&*ns(album),forKey:MPMediaItemPropertyAlbumTitle];
+        }
+        if let Some(art) = self.art.now_playing_cover(&self.dir, &t.id) {
+            let _: () = msg_send![dict,setObject:&**art,forKey:MPMediaItemPropertyArtwork];
+        } else if !cover(&self.dir, &t.id).is_file() {
+            self.request_cover(t.id.clone());
+        }
         for (key, n) in [
-            (MPMediaItemPropertyPlaybackDuration, self.player.duration),
+            (
+                MPNowPlayingInfoPropertyPlaybackQueueCount,
+                self.db.queue.ids.len(),
+            ),
+            (
+                MPNowPlayingInfoPropertyPlaybackQueueIndex,
+                self.db.queue.index,
+            ),
+        ] {
+            let number: Obj = msg_send![class!(NSNumber),numberWithUnsignedInteger:n];
+            let _: () = msg_send![dict,setObject:number,forKey:key];
+        }
+        for (key, n) in [
+            (MPMediaItemPropertyPlaybackDuration, self.duration()),
             (
                 MPNowPlayingInfoPropertyElapsedPlaybackTime,
                 self.db.queue.position,
             ),
             (
                 MPNowPlayingInfoPropertyPlaybackRate,
-                if self.player.playing {
+                if self.player.playing && self.player.playback_note().is_empty() {
                     self.profile().speed
                 } else {
                     0.

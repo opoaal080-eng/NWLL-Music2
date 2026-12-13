@@ -5,6 +5,40 @@ use nightwell_ios::{
 use std::collections::HashSet;
 fn build(page: Page, w: f64, h: f64, top: f64, bottom: f64) -> Scene {
     let mut db = Library::default();
+    if matches!(page, Page::Support | Page::Compose | Page::Ticket(_)) {
+        let s = &mut db.session.support;
+        s.authorized = true;
+        s.tickets = serde_json::from_value(
+            serde_json::json!([{"id":"t","subject":"Помощь","status":"new"}]),
+        )
+        .unwrap();
+        if let Page::Ticket(id) = &page {
+            s.selected = Some(
+                serde_json::from_value(serde_json::json!({
+                    "id":id,"subject":"Помощь","status":if id=="closed" {"closed"} else {"new"},
+                    "messages":[{"author_role":"admin","body":"Ответ поддержки".repeat(90)}],
+                    "attachments":[{"id":"f","name":"file.jpg","size":333}]
+                }))
+                .unwrap(),
+            );
+        }
+    }
+    if matches!(page, Page::Devices | Page::ConfirmAccess(_)) {
+        let a = &mut db.session.access;
+        let g = a.refresh().unwrap();
+        a.read_devices(g,200,serde_json::json!({"count":2,"limit":5,"devices":[
+            {"id":"phone","name":"iPhone","platform":"ios","current":true,"blocked":false},
+            {"id":"computer","name":"Компьютер","platform":"windows","current":false,"blocked":true}]}),"phone");
+        a.read_family(
+            g,
+            200,
+            serde_json::json!({"family":{"role":"owner","available_invites":1,
+            "members":[{"account_id":"a","role":"owner"},{"account_id":"b","role":"member"}],
+            "pending_invites":[{"id":"pending","expires_at":1900000000}]},
+            "access":{"premium":true,"source":"paid","billing_owner":true}}),
+            "a",
+        );
+    }
     let ids = db.merge(
         (0..45)
             .map(|i| Track {
@@ -20,6 +54,13 @@ fn build(page: Page, w: f64, h: f64, top: f64, bottom: f64) -> Scene {
             .collect(),
     );
     db.queue.start(&ids, 0, false);
+    if matches!(page, Page::SaveQueue | Page::ClearQueue) {
+        db.session.browse.actions.queue_snapshot = ids.clone();
+    }
+    if matches!(&page,Page::List(id) if id=="selection") {
+        db.session.browse.actions.selected = Some(["0".into(), "9".into()].into_iter().collect());
+        db.settings.cards = true;
+    }
     db.session.replacement.original = "0".into();
     db.session.replacement.results = vec![(100, "1".into()), (90, "2".into())];
     if matches!(&page,Page::Replacement(id) if id=="3") {
@@ -107,7 +148,13 @@ fn build(page: Page, w: f64, h: f64, top: f64, bottom: f64) -> Scene {
 fn controls(item: &Item) -> bool {
     matches!(
         item,
-        Item::Tap(..) | Item::Route | Item::Parameter(_) | Item::Timeline | Item::Input(..)
+        Item::Adjust(_)
+            | Item::Tap(..)
+            | Item::Route
+            | Item::Parameter(_)
+            | Item::Timeline
+            | Item::Input(..)
+            | Item::TextArea(..)
     )
 }
 fn intersects(a: Frame, b: Frame) -> bool {
@@ -131,7 +178,18 @@ fn screens_fit_and_controls_are_distinct() {
         Page::Downloads,
         Page::Lyrics("0".into()),
         Page::Account,
+        Page::Services,
+        Page::Widgets,
+        Page::Subscription,
+        Page::RevokeWidgets,
+        Page::Features,
+        Page::Together,
+        Page::TransferList,
+        Page::Equalizer,
         Page::Queue,
+        Page::SaveQueue,
+        Page::ClearQueue,
+        Page::List("selection".into()),
         Page::Track("0".into()),
         Page::List("0".into()),
         Page::Menu,
@@ -149,6 +207,12 @@ fn screens_fit_and_controls_are_distinct() {
         Page::StoryPicker,
         Page::RemoveImport("local_0".into()),
         Page::Devices,
+        Page::Support,
+        Page::Compose,
+        Page::Ticket("t".into()),
+        Page::Ticket("closed".into()),
+        Page::ConfirmAccess(nightwell_ios::access::Change::Unlink("computer".into())),
+        Page::ConfirmAccess(nightwell_ios::access::Change::Dissolve),
         Page::Replacement("0".into()),
         Page::Replacement("3".into()),
         Page::Moments("0".into()),
@@ -203,9 +267,14 @@ fn screens_fit_and_controls_are_distinct() {
                     }
                 }
             }
+            let mut interactive = screen.viewport;
+            // Only the library scroll area continues under the dock, which receives taps first.
+            if page == Page::Library {
+                interactive[3] -= 72.
+            }
             for (f, item) in &screen.fixed {
                 assert!(
-                    !controls(item) || !intersects(*f, screen.viewport),
+                    !controls(item) || !intersects(*f, interactive),
                     "{page:?} {w} {item:?} overlaps content"
                 )
             }
@@ -554,4 +623,163 @@ fn replacement_keeps_audition_separate_from_confirmation() {
         .content
         .iter()
         .any(|(_, i)| matches!(i, Item::Tap(Action::ConfirmRecording, _))));
+}
+
+#[test]
+fn picking_songs_disables_row_playback_and_card_layout() {
+    let s = build(Page::List("selection".into()), 320., 568., 24., 10.);
+    assert_eq!(
+        s.content
+            .iter()
+            .filter(|(_, n)| matches!(n, Item::Tap(Action::ToggleTrack(_), _)))
+            .count(),
+        45
+    );
+    assert!(s
+        .content
+        .iter()
+        .any(|(_, n)| matches!(n, Item::Tap(Action::SelectedMenu, _))));
+    assert!(s
+        .content
+        .iter()
+        .any(|(_, n)| matches!(n, Item::Tap(Action::ToggleVisible, _))));
+    assert!(!s
+        .content
+        .iter()
+        .any(|(_, n)| matches!(n, Item::Tap(Action::Go(Page::Track(_)) | Action::Toggle, _))));
+}
+#[test]
+fn queue_edit_and_clear_are_separate_from_playback() {
+    let q = build(Page::Queue, 393., 852., 63., 34.);
+    assert!(q
+        .fixed
+        .iter()
+        .any(|(_, n)| matches!(n, Item::Tap(Action::QueueMenu, _))));
+    assert!(!q.content.iter().any(|(_, n)| matches!(
+        n,
+        Item::Tap(Action::Remove(..) | Action::ConfirmQueueClear, _)
+    )));
+    assert!(q
+        .content
+        .iter()
+        .any(|(_, n)| matches!(n,Item::Tap(Action::MoveNext(2,id),_) if id=="2")));
+    let c = build(Page::ClearQueue, 320., 568., 24., 10.);
+    assert!(c
+        .content
+        .iter()
+        .any(|(_, n)| matches!(n, Item::Tap(Action::ConfirmQueueClear, _))));
+    let s = build(Page::SaveQueue, 320., 568., 24., 10.);
+    assert!(s
+        .content
+        .iter()
+        .any(|(_, n)| matches!(n, Item::Tap(Action::ConfirmQueueSave, _))));
+    assert!(s.content.iter().any(|(_, n)| matches!(n, Item::Input(..))));
+}
+
+#[test]
+fn access_changes_require_separate_confirmation_and_never_target_current_device() {
+    use nightwell_ios::access::Change::*;
+    let list = build(Page::Devices, 320., 568., 24., 10.);
+    assert!(list
+        .fixed
+        .iter()
+        .any(|(_, item)| matches!(item, Item::Tap(Action::RefreshAccess, _))));
+    assert!(!list.content.iter().any(|(_,item)|matches!(item,Item::Tap(Action::AccessChange(task),_) if task.confirmation().is_some())));
+    assert!(!list.content.iter().any(|(_,item)|matches!(item,Item::Tap(Action::Go(Page::ConfirmAccess(Unlink(id))),_) if id=="phone")));
+    for choice in [
+        Unlink("computer".into()),
+        Remove("b".into()),
+        Revoke("pending".into()),
+        Dissolve,
+    ] {
+        assert!(list.content.iter().any(|(_,item)|matches!(item,Item::Tap(Action::Go(Page::ConfirmAccess(task)),_) if task==&choice)));
+        let prompt = build(Page::ConfirmAccess(choice.clone()), 320., 568., 24., 10.);
+        assert!(prompt.content.iter().any(
+            |(_, item)| matches!(item,Item::Tap(Action::AccessChange(task),_) if task==&choice)
+        ));
+        assert!(prompt
+            .content
+            .iter()
+            .any(|(_, item)| matches!(item, Item::Tap(Action::Back, _))));
+    }
+}
+
+#[test]
+fn closed_ticket_still_shows_messages_and_downloads_but_no_composer() {
+    use nightwell_ios::support::Command;
+    for id in ["t", "closed"] {
+        let screen = build(Page::Ticket(id.into()), 320., 568., 24., 10.);
+        let has = |f: fn(&Item) -> bool| screen.content.iter().any(|(_, item)| f(item));
+        assert!(has(|i| matches!(i, Item::TextArea(_, false))));
+        assert!(has(|i| matches!(
+            i,
+            Item::Tap(Action::Help(Command::Download(..)), _)
+        )));
+        assert_eq!(id == "t", has(|i| matches!(i, Item::TextArea(_, true))));
+        assert_eq!(
+            id == "t",
+            has(|i| matches!(i, Item::Tap(Action::Help(Command::Reply(_)), _)))
+        );
+        assert_eq!(
+            id == "t",
+            has(|i| matches!(i, Item::Tap(Action::Help(Command::AttachMenu(_)), _)))
+        );
+    }
+}
+
+#[test]
+fn swift_reference_layout_at_393_points() {
+    let render = |p| build(p, 393., 852., 63., 34.);
+    let home = render(Page::Home);
+    assert!(home
+        .fixed
+        .iter()
+        .any(|(f, n)| matches!(n, Item::Logo) && *f == [20., 69., 42., 42.]));
+    assert_eq!(home.viewport, [0., 130., 393., 573.]);
+    let menu = render(Page::Menu);
+    assert_eq!(menu.sheet, Some([20., 130., 353., 619.]));
+    let themes = render(Page::Themes);
+    assert_eq!(
+        themes
+            .content
+            .iter()
+            .filter(|(_, n)| matches!(n, Item::ThemeArt(..)))
+            .count(),
+        4
+    );
+    let services = render(Page::Services);
+    assert_eq!(services.sheet, Some([8., 398., 377., 446.]));
+    for (page, expected) in [
+        (
+            Page::Services,
+            vec![Page::Together, Page::TransferList, Page::Support],
+        ),
+        (
+            Page::Account,
+            vec![
+                Page::Devices,
+                Page::Widgets,
+                Page::Identity,
+                Page::Subscription,
+            ],
+        ),
+        (
+            Page::Menu,
+            vec![Page::Themes, Page::Customize, Page::Playback, Page::About],
+        ),
+    ] {
+        let scene = render(page);
+        let destinations: Vec<_> = scene
+            .content
+            .iter()
+            .filter_map(|(_, n)| {
+                if let Item::Tap(Action::Go(p), _) = n {
+                    Some(p.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(destinations, expected)
+    }
 }

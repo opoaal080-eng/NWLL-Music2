@@ -16,9 +16,10 @@ sha2 = "0.10"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
+objc2-av-foundation = {version="0.3.2",default-features=false,features=["std","AVTime","objc2-core-media"]}
 objc2-foundation = {version="0.3",default-features=false,features=["std","NSString","NSGeometry","NSRange","NSData","objc2-core-foundation"]}
 block2 = "0.6"
-objc2-core-media = {version="0.3",default-features=false,features=["CMTime","objc2"]}
+objc2-core-media = {version="0.3",default-features=false,features=["CMTime","CMTimeRange","objc2"]}
 security-framework = "3"
 
 [profile.release]

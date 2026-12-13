@@ -126,11 +126,17 @@ impl Library {
         }
     }
 }
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub quality: usize,
-    pub tabs_above: bool,
+    pub menu_navigation: bool,
+    pub depth: bool,
+    pub clean: bool,
+    pub seamless: bool,
+    pub fade: u8,
+    pub leveling: u8,
+    pub bands: [i8; 5],
     pub cards: bool,
     pub hide_home: bool,
     pub hide_inline: bool,
@@ -139,19 +145,43 @@ pub struct Preferences {
     pub auto_download: bool,
     pub immersive: bool,
 }
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            quality: 0,
+            menu_navigation: false,
+            depth: false,
+            clean: false,
+            seamless: true,
+            fade: 0,
+            leveling: 100,
+            bands: [0; 5],
+            cards: false,
+            hide_home: false,
+            hide_inline: false,
+            static_text: false,
+            buffer: 0,
+            auto_download: false,
+            immersive: false,
+        }
+    }
+}
 #[derive(Default)]
 pub struct SessionData {
+    pub credits: crate::credits::Index,
+    pub services: crate::preferences::Services,
+    pub support: crate::support::Desk,
     pub replacement: crate::replacement::Session,
     pub editor: crate::personal::Editor,
     pub audio_status: Option<(String, String)>,
+    pub transport: Option<String>,
     pub clip_label: Option<(String, String)>,
     pub identity: crate::identity::Identity,
     pub imports: crate::offline::Progress,
     pub browse: crate::browse::Session,
     pub timer_minutes: Option<u64>,
     pub quality_available: bool,
-    pub devices: serde_json::Value,
-    pub family: serde_json::Value,
+    pub access: crate::access::Access,
     pub smart: Vec<crate::library::Playlist>,
     pub smart_tracks: HashMap<String, Vec<String>>,
     pub loading_daily: bool,

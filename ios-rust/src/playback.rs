@@ -4,6 +4,8 @@ use std::collections::HashSet;
 #[derive(Default, Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Queue {
+    #[serde(skip)]
+    pub generation: u64,
     pub ids: Vec<String>,
     pub index: usize,
     pub manual: HashSet<String>,
@@ -24,14 +26,12 @@ impl Queue {
         if index >= ids.len() {
             return;
         }
-        let first = index
-            .saturating_sub(100)
-            .min(ids.len().saturating_sub(1000));
-        self.ids = ids[first..ids.len().min(first + 1000)].to_vec();
+        self.generation = self.generation.wrapping_add(1);
+        self.ids = ids.to_vec();
         self.manual.clear();
         self.recent.clear();
         self.wave = wave;
-        self.select(index - first);
+        self.select(index);
     }
     pub fn select(&mut self, index: usize) {
         if index >= self.ids.len() {
@@ -49,9 +49,6 @@ impl Queue {
     }
     pub fn insert(&mut self, id: &str, next: bool) -> bool {
         if id.is_empty() || self.current().is_none_or(|current| current == id) {
-            return false;
-        }
-        if self.ids.len() >= 1000 && !self.ids.iter().any(|x| x == id) {
             return false;
         }
         self.index -= self.ids[..self.index].iter().filter(|x| *x == id).count();

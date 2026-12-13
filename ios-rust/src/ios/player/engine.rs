@@ -119,6 +119,10 @@ impl Engine {
             done: Arc::default(),
         })
     }
+    pub unsafe fn volume(&self, v: f32) {
+        let mixer: Obj = msg_send![&*self.graph, mainMixerNode];
+        let _: () = msg_send![mixer,setOutputVolume:v];
+    }
     pub fn duration(&self) -> f64 {
         self.length as f64 / self.rate
     }

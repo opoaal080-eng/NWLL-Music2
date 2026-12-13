@@ -1,0 +1,75 @@
+//! Give UIKit the real content height but instantiate only a sliding window.
+//! Ranges are always in the original (filtered/sorted) track order.
+use super::*;
+use std::ops::Range;
+#[derive(Clone, Copy, Debug)]
+pub struct Rows {
+    pub first: usize,
+    pub end: usize,
+    pub stride: f64,
+    pub columns: usize,
+}
+impl Rows {
+    pub fn height(self) -> f64 {
+        self.end.saturating_sub(self.first).div_ceil(self.columns) as f64 * self.stride
+    }
+    pub fn window(self, top: f64, height: f64) -> Range<usize> {
+        let row = (top.max(0.) / self.stride).floor() as usize;
+        let batch = if self.columns == 2 { 3 } else { 8 };
+        let base = row / batch * batch;
+        let count = (height.max(0.) / self.stride).ceil() as usize;
+        (self.first + base.saturating_sub(batch) * self.columns).min(self.end)
+            ..(self.first + (base + count + batch * 2) * self.columns).min(self.end)
+    }
+    pub fn paint(self, model: &Model<'_>, frame: Frame, indices: Range<usize>) -> Nodes {
+        let first = indices.start.max(self.first);
+        let end = indices.end.min(self.end).min(model.ids.len());
+        let y = frame[1] + ((first - self.first) / self.columns) as f64 * self.stride;
+        let mut d = Draw {
+            m: model,
+            n: vec![],
+            w: frame[2],
+            h: frame[3],
+            y,
+        };
+        if self.columns == 2 {
+            d.cards(first, end)
+        } else {
+            for i in first..end {
+                d.track(i, false)
+            }
+        }
+        model.db.theme.apply(&mut d.n);
+        d.n
+    }
+}
+impl Draw<'_> {
+    pub(super) fn tracks(&mut self, first: usize, end: usize, cards: bool) {
+        if end.saturating_sub(first) <= 48 {
+            if cards {
+                self.cards(first, end)
+            } else {
+                for i in first..end {
+                    self.track(i, false)
+                }
+            }
+            return;
+        }
+        let selecting =
+            self.m.page.collection() && self.m.db.session.browse.actions.selected.is_some();
+        let rows = Rows {
+            first,
+            end,
+            columns: if cards { 2 } else { 1 },
+            stride: if cards {
+                (self.w - 50.) / 2. + 58.
+            } else if selecting {
+                65.
+            } else {
+                75.
+            },
+        };
+        self.node([0., self.y, self.w, rows.height()], Item::Rows(rows));
+        self.y += rows.height();
+    }
+}

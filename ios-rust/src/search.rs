@@ -3,6 +3,9 @@ use nightwell_core::{top_k, NWSearchRank};
 use std::collections::{HashMap, HashSet};
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
+pub fn blank(raw: &str) -> bool {
+    !raw.chars().any(char::is_alphanumeric)
+}
 pub fn key(raw: &str) -> String {
     const LATIN: [&str; 33] = [
         "a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s",
@@ -38,7 +41,7 @@ pub fn key(raw: &str) -> String {
     }
     out.nfd().filter(|&c| !is_combining_mark(c)).collect()
 }
-fn phonetic(s: &str) -> String {
+pub(crate) fn phonetic(s: &str) -> String {
     [
         ("shch", "sch"),
         ("kh", "h"),

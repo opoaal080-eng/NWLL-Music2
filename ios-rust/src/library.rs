@@ -77,14 +77,32 @@ impl Library {
     pub fn merge(&mut self, tracks: Vec<Track>) -> Vec<String> {
         let mut ids = Vec::new();
         let mut seen = HashSet::new();
-        for t in tracks {
+        for mut t in tracks {
             if t.id.is_empty() || local(&t.id) {
                 continue;
             }
             if seen.insert(t.id.clone()) {
                 ids.push(t.id.clone())
             }
+            t.resolve_credit();
+            if let Some(old) = self.tracks.get(&t.id) {
+                let revision = |x: &Track| {
+                    x.metadata
+                        .get("catalog_revision")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or_default()
+                };
+                if revision(old) > revision(&t) {
+                    continue;
+                }
+            }
+            self.session.credits.add(&t);
             self.tracks.insert(t.id.clone(), t);
+        }
+        for id in &ids {
+            if let Some(t) = self.tracks.get_mut(id) {
+                self.session.credits.correct(t)
+            }
         }
         ids
     }
@@ -129,6 +147,13 @@ impl Library {
     pub fn load(dir: &Path) -> io::Result<Self> {
         let bytes = fs::read(dir.join("library.json"))?;
         let mut db: Self = serde_json::from_slice(&bytes)?;
+        for track in db.tracks.values_mut() {
+            track.resolve_credit();
+            db.session.credits.add(track);
+        }
+        for track in db.tracks.values_mut() {
+            db.session.credits.correct(track)
+        }
         for clips in db.clips.values_mut() {
             clips.retain(crate::personal::Clip::valid);
             clips.truncate(50)

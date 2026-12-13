@@ -5,6 +5,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Artwork {
     slots: Vec<Slot>,
+    system: Option<(String, Owned)>,
     pending: HashSet<String>,
     pub metadata: HashSet<String>,
     pub checked: HashSet<String>,
@@ -19,6 +20,37 @@ struct Slot {
     filled: bool,
 }
 impl Artwork {
+    pub(super) unsafe fn now_playing_cover(&mut self, dir: &Path, id: &str) -> Option<&Owned> {
+        if self.system.as_ref().is_none_or(|(track, _)| track != id) {
+            self.system = None;
+            let file = cover(dir, id);
+            if !file.is_file() {
+                return None;
+            }
+            let raw: Obj =
+                msg_send![class!(UIImage),imageWithContentsOfFile:&*ns(&file.to_string_lossy())];
+            if raw.is_null() {
+                return None;
+            }
+            let image: Option<Owned> =
+                msg_send![raw,imageByPreparingThumbnailOfSize:NSSize::new(512.,512.)];
+            let image = image?;
+            let size: NSSize = msg_send![&*image, size];
+            if !(size.width > 0. && size.height > 0.) {
+                return None;
+            }
+            // MediaPlayer may invoke this block off the main thread. The block
+            // owns only an immutable, already decoded thumbnail.
+            let request =
+                block2::RcBlock::new(move |_: NSSize| -> Obj { Retained::as_ptr(&image) as Obj });
+            let raw: Obj = msg_send![class!(MPMediaItemArtwork), alloc];
+            let artwork = Retained::from_raw(
+                msg_send![raw,initWithBoundsSize:size,requestHandler:&*request],
+            )?;
+            self.system = Some((id.to_owned(), artwork));
+        }
+        self.system.as_ref().map(|(_, image)| image)
+    }
     pub fn len(&self) -> usize {
         self.slots.len()
     }
@@ -123,15 +155,29 @@ impl App {
                 self.get(Job::Portrait(name.into()));
                 continue;
             }
-            let mut req = Request::new(Job::Cover(id.clone()), Value::Null);
-            if let Some(raw) = self.db.tracks.get(&id).and_then(|t| t.cover_url.as_deref()) {
-                if let Some(path) = crate::ui::cover_url(raw) {
-                    req.path = path
-                }
-            }
-            self.art.pending.insert(id);
-            network::send(self, req, 0);
+            self.request_cover(id);
         }
+    }
+    pub(super) unsafe fn request_cover(&mut self, id: String) {
+        if !self.connected
+            || crate::offline::local(&id)
+            || self.art.pending.contains(&id)
+            || self
+                .art
+                .failed
+                .get(&id)
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(90))
+        {
+            return;
+        }
+        let mut req = Request::new(Job::Cover(id.clone()), Value::Null);
+        if let Some(raw) = self.db.tracks.get(&id).and_then(|t| t.cover_url.as_deref()) {
+            if let Some(path) = crate::ui::cover_url(raw) {
+                req.path = path
+            }
+        }
+        self.art.pending.insert(id);
+        network::send(self, req, 0);
     }
     pub(super) unsafe fn finish_art(&mut self, id: &str, ok: bool, path: &str) {
         let file = cover(&self.dir, id);
@@ -152,5 +198,9 @@ impl App {
             self.art.failed.insert(id.into(), Instant::now());
         }
         self.art.pending.remove(id);
+        if valid && self.db.queue.current() == Some(id) {
+            self.art.system = None;
+            self.now_playing();
+        }
     }
 }

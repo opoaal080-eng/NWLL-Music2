@@ -17,7 +17,11 @@ impl Menu {
         let epoch = self.epoch;
         let destructive = matches!(
             action,
-            Delete(_) | Change(_, _, false) | Go(Page::Editor(_, true)) | Go(Page::RemoveImport(_))
+            Go(Page::ClearQueue)
+                | Delete(_)
+                | Change(_, _, false)
+                | Go(Page::Editor(_, true))
+                | Go(Page::RemoveImport(_))
         );
         let handler = block2::RcBlock::new(move |_: Obj| {
             with_app(|app| {
@@ -311,6 +315,93 @@ impl App {
         }
         m.attach(b)
     }
+    pub(super) unsafe fn queue_menu(&self, b: Obj) {
+        let m = Menu::new(self.epoch);
+        let s = &self.db.session.browse.actions;
+        let queue = self.db.queue.from_current();
+        if queue.len() > 1 || s.editing_queue {
+            m.item(
+                if s.editing_queue {
+                    "Готово"
+                } else {
+                    "Редактировать очередь"
+                },
+                if s.editing_queue {
+                    "checkmark"
+                } else {
+                    "list.bullet"
+                },
+                EditQueue,
+            );
+        }
+        if self.connected
+            && s.transfer.is_none()
+            && queue.iter().any(|id| !crate::offline::local(id))
+        {
+            m.item(
+                "Сохранить в плейлист",
+                "plus.square.on.square",
+                Go(Page::SaveQueue),
+            );
+        }
+        if queue.len() > 1 {
+            m.item("Удалить все следующие треки", "trash", Go(Page::ClearQueue))
+        }
+        m.item("Таймер сна", "moon.zzz", Go(Page::Timer));
+        m.attach(b)
+    }
+    pub(super) unsafe fn selected_menu(&self, b: Obj) {
+        let s = &self.db.session.browse.actions;
+        let Some(selected) = s.selected.as_ref() else {
+            return;
+        };
+        let m = Menu::new(self.epoch);
+        m.item("Слушать выбранное", "play.fill", PlaySelected(false));
+        m.item("Перемешать", "shuffle", PlaySelected(true));
+        if self.connected && selected.iter().any(|id| !crate::offline::local(id)) {
+            if selected
+                .iter()
+                .any(|id| !crate::offline::local(id) && !self.db.downloads.contains(id))
+            {
+                m.item("Скачать выбранное", "arrow.down.to.line", DownloadSelected);
+            }
+            if s.transfer.is_none() {
+                let targets = Menu::new(self.epoch);
+                let mut any = false;
+                for list in self.db.browse.playlists(&self.db.lists) {
+                    if matches!(&self.page,Page::List(id) if id==&list.id) {
+                        continue;
+                    }
+                    targets.item(&list.name, "music.note.list", AddSelected(list.id.clone()));
+                    any = true;
+                }
+                if any {
+                    m.group("Добавить в плейлист", "text.badge.plus", targets)
+                }
+            }
+        }
+        m.attach(b)
+    }
+    unsafe fn add_share_choices(&self, m: &Menu, id: Option<&str>, text: Action) {
+        if !self.connected {
+            m.item("Поделиться", "square.and.arrow.up", text);
+            return;
+        }
+        let choices = Menu::new(self.epoch);
+        if self.db.session.browse.actions.share.is_none() {
+            choices.item(
+                if id.is_some() {
+                    "Ссылка на весь плейлист"
+                } else {
+                    "Ссылка на всё избранное"
+                },
+                "link",
+                ShareHosted(id.map(str::to_owned)),
+            );
+        }
+        choices.item("Список треков", "text.alignleft", text);
+        m.group("Поделиться", "square.and.arrow.up", choices)
+    }
     pub(super) unsafe fn collection_menu(&self, b: Obj, id: Option<&str>) {
         let m = Menu::new(self.epoch);
         if let Some(id) = id {
@@ -341,19 +432,24 @@ impl App {
                         ListAction(id.into(), ListTask::Download),
                     )
                 }
-                m.item(
-                    "Поделиться",
-                    "square.and.arrow.up",
-                    ListAction(id.into(), ListTask::Share),
-                );
+                self.add_share_choices(&m, Some(id), ListAction(id.into(), ListTask::Share));
             }
         }
         if self.page != Page::Lists {
+            m.item(
+                if self.db.session.browse.actions.selected.is_some() {
+                    "Завершить выбор"
+                } else {
+                    "Выбрать треки"
+                },
+                "checkmark.circle",
+                SelectTracks,
+            );
             m.item("Твой ритм", "waveform.path", Rhythm(None));
             if self.connected {
                 m.item("Скачать всё", "arrow.down.to.line", DownloadAll)
             }
-            m.item("Поделиться", "square.and.arrow.up", ShareCollection);
+            self.add_share_choices(&m, id, ShareCollection);
         }
         if let Some(id) = id.filter(|_| self.connected) {
             m.item(
@@ -368,5 +464,95 @@ impl App {
             );
         }
         m.attach(b)
+    }
+}
+
+impl App {
+    pub(super) unsafe fn help_menu(&self, b: Obj, cmd: &crate::support::Command) -> bool {
+        use crate::support::{Command as C, CATEGORIES, STATUSES};
+        let m = Menu::new(self.epoch);
+        match cmd {
+            C::CategoryMenu => {
+                for (i, (_, name, icon)) in CATEGORIES.iter().enumerate() {
+                    m.item(
+                        name,
+                        if self.db.session.support.category == i {
+                            "checkmark"
+                        } else {
+                            icon
+                        },
+                        Help(C::Category(i)),
+                    )
+                }
+            }
+            C::StatusMenu(id) => {
+                for (i, (key, name, icon)) in STATUSES.iter().enumerate() {
+                    let current = self
+                        .db
+                        .session
+                        .support
+                        .selected
+                        .as_ref()
+                        .is_some_and(|t| t.status == *key);
+                    m.item(
+                        name,
+                        if current { "checkmark" } else { icon },
+                        Help(C::Status(id.clone(), i)),
+                    )
+                }
+            }
+            C::AttachMenu(id) => {
+                m.item(
+                    "Выбрать из файлов",
+                    "folder",
+                    Help(C::Pick(id.clone(), false)),
+                );
+                m.item(
+                    "Выбрать из галереи",
+                    "photo",
+                    Help(C::Pick(id.clone(), true)),
+                );
+            }
+            _ => return false,
+        }
+        m.attach(b);
+        true
+    }
+}
+
+impl App {
+    pub(super) unsafe fn preference_menu(&self, b: Obj, action: &Action) -> bool {
+        if !matches!(action, Navigation(_) | Go(Page::Swipes)) {
+            return false;
+        }
+        let m = Menu::new(self.epoch);
+        if matches!(action, Navigation(_)) {
+            for (v, title) in [(false, "Под миниплеером"), (true, "Через меню")]
+            {
+                m.item(
+                    title,
+                    if self.db.settings.menu_navigation == v {
+                        "checkmark"
+                    } else {
+                        "rectangle.bottomthird.inset.filled"
+                    },
+                    Navigation(v),
+                )
+            }
+        } else {
+            for (v, icon, title) in crate::ui::SwipeUp::OPTIONS {
+                m.item(
+                    title,
+                    if self.db.swipe_up == v {
+                        "checkmark"
+                    } else {
+                        icon
+                    },
+                    SetSwipe(v),
+                )
+            }
+        }
+        m.attach(b);
+        true
     }
 }

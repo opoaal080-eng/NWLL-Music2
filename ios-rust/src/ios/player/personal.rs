@@ -54,7 +54,14 @@ impl App {
         }
         self.position_av();
     }
-    unsafe fn position_av(&self) {
+    unsafe fn position_av(&mut self) {
+        self.player.reset_wait();
+        self.player.stream.resume_at = (self.player.stream.route.is_some()
+            && self.db.queue.position > 0.)
+            .then_some(self.db.queue.position);
+        if self.player.stream.retrying {
+            return;
+        }
         if let Some(av) = self.player.av.as_deref() {
             let item: Obj = msg_send![av, currentItem];
             let end = self.end().map_or(objc2_core_media::kCMTimeInvalid, |t| {
@@ -137,6 +144,12 @@ impl App {
     pub(crate) unsafe fn effect_ready(&mut self, file: Option<Staging>) -> bool {
         self.player.pending = None;
         if file.is_some() {
+            if self.player.stream.retrying {
+                self.player.stream.resume_at = Some(self.db.queue.position);
+                self.player.recovery = Recovery::default();
+                self.player.stream.retrying = false;
+            }
+            self.player.reset_wait();
             self.player.temporary = file;
             self.configure_sound();
         } else {
@@ -148,7 +161,7 @@ impl App {
     // boundary. The display timer resumes a loop without waiting for the
     // slower library/metadata refresh.
     pub(crate) unsafe fn finish_segment(&mut self) -> bool {
-        if !self.player.playing {
+        if !self.player.playing || self.player.stream.retrying {
             return false;
         }
         let Some(a) = self.player.active.as_ref() else {
