@@ -1,201 +1,66 @@
-name: Build Nightwell Music iOS (Recovered)
+name: Build Nightwell Rust iOS
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main, feature/windows-mobile-parity-20261106, fix/ios-clip-cache-retry-20261111, fix/clip-unlimited-device-cache-20261111 , feature/search-glow-android-suggestions-ios-20261112, fix/ios-latest-account-family-20261116, fix/ios-foreground-island-20261121, fix/ios-ui-stalls-20261121]
-    paths:
-      - 'NightwellMusic/**'
-      - 'NightwellWidgets/**'
-      - 'NightwellWidgetShared/**'
-      - 'source/NightwellMusic/**'
-      - 'NativeTests/**'
-      - 'project.yml'
-      - 'nightwell-core/**'
-      - 'scripts/build-nightwell-core-ios.sh'
-      - 'scripts/verify-native-source.py'
-      - 'scripts/test-*.swift'
-      - 'scripts/fixtures/**'
-      - 'scripts/make-neutral-app-icon.py'
-      - 'scripts/configure-ios-variant.py'
-      - 'scripts/prepare-vice-palms.py'
-      - '.github/workflows/build-ios.yml'
   push:
-    branches: [release/ios-stable, fix/ios-swipe-reversal-20261122, feature/local-first-ios-20261205, main, feature/windows-mobile-parity-20261106, fix/ios-clip-cache-retry-20261111, fix/clip-unlimited-device-cache-20261111, feature/search-glow-android-suggestions-ios-20261112, fix/ios-search-transfer-regressions-20261112, feature/account-devices-2-free-5-premium-20261114, fix/ios-latest-account-family-20261116]
+    branches: [rust/local-first-ios-117]
     paths:
-      - 'NightwellMusic/**'
-      - 'NightwellWidgets/**'
-      - 'NightwellWidgetShared/**'
-      - 'source/NightwellMusic/**'
-      - 'NativeTests/**'
-      - 'project.yml'
+      - 'ios-rust/**'
       - 'nightwell-core/**'
-      - 'scripts/build-nightwell-core-ios.sh'
-      - 'scripts/verify-native-source.py'
-      - 'scripts/test-*.swift'
-      - 'scripts/fixtures/**'
-      - 'scripts/make-neutral-app-icon.py'
-      - 'scripts/configure-ios-variant.py'
-      - 'scripts/prepare-vice-palms.py'
+      - 'scripts/fixtures/transfer-*.json'
+      - 'project.yml'
       - '.github/workflows/build-ios.yml'
-concurrency:
-  # Isolate the current iOS 27 build queue from a superseded macOS job
-  # whose cancellation remains stuck in GitHub's previous group.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-ios27-nowplaying-primary
-  cancel-in-progress: true
-
+  pull_request:
+    paths:
+      - 'ios-rust/**'
+      - 'nightwell-core/**'
+      - 'scripts/fixtures/transfer-*.json'
+      - 'project.yml'
+      - '.github/workflows/build-ios.yml'
 permissions:
   contents: read
-env:
-  NW_IOS_VARIANT: ${{ ((github.head_ref || github.ref_name) == 'fix/ios-swipe-reversal-20261122' || (github.head_ref || github.ref_name) == 'feature/local-first-ios-20261205') && 'test' || 'stable' }}
 jobs:
   ios:
-    # The new NowPlaying MediaSession API requires the iOS 27 SDK.
-    # Xcode 27 is available on the dedicated arm64 hosted runner, not on
-    # the macos-26-intel runner used for the legacy regression tests.
-    runs-on: xcode-27
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Select latest installed Xcode
+      - name: Install build tools and test Rust sources
         run: |
-          python3 - <<'PYCODE'
-          import glob, subprocess
-          candidates = []
-          for app in glob.glob('/Applications/Xcode*.app'):
-              developer = app + '/Contents/Developer'
-              result = subprocess.run(['env', 'DEVELOPER_DIR=' + developer, 'xcodebuild', '-version'], capture_output=True, text=True)
-              if result.returncode == 0:
-                  version = tuple(int(x) for x in result.stdout.splitlines()[0].split()[1].split('.'))
-                  candidates.append((version, developer))
-          version, developer = max(candidates)
-          subprocess.run(['sudo', 'xcode-select', '-s', developer], check=True)
-          print('Selected Xcode', version)
-          PYCODE
-      - name: Verify iOS 27 NowPlaying SDK
+          brew install xcodegen
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          cargo test --locked --manifest-path nightwell-core/Cargo.toml
+          cargo test --locked --manifest-path ios-rust/Cargo.toml
+      - name: Build unsigned NightwellRust for iPhone and iPad
         run: |
-          xcodebuild -version
-          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          printf 'import NowPlaying\n' | xcrun swiftc -sdk "$SDK_PATH" -target arm64-apple-ios27.0 -typecheck -
-      - name: Verify pause, scrolling and progress isolation before packaging
-        run: |
-          NIGHTWELL_EQ_CHECK="$RUNNER_TEMP/nightwell-eq-pause"
-          mkdir -p "$NIGHTWELL_EQ_CHECK/Sources" "$NIGHTWELL_EQ_CHECK/Tests"
-          cp NightwellMusic/NativeEQPlayback.swift "$NIGHTWELL_EQ_CHECK/Sources/"
-          cp NightwellMusic/LibrarySessionState.swift NightwellMusic/LibraryNavigationSession.swift NightwellMusic/PlaybackProgressPresentation.swift NightwellMusic/TrackSwipeInteraction.swift "$NIGHTWELL_EQ_CHECK/Sources/"
-          cp NativeTests/NativeEQPlaybackTests.swift "$NIGHTWELL_EQ_CHECK/Tests/"
-          cp NativeTests/LibraryNavigationSessionTests.swift NativeTests/PlaybackProgressPresentationTests.swift NativeTests/TrackSwipeInteractionTests.swift "$NIGHTWELL_EQ_CHECK/Tests/"
-          cat > "$NIGHTWELL_EQ_CHECK/Package.swift" <<'SWIFT'
-          // swift-tools-version: 5.9
-          import PackageDescription
-          let package = Package(name: "NightwellEQPause", platforms: [.macOS(.v13)], targets: [
-              .target(name: "NightwellMusic", path: "Sources"),
-              .testTarget(name: "NightwellMusicTests", dependencies: ["NightwellMusic"], path: "Tests")
-          ])
-          SWIFT
-          swift test --package-path "$NIGHTWELL_EQ_CHECK" --filter 'NativeEQPlaybackTests.testPauseStopsRenderingAndResumeContinuesTheScheduledFile|LibraryNavigationSessionTests|PlaybackProgressPresentationTests|TrackSwipeInteractionTests'
-      - name: Generate neutral app icon
-        run: python3 scripts/make-neutral-app-icon.py --platform ios --variant "$NW_IOS_VARIANT"
-      - name: Prepare animated Vice Nights palm layers
-        run: |
-          python3 -m venv .vice-venv
-          .vice-venv/bin/python -m pip install --quiet numpy opencv-python-headless
-          .vice-venv/bin/python scripts/prepare-vice-palms.py --platform ios
-      - name: Verify artist attribution and transfer matching
-        run: |
-          swiftc NightwellMusic/ArtistAttribution.swift scripts/test-artist-attribution.swift -o /tmp/nw-artist-test
-          /tmp/nw-artist-test
-          swiftc NightwellMusic/TransferSimilarity.swift NightwellMusic/TransferPreparation.swift NightwellMusic/DeviceTransferMatcher.swift scripts/test-device-transfer-match.swift -o /tmp/nw-transfer-test
-          /tmp/nw-transfer-test
-      - name: Build and verify Nightwell Rust core
-        run: bash scripts/build-nightwell-core-ios.sh
-      - name: Generate project
-        run: |
-          python3 scripts/configure-ios-variant.py --variant "$NW_IOS_VARIANT"
-          sed -i '' "s/SOURCE_COMMIT/$GITHUB_SHA/" project.yml
           xcodegen generate
-      - name: Build unsigned IPA
-        run: |
-          xcodebuild -project NightwellMusic.xcodeproj -scheme NightwellMusic -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-device CURRENT_PROJECT_VERSION=$((400 + GITHUB_RUN_NUMBER)) CODE_SIGNING_ALLOWED=NO build
-          test -s build-device/Build/Products/Release-iphoneos/NightwellMusic.app/Assets.car
-          test -s build-device/Build/Products/Release-iphoneos/NightwellMusic.app/PlugIns/NightwellWidgets.appex/NightwellWidgets
-          # Never restore old compiled assets: they carry the Halloween launcher icon.
-          test -s NightwellMusic/Assets.xcassets/AppIcon.appiconset/Icon.png
-          python3 scripts/configure-ios-variant.py --variant "$NW_IOS_VARIANT" --verify-app build-device/Build/Products/Release-iphoneos/NightwellMusic.app
-          mkdir -p output/Payload
-          cp -R build-device/Build/Products/Release-iphoneos/NightwellMusic.app output/Payload/
-          cd output
-          zip -qr "Nightwell-Music-$NW_IOS_VARIANT.ipa" Payload
-      - name: Record IPA checksum and commit
-        run: python3 scripts/build-provenance.py --platform ios --directory output --output output/build-provenance.json
+          xcodebuild -project NightwellRust.xcodeproj -scheme NightwellRust \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build
+          app="$RUNNER_TEMP/device/Build/Products/Release-iphoneos/NightwellRust.app"
+          test -x "$app/NightwellRust"
+          test -s "$app/Assets.car"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = fun.nightwell.music.rust
+          version=$(plutil -extract CFBundleVersion raw "$app/Info.plist")
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          ditto "$app" "$RUNNER_TEMP/package/Payload/NightwellRust.app"
+          cd "$RUNNER_TEMP/package"
+          zip -qry "Nightwell-$version.ipa" Payload
+          unzip -tq "Nightwell-$version.ipa"
       - uses: actions/upload-artifact@v4
         with:
-          name: Nightwell-Music-iOS-${{ env.NW_IOS_VARIANT }}-unsigned
-          path: |
-            output/Nightwell-Music-${{ env.NW_IOS_VARIANT }}.ipa
-            output/build-provenance.json
-      - name: Verify system pause and interface responsiveness
-        timeout-minutes: 18
+          name: Nightwell-Rust-iOS-unsigned
+          path: ${{ runner.temp }}/package/Nightwell-*.ipa
+          if-no-files-found: error
+      - name: Build and launch in the simulator from ios-rust
+        working-directory: ios-rust
         run: |
-          NIGHTWELL_SIMULATOR_ID="$(python3 - <<'PYCODE'
-          import json, subprocess
-          devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))
-          phones = [device for runtime, group in devices['devices'].items() if 'iOS-27-' in runtime for device in group if 'iPhone' in device['name']]
-          if not phones:
-              raise SystemExit('An iOS 27 iPhone simulator is required for NowPlaying tests')
-          phones.sort(key=lambda d: (d.get('state') != 'Booted', 'Pro' in d['name'], d['name']))
-          print(phones[0]['udid'])
-          PYCODE
-          )"
-          xcrun simctl boot "$NIGHTWELL_SIMULATOR_ID" || true
-          xcrun simctl bootstatus "$NIGHTWELL_SIMULATOR_ID" -b
-          xcodebuild -project NightwellMusic.xcodeproj -scheme NightwellMusic -configuration Debug -destination "platform=iOS Simulator,id=$NIGHTWELL_SIMULATOR_ID" -derivedDataPath build-transport -resultBundlePath transport.xcresult -only-testing:NightwellMusicTests/NowPlayingTransportTests -only-testing:NightwellMusicTests/NativeEQPlaybackTests/testPauseStopsRenderingAndResumeContinuesTheScheduledFile -only-testing:NightwellMusicTests/LibraryNavigationSessionTests -only-testing:NightwellMusicTests/PlaybackProgressPresentationTests -only-testing:NightwellMusicTests/PlaybackPresentationTests -only-testing:NightwellMusicTests/TrackSwipeInteractionTests -only-testing:NightwellMusicTests/OfflineDownloadPolicyTests -only-testing:NightwellMusicTests/DownloadLiveActivityTests -only-testing:NightwellMusicTests/NativeRegressionTests/testOlderPlaybackSnapshotCannotOverwriteNewerQueueOrCheckpoint -only-testing:NightwellMusicTests/NativeRegressionTests/testStreamingRoomDSPHasReflectionsAndNeutralBypass -only-testing:NightwellMusicTests/NativeRegressionTests/testSeasonalSelectionRejectsOrdinaryTracksAndPersistsMode -only-testing:NightwellMusicTests/NativeRegressionTests/testExplicitPauseDuringInterruptionPreventsAutomaticResume -only-testing:NightwellMusicTests/NativeRegressionTests/testRapidSeekKeepsLatestPositionWithoutStartingPausedPlayer -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
-      - name: Preserve transport test diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: iOS-transport-regression-results-${{ env.NW_IOS_VARIANT }}
-          path: transport.xcresult
-          if-no-files-found: ignore
-
-  presentation-regression:
-    name: Artist and search regression
-    runs-on: macos-26-intel
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Select latest installed Xcode
-        run: |
-          python3 - <<'PYCODE'
-          import glob, subprocess
-          candidates = []
-          for app in glob.glob('/Applications/Xcode*.app'):
-              developer = app + '/Contents/Developer'
-              result = subprocess.run(['env', 'DEVELOPER_DIR=' + developer, 'xcodebuild', '-version'], capture_output=True, text=True)
-              if result.returncode == 0:
-                  version = tuple(int(x) for x in result.stdout.splitlines()[0].split()[1].split('.'))
-                  candidates.append((version, developer))
-          version, developer = max(candidates)
-          subprocess.run(['sudo', 'xcode-select', '-s', developer], check=True)
-          PYCODE
-      - name: Build and verify Nightwell Rust core
-        run: bash scripts/build-nightwell-core-ios.sh
-      - name: Generate project
-        run: xcodegen generate
-      - name: Open artist profile and collapse search
-        run: |
-          NIGHTWELL_SIMULATOR_ID="$(python3 - <<'PYCODE'
-          import json, subprocess
-          devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))
-          phones = [device for group in devices['devices'].values() for device in group if 'iPhone' in device['name']]
-          print(phones[0]['udid'])
-          PYCODE
-          )"
-          xcodebuild -project NightwellMusic.xcodeproj -scheme NightwellMusic -configuration Debug -destination "platform=iOS Simulator,id=$NIGHTWELL_SIMULATOR_ID" -derivedDataPath build-presentation -resultBundlePath artist-presentation.xcresult -only-testing:NightwellMusicTests/ArtistProfilePresentationTests -only-testing:NightwellMusicTests/SearchPresentationTests -only-testing:NightwellMusicTests/NightwellCoreRankingTests -only-testing:NightwellMusicTests/LocalFirstCacheTests -only-testing:NightwellMusicTests/AudioStreamPrefetchTests -only-testing:NightwellMusicTests/NativeRegressionTests/testCoverRoundsAllFourCornersAsOneSurface -only-testing:NightwellMusicTests/NativeRegressionTests/testOfflineArtworkPersistsAndIsRemovedWithDownload -only-testing:NightwellMusicTests/NativeRegressionTests/testRoundedCoverCornersShowBackdropWithoutSecondaryArtworkWedges -only-testing:NightwellMusicTests/NativeRegressionTests/testOriginalArtworkPixelsRemainUntouchedInRenderedPlayer -only-testing:NightwellMusicTests/NowPlayingTransportTests/testTrackChangesDoNotCarryPreviousCoverOrLoseLateArtwork -only-testing:NightwellMusicTests/NowPlayingTransportTests/testLockScreenArtworkCacheProvidesCoverWithoutNetwork -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: iOS-presentation-regression-results
-          path: artist-presentation.xcresult
-          if-no-files-found: ignore
+          xcodegen generate
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          xcodebuild -project NightwellRust.xcodeproj -scheme NightwellRust \
+            -configuration Release -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/sim" build
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/sim/Build/Products/Release-iphonesimulator/NightwellRust.app"
+          pid=$(xcrun simctl launch "$device" fun.nightwell.music.rust | awk '{print $NF}')
+          sleep 6
+          kill -0 "$pid"
