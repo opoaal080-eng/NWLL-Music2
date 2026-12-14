@@ -215,5 +215,30 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(patch(revised),revised)
         self.assertIn("_nw_install_playback_events(app)",revised)
 
+
+class SourceTests(unittest.TestCase):
+    def test_source_is_bound_to_account_device_and_revision(self):
+        from urllib.parse import quote
+        from playback_events import project
+        adapter = PlaybackEvents(None)
+        request = scope()
+        request["state"] = {"_nw_session": {"user_id": "one"}}
+        name = "Мой плейлист " + "🎧" * 67
+        request["headers"] += [(b"x-nw-playback-mode", b"compact"),
+                               (b"x-nw-device-id", b"ios_12345678"),
+                               (b"x-nw-playback-source", quote(name).encode())]
+        adapter.remember(request, b'{"revision":7,"ok":true}')
+        state = dict(device_id="ios_12345678", playing=True, revision=7, queue=["a"])
+        for change in (dict(playing=False), dict(revision=8), dict(device_id="ios_11111111")):
+            other = dict(state, **change)
+            adapter.attach_labels(request, other)
+            self.assertNotIn("playback_source", other)
+        for other in (dict(request, state={"_nw_session":{"user_id":"two"}}),dict(request,headers=[])):
+            adapter.attach_labels(other, state)
+            self.assertNotIn("playback_source", state)
+        adapter.attach_labels(request, state)
+        self.assertEqual(project(state)["playback_source"], name)
+        self.assertNotIn("queue", project(state))
+
 if __name__ == "__main__":
     unittest.main()

@@ -120,6 +120,7 @@ fn blank_search_never_shows_stale_catalog() {
     let ids = db.merge((0..100).map(track).collect());
     for query in ["", " \n\t", "Artist"] {
         let m = Model {
+            playback: &Default::default(),
             db: &db,
             page: &Page::Search,
             ids: &ids,
@@ -290,4 +291,149 @@ fn compact_updates_keep_local_order_and_settings() {
     assert_eq!(q.ids, ["a", "b", "new", "c"]);
     assert_eq!(q.position, 0.);
     assert!(q.shuffle && q.wave && q.repeat == 2);
+}
+
+#[test]
+fn source_follows_the_queue_not_favorite_membership_or_navigation() {
+    let mut db = Library::default();
+    let replica = Replica::default();
+    let ids = ["one".to_owned(), "two".to_owned()];
+    db.likes = ids.to_vec();
+    db.lists.push(nightwell_ios::library::Playlist {
+        id: "p".into(),
+        name: "Ночная дорога".into(),
+    });
+    for (page, expected) in [
+        (Page::Likes, "Избранное"),
+        (Page::Library, "Избранное"),
+        (Page::List("p".into()), "Ночная дорога"),
+    ] {
+        let source = page.playback_source(&db).to_owned();
+        db.queue.start_from(&ids, 0, false, &source);
+        assert!(db.queue.advance(false, 0));
+        let copy = serde_json::from_slice(&serde_json::to_vec(&db.queue).unwrap()).unwrap();
+        assert_eq!(
+            replica.source_caption(&copy, true),
+            Some(format!("Играет {expected}"))
+        );
+        assert_eq!(replica.source_caption(&copy, false), None);
+        assert_eq!(Page::Queue.playback_source(&db), expected);
+    }
+    db.queue.start(&ids, 0, true);
+    assert_eq!(
+        replica.source_caption(&db.queue, true).as_deref(),
+        Some("Играет Твой ритм")
+    );
+    db.queue.start(&ids, 0, false);
+    assert_eq!(replica.source_caption(&db.queue, true), None);
+}
+
+#[test]
+fn source_changes_without_restarting_track_or_sending_queue() {
+    let mut r = Replica::default();
+    let mut q = nightwell_ios::playback::Queue::default();
+    let ids = ["a".to_owned()];
+    r.observe(
+        &Snapshot::parse(json!({"revision":0,"compact":true})).unwrap(),
+        "here",
+    );
+    q.start_from(&ids, 0, false, "Избранное");
+    r.play();
+    assert!(r.write(&q, "here", true).is_some());
+    r.complete(200, Some(1));
+    q.start_from(&ids, 0, false, "Микс 1");
+    r.play();
+    let update = r.write(&q, "here", true).unwrap();
+    assert_eq!(update.as_object().unwrap().len(), 5);
+    assert_eq!(
+        nightwell_ios::live::source_header(&q),
+        "%D0%9C%D0%B8%D0%BA%D1%81%201"
+    );
+    r.complete(200, Some(2));
+    r.play();
+    assert!(r.write(&q, "here", true).is_none());
+    let mut remote = Snapshot::parse(
+        json!({"revision":3,"compact":true,"device_id":"other","playing":true,"track_id":"a"}),
+    )
+    .unwrap();
+    assert!(r.observe(&remote, "here"));
+    assert_eq!(r.source_caption(&q, false), None);
+    remote.playback_source = Some("Музыка 2".into());
+    assert!(!r.observe(&remote, "here"));
+    assert_eq!(
+        r.source_caption(&q, false).as_deref(),
+        Some("Играет Музыка 2")
+    );
+    assert_eq!(q.source_name(), "Микс 1");
+    remote.revision = 4;
+    remote.playing = false;
+    assert!(r.observe(&remote, "here"));
+    assert!(r.source_caption(&q, false).is_none());
+}
+
+#[test]
+fn track_caption_and_device_follow_playback_without_a_collection() {
+    use nightwell_ios::access::Device;
+    let mut db = Library::default();
+    let ids = db.merge(vec![track(1), track(2)]);
+    db.queue.start(&ids, 0, false);
+    let device = |id: &str, current, blocked| Device {
+        id: id.into(),
+        name: id.into(),
+        platform: "ios".into(),
+        current,
+        blocked,
+    };
+    let mut replica = Replica::default();
+    for (revision, local, remote, expected) in [
+        (0, false, false, None),
+        (0, true, false, Some("Играет Title 1 · Artist 1")),
+        (1, false, true, Some("Играет Title 2 · Artist 2")),
+        (2, false, false, None),
+    ] {
+        if revision > 0 {
+            let state=Snapshot::parse(json!({"revision":revision,"device_id":"pc","track_id":"2","playing":remote,"compact":true})).unwrap();
+            assert!(replica.observe(&state, "here"));
+        }
+        let m = Model {
+            playback: &replica,
+            db: &db,
+            page: &Page::Full,
+            ids: &ids,
+            offset: 0,
+            query: "",
+            playing: local,
+            signed_in: true,
+            email: "",
+            challenge: false,
+            busy: false,
+            connected: true,
+            notice: "",
+            wave_loading: false,
+            minutes: None,
+            downloading: &Default::default(),
+        };
+        assert_eq!(m.playing_caption().as_deref(), expected);
+        assert_eq!(
+            m.track_state("1", 0),
+            if remote {
+                None
+            } else if local {
+                Some(TrackState::Playing)
+            } else {
+                Some(TrackState::Paused)
+            }
+        );
+        assert_eq!(m.track_state("2", 1), remote.then_some(TrackState::Playing));
+        assert_eq!(
+            m.device_track(&device("here", true, false)),
+            local.then_some("1")
+        );
+        assert_eq!(
+            m.device_track(&device("pc", false, false)),
+            remote.then_some("2")
+        );
+        assert_eq!(m.device_track(&device("pc", false, true)), None);
+        assert_eq!(m.device_track(&device("other", false, false)), None);
+    }
 }

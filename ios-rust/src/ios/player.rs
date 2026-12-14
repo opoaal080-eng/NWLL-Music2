@@ -105,7 +105,10 @@ impl App {
             }
         }
         self.report(true);
-        self.db.queue.start(&ids, 0, false);
+        let source = self.page.playback_source(&self.db).to_owned();
+        self.db
+            .queue
+            .start_from(&ids, 0, self.page == Page::Wave, &source);
         self.db.queue.shuffle = false;
         self.db.queue.smart_shuffle = false;
         self.start()
@@ -614,7 +617,8 @@ impl App {
         }
         if let Some(art) = self.art.now_playing_cover(&self.dir, &t.id) {
             let _: () = msg_send![dict,setObject:&**art,forKey:MPMediaItemPropertyArtwork];
-        } else if !cover(&self.dir, &t.id).is_file() {
+        }
+        if !cover(&self.dir, &t.id).is_file() {
             self.request_cover(t.id.clone());
         }
         for (key, n) in [

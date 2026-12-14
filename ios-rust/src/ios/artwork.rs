@@ -1,6 +1,7 @@
 //! View slots are rebuilt with the UIKit hierarchy. Requests carry IDs,
 //! never pointers, and only the current screen is updated on completion.
 use super::*;
+use crate::covers::{self, Fallback};
 use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Artwork {
@@ -13,6 +14,7 @@ pub(super) struct Artwork {
     pub metadata: HashSet<String>,
     pub checked: HashSet<String>,
     failed: HashMap<String, Instant>,
+    server_checks: HashMap<String, Instant>,
     cache: HashMap<(String, bool), Owned>,
 }
 struct Slot {
@@ -21,12 +23,13 @@ struct Slot {
     y: Option<f64>,
     large: bool,
     filled: bool,
+    recheck: bool,
 }
 impl Artwork {
     pub(super) unsafe fn now_playing_cover(&mut self, dir: &Path, id: &str) -> Option<&Owned> {
         if self.system.as_ref().is_none_or(|(track, _)| track != id) {
             self.system = None;
-            let file = cover(dir, id);
+            let file = covers::displayed(dir, id);
             if !file.is_file() {
                 return None;
             }
@@ -72,6 +75,7 @@ impl Artwork {
                 y,
                 large: side > 100.,
                 filled: false,
+                recheck: false,
             })
         }
     }
@@ -183,11 +187,17 @@ impl App {
         let bounds: NSRect = msg_send![scroll, bounds];
         for i in 0..self.art.slots.len() {
             let slot = &self.art.slots[i];
-            if slot.filled
+            if (slot.filled && !slot.recheck)
                 || slot.y.is_some_and(|y| {
                     y < bounds.origin.y - 180. || y > bounds.origin.y + bounds.size.height + 120.
                 })
             {
+                continue;
+            }
+            if slot.filled {
+                if self.connected && self.art.pending.len() < 4 {
+                    self.request_cover(slot.id.clone());
+                }
                 continue;
             }
             let id = slot.id.clone();
@@ -207,17 +217,46 @@ impl App {
                 }
                 continue;
             }
+            if !id.starts_with("portrait:") {
+                if self.art.pending.contains(&id)
+                    || self
+                        .art
+                        .failed
+                        .get(&id)
+                        .is_some_and(|t| t.elapsed() < Duration::from_secs(90))
+                {
+                    continue;
+                }
+                let file = covers::displayed(&self.dir, &id);
+                if self.art.paint(i, &file) {
+                    // Older builds stored provider images in the primary cache too.
+                    let recheck = file != cover(&self.dir, &id)
+                        || self
+                            .db
+                            .tracks
+                            .get(&id)
+                            .and_then(covers::direct_url)
+                            .is_some();
+                    self.art.slots[i].recheck = recheck;
+                    if recheck && self.art.pending.len() < 4 {
+                        self.request_cover(id);
+                    }
+                } else if self.art.pending.len() < 4 {
+                    self.request_cover(id);
+                }
+                continue;
+            }
             if self.art.pending.contains(&id)
-                || self.art.failed.get(&id).is_some_and(|t| {
-                    t.elapsed()
-                        < Duration::from_secs(if id.starts_with("portrait:") { 25 } else { 90 })
-                })
+                || self
+                    .art
+                    .failed
+                    .get(&id)
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(25))
             {
                 continue;
             }
             let file = cover(&self.dir, &id);
-            if id.starts_with("portrait:")
-                && self.connected
+            if self.connected
                 && file
                     .metadata()
                     .and_then(|m| m.modified())
@@ -236,12 +275,8 @@ impl App {
             if self.art.paint(i, &file) || !self.connected || self.art.pending.len() >= 4 {
                 continue;
             }
-            if let Some(name) = id.strip_prefix("portrait:") {
-                self.art.pending.insert(id.clone());
-                self.get(Job::Portrait(name.into()));
-                continue;
-            }
-            self.request_cover(id);
+            self.art.pending.insert(id.clone());
+            self.get(Job::Portrait(id["portrait:".len()..].into()));
         }
     }
     pub(super) unsafe fn request_cover(&mut self, id: String) {
@@ -256,23 +291,89 @@ impl App {
         {
             return;
         }
+        if self
+            .art
+            .server_checks
+            .get(&id)
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(900))
+        {
+            return;
+        }
         let mut req = Request::new(Job::Cover(id.clone()), Value::Null);
-        if let Some(raw) = self.db.tracks.get(&id).and_then(|t| t.cover_url.as_deref()) {
-            if let Some(path) = crate::ui::cover_url(raw) {
-                req.path = path
-            }
+        if let Some(path) = self.db.tracks.get(&id).and_then(covers::server_url) {
+            req.path = path;
         }
         self.art.pending.insert(id);
         network::send(self, req, 0);
     }
-    pub(super) unsafe fn finish_art(&mut self, id: &str, ok: bool, path: &str) {
-        let file = cover(&self.dir, id);
+
+    pub(super) unsafe fn art_reply(
+        &mut self,
+        id: &str,
+        step: Option<&Fallback>,
+        status: isize,
+        path: &str,
+        json: &Value,
+    ) {
+        if !self.art.pending.contains(id) {
+            return;
+        }
+        let mut ok = status == 200 && !matches!(step, Some(Fallback::Search(_)));
+        if !id.starts_with("portrait:") {
+            if step.is_none() && !ok && !matches!(status, 401 | 403 | 429) {
+                let canonical = Request::new(Job::Cover(id.into()), Value::Null);
+                if path != canonical.path {
+                    network::send(self, canonical, 0);
+                    return;
+                }
+            }
+            if step.is_some() && cover(&self.dir, id).is_file() {
+                // A server image arrived during the public request.
+                ok = true;
+            }
+            if !ok {
+                let cached = covers::displayed(&self.dir, id);
+                if cached.is_file() {
+                    // Old builds could save an HTML error page as artwork.
+                    let image: Obj = msg_send![class!(UIImage),imageWithContentsOfFile:&*ns(&cached.to_string_lossy())];
+                    if !image.is_null() {
+                        self.art.pending.remove(id);
+                        self.art.server_checks.insert(id.into(), Instant::now());
+                        return;
+                    }
+                    // Only discard an undecodable cache entry after the server lookup.
+                    let _ = std::fs::remove_file(cached);
+                }
+                if let Some(next) = self
+                    .db
+                    .tracks
+                    .get(id)
+                    .and_then(|track| covers::next(track, step, status, json))
+                {
+                    self.get(Job::PublicArt(id.into(), next));
+                    return;
+                }
+            }
+            if ok
+                && (step.is_some()
+                    || self
+                        .db
+                        .tracks
+                        .get(id)
+                        .and_then(covers::direct_url)
+                        .is_some())
+            {
+                self.art.server_checks.insert(id.into(), Instant::now());
+            }
+        }
+        let file = covers::displayed(&self.dir, id);
         let mut valid = ok;
         if ok {
             self.art.lighting.invalidate(id);
             self.art.cache.retain(|(key, _), _| key != id);
             for i in 0..self.art.slots.len() {
                 if self.art.slots[i].id == id {
+                    self.art.slots[i].recheck = step.is_some() && file != cover(&self.dir, id);
                     valid &= self.art.paint(i, &file)
                 }
             }
@@ -288,11 +389,7 @@ impl App {
             }
         }
         if !valid {
-            let fallback = Request::new(Job::Cover(id.into()), Value::Null);
-            if path != fallback.path && !id.starts_with("portrait:") {
-                network::send(self, fallback, 0);
-                return;
-            }
+            self.art.server_checks.remove(id);
             self.art.failed.insert(id.into(), Instant::now());
         }
         self.art.pending.remove(id);

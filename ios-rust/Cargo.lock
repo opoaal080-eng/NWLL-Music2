@@ -127,6 +127,7 @@ dependencies = [
  "nightwell-core",
  "objc2",
  "objc2-av-foundation",
+ "objc2-core-foundation",
  "objc2-core-media",
  "objc2-foundation",
  "security-framework",

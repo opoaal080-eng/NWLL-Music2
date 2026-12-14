@@ -1,14 +1,16 @@
-# Nightwell Music — восстановление приложений
+# Nightwell Music
 
 Этот репозиторий содержит исходники клиентов **iOS, Android и Windows**, а также отдельные серверные дополнения. Полного основного Python/Go-сервера здесь нет.
 
 ## Где находятся рабочие исходники
 
-- **iOS:** `NightwellMusic/` и `project.yml`. Xcode собирает из `NightwellMusic/`.
+- **iOS на Rust, сборка 143** — [исходники и инструкция по сборке](ios-rust/README.md). Запускайте `xcodegen generate` из корня или из `ios-rust/`. В обоих случаях откройте `NightwellRust.xcodeproj`. Приложение использует `nightwell-core/` и `ios-rust/Branding.xcassets/`. Для тестов переноса плейлистов нужны данные из `scripts/fixtures/`.
+- **Синхронизация воспроизведения** — [серверный модуль и инструкция](server-updates/playback-events/README-RU.md).
+- **iOS на Swift** — `NightwellMusic/` и отдельный `project.swift.yml`.
 - **Android:** `android/app/src/main/java/fun/nightwell/music/`.
 - **Windows:** `windows/`.
 - **Серверные дополнения:** `server/` и `server-updates/`, они не заменяют основной сервер.
-- **`source/`: архив восстановленных исходников, не рабочая Android/Windows-ветка. Некоторые Swift-копии здесь старее действующих файлов. Не заменяйте актуальный код архивом без сравнения. `MusicStore.swift` синхронизируется с зеркалом при обновлениях.
+- **`source/`** — архив восстановленных исходников, не рабочая Android/Windows-ветка. Некоторые Swift-копии здесь старее действующих файлов. Не заменяйте актуальный код архивом без сравнения. `MusicStore.swift` синхронизируется с зеркалом при обновлениях.
 
 При переносе изменений запускайте CI сборки нужной платформы.
 

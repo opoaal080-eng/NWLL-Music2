@@ -8,7 +8,7 @@ pub(super) struct Connection {
     session: Option<Owned>,
     task: Option<Owned>,
     parser: Events,
-    replica: Replica,
+    pub(super) replica: Replica,
     registry: Option<crate::access::Registry>,
     registry_after: Option<Instant>,
     generation: u64,
@@ -106,6 +106,7 @@ impl Connection {
         if self.pending.as_ref().is_none_or(|old| {
             s.revision > old.revision
                 || (s.revision == old.revision
+                    && (old.playback_source.is_none() || s.playback_source.is_some())
                     && (old.device_name.is_none() || s.device_name.is_some()))
         }) {
             self.pending = Some(s)
@@ -172,7 +173,7 @@ impl App {
                 let disabled = self.live.disabled;
                 self.live.reset();
                 self.live.disabled = disabled;
-                return self.page.is_player();
+                return true;
             }
             return false;
         }
@@ -207,7 +208,11 @@ impl App {
                     }
                 }
             }
-            redraw |= self.page.is_player() && previous.as_ref() != self.live.replica.remote();
+            let remote = self.live.replica.remote();
+            // Pause/resume can change the outline without changing queue position.
+            redraw |= previous.as_ref().map(|d| &d.track_id) != remote.map(|d| &d.track_id)
+                || (self.page.is_player() || self.page == Page::Devices)
+                    && previous.as_ref() != remote;
             // Older servers only send device_id. Resolve it once per minute
             // without opening or mutating the account management screen.
             if self
@@ -281,7 +286,7 @@ impl App {
         if matches!(status, 401 | 403) {
             self.live.reset();
             self.live.disabled = true;
-            return self.page.is_player();
+            return true;
         }
         match job {
             Job::ReadPlayback(_) => {

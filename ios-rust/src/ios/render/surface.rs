@@ -12,6 +12,83 @@ pub(super) unsafe fn gradient(parent: Obj, f: Frame, palette: &[u32], diagonal: 
     let _: () = msg_send![l,setEndPoint:NSPoint::new(if diagonal{1.}else{0.},1.)];
     let _: () = msg_send![layer(parent),addSublayer:l];
 }
+pub(super) unsafe fn dock_shade(parent: Obj, frame: Frame, neutral_blend: Option<f64>) {
+    let [_, _, w, h] = frame;
+    let host = panel(parent, frame, 0., 0, 0);
+    if let Some(blend) = neutral_blend {
+        gradient(host, [0., 0., w, blend], &ui::DOCK_BLEND, false);
+        panel(host, [0., blend, w, h - blend], 0., ui::DOCK_BASE, 0);
+    }
+    gradient(host, [0., 0., w, h], &ui::DOCK_GRADIENT, false)
+}
+
+// Fade only the rows passing behind the mini player. The mask is on a
+// stationary parent so scrolling and row recycling never move the fade.
+pub(super) unsafe fn list_scroll(parent: Obj, scene: &ui::Scene) -> Obj {
+    let [_, y, w, h] = scene.viewport;
+    let Some(top) = scene.fixed.iter().find_map(|(f, item)| {
+        (matches!(item, Item::MiniPlayerOutline) && f[1] < y + h).then_some(f[1] - y)
+    }) else {
+        return add(parent, msg_send![class!(UIScrollView), new], scene.viewport);
+    };
+    let host = add(parent, msg_send![class!(UIView), new], scene.viewport);
+    let local = [0., 0., w, h];
+    let mask: Owned = msg_send![class!(UIView), new];
+    let _: () = msg_send![&*mask,setFrame:rect(local)];
+    let view = Retained::as_ptr(&mask) as Obj;
+    let start = (top - 12.).max(0.);
+    panel(view, [0., 0., w, start], 0., 0xffffffff, 0);
+    gradient(view, [0., start, w, h - start], &ui::MINI_ROW_MASK, false);
+    let _: () = msg_send![host,setMaskView:&*mask];
+    add(host, msg_send![class!(UIScrollView), new], local)
+}
+
+// Keep the native blur behind the dock. Its mask never affects the controls.
+pub(super) unsafe fn mini_backdrop_blur(parent: Obj, frame: Frame) {
+    let [_, _, w, h] = frame;
+    let pane = add(parent, msg_send![class!(UIVisualEffectView), new], frame);
+    let blur: Obj = msg_send![class!(UIBlurEffect),effectWithStyle:15isize];
+    let _: () = msg_send![pane,setEffect:blur];
+    let _: () = msg_send![pane,setUserInteractionEnabled:false];
+    let mask: Owned = msg_send![class!(UIView), new];
+    let _: () = msg_send![&*mask,setFrame:rect([0.,0.,w,h])];
+    style(
+        Retained::as_ptr(&mask) as Obj,
+        h / 2.,
+        ui::MINI_BLUR_MASK,
+        0,
+    );
+    let _: () = msg_send![pane,setMaskView:&*mask];
+}
+
+// Only the stroke is painted. Animate its width on track changes so the
+// interior stays clear even during the transition.
+pub(super) unsafe fn mini_player_outline(parent: Obj, frame: Frame, theme: Theme) -> Obj {
+    let [_, _, w, h] = frame;
+    let local = [0., 0., w, h];
+    let radius = if theme == Theme::Terminal { 3. } else { h / 2. };
+    let host = add(parent, msg_send![class!(UIView), new], frame);
+    let _: () = msg_send![host,setOpaque:false];
+    let _: () = msg_send![host,setBackgroundColor:color(0)];
+    let curve: Obj = msg_send![class!(UIBezierPath),bezierPathWithRoundedRect:rect([0.55,0.55,w-1.1,h-1.1]),cornerRadius:radius-0.55];
+    let path: *const std::ffi::c_void = msg_send![curve, CGPath];
+    let rim = panel(host, local, radius, 0, 0);
+    let colors = match theme {
+        Theme::Terminal => [theme.accent() & 0xffffff33, theme.accent() & 0xffffff18, 0],
+        Theme::Vice => [0xff30a8bf, 0x24f2ff6b, 0xff30a829],
+        _ => [0xffffff57, 0xffffff57, 0xffffff24],
+    };
+    gradient(rim, local, &colors, true);
+    let stroke: Obj = msg_send![class!(CAShapeLayer), layer];
+    let _: () = msg_send![stroke,setFrame:rect(local)];
+    let _: () = msg_send![stroke,setPath:path];
+    let _: () = msg_send![stroke,setLineWidth:1.1f64];
+    let _: () = msg_send![stroke,setFillColor:cg(0)];
+    let _: () = msg_send![stroke,setStrokeColor:cg(0xffffffff)];
+    let _: () = msg_send![layer(rim),setMask:stroke];
+    stroke
+}
+
 // Short rim reflections stay inside the capsule as its width changes.
 pub(super) unsafe fn search_glass(view: Obj, w: f64, h: f64) {
     for (x, y, alpha) in [(0.47, 0., 0xffffffae), (0.41, h - 2., 0xffffff78)] {
@@ -178,6 +255,9 @@ impl App {
             Action::Back
         });
         let host = add(parent, msg_send![class!(UIView), new], frame);
+        if self.page == Page::Services || self.page.settings() {
+            self.controls.library_sheet = Some((dim, host));
+        }
         style(
             host,
             if profile {

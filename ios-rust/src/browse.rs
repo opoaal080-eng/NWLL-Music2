@@ -33,8 +33,76 @@ struct Listen {
     session: String,
 }
 
+/// Only the library branch is suspended. Modal pages and navigation from
+/// Search are not part of the library, even when they display the same artist.
+pub struct LibraryTab {
+    pub stack: Vec<(Page, usize)>,
+    pub positions: HashMap<(Page, usize), f64>,
+    pub query: Option<String>,
+    pub artist_tracks: Vec<String>,
+}
+impl LibraryTab {
+    pub fn capture(
+        current: &Page,
+        offset: usize,
+        stack: &[(Page, usize)],
+        positions: &HashMap<(Page, usize), f64>,
+        query: Option<String>,
+        artist_tracks: &[String],
+    ) -> Option<Self> {
+        if stack.first().map_or(current, |(p, _)| p) != &Page::Library {
+            return None;
+        }
+        let mut path = stack.to_vec();
+        path.push((current.clone(), offset));
+        path.retain(|(p, _)| {
+            p.collection()
+                || matches!(
+                    p,
+                    Page::Library
+                        | Page::Lists
+                        | Page::Catalog
+                        | Page::Daily
+                        | Page::Smart
+                        | Page::Artists
+                )
+        });
+        let positions = path
+            .iter()
+            .map(|k| (k.clone(), positions.get(k).copied().unwrap_or_default()))
+            .collect();
+        let artist = path.iter().any(|(p, _)| matches!(p, Page::Artist(_)));
+        Some(Self {
+            stack: path,
+            positions,
+            query,
+            artist_tracks: if artist {
+                artist_tracks.to_vec()
+            } else {
+                vec![]
+            },
+        })
+    }
+
+    pub fn destination(&mut self, db: &Library) -> (Page, usize) {
+        // A playlist may have been deleted while the tab was away.
+        if let Some(i) = self.stack.iter().position(|(page, _)| match page {
+            Page::List(id) => !db.lists.iter().any(|list| &list.id == id),
+            Page::Selection(id) => !db.daily.playlists.iter().any(|list| &list.id == id),
+            Page::Rule(id) => !db.session.smart.iter().any(|list| &list.id == id),
+            _ => false,
+        }) {
+            self.stack.truncate(i);
+            self.query = None;
+            self.positions.retain(|key, _| self.stack.contains(key));
+        }
+        self.stack.pop().unwrap_or((Page::Library, 0))
+    }
+}
+
 #[derive(Default)]
 pub struct Session {
+    pub library_tab: Option<LibraryTab>,
     pub actions: crate::batch::Actions,
     pub failed_downloads: std::collections::BTreeMap<String, String>,
     pub task: Option<(String, ListTask)>,

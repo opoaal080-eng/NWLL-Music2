@@ -38,7 +38,7 @@ if not test:
     print("Stable build: preserving original identifiers and data containers")
     raise SystemExit(0)
 
-project = ROOT / "project.yml"
+project = ROOT / "project.swift.yml"
 spec = project.read_text(encoding="utf-8")
 assert "PRODUCT_BUNDLE_IDENTIFIER: " + BASE + "\n" in spec
 assert "PRODUCT_BUNDLE_IDENTIFIER: " + BASE + ".test\n" not in spec

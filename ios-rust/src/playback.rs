@@ -15,6 +15,8 @@ pub struct Queue {
     pub remaining: u8,
     pub recent: Vec<String>,
     pub wave: bool,
+    /// The collection selected at playback start, independent of the visible page.
+    pub source: String,
     pub position: f64,
 }
 
@@ -23,6 +25,16 @@ impl Queue {
         self.ids.get(self.index).map(String::as_str)
     }
     pub fn start(&mut self, ids: &[String], index: usize, wave: bool) {
+        self.start_from(ids, index, wave, "")
+    }
+    pub fn source_name(&self) -> &str {
+        if self.wave {
+            "Твой ритм"
+        } else {
+            self.source.trim()
+        }
+    }
+    pub fn start_from(&mut self, ids: &[String], index: usize, wave: bool, source: &str) {
         if index >= ids.len() {
             return;
         }
@@ -31,6 +43,7 @@ impl Queue {
         self.manual.clear();
         self.recent.clear();
         self.wave = wave;
+        self.source = source.trim().to_owned();
         self.select(index);
     }
     pub fn select(&mut self, index: usize) {
@@ -174,6 +187,21 @@ pub fn fraction(position: f64, duration: f64) -> f64 {
         (position / duration).clamp(0., 1.)
     } else {
         0.
+    }
+}
+/// The loading arc shows the buffered part of the track. Until the
+/// duration and at least one percent are available, use an indeterminate arc.
+pub fn mini_progress(position: f64, duration: f64, loading: Option<f64>) -> (f64, bool) {
+    match loading {
+        Some(seconds) => {
+            let buffer = fraction(seconds, duration);
+            if buffer < 0.01 {
+                (0.22, true)
+            } else {
+                (buffer, false)
+            }
+        }
+        None => (fraction(position, duration), false),
     }
 }
 pub fn clock(seconds: f64) -> String {

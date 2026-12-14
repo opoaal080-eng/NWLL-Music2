@@ -243,8 +243,10 @@ impl Draw<'_> {
             let x = 18. + (i - first).rem_euclid(2) as f64 * (width + 14.);
             let id = &self.m.ids[i];
             let (title, artist) = self.names(id);
-            self.cover([x, self.y, width, width], id, 18.);
-            self.tap([x, self.y, width, width], Play(i), &title);
+            let frame = [x, self.y, width, width];
+            self.cover(frame, id, 18.);
+            let label = self.outline(frame, self.m.track_state(id, i), title.clone());
+            self.tap(frame, Play(i), label);
             self.text(
                 [x, self.y + width + 4., width - 44., 22.],
                 title,

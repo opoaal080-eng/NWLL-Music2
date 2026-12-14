@@ -3,6 +3,7 @@ pub mod api;
 pub mod batch;
 pub mod browse;
 pub mod collections;
+pub mod covers;
 pub mod credits;
 pub mod dsp;
 pub mod identity;

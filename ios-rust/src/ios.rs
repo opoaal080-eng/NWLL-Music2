@@ -166,6 +166,14 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
         tick as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
     builder.add_method(
+        sel!(applicationWillResignActive:),
+        resign_active as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
+        sel!(applicationDidBecomeActive:),
+        become_active as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
         sel!(applicationDidEnterBackground:),
         background as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
@@ -276,6 +284,18 @@ extern "C" fn window(_: &AnyObject, _: Sel) -> Obj {
             .ok()
             .and_then(|s| s.as_ref().map(|a| Retained::as_ptr(&a.window) as Obj))
             .unwrap_or(null_mut())
+    })
+}
+extern "C" fn resign_active(_: &AnyObject, _: Sel, _: Obj) {
+    with_app(|a| a.art.lighting.clock.pause(Instant::now()))
+}
+extern "C" fn become_active(_: &AnyObject, _: Sel, _: Obj) {
+    with_app(|a| {
+        // iOS can discard repeating animations when the app is suspended.
+        // Remount the home effects on the next draw, respecting any active swipe.
+        if a.art.lighting.clock.resume(Instant::now()) && a.page == Page::Home {
+            a.pending_draw = true;
+        }
     })
 }
 extern "C" fn background(_: &AnyObject, _: Sel, _: Obj) {
@@ -397,6 +417,23 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
             }
             while let Ok(reply) = a.rx.try_recv() {
                 if reply.epoch == a.epoch {
+                    // Follow existing API traffic. An artwork CDN failure must not
+                    // change the connection mark or disable local playback.
+                    if reply
+                        .request
+                        .path
+                        .strip_prefix(ORIGIN)
+                        .is_some_and(|p| p.starts_with('/'))
+                    {
+                        let was_offline = a.db.session.api_offline;
+                        match reply.status {
+                            -1009 | -1005 | -1004 | -1003 => a.db.session.api_offline = true,
+                            200..=499 => a.db.session.api_offline = false,
+                            _ => {}
+                        }
+                        redraw |= was_offline != a.db.session.api_offline
+                            && matches!(a.page, Page::Home | Page::Search);
+                    }
                     redraw |= a.receive(reply);
                 }
             }
@@ -438,6 +475,8 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
                 || a.last_size != (bounds.size.width as i32, bounds.size.height as i32)
             {
                 a.draw()
+            } else if a.page == Page::Home && !a.live.background {
+                a.art.lighting.check_orbits();
             }
             a.sleep_clock();
             a.load_art();
@@ -835,11 +874,15 @@ impl App {
                 return false;
             }
         }
-        if let Job::Cover(id) = &request.job {
-            self.finish_art(id, status == 200, &request.path);
-            return false;
-        }
         match &request.job {
+            Job::Cover(id) => {
+                self.art_reply(id, None, status, &request.path, &v);
+                return false;
+            }
+            Job::PublicArt(id, step) => {
+                self.art_reply(id, Some(step), status, &request.path, &v);
+                return false;
+            }
             Job::Portrait(name) => {
                 self.portrait_reply(name, None, status, &v);
                 return false;
@@ -1591,6 +1634,7 @@ impl App {
             | Job::Metadata(_)
             | Job::Report
             | Job::Logout
+            | Job::PublicArt(..)
             | Job::Cover(_) => unreachable!(),
         }
         self.dirty = true;

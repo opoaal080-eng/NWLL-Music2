@@ -2,6 +2,7 @@
 //! Ranges are always in the original (filtered/sorted) track order.
 use super::*;
 use std::ops::Range;
+pub(super) const COMPACT_STRIDE: f64 = 62.;
 #[derive(Clone, Copy, Debug)]
 pub struct Rows {
     pub first: usize,
@@ -44,6 +45,23 @@ impl Rows {
     }
 }
 impl Draw<'_> {
+    pub(super) fn outline(
+        &mut self,
+        frame: Frame,
+        state: Option<TrackState>,
+        label: String,
+    ) -> String {
+        if let Some(state) = state {
+            self.node(frame, Item::TrackOutline(state));
+            let status = match state {
+                TrackState::Playing => "Сейчас играет",
+                TrackState::Paused => "На паузе",
+            };
+            format!("{label}, {status}")
+        } else {
+            label
+        }
+    }
     pub(super) fn tracks(&mut self, first: usize, end: usize, cards: bool) {
         if end.saturating_sub(first) <= 48 {
             if cards {
@@ -65,6 +83,8 @@ impl Draw<'_> {
                 (self.w - 50.) / 2. + 58.
             } else if selecting {
                 65.
+            } else if self.m.page.compact_rows() {
+                COMPACT_STRIDE
             } else {
                 75.
             },

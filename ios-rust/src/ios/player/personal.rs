@@ -7,7 +7,9 @@ impl App {
             if let Some(i) = self.db.queue.ids.iter().position(|v| v == id) {
                 self.db.queue.select(i)
             } else if let Some(i) = self.db.likes.iter().position(|v| v == id) {
-                self.db.queue.start(&self.db.likes, i, false)
+                self.db
+                    .queue
+                    .start_from(&self.db.likes, i, false, "Избранное")
             } else {
                 self.db.queue.start(&[id.to_owned()], 0, false)
             }

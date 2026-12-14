@@ -1,5 +1,5 @@
 use super::*;
-use crate::palette::{extract, Palette, Placement, Rgb, FALLBACK, SIDE};
+use crate::palette::{extract, OrbitClock, OrbitProbe, Palette, Placement, Rgb, FALLBACK, SIDE};
 use std::ffi::c_void;
 
 // Core Graphics only rasterizes the thumbnail. Hue grouping and animation
@@ -62,9 +62,27 @@ unsafe fn sample(path: &Path) -> Option<Palette> {
 
 struct Lamp {
     layer: Owned,
+    probe: OrbitProbe,
     tint: usize,
     opacity: f64,
 }
+// A single paced path, with each lamp offset by one sixth of a lap.
+// Reinstalling a single animation keeps it in phase with its neighbours.
+unsafe fn orbit(layer: &AnyObject, i: usize, [w, h]: [f64; 2], phase: f64) {
+    let path: Obj = msg_send![class!(NSMutableArray), array];
+    for [x, y] in [[0., 0.], [w, 0.], [w, h], [0., h], [0., 0.]] {
+        let point: Obj = msg_send![class!(NSValue),valueWithCGPoint:NSPoint::new(x,y)];
+        let _: () = msg_send![path,addObject:point];
+    }
+    let a: Obj = msg_send![class!(CAKeyframeAnimation),animationWithKeyPath:&*ns("position")];
+    let _: () = msg_send![a,setValues:path];
+    let _: () = msg_send![a,setCalculationMode:&*ns("paced")];
+    let _: () = msg_send![a,setDuration:OrbitClock::PERIOD];
+    let _: () = msg_send![a,setTimeOffset:(phase + i as f64/6.).fract()*OrbitClock::PERIOD];
+    let _: () = msg_send![a,setRepeatCount:f32::MAX];
+    let _: () = msg_send![layer,addAnimation:a,forKey:&*ns("orbit")];
+}
+
 unsafe fn colors(rgb: Rgb, opacity: f64) -> Obj {
     let gradient: Obj = msg_send![class!(NSMutableArray), array];
     let [r, g, b] = rgb.map(|c| (c * 255.).round() as u8);
@@ -83,7 +101,8 @@ unsafe fn colors(rgb: Rgb, opacity: f64) -> Obj {
 pub(in crate::ios) struct Lighting {
     lamps: Vec<Lamp>,
     placement: Option<Placement>,
-    start: Option<Instant>,
+    pub(in crate::ios) clock: OrbitClock,
+    orbit_size: Option<[f64; 2]>,
     current: Option<Palette>,
     active: Option<String>,
     cache: std::collections::HashMap<String, Palette>,
@@ -92,6 +111,7 @@ pub(in crate::ios) struct Lighting {
 impl Lighting {
     pub(in crate::ios) fn unmount(&mut self) {
         self.lamps.clear();
+        self.orbit_size = None;
         self.active = None;
     }
     pub(super) unsafe fn mount(
@@ -99,24 +119,21 @@ impl Lighting {
         parent: Obj,
         f: Frame,
         mode: Placement,
-        track: &str,
+        track: Option<&str>,
         winter: bool,
     ) {
         let [_, _, w, h] = f;
         let reduce = UIAccessibilityIsReduceMotionEnabled().as_bool();
-        let phase = if reduce {
-            0.
+        let animated = mode.animated(reduce);
+        self.orbit_size = animated.then_some([w, h]);
+        let phase = if animated {
+            self.clock.phase(Instant::now())
         } else {
-            (self
-                .start
-                .get_or_insert_with(Instant::now)
-                .elapsed()
-                .as_secs_f64()
-                * 0.085)
-                .fract()
+            0.
         };
-        self.active = Some(track.to_owned());
-        let changed = self.placement.replace(mode).is_some_and(|p| p != mode);
+        let changed = self.placement.replace(mode) == Some(Placement::Bottom);
+        self.active = track.map(str::to_owned);
+        let palette = track.and(self.current).unwrap_or(FALLBACK);
         let host = panel(parent, f, 0., 0, 0);
         let _: () = msg_send![host,setClipsToBounds:true];
         let positions: Obj = msg_send![class!(NSMutableArray), array];
@@ -135,35 +152,44 @@ impl Lighting {
             let _: () = msg_send![&*l,setStartPoint:NSPoint::new(0.5,0.5)];
             let _: () = msg_send![&*l,setEndPoint:NSPoint::new(1.,1.)];
             let _: () = msg_send![&*l,setLocations:positions];
-            let _: () = msg_send![&*l,setColors:colors(self.current.unwrap_or(FALLBACK)[light.tint],opacity)];
+            let _: () = msg_send![&*l,setColors:colors(palette[light.tint],opacity)];
             let _: () = msg_send![layer(host),addSublayer:&*l];
-            if !reduce && i < 6 {
-                // Core Animation interpolates on the compositor, not the audio timer.
-                let path: Obj = msg_send![class!(NSMutableArray), array];
-                for frame in 0..=96 {
-                    let [x, y] = mode
-                        .light(i, w, h, phase + frame as f64 / 96., false)
-                        .center;
-                    let point: Obj = msg_send![class!(NSValue),valueWithCGPoint:NSPoint::new(x,y)];
-                    let _: () = msg_send![path,addObject:point];
-                }
-                let a: Obj =
-                    msg_send![class!(CAKeyframeAnimation),animationWithKeyPath:&*ns("position")];
-                let _: () = msg_send![a,setValues:path];
-                let _: () = msg_send![a,setDuration:1f64/0.085];
-                let _: () = msg_send![a,setRepeatCount:f32::MAX];
-                let _: () = msg_send![&*l,addAnimation:a,forKey:&*ns("orbit")];
+            if animated && i < 6 {
+                orbit(&l, i, [w, h], phase);
             }
             self.lamps.push(Lamp {
                 layer: l,
+                probe: OrbitProbe::default(),
                 tint: light.tint,
                 opacity,
             });
         }
-        if changed {
+        if animated && changed {
             animation(layer(host), "opacity", 0., 1., 0.65, false)
         }
     }
+    // Called by the existing foreground tick, even with no track or pending artwork.
+    pub(in crate::ios) unsafe fn check_orbits(&mut self) {
+        let Some(size) = self.orbit_size else { return };
+        if self.clock.paused() || UIAccessibilityIsReduceMotionEnabled().as_bool() {
+            return;
+        }
+        let key = ns("orbit");
+        let phase = self.clock.phase(Instant::now());
+        for (i, lamp) in self.lamps.iter_mut().take(6).enumerate() {
+            let layer = &*lamp.layer;
+            let installed: Obj = msg_send![layer,animationForKey:&*key];
+            let shown: Obj = msg_send![layer, presentationLayer];
+            let position = (!shown.is_null()).then(|| {
+                let p: NSPoint = msg_send![shown, position];
+                [p.x, p.y]
+            });
+            if lamp.probe.needs_restart(!installed.is_null(), position) {
+                orbit(layer, i, size, phase);
+            }
+        }
+    }
+
     pub(in crate::ios) fn invalidate(&mut self, id: &str) {
         self.cache.remove(id);
         if self.pending.as_ref().is_some_and(|(key, _)| key == id) {
@@ -187,7 +213,7 @@ impl Lighting {
         let Some(id) = &self.active else { return };
         let Some(&next) = self.cache.get(id) else {
             if self.pending.is_none() {
-                let file = cover(dir, id);
+                let file = crate::covers::displayed(dir, id);
                 if file.is_file() {
                     let (tx, rx) = channel();
                     self.pending = Some((id.clone(), rx));
@@ -203,13 +229,15 @@ impl Lighting {
             return;
         }
         self.current = Some(next);
-        let reduce = UIAccessibilityIsReduceMotionEnabled().as_bool();
+        let animated = self
+            .placement
+            .is_some_and(|mode| mode.animated(UIAccessibilityIsReduceMotionEnabled().as_bool()));
         let _: () = msg_send![class!(CATransaction), begin];
         let _: () = msg_send![class!(CATransaction),setDisableActions:true];
         for lamp in &self.lamps {
             let l = &*lamp.layer;
             let dest = colors(next[lamp.tint], lamp.opacity);
-            if !reduce {
+            if animated {
                 let shown: Obj = msg_send![l, presentationLayer];
                 let from: Obj = if shown.is_null() {
                     msg_send![l, colors]

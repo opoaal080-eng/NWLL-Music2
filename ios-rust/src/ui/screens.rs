@@ -84,15 +84,12 @@ impl Draw<'_> {
         let y = self.y;
         if self.m.page.collection() {
             if let Some(selected) = &self.m.db.session.browse.actions.selected {
-                self.selectable_track(id, selected.contains(id));
+                self.selectable_track(id, i, selected.contains(id));
                 return;
             }
         }
-        let active = if *self.m.page == Queue {
-            i == self.m.db.queue.index
-        } else {
-            self.m.db.queue.current() == Some(id)
-        };
+        let state = self.m.track_state(id, i);
+        let active = state.is_some();
         let remove = match self.m.page {
             Queue
                 if i > self.m.db.queue.index && self.m.db.session.browse.actions.editing_queue =>
@@ -106,43 +103,80 @@ impl Draw<'_> {
         let offline = self.m.db.downloads.contains(id);
         let pending =
             self.m.downloading.contains(id) || self.m.db.session.browse.downloads.contains(id);
-        let end = w - if preview { 77. } else { 62. } - if remove.is_some() { 44. } else { 0. };
-        let h = if preview { 72. } else { 68. };
+        let quiet = !preview && self.m.page.compact_rows();
+        let end =
+            w - if quiet {
+                70.
+            } else if preview {
+                77.
+            } else {
+                62.
+            } - if remove.is_some() { 44. } else { 0. };
+        let h = if quiet {
+            60.
+        } else if preview {
+            72.
+        } else {
+            68.
+        };
         let size = if preview { 56. } else { 46. };
         let x = 28. + size + 12.;
         let cy = y + h / 2.;
-        let f = [16., y, w - 32., h];
+        let inset = if quiet { 20. } else { 16. };
+        let f = [inset, y, w - inset * 2., h];
         self.panel(
             f,
             18.,
-            if preview {
-                0
+            if quiet {
+                if active {
+                    (self.m.db.theme.accent() & 0xffffff00) | 19
+                } else {
+                    0
+                }
             } else if active {
-                0xffffff17
+                if self.m.db.theme == Theme::Vice {
+                    0xff30a821
+                } else {
+                    0xffffff11
+                }
+            } else if preview {
+                0
             } else {
                 0xffffff0a
             },
-            if active && !preview { 0xffffff88 } else { 0 },
+            0,
         );
         self.cover(
             [28., cy - size / 2., size, size],
             id,
-            if preview { 9. } else { 12. },
+            if quiet {
+                8.
+            } else if preview {
+                9.
+            } else {
+                12.
+            },
         );
         let text_width = end - x - if offline || pending { 23. } else { 1. };
         self.text(
-            [x, cy - 22., text_width, 22.],
+            [x, cy - if quiet { 20. } else { 22. }, text_width, 22.],
             &name,
             if preview { 17. } else { 15. },
-            0.25,
+            if quiet { 0.23 } else { 0.25 },
             WHITE,
         );
         self.text(
-            [x, cy + 2., text_width, 21.],
+            [x, cy + 2., text_width, if quiet { 17. } else { 21. }],
             &artist,
-            if preview { 15. } else { 13. },
+            if quiet {
+                12.
+            } else if preview {
+                15.
+            } else {
+                13.
+            },
             0.,
-            SOFT,
+            if quiet { 0xffffff90 } else { SOFT },
         );
         if offline || pending {
             self.symbol(
@@ -154,19 +188,26 @@ impl Draw<'_> {
                 } else {
                     "clock.arrow.circlepath"
                 },
-                if preview { 18. } else { 15. },
+                if quiet {
+                    14.
+                } else if preview {
+                    18.
+                } else {
+                    15.
+                },
                 SOFT,
             )
         }
+        let label = self.outline(f, state, format!("{name}, {artist}"));
         self.tap(
-            [16., y, end - 16., h],
+            [inset, y, end - inset, h],
             if active { Toggle } else { Play(i) },
-            format!("{name}, {artist}"),
+            label,
         );
         self.icon(
             [end, y, 44., h],
             "ellipsis",
-            18.,
+            if quiet { 16. } else { 18. },
             WHITE,
             Go(Track(id.clone())),
             "Действия с треком",
@@ -182,6 +223,10 @@ impl Draw<'_> {
                 )
             };
             self.icon([end + 44., y, 44., h], icon, 19., tint, a, label)
+        }
+        if quiet {
+            self.y += rows::COMPACT_STRIDE;
+            return;
         }
         self.y += h + if preview {
             if self.h < 650. {
@@ -204,12 +249,7 @@ impl Draw<'_> {
             (80., 84., 112., 12.)
         };
         let cy = y + 4. + card / 2.;
-        self.symbol(
-            [20., cy - sh / 2., sw, sh],
-            "heart.fill",
-            sw * 0.83,
-            0xbc85ffff,
-        );
+        self.node([20., cy - sh / 2., sw, sh], Item::FavoriteHeart);
         self.text(
             [sw + 36., cy - 26., w - sw - 80., 28.],
             "Избранное",

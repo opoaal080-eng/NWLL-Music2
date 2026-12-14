@@ -85,6 +85,34 @@ impl App {
         }
         let _: () = msg_send![vc,presentViewController:&*sheet,animated:true,completion:null_mut::<AnyObject>()];
     }
+    unsafe fn remember_library(&mut self) {
+        let query = if self.page.collection()
+            && self.db.session.browse.query.is_some()
+            && !self.inputs.is_empty()
+        {
+            Some(self.input(0).trim().to_owned())
+        } else {
+            self.db.session.browse.query.clone()
+        };
+        if let Some(mut tab) = crate::browse::LibraryTab::capture(
+            &self.page,
+            self.offset,
+            &self.stack,
+            &self.positions,
+            query,
+            &self.artist_tracks,
+        ) {
+            // The outgoing scroll offset is normally saved later, during draw().
+            if let Some((page, index, view)) = &self.visible {
+                if let Some(y) = tab.positions.get_mut(&(page.clone(), *index)) {
+                    let p: NSPoint = msg_send![*view, contentOffset];
+                    *y = p.y.max(0.);
+                }
+            }
+            self.db.session.browse.library_tab = Some(tab);
+        }
+    }
+
     unsafe fn find(&mut self, query: String) {
         self.visible = None;
         if query != self.query {
@@ -177,7 +205,14 @@ impl App {
         self.db.session.browse.task = None;
         if matches!(
             action,
-            Toggle | Play(_) | Prev | Next | PlayOne(_) | PlaySelected(_) | ShuffleAll
+            Toggle
+                | Play(_)
+                | Prev
+                | Next
+                | PlayOne(_)
+                | PlaySelected(_)
+                | ShuffleAll
+                | ShuffleCollection
         ) {
             self.autoplay_wave = false;
             self.db.session.browse.rhythm = None;
@@ -348,8 +383,6 @@ impl App {
                     AutoDownload => s.auto_download = !s.auto_download,
                 }
             }
-            ChooseCover(value) => self.db.settings.immersive = value,
-            Navigation(value) => self.db.settings.menu_navigation = value,
             ImportList => {
                 self.db.transfer.name = self.input(0);
                 self.pick_files()
@@ -438,7 +471,15 @@ impl App {
             }
             PlayOne(id) => {
                 self.report(true);
-                self.db.queue.start(&[id], 0, false);
+                let source = if matches!(self.page, Page::Track(_)) {
+                    self.stack
+                        .last()
+                        .map_or("", |(page, _)| page.playback_source(&self.db))
+                } else {
+                    ""
+                }
+                .to_owned();
+                self.db.queue.start_from(&[id], 0, false, &source);
                 self.start();
                 self.act(Go(Page::Full));
             }
@@ -608,7 +649,15 @@ impl App {
                     self.act(Back);
                 }
             }
-            Go(page) => {
+            Go(mut page) => {
+                if matches!(page, Page::Home | Page::Search) {
+                    self.remember_library();
+                }
+                let restore = if page == Page::Library {
+                    self.db.session.browse.library_tab.take()
+                } else {
+                    None
+                };
                 if self.page == Page::Support {
                     if page == Page::Compose && self.db.session.support.admin {
                         return;
@@ -663,8 +712,25 @@ impl App {
                 if page == Page::Search && !self.query.is_empty() {
                     self.lookup(String::new());
                 }
-                self.page
-                    .record_navigation(self.offset, &page, &mut self.stack);
+                if let Some(mut tab) = restore {
+                    (page, self.offset) = tab.destination(&self.db);
+                    // A search result can have the same ID as the suspended artist.
+                    if self
+                        .visible
+                        .as_ref()
+                        .is_some_and(|(p, i, _)| tab.positions.contains_key(&(p.clone(), *i)))
+                    {
+                        self.visible = None;
+                    }
+                    self.positions.extend(tab.positions);
+                    self.stack = tab.stack;
+                    self.db.session.browse.query = tab.query;
+                    self.artist_tracks = tab.artist_tracks;
+                } else {
+                    self.page
+                        .record_navigation(self.offset, &page, &mut self.stack);
+                    self.offset = 0;
+                }
                 if page == Page::Services
                     || page.tall_sheet()
                     || page == Page::Support
@@ -672,7 +738,6 @@ impl App {
                 {
                     self.positions.remove(&(page.clone(), 0));
                 }
-                self.offset = 0;
                 if page == Page::Devices && (self.connected || self.db.session.access.limited) {
                     self.refresh_access()
                 }
@@ -775,7 +840,7 @@ impl App {
                 self.reset_collection()
             }
             Pin(id) => self.db.browse.toggle_pin(id),
-            CollectionMenu(_) | SortMenu | SelectedMenu | QueueMenu => return,
+            CollectionMenu(_) | SortMenu | TrackOptions | SelectedMenu | QueueMenu => return,
             SelectTracks | ToggleTrack(_) | ToggleVisible | PlaySelected(_) | DownloadSelected
             | AddSelected(_) => self.selected_action(action),
             EditQueue if self.page == Page::Queue => {
@@ -810,6 +875,16 @@ impl App {
                 self.reset_collection()
             }
             ShuffleAll => self.shuffle_all(),
+            ShuffleCollection => {
+                let ids = crate::browse::unfiltered(
+                    &self.db,
+                    &self.page,
+                    self.ids(),
+                    self.connected,
+                    now(),
+                );
+                self.play_collection(ids, true);
+            }
             Rhythm(id) => self.seeded(id),
             DownloadAll => self.enqueue_downloads(self.db.session.browse.shown.clone()),
             ShareCollection => {
@@ -892,7 +967,10 @@ impl App {
                     self.db.queue.select(i)
                 } else {
                     let ids = &self.db.session.browse.shown;
-                    self.db.queue.start(ids, i, self.page == Page::Wave)
+                    let source = self.page.playback_source(&self.db).to_owned();
+                    self.db
+                        .queue
+                        .start_from(ids, i, self.page == Page::Wave, &source)
                 }
                 self.start();
             }

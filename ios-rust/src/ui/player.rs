@@ -9,6 +9,100 @@ pub fn page_stride(width: f64, mini: bool) -> f64 {
     }
 }
 
+/// The horizontal pager supplies gesture progress only. Keep the whole
+/// thumbnail inside the capsule even halfway between two pages.
+pub struct MiniPage {
+    pub artwork: Frame,
+    pub text_window: Frame,
+    pub text_x: f64,
+    pub opacity: f64,
+}
+
+pub fn mini_page(width: f64, height: f64, distance: f64, reduced: bool) -> MiniPage {
+    let side = if height < 60. { 34. } else { 42. };
+    let text_width = (width - side - 29.).max(0.);
+    let d = distance.clamp(-1., 1.);
+    let t = d.abs();
+    let shift = if reduced { 0. } else { d };
+    MiniPage {
+        artwork: [14. + 5. * shift, (height - side) / 2., side, side],
+        text_window: [side + 21., 0., text_width, height],
+        text_x: shift * (text_width + 8.),
+        opacity: 1. - t * t * (3. - 2. * t),
+    }
+}
+
+/// HomeLyricLine uses the same rounded bold face in both lyrics modes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LyricStyle(pub f64);
+impl LyricStyle {
+    pub const HOME: Self = Self(22.);
+    pub const INLINE: Self = Self(19.);
+    pub const MIN_SCALE: f64 = 0.72;
+    pub const LINES: isize = 2;
+
+    pub fn spacing(kinetic: bool) -> f64 {
+        if kinetic {
+            4.
+        } else {
+            0.
+        }
+    }
+
+    /// UIKit's single-line autosizing cannot reliably fit two lines.
+    /// Measure only when the lyric changes, never as the highlight moves.
+    pub fn fit(self, mut fits: impl FnMut(f64) -> bool) -> f64 {
+        let mut high = self.0;
+        if fits(high) {
+            return high;
+        }
+        let mut low = high * Self::MIN_SCALE;
+        for _ in 0..6 {
+            let mid = (low + high) / 2.;
+            if fits(mid) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        low
+    }
+}
+
+/// The transport and track details stay in place as the lyric comes and goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerArt {
+    pub large: Frame,
+    pub small: Frame,
+    pub line: Frame,
+}
+
+impl PlayerArt {
+    pub fn new([x, y, width, height]: Frame) -> Self {
+        let square = |side: f64, reserved: f64| {
+            [
+                x + (width - side) / 2.,
+                y + (height - side - reserved) / 2.,
+                side,
+                side,
+            ]
+        };
+        let large = square(width.min(height) * 0.96, 0.);
+        // Swift allows 62 pt before scaling, then centers a 6 pt gap and 54 pt line.
+        let small = square(width.min((height - 62.).max(0.)) * 0.90, 60.);
+        let line = [x + 8., small[1] + small[3] + 6., width - 16., 54.];
+        Self { large, small, line }
+    }
+
+    pub fn frame(self, visible: bool) -> Frame {
+        if visible {
+            self.small
+        } else {
+            self.large
+        }
+    }
+}
+
 impl Draw<'_> {
     pub(super) fn home(&mut self) {
         let w = self.w;
@@ -32,7 +126,7 @@ impl Draw<'_> {
         } else {
             self.center([10., y - 76., w - 20., 54.], title, 44., 0.4, WHITE);
             if current && !self.m.db.settings.hide_home && h > 370. {
-                self.node([18., self.h - 78., w - 36., 60.], Item::LiveLine)
+                self.node([24., self.h - 78., w - 48., 60.], Item::LiveLine)
             }
         }
         let f = [x, y, side, side];
@@ -89,7 +183,6 @@ impl Draw<'_> {
         };
         let box_w = if wide { left - 2. * inset } else { width };
         let box_h = if wide { h - 8. } else { start - gap };
-        let middle = inset + box_w / 2.;
         let art_y = if wide { 4. } else { 0. };
         let karaoke = *self.m.page == Karaoke;
         let lyrics = self.m.db.lyrics.get(id);
@@ -134,22 +227,20 @@ impl Draw<'_> {
                 .clip_label
                 .as_ref()
                 .filter(|(track, _)| track == id);
-            let inline =
-                (clip.is_some() || !self.m.db.settings.hide_inline) && box_h >= 280. && !wide;
-            let reserved = if inline { 60. } else { 0. };
-            let side = box_w.min(box_h - reserved).min(510.)
-                * if self.m.db.settings.immersive {
-                    1.
-                } else if inline {
-                    0.90
-                } else {
-                    0.96
-                };
-            let y = art_y + (box_h - side - reserved) / 2.;
-            let art = [middle - side / 2., y, side, side];
-            self.cover(art, id, 24f64.min(side * 0.12));
-            if let Some((_, label)) = clip.filter(|_| inline) {
-                let f = [inset, y + side + 6., box_w, 54.];
+            let layout = PlayerArt::new([inset, art_y, box_w, box_h]);
+            let clip = clip.filter(|_| box_h >= 280. && !wide);
+            let inline = lyrics.filter(|l| {
+                clip.is_none()
+                    && !self.m.db.settings.hide_inline
+                    && box_h >= 160.
+                    && l.synced != Some(false)
+                    && !l.timed().is_empty()
+            });
+            let showing = inline.is_some_and(|l| l.inline_visible(q.position, self.m.playing));
+            let art = layout.frame(showing || clip.is_some());
+            self.cover(art, id, 24f64.min(art[2] * 0.12));
+            if let Some((_, label)) = clip {
+                let f = [inset, layout.line[1], box_w, 54.];
                 self.center([inset, f[1], box_w, 29.], label, 16., 0.28, WHITE);
                 self.center(
                     [inset, f[1] + 29., box_w, 22.],
@@ -159,10 +250,8 @@ impl Draw<'_> {
                     SOFT,
                 );
                 self.tap(f, ClearClip, "Играть трек целиком")
-            } else if inline && timed {
-                let f = [inset, y + side + 6., box_w, 54.];
-                self.node(f, Item::LiveLine);
-                self.tap(f, ToggleLyrics, "Текст песни")
+            } else if inline.is_some() {
+                self.node(layout.line, Item::InlineLyric(layout));
             }
         }
         self.y = start;
@@ -185,9 +274,9 @@ impl Draw<'_> {
         self.text(
             [left + 10., chip[1], chip[2] - 29., 25.],
             &artist,
-            12.5,
-            0.2,
-            SOFT,
+            12.,
+            0.23,
+            0xffffffc2,
         );
         self.symbol(
             [left + chip[2] - 19., chip[1], 14., 25.],
@@ -231,7 +320,7 @@ impl Draw<'_> {
                 "Не рекомендовать"
             },
         );
-        self.heart(like, id);
+        self.heart(like, id, WHITE, TRACK_HEART_SIZE);
         self.y += details + gap;
         self.node([left, self.y, width, seek - 14.], Item::Timeline);
         self.node([left, self.y + seek - 16., 80., 16.], Item::Time(false));
@@ -341,7 +430,12 @@ impl Draw<'_> {
         let (name, artist) = self.names(id);
         self.text([102., self.y + 14., w - 170., 26.], name, 18., 0.35, WHITE);
         self.text([102., self.y + 40., w - 170., 24.], &artist, 14., 0., SOFT);
-        self.heart([w - 62., self.y + 18., 44., 44.], id);
+        self.heart(
+            [w - 62., self.y + 18., 44., 44.],
+            id,
+            PINK,
+            TRACK_HEART_SIZE,
+        );
         self.y += 92.;
         let active = self.m.db.queue.current() == Some(id);
         self.primary(

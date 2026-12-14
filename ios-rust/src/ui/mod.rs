@@ -58,7 +58,27 @@ pub enum Page {
     Smart,
     Rule(String),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryTransition {
+    Standard,
+    RevealLikes,
+    DismissSheet,
+}
+
 impl Page {
+    pub fn library_transition(&self, destination: &Self) -> LibraryTransition {
+        match (self, destination) {
+            (Library, Likes) => LibraryTransition::RevealLikes,
+            (source, target)
+                if (source == &Services || source.settings())
+                    && (target.collection() || matches!(target, Library | Lists | Catalog)) =>
+            {
+                LibraryTransition::DismissSheet
+            }
+            _ => LibraryTransition::Standard,
+        }
+    }
+
     /// The services sheet is transient. Selecting an action replaces it,
     /// preserving the caller and its scroll position as the back destination.
     pub fn record_navigation(
@@ -74,6 +94,56 @@ impl Page {
                 stack.remove(0);
             }
             stack.push((self.clone(), offset))
+        }
+    }
+    pub fn playback_source<'a>(&self, db: &'a MusicDb) -> &'a str {
+        match self {
+            Library | Likes => "Избранное",
+            Wave => "Твой ритм",
+            List(id) => db
+                .lists
+                .iter()
+                .find(|p| &p.id == id)
+                .map_or("", |p| &p.name),
+            Selection(id) => db
+                .daily
+                .playlists
+                .iter()
+                .find(|p| &p.id == id)
+                .map_or("", |p| &p.name),
+            Rule(id) => db
+                .session
+                .smart
+                .iter()
+                .find(|p| &p.id == id)
+                .map_or("", |p| &p.name),
+            Queue => db.queue.source_name(),
+            _ => "",
+        }
+    }
+    pub fn scroll_title_visible(
+        &self,
+        offset: f64,
+        artist_bottom: Option<f64>,
+        visible: bool,
+    ) -> bool {
+        match self {
+            Artist(_) => artist_bottom.is_some_and(|bottom| offset >= bottom),
+            Likes | List(_) => offset >= 12. || (visible && offset > 0.5),
+            _ => false,
+        }
+    }
+    pub fn compact_rows(&self) -> bool {
+        matches!(self, Likes | List(_) | Artist(_))
+    }
+    pub fn backdrop_lighting(&self) -> Option<crate::palette::Placement> {
+        use crate::palette::Placement::*;
+        match self {
+            Home => Some(Perimeter),
+            Search | Library | Lists => Some(Top),
+            _ if self.collection() => Some(Top),
+            _ if self.is_player() => Some(Bottom),
+            _ => None,
         }
     }
     pub fn collection(&self) -> bool {
@@ -169,8 +239,6 @@ pub enum Action {
     ImportList,
     TransferCommand(crate::transfer::Command),
     GlobalSound,
-    Navigation(bool),
-    ChooseCover(bool),
 
     SmartKind,
     CreateRule,
@@ -221,6 +289,8 @@ pub enum Action {
     Duplicate(String),
     ListAction(String, crate::browse::ListTask),
     SortMenu,
+    TrackOptions,
+    ShuffleCollection,
     Sort(crate::browse::Order),
     CollectionMenu(Option<String>),
     LocalSearch,
@@ -296,7 +366,7 @@ mod player;
 mod preferences;
 mod replacement;
 mod services;
-pub use player::page_stride;
+pub use player::{mini_page, page_stride, LyricStyle, MiniPage, PlayerArt};
 mod screens;
 mod support;
 mod transfer;
@@ -304,7 +374,31 @@ mod transfer;
 // All geometry is in iOS points. The scroll view and persistent chrome
 // have independent coordinate spaces and hit targets.
 pub type Frame = [f64; 4];
+/// Scale the solid center of the tilted heart past the farthest screen corner.
+/// The source frame is in screen coordinates, after scrolling the library.
+pub fn heart_reveal_scale([x, y, w, h]: Frame, width: f64, height: f64) -> f64 {
+    let (cx, cy) = (x + w / 2., y + h / 2.);
+    let distance = cx.max(width - cx).hypot(cy.max(height - cy));
+    distance / (0.2 * w.min(h).max(1.))
+}
+
 pub type Color = u32; // RRGGBBAA
+const TRACK_HEART_SIZE: f64 = 21.;
+// The backdrop keeps the same blur strength independently of the clear player.
+pub const MINI_BLUR_MASK: Color = 0xffffff1f;
+// Preserve more of the scrolling row near the top edge, then fade the
+// lettering before it crosses the mini player's two lines of text.
+pub const MINI_ROW_MASK: [Color; 7] = [
+    0xffffffff, 0xffffffdb, 0xffffff75, 0xffffff40, 0xffffff25, 0xffffff10, 0xffffff00,
+];
+pub const DOCK_BASE: Color = 0x101010ff;
+// Reach the solid neutral background only at the bottom of the capsule.
+pub const DOCK_BLEND: [Color; 5] = {
+    let rgb = DOCK_BASE & 0xffffff00;
+    [rgb, rgb | 0x10, rgb | 0x42, rgb | 0xac, DOCK_BASE]
+};
+// Neutral tint, from clear at the mini player's center to 40% at the safe edge.
+pub const DOCK_GRADIENT: [Color; 5] = [0x1c1c1c00, 0x1c1c1c10, 0x1c1c1c33, 0x1c1c1c56, 0x1c1c1c66];
 const WHITE: Color = 0xffffffff;
 const SOFT: Color = 0xffffffac;
 const DIM: Color = 0xffffff79;
@@ -312,15 +406,36 @@ const PANEL: Color = 0xffffff10;
 const GLASS: Color = 0xffffff19;
 const PINK: Color = 0xff648aff;
 const INK: Color = 0x15151aff;
+// Swift uses a dotless i followed by a separately colored combining dot.
+pub const WORDMARK: &str = "Nı\u{0307}ghtwell";
+pub const DOT_INDEX: usize = 2; // UTF-16 index for NSAttributedString
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionDot {
+    Online,
+    Limited,
+    Offline,
+    Checking,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackState {
+    Playing,
+    Paused,
+}
 #[derive(Debug)]
 pub enum Item {
+    Wordmark(ConnectionDot),
+    TrackOutline(TrackState),
     Rows(Rows),
     Panel(Color, f64, Color),
     ThemeArt(Theme, bool),
     Logo,
+    FavoriteHeart,
     Adjust(crate::preferences::Slider),
     Value(String, f64, Color),
-    DockShade,
+    DockShade { neutral_blend: Option<f64> },
+    MiniBackdropBlur,
+    MiniPlayerOutline,
+    ScrollTitle(String),
     Spinner,
     Deck,
     Text(String, f64, f64, Color, bool),
@@ -337,6 +452,7 @@ pub enum Item {
     Ring,
     Time(bool),
     LiveLine,
+    InlineLyric(PlayerArt),
     LyricLine(isize),
     Route,
     Avatar,
@@ -350,6 +466,7 @@ pub struct Model<'a> {
     pub offset: usize,
     pub query: &'a str,
     pub playing: bool,
+    pub playback: &'a crate::live::Replica,
     pub signed_in: bool,
     pub email: &'a str,
     pub challenge: bool,
@@ -359,6 +476,67 @@ pub struct Model<'a> {
     pub wave_loading: bool,
     pub minutes: Option<u64>,
     pub downloading: &'a HashSet<String>,
+}
+impl Model<'_> {
+    pub fn connection_dot(&self) -> ConnectionDot {
+        if self.db.session.access.limited {
+            ConnectionDot::Limited
+        } else if self.db.session.api_offline {
+            ConnectionDot::Offline
+        } else if self.connected {
+            ConnectionDot::Online
+        } else if self.busy {
+            ConnectionDot::Checking
+        } else {
+            ConnectionDot::Offline
+        }
+    }
+
+    pub fn track_state(&self, id: &str, index: usize) -> Option<TrackState> {
+        if *self.page == Queue && index != self.db.queue.index {
+            return None;
+        }
+        match self.active_track() {
+            Some(active) => (active == id).then_some(TrackState::Playing),
+            None => (self.db.queue.current() == Some(id)).then_some(TrackState::Paused),
+        }
+    }
+
+    /// Only the active device can supply a title or a collection name.
+    pub fn active_track(&self) -> Option<&str> {
+        if let Some(remote) = self.playback.remote() {
+            return Some(&remote.track_id);
+        }
+        self.db.queue.current().filter(|_| self.playing)
+    }
+
+    pub fn playing_caption(&self) -> Option<String> {
+        let id = self.active_track()?;
+        if let Some(caption) = self.playback.source_caption(&self.db.queue, self.playing) {
+            return Some(caption);
+        }
+        let track = self.db.tracks.get(id)?;
+        if track.title.trim().is_empty() {
+            return None;
+        }
+        let (title, artist) = track_names(self.db, id);
+        Some(if artist.is_empty() {
+            format!("Играет {title}")
+        } else {
+            format!("Играет {title} · {artist}")
+        })
+    }
+
+    pub fn device_track(&self, device: &crate::access::Device) -> Option<&str> {
+        let active = match self.playback.remote() {
+            Some(remote) => !device.current && device.id == remote.id,
+            None => device.current,
+        };
+        if !active || device.blocked {
+            return None;
+        }
+        self.active_track()
+    }
 }
 pub struct Scene {
     pub sheet: Option<Frame>,
@@ -402,13 +580,13 @@ impl Draw<'_> {
         self.symbol(f, name, size, c);
         self.tap(f, a, label)
     }
-    fn heart(&mut self, f: Frame, id: &str) {
+    fn heart(&mut self, f: Frame, id: &str, filled_color: Color, size: f64) {
         let liked = self.m.db.likes.iter().any(|s| s == id);
         self.icon(
             f,
             if liked { "heart.fill" } else { "heart" },
-            21.,
-            if liked { PINK } else { WHITE },
+            size,
+            if liked { filled_color } else { WHITE },
             Like(id.into()),
             if liked {
                 "Убрать из избранного"
@@ -434,12 +612,9 @@ impl Draw<'_> {
     }
     fn logo(&mut self, y: f64) {
         self.node([20., y + 1., 42., 42.], Item::Logo);
-        self.text(
+        self.node(
             [71., y - 2., self.w - 182., 30.],
-            "Nightwell",
-            24.,
-            0.4,
-            WHITE,
+            Item::Wordmark(self.m.connection_dot()),
         );
         self.text(
             [71., y + 28., self.w - 174., 17.],
@@ -448,9 +623,6 @@ impl Draw<'_> {
             0.1,
             SOFT,
         );
-        if self.m.signed_in && self.m.connected {
-            self.panel([90., y + 4., 4., 4.], 2., 0x32cd65ff, 0)
-        }
         if self.m.signed_in {
             self.tap([16., y, self.w - 134., 44.], Go(Home), "На главную")
         }
@@ -465,11 +637,6 @@ impl Draw<'_> {
             let f = [w - 64., y, 44., 44.];
             self.node(f, Item::Avatar);
             self.tap(f, Go(Account), "Профиль");
-            if self.m.db.settings.menu_navigation {
-                let f = [w - 114., y, 44., 44.];
-                self.panel(f, 22., 0xffffff0a, 0);
-                self.icon(f, "line.3.horizontal", 20., WHITE, Go(Services), "Меню")
-            }
         } else if self.m.page.is_player() {
             self.panel([20., y, 44., 44.], 22., GLASS, 0xffffff20);
             self.icon(
@@ -751,6 +918,35 @@ impl Draw<'_> {
                 self.tap(f, Back, "Готово");
                 return;
             }
+            if matches!(self.m.page, Likes | List(_)) {
+                self.icon(
+                    [20., y, 44., 44.],
+                    "chevron.left",
+                    20.,
+                    WHITE,
+                    Back,
+                    "Назад",
+                );
+                self.icon(
+                    [66., y, 44., 44.],
+                    "gearshape",
+                    21.,
+                    WHITE,
+                    Go(Menu),
+                    "Настройки",
+                );
+                self.icon(
+                    [w - 64., y, 44., 44.],
+                    "line.3.horizontal",
+                    23.,
+                    WHITE,
+                    Go(Services),
+                    "Дополнительно",
+                );
+                let name = self.m.page.playback_source(self.m.db);
+                self.node([110., y, w - 220., 44.], Item::ScrollTitle(name.into()));
+                return;
+            }
             if *self.m.page == Library {
                 self.icon(
                     [20., y, 44., 44.],
@@ -770,7 +966,7 @@ impl Draw<'_> {
                     "Назад",
                 )
             }
-            if matches!(self.m.page, Likes | List(_) | History | Lists | Downloads) {
+            if matches!(self.m.page, History | Lists | Downloads) {
                 if *self.m.page == Lists && self.m.connected {
                     self.icon(
                         [w - 58., y, 44., 44.],
@@ -784,8 +980,9 @@ impl Draw<'_> {
                 self.text([58., y, w - 120., 44.], "Медиатека", 16., 0.2, SOFT);
                 return;
             }
-            self.center([57., y, w - 114., 44.], title, 20., 0.3, WHITE);
+            let header = [57., y, w - 114., 44.];
             if let Artist(name) = self.m.page {
+                self.node(header, Item::ScrollTitle(name.clone()));
                 let saved = self.m.db.artists.contains(name);
                 self.icon(
                     [w - 54., y, 44., 44.],
@@ -799,7 +996,10 @@ impl Draw<'_> {
                         "В избранные исполнители"
                     },
                 );
-            } else if *self.m.page == Library {
+                return;
+            }
+            self.center(header, title, 20., 0.3, WHITE);
+            if *self.m.page == Library {
                 self.icon(
                     [w - 64., y, 44., 44.],
                     "line.3.horizontal",
@@ -820,66 +1020,88 @@ impl Draw<'_> {
             }
         }
     }
-    fn dock(&mut self, bottom: f64, compact: bool) {
+    fn dock(&mut self, bottom: f64, h: f64) {
         let w = self.w;
-        let h = if compact { 54. } else { 68. };
-        let tabs = !self.m.db.settings.menu_navigation;
         let tab = bottom - 46.;
-        let y = if tabs { tab - h - 7. } else { bottom - h };
-        self.node([0., y - 28., w, self.h - y + 28.], Item::DockShade);
+        let y = tab - h - 7.;
+        let cy = y + h / 2.;
+        let panel = [16., y, w - 32., h];
+        if self.m.db.theme != Theme::Terminal {
+            self.node(panel, Item::MiniBackdropBlur);
+        }
+        // Both layers share one clipped frame. Outside Home the neutral base
+        // fades in over the lower half of the capsule and covers the tabs.
+        self.node(
+            [0., cy, w, self.h - cy],
+            Item::DockShade {
+                neutral_blend: (*self.m.page != Home).then_some(h / 2.),
+            },
+        );
         let slot = (w - 16.) / 3.;
         let selected = match self.m.page {
             Home | Wave => 0,
             Search => 1,
             _ => 2,
         };
-        if tabs {
-            for (i, (page, icon, title)) in [
-                (
-                    Home,
-                    if selected == 0 { "house.fill" } else { "house" },
-                    "Главная",
-                ),
-                (Search, "magnifyingglass", "Поиск"),
-                (Library, "books.vertical", "Медиатека"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                self.icon(
-                    [8. + slot * i as f64, tab, slot, 46.],
-                    icon,
-                    if i == selected { 24. } else { 22. },
-                    if i == selected { WHITE } else { DIM },
-                    Go(page),
-                    title,
-                );
-            }
+        for (i, (page, icon, title)) in [
+            (
+                Home,
+                if selected == 0 { "house.fill" } else { "house" },
+                "Главная",
+            ),
+            (Search, "magnifyingglass", "Поиск"),
+            (Library, "books.vertical", "Медиатека"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.icon(
+                [8. + slot * i as f64, tab, slot, 46.],
+                icon,
+                if i == selected { 24. } else { 22. },
+                if i == selected { WHITE } else { DIM },
+                Go(page),
+                title,
+            );
         }
-        let cy = y + h / 2.;
-        let panel = [16., y, w - 32., h];
-        self.panel(panel, h / 2., 0xffffff06, 0xffffff42);
-        let side = if compact { 34. } else { 42. };
+        self.node(panel, Item::MiniPlayerOutline);
+        let compact = panel[2] < 350. || h < 60.;
+        let play_x = w - if h < 60. { 52. } else { 54. };
+        let like_x = play_x - if compact { 46. } else { 51. };
+        let side = if h < 60. { 34. } else { 42. };
         let id = self.m.db.queue.current();
         if id.is_none() {
-            let x = 30. + side + 9.;
-            let tw = w - x - 120.;
+            let x = 30. + side + 7.;
+            let tw = play_x - x - 34.;
             self.cover([30., cy - side / 2., side, side], "", side * 0.29);
-            self.text([x, cy - 19., tw, 20.], "Выбери трек", 14., 0.3, WHITE);
-            self.text([x, cy + 2., tw, 17.], "Nightwell Music", 12., 0., SOFT);
+            self.text(
+                [x, cy - 20., tw, 20.],
+                "Выбери трек",
+                if compact { 12. } else { 14. },
+                0.3,
+                WHITE,
+            );
+            self.text(
+                [x, cy + 1., tw, 18.],
+                "Nightwell Music",
+                if compact { 10. } else { 12. },
+                0.,
+                SOFT,
+            );
         }
         self.tap(
-            [16., y, w - 151., h],
+            [16., y, like_x - 38., h],
             Go(if id.is_some() { Full } else { Catalog }),
             "Открыть плеер",
         );
         if let Some(id) = id {
-            self.heart([w - 123., cy - 22., 44., 44.], id)
+            self.heart([like_x - 22., cy - 22., 44., 44.], id, WHITE, 19.)
         }
-        self.node([w - 74., cy - 22., 44., 44.], Item::Ring);
+        let play = [play_x - 22., cy - 22., 44., 44.];
+        self.node(play, Item::Ring);
         self.play(
-            [w - 74., cy - 22., 44., 44.],
-            16.,
+            play,
+            17.,
             WHITE,
             if id.is_some() { Toggle } else { StartWave },
         )
@@ -954,13 +1176,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         Some([(width - w) / 2., y, w, height - y])
     } else if matches!(m.page, Services | Subscription) {
         let w = (width - 16.).min(510.);
-        let goal: f64 = if *m.page == Subscription {
-            380.
-        } else if m.db.settings.menu_navigation {
-            550.
-        } else {
-            446.
-        };
+        let goal: f64 = if *m.page == Subscription { 380. } else { 446. };
         let h = goal.min(height - top - 12.);
         Some([(width - w) / 2., height - h - 8., w, h])
     } else {
@@ -968,15 +1184,11 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
     };
     let w = sheet.map_or(width.min(700.), |f| f[2]);
     let x = (width - w) / 2.;
+    let capsule_height = if compact { 54. } else { 68. };
     let dock = if full || m.page.modal() || !m.signed_in {
         0.
     } else {
-        (if compact { 54. } else { 68. })
-            + if m.db.settings.menu_navigation {
-                0.
-            } else {
-                53.
-            }
+        capsule_height + 53.
     };
     let mut d = Draw {
         m,
@@ -995,12 +1207,22 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         top + 5.
     };
     d.top(top);
+    let over_list =
+        dock > 0. && (m.page.collection() || matches!(m.page, Library | Search | Catalog | Lists));
+    let underlap = if over_list { capsule_height } else { 0. };
     if dock > 0. {
-        d.dock(height - bottom + if compact { 0. } else { 6. }, compact)
+        d.dock(
+            height - bottom + if compact { 0. } else { 6. },
+            capsule_height,
+        )
     }
     let mut fixed = std::mem::take(&mut d.n);
-    for (f, _) in &mut fixed {
-        f[0] += x
+    for (f, item) in &mut fixed {
+        if matches!(item, Item::DockShade { .. }) {
+            f[2] = width;
+        } else {
+            f[0] += x;
+        }
     }
     let start = top
         + if !m.signed_in {
@@ -1038,15 +1260,11 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
     d.body();
     m.db.theme.apply(&mut d.n);
     m.db.theme.apply(&mut fixed);
-    // Let library rows pass underneath the floating dock, keeping the last row reachable.
-    let overlap = if *m.page == Library {
-        dock.min(72.)
-    } else {
-        0.
-    };
+    // Extend the scroll view behind the mini player. The same extra space after
+    // the final row keeps its resting position above the mini player.
     Scene {
         sheet,
-        viewport: [x, start, w, h + overlap],
+        viewport: [x, start, w, h + underlap],
         fixed,
         content: d.n,
         height: (d.y
@@ -1056,7 +1274,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
                 0.
             })
         .max(h)
-            + overlap,
+            + underlap,
         background: focus.map(str::to_string),
         ambient,
     }
@@ -1077,6 +1295,9 @@ pub fn cover_url(raw: &str) -> Option<String> {
         return Some(raw.into());
     }
     let host = raw.strip_prefix("https://")?.split_once('/')?.0;
+    if host.contains('?') {
+        return None;
+    }
     [
         "dzcdn.net",
         "sndcdn.com",
@@ -1118,6 +1339,13 @@ impl Theme {
             Self::Terminal => 0x62ffc8ff,
         }
     }
+    pub fn heading_color(self) -> Color {
+        if self == Self::Vice {
+            0xffc457ff
+        } else {
+            self.accent()
+        }
+    }
     fn apply(self, nodes: &mut Nodes) {
         if self == Self::Standard {
             return;
@@ -1136,12 +1364,9 @@ impl Theme {
                     }
                 }
                 Item::Text(_, size, _, c, _) if *size >= 20. && *c == WHITE => {
-                    *c = if self == Self::Vice {
-                        0xffc457ff
-                    } else {
-                        self.accent()
-                    }
+                    *c = self.heading_color()
                 }
+                Item::Symbol("heart" | "heart.fill", TRACK_HEART_SIZE | 19., _) => {}
                 Item::Symbol(_, _, c) if *c == WHITE => *c = self.accent(),
                 Item::Cover(_, r) if self == Self::Terminal => *r = 3.,
                 _ => {}

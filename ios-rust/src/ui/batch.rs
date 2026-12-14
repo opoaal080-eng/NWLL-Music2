@@ -56,7 +56,7 @@ impl Draw<'_> {
         }
         self.y += 110.;
     }
-    pub(super) fn selectable_track(&mut self, id: &str, on: bool) {
+    pub(super) fn selectable_track(&mut self, id: &str, index: usize, on: bool) {
         let (title, artist) = self.names(id);
         let w = self.w;
         let y = self.y;
@@ -75,9 +75,9 @@ impl Draw<'_> {
         self.cover([65., y + 8., 44., 44.], id, 10.);
         self.text([121., y + 8., w - 149., 23.], &title, 15., 0.25, WHITE);
         self.text([121., y + 31., w - 149., 20.], &artist, 13., 0.1, SOFT);
-        self.tap(
+        let label = self.outline(
             f,
-            ToggleTrack(id.into()),
+            self.m.track_state(id, index),
             format!(
                 "{}, {title}, {artist}",
                 if on {
@@ -87,6 +87,7 @@ impl Draw<'_> {
                 }
             ),
         );
+        self.tap(f, ToggleTrack(id.into()), label);
         self.y += 65.
     }
     pub(super) fn queue_prompt(&mut self) {

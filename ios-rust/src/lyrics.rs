@@ -4,6 +4,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 #[derive(Serialize, Deserialize, Default)]
 pub struct Lyrics {
     pub plain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced: Option<bool>,
     #[serde(default, deserialize_with = "lines")]
     pub lines: Option<Vec<Line>>,
 }
@@ -61,6 +63,15 @@ impl Lyrics {
         self.timed()
             .partition_point(|l| l.time <= seconds)
             .checked_sub(1)
+    }
+    /// Older caches only carry timestamps. Respect an explicit unsynced flag.
+    pub fn inline_visible(&self, seconds: f64, playing: bool) -> bool {
+        playing
+            && seconds.is_finite()
+            && self.synced != Some(false)
+            && self
+                .current(seconds)
+                .is_some_and(|text| !text.trim().is_empty())
     }
     pub fn current(&self, seconds: f64) -> Option<&str> {
         Some(&self.timed().get(self.active(seconds)?)?.text)

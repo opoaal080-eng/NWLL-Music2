@@ -12,15 +12,22 @@ pub struct PlaybackDevice {
 }
 
 fn clean(raw: &str) -> String {
+    clean_label(raw, 64)
+}
+fn clean_label(raw: &str, limit: usize) -> String {
     raw.chars()
         .filter(|c| {
             !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
-        .take(64)
+        .take(limit)
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+pub fn source_header(queue: &Queue) -> String {
+    crate::api::encode(&clean_label(queue.source_name(), 80))
 }
 
 impl PlaybackDevice {
@@ -51,7 +58,9 @@ impl PlaybackDevice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteDevice {
     pub id: String,
+    pub track_id: String,
     pub device: PlaybackDevice,
+    pub source: String,
 }
 impl RemoteDevice {
     pub fn label(&self, registry: Option<&crate::access::Registry>) -> String {
@@ -143,6 +152,8 @@ pub struct Snapshot {
     pub device_name: Option<String>,
     #[serde(default, skip_serializing)]
     pub output_name: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub playback_source: Option<String>,
     #[serde(default)]
     pub track_id: String,
     #[serde(default)]
@@ -162,6 +173,9 @@ impl Snapshot {
                 *value = Value::String(clean(value.as_str().unwrap_or_default()));
             }
         }
+        if let Some(value) = v.get_mut("playback_source") {
+            *value = Value::String(clean_label(value.as_str().unwrap_or_default(), 80));
+        }
         let state: Self = serde_json::from_value(v).ok()?;
         if state.track_id.is_empty() {
             return (!state.playing).then_some(state);
@@ -175,6 +189,7 @@ impl Snapshot {
             device_id: device.into(),
             device_name: None,
             output_name: None,
+            playback_source: None,
             track_id: id.into(),
             playing,
             compact: true,
@@ -205,7 +220,7 @@ impl Snapshot {
 #[derive(Default)]
 pub struct Replica {
     compact: bool,
-    last: Option<(String, bool)>,
+    last: Option<(String, bool, String)>,
     remote: Option<RemoteDevice>,
     revision: Option<u64>,
     owner: bool,
@@ -217,6 +232,15 @@ pub struct Replica {
 impl Replica {
     pub fn remote(&self) -> Option<&RemoteDevice> {
         self.remote.as_ref()
+    }
+    pub fn source_caption(&self, queue: &Queue, playing: bool) -> Option<String> {
+        let source = match self.remote() {
+            Some(remote) => &remote.source,
+            None if playing && queue.current().is_some() => queue.source_name(),
+            None => return None,
+        };
+        let source = clean_label(source, 80);
+        (!source.is_empty()).then(|| format!("Играет {source}"))
     }
     pub fn play(&mut self) {
         self.remote = None;
@@ -253,7 +277,10 @@ impl Replica {
             // A plain GET can win the race with a richer SSE snapshot. Update
             // only its label, without rewinding the clock or replaying audio.
             if let Some(remote) = &mut self.remote {
-                if remote.id == s.device_id && s.playing && s.device_name.is_some() {
+                if remote.id == s.device_id && s.playing {
+                    if let Some(source) = s.playback_source.as_ref().filter(|v| !v.is_empty()) {
+                        remote.source.clone_from(source);
+                    }
                     let richer = labels();
                     if !richer.name.is_empty() {
                         remote.device = richer
@@ -279,7 +306,9 @@ impl Replica {
         self.last = None;
         self.remote = s.playing.then(|| RemoteDevice {
             id: s.device_id.clone(),
+            track_id: s.track_id.clone(),
             device: labels(),
+            source: s.playback_source.clone().unwrap_or_default(),
         });
         self.owner = false;
         self.claim = false;
@@ -291,7 +320,11 @@ impl Replica {
             return None;
         }
         let snapshot = Snapshot::local_state(q, device, playing, self.revision?)?;
-        let key = (snapshot.track_id.clone(), playing);
+        let key = (
+            snapshot.track_id.clone(),
+            playing,
+            q.source_name().to_owned(),
+        );
         self.dirty = false;
         if !self.claim && self.last.as_ref() == Some(&key) {
             return None;

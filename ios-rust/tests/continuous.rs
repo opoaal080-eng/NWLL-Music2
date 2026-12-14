@@ -43,6 +43,7 @@ fn all_track_views_reach_the_last_song_with_a_bounded_number_of_views() {
             db.settings.cards = mode > 0;
             db.session.browse.actions.selected = (mode == 2).then(HashSet::new);
             let model = Model {
+                playback: &Default::default(),
                 db: &db,
                 page: &page,
                 ids: &ids,
@@ -78,6 +79,9 @@ fn all_track_views_reach_the_last_song_with_a_bounded_number_of_views() {
                 page == Page::Queue
             );
             assert_eq!(rows.columns, if mode == 1 { 2 } else { 1 });
+            if mode == 0 && page.compact_rows() {
+                assert_eq!(rows.stride, 62.);
+            }
             assert_eq!(rows.height(), f[3]);
             assert!(screen.height >= f[1] + f[3]);
             for i in rows.first..rows.end {
@@ -87,9 +91,35 @@ fn all_track_views_reach_the_last_song_with_a_bounded_number_of_views() {
                 assert_eq!((visible.start - rows.first) % rows.columns, 0);
                 assert!(visible.len() < 55)
             }
-            let last = rows.window(f[3] - 500., 500.);
+            let first = rows.paint(&model, f, rows.window(0., 500.));
+            let marks: Vec<_> = first
+                .iter()
+                .chain(&screen.content)
+                .filter_map(|(f, n)| {
+                    matches!(n, Item::TrackOutline(TrackState::Paused)).then_some(*f)
+                })
+                .collect();
+            assert_eq!(marks.len(), 1, "{page:?} mode {mode}");
+            if mode == 1 {
+                assert_eq!(marks[0][2], marks[0][3]);
+            }
+            let max_offset = screen.height - screen.viewport[3];
+            if !page.modal() {
+                let glass = screen
+                    .fixed
+                    .iter()
+                    .find(|(_, i)| matches!(i, Item::MiniPlayerOutline))
+                    .unwrap()
+                    .0;
+                assert_eq!(screen.viewport[1] + screen.viewport[3], glass[1] + glass[3]);
+                assert!(screen.viewport[1] + f[1] + f[3] - max_offset <= glass[1]);
+            }
+            let last = rows.window(max_offset - f[1], screen.viewport[3]);
             assert_eq!(last.end, ids.len());
             let painted = rows.paint(&model, f, last);
+            assert!(!painted
+                .iter()
+                .any(|(_, n)| matches!(n, Item::TrackOutline(_))));
             assert!(
                 painted.iter().any(|(frame, n)| {
                     let correct = if mode == 2 {

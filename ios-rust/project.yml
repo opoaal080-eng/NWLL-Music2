@@ -7,20 +7,21 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: ../NightwellMusic/Assets.xcassets
+      - path: Branding.xcassets
         buildPhase: resources
     preBuildScripts:
       - name: Compile Rust
-        script: bash "$SRCROOT/build.sh"
+        script: bash "$SRCROOT/$NIGHTWELL_RUST_DIR/build.sh"
         basedOnDependencyAnalysis: false
     settings:
       base:
+        NIGHTWELL_RUST_DIR: "."
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         PRODUCT_BUNDLE_IDENTIFIER: fun.nightwell.music.rust
         TARGETED_DEVICE_FAMILY: "1,2"
         MARKETING_VERSION: 1.3.11
-        CURRENT_PROJECT_VERSION: "121"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CURRENT_PROJECT_VERSION: "143"
+        ASSETCATALOG_COMPILER_APPICON_NAME: NightwellRustIcon
         GENERATE_INFOPLIST_FILE: NO
         INFO_PLIST_FILE: Info.plist
         OTHER_LDFLAGS:

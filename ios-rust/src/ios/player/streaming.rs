@@ -7,6 +7,7 @@ use objc2_foundation::NSValue;
 pub(super) struct Transport {
     pub(super) route: Option<Route>,
     watch: Monitor,
+    loading: Option<f64>,
     diagnostics: stream::Diagnostics,
     pub(super) next: Option<Prepared>,
     last_sample: Option<Instant>,
@@ -75,6 +76,15 @@ unsafe fn network_error(mut error: Obj) -> bool {
     false
 }
 impl Player {
+    pub(crate) fn loading_buffer(&self) -> Option<f64> {
+        if !self.playing || self.engine.is_some() {
+            None
+        } else if self.stream.retrying {
+            Some(0.)
+        } else {
+            self.stream.loading
+        }
+    }
     pub(crate) fn playback_note(&self) -> &'static str {
         self.stream.note
     }
@@ -110,6 +120,7 @@ impl App {
         s.buffer = key.buffer;
         s.last_sample = None;
         s.watch = Monitor::default();
+        s.loading = Some(0.);
         if let Some(prepared) = s
             .next
             .take()
@@ -234,6 +245,17 @@ impl App {
             }
             self.stream_failed(true);
             return true;
+        }
+        // Reuse the transport sample. Ignore brief gaps between ticks once
+        // playback starts, unless the monitor confirms an actual stall.
+        let stream = &mut self.player.stream;
+        stream.loading = match state {
+            State::Playing => None,
+            State::Loading if stream.loading.is_none() => None,
+            _ => Some(ahead),
+        };
+        if !advancing {
+            self.update_mini_progress(self.db.queue.position, self.duration());
         }
         self.adapt(item, now);
         let note = match state {

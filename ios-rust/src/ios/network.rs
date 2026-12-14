@@ -96,7 +96,15 @@ unsafe fn read_response(
         };
     }
     if file.is_null() {
-        return (status, Value::Null, retry);
+        return (
+            if destination.is_some() && status == 200 {
+                -1
+            } else {
+                status
+            },
+            Value::Null,
+            retry,
+        );
     }
     let path = string(msg_send![file, path]);
     if let Some(target) = destination.filter(|_| status == 200) {
@@ -119,6 +127,12 @@ unsafe fn read_response(
             if !(8..=8 * 1024 * 1024).contains(&f.metadata()?.len()) {
                 return Err(std::io::ErrorKind::InvalidData.into());
             }
+            // Reject HTML and undecodable artwork before the atomic rename.
+            // This runs on the URL session queue, not in the scrolling callback.
+            let image: Obj = msg_send![class!(UIImage),imageWithContentsOfFile:&*ns(&path)];
+            if image.is_null() {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
             let tmp = target.with_extension(format!(
                 "{}.{}.download",
                 uuid(),
@@ -128,14 +142,17 @@ unsafe fn read_response(
             fs::copy(&path, &staging.0)?;
             fs::rename(&staging.0, target)
         };
-        return if save().is_ok() {
-            (200, json!({"ok":true}), 0.)
-        } else {
-            (
-                -1,
+        return match save() {
+            Ok(()) => (200, json!({"ok":true}), 0.),
+            Err(err) => (
+                if !attachment && err.kind() == std::io::ErrorKind::InvalidData {
+                    422
+                } else {
+                    -1
+                },
                 json!({"error":if attachment {"Не удалось сохранить вложение"} else {"Не удалось сохранить обложку"}}),
                 0.,
-            )
+            ),
         };
     }
     let value = fs::File::open(path)
@@ -167,7 +184,7 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
     let r: Obj = msg_send![class!(NSMutableURLRequest),requestWithURL:url];
     let _: () = msg_send![r,setHTTPMethod:&*ns(request.method)];
     let _: () = msg_send![r,setCachePolicy:1usize];
-    let _: () = msg_send![r,setTimeoutInterval:if matches!(request.job,Job::Portrait(_) | Job::PhotoSearch(..)){6f64}else if let Job::Import(_,task)=&request.job{task.timeout()}else if matches!(request.job,Job::Download(_)|Job::Effects(..)|Job::Support(_,Task::Upload(_) | Task::Download(..))){90f64}else{15f64}];
+    let _: () = msg_send![r,setTimeoutInterval:if matches!(request.job,Job::Portrait(_) | Job::PhotoSearch(..) | Job::PublicArt(..)){6f64}else if let Job::Import(_,task)=&request.job{task.timeout()}else if matches!(request.job,Job::Download(_)|Job::Effects(..)|Job::Support(_,Task::Upload(_) | Task::Download(..))){90f64}else{15f64}];
     let header = |name: &str, value: &str| {
         if !value.is_empty() {
             let _: () = msg_send![r,setValue:&*ns(value),forHTTPHeaderField:&*ns(name)];
@@ -184,6 +201,12 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
             header("X-NW-Playback-Mode", "compact");
         }
         if matches!(request.job, Job::PublishPlayback(_)) {
+            if request.body["playing"] == true {
+                header(
+                    "X-NW-Playback-Source",
+                    &crate::live::source_header(&app.db.queue),
+                );
+            }
             for (key, value) in app.output.headers() {
                 header(key, &value);
             }
@@ -225,6 +248,8 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
         }
         Job::Avatar => Some(app.dir.join("avatar.art")),
         Job::Cover(id) => Some(cover(&app.dir, id)),
+        Job::PublicArt(_, crate::covers::Fallback::Search(_)) => None,
+        Job::PublicArt(id, _) => Some(crate::covers::external_file(&app.dir, id)),
         Job::Effects(_, key) => Some(std::env::temp_dir().join(format!("nw-eq-{key}.m4a"))),
         Job::Download(id) => Some(audio(&app.dir, id)),
         _ => None,

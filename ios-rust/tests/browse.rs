@@ -1,6 +1,6 @@
 use nightwell_ios::{
     api::{Job, Request, ORIGIN},
-    browse::{copy_name, project, suggestions, CopyPlan, Order},
+    browse::{copy_name, project, suggestions, CopyPlan, LibraryTab, Order},
     library::{Library, Playlist, Track},
     ui::Page,
     wave::{seed_artists, similar},
@@ -187,4 +187,67 @@ fn search_hints_are_deduplicated_and_history_has_no_pending_session_data() {
     assert_eq!(restored.browse.recent, ["кино", "Луна"]);
     assert!(restored.session.browse.shown.is_empty());
     assert_eq!(restored.session.browse.query, None);
+}
+
+#[test]
+fn suspended_playlist_keeps_its_filter_scroll_and_back_path_only_in_memory() {
+    let mut db = library();
+    db.lists.push(list("a", "Мой плейлист"));
+    let parents = vec![(Page::Library, 0), (Page::Lists, 0)];
+    let page = Page::List("a".into());
+    let positions = [((Page::Library, 0), 85.), ((page.clone(), 0), 1642.5)].into();
+    db.session.browse.library_tab =
+        LibraryTab::capture(&page, 0, &parents, &positions, Some("Луна".into()), &[]);
+    let cold: Library = serde_json::from_slice(&serde_json::to_vec(&db).unwrap()).unwrap();
+    assert!(cold.session.browse.library_tab.is_none());
+    let mut tab = db.session.browse.library_tab.take().unwrap();
+    assert_eq!(tab.destination(&db), (page.clone(), 0));
+    assert_eq!(tab.query.as_deref(), Some("Луна"));
+    assert_eq!(tab.positions[&(page, 0)], 1642.5);
+    assert_eq!(tab.stack, parents);
+    assert_eq!(tab.positions[&(Page::Library, 0)], 85.);
+}
+
+#[test]
+fn search_and_sheets_do_not_replace_the_library_artist() {
+    let artist = Page::Artist("Луна".into());
+    let mut stack = vec![(Page::Library, 0), (Page::Artists, 0), (artist.clone(), 0)];
+    let mut tab = LibraryTab::capture(
+        &Page::Services,
+        0,
+        &stack,
+        &Default::default(),
+        None,
+        &["1".into()],
+    )
+    .unwrap();
+    stack[0].0 = Page::Search;
+    assert!(LibraryTab::capture(
+        &artist,
+        0,
+        &stack[..1],
+        &Default::default(),
+        None,
+        &["2".into()]
+    )
+    .is_none());
+    assert_eq!(tab.destination(&library()), (artist, 0));
+    assert_eq!(tab.artist_tracks, ["1"]);
+    assert_eq!(tab.stack.last(), Some(&(Page::Artists, 0)));
+}
+
+#[test]
+fn missing_playlist_returns_to_its_parent_without_the_old_filter() {
+    let mut tab = LibraryTab::capture(
+        &Page::List("deleted".into()),
+        0,
+        &[(Page::Library, 0), (Page::Lists, 0)],
+        &Default::default(),
+        Some("Луна".into()),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(tab.destination(&library()), (Page::Lists, 0));
+    assert_eq!(tab.stack, [(Page::Library, 0)]);
+    assert!(tab.query.is_none());
 }

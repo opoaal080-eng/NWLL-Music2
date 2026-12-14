@@ -143,8 +143,9 @@ impl Draw<'_> {
         if *page == Downloads {
             self.offline_header()
         }
-        let y = self.y + 8.;
-        let f = [20., y, 96., 96.];
+        let detailed = matches!(page, Likes | List(_));
+        let y = self.y + if detailed && self.h >= 400. { 30. } else { 8. };
+        let f = [20., y, if detailed { 94. } else { 96. }, 96.];
         let n = self.m.ids.len();
         if matches!(page, Likes | History | List(_) | Artist(_)) {
             let (title, sub) = match page {
@@ -154,7 +155,7 @@ impl Draw<'_> {
                     ("История", "Недавнее и на повторе".to_owned())
                 }
                 Likes => {
-                    self.symbol(f, "heart.fill", 67., 0xbc85ffff);
+                    self.node([28., y + 7.5, 78., 81.], Item::FavoriteHeart);
                     ("Избранное", count(db.likes.len()))
                 }
                 List(id) => {
@@ -174,9 +175,15 @@ impl Draw<'_> {
                 }
                 _ => unreachable!(),
             };
-            self.text([132., y + 4., w - 150., 59.], title, 25., 0.4, WHITE);
-            self.text([132., y + 63., w - 150., 25.], sub, 14., 0., SOFT);
-            self.y = y + 112.;
+            if detailed {
+                self.text([130., y + 21., w - 150., 33.], title, 25., 0.4, WHITE);
+                self.text([130., y + 56., w - 150., 21.], sub, 14., 0., 0xffffff99);
+                self.y = y + 109.;
+            } else {
+                self.text([132., y + 4., w - 150., 59.], title, 25., 0.4, WHITE);
+                self.text([132., y + 63., w - 150., 25.], sub, 14., 0., SOFT);
+                self.y = y + 112.;
+            }
         }
         if *page == History {
             let cell = (w - 40.) / 3.;
@@ -212,8 +219,16 @@ impl Draw<'_> {
             if i == 2 && *page == History {
                 break;
             }
-            let f = [20. + i as f64 * 54., y, 44., 44.];
-            self.panel(f, 22., if i == 0 && n > 0 { WHITE } else { GLASS }, 0);
+            let f = if detailed && i == 0 {
+                [20., y, 54., 54.]
+            } else if detailed {
+                [30. + i as f64 * 54., y + 3., 44., 48.]
+            } else {
+                [20. + i as f64 * 54., y, 44., 44.]
+            };
+            if !detailed || i == 0 {
+                self.panel(f, f[2] / 2., if i == 0 && n > 0 { WHITE } else { GLASS }, 0);
+            }
             let color = if n == 0 {
                 DIM
             } else if i == 0 {
@@ -221,7 +236,18 @@ impl Draw<'_> {
             } else {
                 WHITE
             };
-            self.symbol(f, symbol, 18., color);
+            self.symbol(
+                f,
+                symbol,
+                if !detailed {
+                    18.
+                } else if i == 0 {
+                    22.
+                } else {
+                    21.
+                },
+                color,
+            );
             if n > 0 {
                 self.tap(f, a, txt)
             }
@@ -229,7 +255,12 @@ impl Draw<'_> {
         if matches!(page, Likes | List(_) | Downloads) {
             let more = *page != Downloads;
             self.icon(
-                [w - if more { 106. } else { 60. }, y, 44., 44.],
+                [
+                    w - if more { 116. } else { 60. },
+                    y + if detailed { 5. } else { 0. },
+                    44.,
+                    44.,
+                ],
                 "arrow.up.arrow.down",
                 17.,
                 WHITE,
@@ -243,16 +274,16 @@ impl Draw<'_> {
                     None
                 };
                 self.icon(
-                    [w - 60., y, 44., 44.],
+                    [w - 64., y + 5., 44., 44.],
                     "ellipsis",
-                    19.,
+                    17.,
                     WHITE,
                     CollectionMenu(id),
                     "Действия",
                 )
             }
         }
-        self.y += 54.;
+        self.y += if detailed { 66. } else { 54. };
         self.text(
             [20., self.y, w - 132., 44.],
             if *page == History && state.days != 0 {
@@ -260,11 +291,21 @@ impl Draw<'_> {
             } else {
                 "Треки"
             },
-            21.,
-            0.38,
+            if detailed { 17. } else { 21. },
+            if detailed { 0.3 } else { 0.38 },
             WHITE,
         );
         let open = state.query.is_some();
+        if detailed {
+            self.icon(
+                [w - 64., self.y, 44., 44.],
+                "ellipsis",
+                17.,
+                WHITE,
+                TrackOptions,
+                "Варианты воспроизведения",
+            );
+        }
         if !matches!(page, Likes | List(_)) && state.actions.selected.is_none() {
             self.icon(
                 [w - 110., self.y, 44., 44.],
@@ -276,13 +317,13 @@ impl Draw<'_> {
             )
         }
         self.icon(
-            [w - 60., self.y, 44., 44.],
+            [w - if detailed { 110. } else { 60. }, self.y, 44., 44.],
             if open {
                 "xmark.circle.fill"
             } else {
                 "magnifyingglass"
             },
-            20.,
+            if detailed { 18. } else { 20. },
             WHITE,
             LocalSearch,
             if open {
@@ -291,7 +332,7 @@ impl Draw<'_> {
                 "Поиск в коллекции"
             },
         );
-        self.y += 50.;
+        self.y += if detailed { 54. } else { 50. };
         if let Some(q) = &state.query {
             self.field(
                 "magnifyingglass",

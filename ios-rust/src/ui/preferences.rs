@@ -66,14 +66,13 @@ impl Draw<'_> {
         );
         self.y += h + 8.;
     }
-    fn picker(&mut self, title: &str, label: &str, cmd: Action, swipe: bool) {
+    fn swipe_picker(&mut self, label: &str) {
         let w = self.w;
         let y = self.y;
-        let x = if swipe { 45. } else { 20. };
-        let split = if swipe { w * 0.52 } else { w * 0.38 };
-        if swipe {
-            self.symbol([18., y, 20., 46.], "arrow.up", 16., WHITE)
-        }
+        let title = "Свайп вверх\nв плеере";
+        let x = 45.;
+        let split = w * 0.52;
+        self.symbol([18., y, 20., 46.], "arrow.up", 16., WHITE);
         self.text(
             [x, y, split - x, 46.],
             title,
@@ -86,7 +85,7 @@ impl Draw<'_> {
             Item::Value(label.into(), if w < 330. { 14. } else { 17. }, 0xffffff90),
         );
         self.symbol([w - 34., y, 14., 46.], "chevron.down", 11., SOFT);
-        self.tap([20., y, w - 40., 46.], cmd, title);
+        self.tap([20., y, w - 40., 46.], Go(Swipes), title);
         self.y += 56.;
     }
     pub(super) fn adjust(&mut self, key: Slider, title: &str) {
@@ -135,7 +134,7 @@ impl Draw<'_> {
                 self.choice_row(
                     "slider.horizontal.3",
                     "Кастомизация",
-                    "Вкладки, обложки, жесты, очередь и текст",
+                    "Жесты, очередь и тексты песен",
                     Customize,
                     72.,
                 );
@@ -164,48 +163,13 @@ impl Draw<'_> {
                 self.y += 24.;
             }
             Customize => {
-                self.group("rectangle.bottomthird.inset.filled", "Навигация");
-                self.picker(
-                    "Вкладки",
-                    if s.menu_navigation {
-                        "Через меню"
-                    } else {
-                        "Под миниплеером"
-                    },
-                    Navigation(!s.menu_navigation),
-                    false,
-                );
-                self.note(
-                    if s.menu_navigation {
-                        "Главная, поиск и медиатека открываются через кнопку меню."
-                    } else {
-                        "Главная, поиск и медиатека — под миниплеером."
-                    },
-                    12.,
-                    1,
-                );
-                self.y += 6.;
                 self.group("rectangle.stack", "Плеер и медиатека");
                 let action = SwipeUp::OPTIONS
                     .iter()
                     .find(|(v, _, _)| *v == db.swipe_up)
                     .map_or("", |(_, _, label)| *label);
-                self.picker("Свайп вверх\nв плеере", action, Go(Swipes), true);
+                self.swipe_picker(action);
                 self.note("Действие при свайпе вверх в полноэкранном плеере. Прокрутка текста песни и перемотка не меняются.",12.,3);
-                self.text(
-                    [20., self.y, w - 40., 23.],
-                    "Стиль обложки в плеере",
-                    15.,
-                    0.3,
-                    WHITE,
-                );
-                self.y += 31.;
-                self.segments(
-                    &["Во весь экран", "Классическая"],
-                    usize::from(!s.immersive),
-                    |i| ChooseCover(i == 0),
-                );
-                self.note(if s.immersive{"Обложка заполняет фон плеера."}else{"Большая квадратная обложка с закруглёнными углами, как в классическом музыкальном плеере."},12.,2);
                 for (title,state,key,description) in [
                     ("Карточки треков",s.cards,Setting::Cards,"Квадратные обложки в два столбца в избранном, плейлистах, у исполнителей и в офлайне."),
                     ("Объёмная очередь",s.depth,Setting::Depth,"Стопка обложек следующих песен. Свайпом меняй их порядок, удержанием ставь песню следующей."),

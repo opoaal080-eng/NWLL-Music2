@@ -3,6 +3,7 @@
 //! small controls and artwork slots, never the entire scroll hierarchy.
 use super::*;
 mod lighting;
+mod marks;
 pub(super) use lighting::Lighting;
 mod menu;
 mod rows;
@@ -25,7 +26,12 @@ extern "C" {}
 extern "C" {}
 #[derive(Default)]
 pub(super) struct Controls {
+    library_heart: Option<(Obj, Frame)>,
+    library_sheet: Option<(Obj, Obj)>,
     profile_button: Obj,
+    scroll_title: Obj,
+    artist_title_bottom: Option<f64>,
+    mini_rim: Obj,
     help_button: Obj,
     help_hint: Obj,
     deck: Obj,
@@ -40,6 +46,7 @@ pub(super) struct Controls {
     length: Obj,
     slider: Obj,
     ring: Obj,
+    spinning: bool,
     lines: words::Lines,
     carousel: motion::Carousel,
     results: Option<Results>,
@@ -89,8 +96,18 @@ unsafe fn panel(parent: Obj, f: Frame, r: f64, fill: u32, border: u32) -> Obj {
     v
 }
 unsafe fn symbol(parent: Obj, f: Frame, name: &str, size: f64, tint: u32) -> Obj {
+    symbol_weight(parent, f, name, size, tint, 5)
+}
+unsafe fn symbol_weight(
+    parent: Obj,
+    f: Frame,
+    name: &str,
+    size: f64,
+    tint: u32,
+    weight: isize,
+) -> Obj {
     let config: Obj =
-        msg_send![class!(UIImageSymbolConfiguration),configurationWithPointSize:size,weight:5isize];
+        msg_send![class!(UIImageSymbolConfiguration),configurationWithPointSize:size,weight:weight];
     let mut image: Obj =
         msg_send![class!(UIImage),systemImageNamed:&*ns(name),withConfiguration:config];
     if image.is_null() {
@@ -138,42 +155,52 @@ pub(super) unsafe fn animation(l: Obj, key: &str, from: f64, to: f64, seconds: f
     }
     let _: () = msg_send![l,addAnimation:a,forKey:&*ns(key)];
 }
-unsafe fn heart_art(parent: Obj, f: Frame, size: f64, theme: Theme) {
-    let frame = [0., 0., f[2], f[3]];
-    if theme == Theme::Standard {
-        glow(
-            parent,
-            [
-                f[0] - f[2] * 0.55,
-                f[1] - f[3] * 0.37,
-                f[2] * 2.1,
-                f[3] * 2.,
-            ],
-            0x773bca59,
-            0.,
-        );
-    }
-    let host = panel(parent, f, 0., 0, 0);
-    let mask = symbol(host, frame, "heart.fill", size, 0xffffffff);
-    let keep = Retained::retain(mask).unwrap();
-    let _: () = msg_send![mask, removeFromSuperview];
-    let _: () = msg_send![host,setMaskView:&*keep];
-    let l: Obj = msg_send![class!(CAGradientLayer), layer];
-    let _: () = msg_send![l,setFrame:rect(frame)];
-    let colors: Obj = msg_send![class!(NSMutableArray), array];
-    let palette = match theme {
+fn heart_palette(theme: Theme) -> [u32; 3] {
+    match theme {
         Theme::Terminal => [theme.accent(), theme.accent(), theme.accent() & 0xffffff6b],
         Theme::Vice => [0xffc457ff, 0xff648aff, 0x6b3db8ff],
         _ => [0xebc9ffff, 0xba7af5ff, 0x6b45bfff],
-    };
-    for c in palette {
-        let _: () = msg_send![colors,addObject:cg(c)];
     }
-    let _: () = msg_send![l,setColors:colors];
-    let _: () = msg_send![l,setStartPoint:NSPoint::new(0.,0.)];
-    let _: () = msg_send![l,setEndPoint:NSPoint::new(1.,1.)];
-    let _: () = msg_send![layer(host),addSublayer:l];
-    let angle: Obj = msg_send![class!(NSNumber),numberWithDouble:(-8.0f64).to_radians()];
+}
+
+// A full-width vector mask avoids the font bearings of a point-sized SF Symbol.
+// Use the same silhouette for the tile, collection header and animated reveal.
+unsafe fn heart_mask(host: Obj, frame: Frame) -> Owned {
+    let [_, _, w, h] = frame;
+    let height = w * 0.93;
+    let point = |x: f64, y: f64| NSPoint::new(x * w, (h - height) / 2. + y * height);
+    let path: Obj = msg_send![class!(UIBezierPath), bezierPath];
+    let _: () = msg_send![path,moveToPoint:point(0.5,0.15)];
+    for [cx, cy, dx, dy, x, y] in [
+        [0.35, -0.11, 0., -0.015, 0., 0.31],
+        [0., 0.60, 0.28, 0.85, 0.46, 0.985],
+        [0.485, 1.005, 0.515, 1.005, 0.54, 0.985],
+        [0.72, 0.85, 1., 0.60, 1., 0.31],
+        [1., -0.015, 0.65, -0.11, 0.5, 0.15],
+    ] {
+        let _: () = msg_send![path,addCurveToPoint:point(x,y),controlPoint1:point(cx,cy),controlPoint2:point(dx,dy)];
+    }
+    let _: () = msg_send![path, closePath];
+    let mask: Owned = msg_send![class!(UIView), new];
+    let _: () = msg_send![&*mask,setFrame:rect(frame)];
+    let shape: Obj = msg_send![class!(CAShapeLayer), layer];
+    let curve: *const std::ffi::c_void = msg_send![path, CGPath];
+    let _: () = msg_send![shape,setFrame:rect([0.,0.,w,h])];
+    let _: () = msg_send![shape,setPath:curve];
+    let _: () = msg_send![shape,setFillColor:cg(0xffffffff)];
+    let mask_layer: Obj = msg_send![&*mask, layer];
+    let _: () = msg_send![mask_layer,addSublayer:shape];
+    let _: () = msg_send![host,setMaskView:&*mask];
+    mask
+}
+
+const HEART_ANGLE: f64 = -8.;
+unsafe fn heart_art(parent: Obj, f: Frame, theme: Theme) {
+    let frame = [0., 0., f[2], f[3]];
+    let host = panel(parent, f, 0., 0, 0);
+    heart_mask(host, frame);
+    surface::gradient(host, frame, &heart_palette(theme), true);
+    let angle: Obj = msg_send![class!(NSNumber),numberWithDouble:HEART_ANGLE.to_radians()];
     let _: () = msg_send![layer(host),setValue:angle,forKeyPath:&*ns("transform.rotation.z")];
 }
 unsafe fn glow(parent: Obj, f: Frame, c: u32, speed: f64) {
@@ -499,15 +526,18 @@ pub(super) extern "C" fn end_seek(_: &AnyObject, _: Sel, v: Obj) {
 }
 impl App {
     unsafe fn backdrop(&mut self, parent: Obj, f: Frame, ambient: bool, current: Option<&str>) {
+        let page = &self.page;
         let [_, _, w, h] = f;
         let _: () = msg_send![parent,setBackgroundColor:color(0x08080cff)];
         let radius = w.max(h) * 0.78;
         let theme = self.db.theme;
-        let scenic =
-            theme == Theme::Vice && matches!(self.page, Page::Home | Page::Search | Page::Library);
-        let main = matches!(self.page, Page::Home | Page::Search | Page::Library);
+        use crate::palette::Placement;
+        let placement = page.backdrop_lighting();
+        let home = placement == Some(Placement::Perimeter);
+        let main = matches!(placement, Some(Placement::Perimeter | Placement::Top));
+        let scenic = theme == Theme::Vice && main;
         let profile = matches!(
-            self.page,
+            page,
             Page::Account
                 | Page::Devices
                 | Page::Identity
@@ -515,7 +545,7 @@ impl App {
                 | Page::Features
                 | Page::Equalizer
         );
-        let player = self.page.is_player();
+        let player = page.is_player();
         if theme == Theme::Standard && (main || player) {
             let base = if player { 0x161616ff } else { 0x0e1013ff };
             surface::gradient(parent, f, &[base, 0x060606ff, 0x000000ff], true);
@@ -533,25 +563,25 @@ impl App {
             let image: Obj = msg_send![class!(UIImage),imageNamed:&*ns("ViceSunset")];
             let _: () = msg_send![sky,setImage:image];
             let _: () = msg_send![sky,setContentMode:2isize];
-            panel(
-                parent,
-                f,
-                0.,
-                if self.page == Page::Home {
-                    0x16062860
-                } else {
-                    0x160628bc
-                },
-                0,
-            );
+            panel(parent, f, 0., if home { 0x16062860 } else { 0x160628bc }, 0);
         } else if theme != Theme::Standard {
             let (a, b) = match theme {
                 Theme::Vice => (0xa1137999, 0x3271caa0),
                 Theme::Winter => (0x24604a88, 0xe6ca962c),
                 _ => (0x0c605350, 0x102c2444),
             };
-            glow(parent, [-0.65 * w, -0.6 * h, w * 1.9, h * 1.45], a, 10.);
-            glow(parent, [0., 0.3 * h, w * 1.9, h * 1.3], b, 14.);
+            glow(
+                parent,
+                [-0.65 * w, -0.6 * h, w * 1.9, h * 1.45],
+                a,
+                if home { 10. } else { 0. },
+            );
+            glow(
+                parent,
+                [0., 0.3 * h, w * 1.9, h * 1.3],
+                b,
+                if home { 14. } else { 0. },
+            );
         } else if ambient {
             glow(
                 parent,
@@ -562,7 +592,7 @@ impl App {
                     radius * 2.,
                 ],
                 0x64408faa,
-                9.,
+                0.,
             );
             glow(
                 parent,
@@ -573,19 +603,14 @@ impl App {
                     radius * 2.,
                 ],
                 0x204b7688,
-                13.,
+                0.,
             );
         } else {
             glow(parent, [-0.4 * w, -0.6 * h, w * 1.6, h], 0x41345377, 0.)
         }
-        if let Some(id) = current.filter(|_| {
-            !main
-                && !profile
-                && ((!player && theme == Theme::Standard)
-                    || (self.page == Page::Full
-                        && self.db.settings.immersive
-                        && theme != Theme::Terminal))
-        }) {
+        if let Some(id) =
+            current.filter(|_| !main && !profile && !player && theme == Theme::Standard)
+        {
             let v = add(parent, msg_send![class!(UIImageView), new], f);
             let _: () = msg_send![v,setContentMode:2isize];
             let _: () = msg_send![v,setClipsToBounds:true];
@@ -603,25 +628,22 @@ impl App {
                 0,
             );
         }
-        if let Some(id) = current.filter(|_| (main || player) && theme != Theme::Terminal) {
-            use crate::palette::Placement;
-            let mode = if player {
-                Placement::Bottom
-            } else if self.page == Page::Home {
-                Placement::Perimeter
-            } else {
-                Placement::Top
-            };
+        if let Some(mode) =
+            placement.filter(|_| theme != Theme::Terminal && (home || current.is_some()))
+        {
             self.art
                 .lighting
-                .mount(parent, f, mode, id, theme == Theme::Winter);
+                .mount(parent, f, mode, current, theme == Theme::Winter);
         }
-        if self.page == Page::Home || theme == Theme::Winter {
+        if home || theme == Theme::Winter {
             for i in 1..68 {
                 let x = ((i * 89) % 173) as f64 / 173. * w;
                 let y = ((i * i * 37 + i * 29) % 277) as f64 / 277. * h;
                 let d = if i % 4 == 0 { 2. } else { 1. };
                 let v = panel(parent, [x, y, d, d], d / 2., 0xffffff7c, 0);
+                if !home {
+                    continue;
+                }
                 if theme == Theme::Winter {
                     animation(
                         layer(v),
@@ -645,14 +667,27 @@ impl App {
         }
     }
     unsafe fn ring(&mut self, parent: Obj, f: Frame) {
-        let ring = panel(parent, f, f[2] / 2., 0x00000027, 0xffffff38);
+        let ring = panel(
+            parent,
+            [f[0] - 1.1, f[1] - 1.1, 46.2, 46.2],
+            23.1,
+            0,
+            0xffffff38,
+        );
         let _: () = msg_send![layer(ring),setBorderWidth:2.2f64];
         let l: Obj = msg_send![class!(CAShapeLayer), layer];
-        let path: Obj = msg_send![class!(UIBezierPath),bezierPathWithArcCenter:NSPoint::new(f[0]+f[2]/2.,f[1]+f[3]/2.),radius:f[2]/2.-0.8,startAngle:-std::f64::consts::FRAC_PI_2,endAngle:3.*std::f64::consts::FRAC_PI_2,clockwise:true];
+        let _: () = msg_send![l,setFrame:rect(f)];
+        let path: Obj = msg_send![class!(UIBezierPath),bezierPathWithArcCenter:NSPoint::new(f[2]/2.,f[3]/2.),radius:f[2]/2.,startAngle:-std::f64::consts::FRAC_PI_2,endAngle:3.*std::f64::consts::FRAC_PI_2,clockwise:true];
         let p: *const std::ffi::c_void = msg_send![path, CGPath];
         let _: () = msg_send![l,setPath:p];
         let _: () = msg_send![l,setLineWidth:2.7f64];
-        let _: () = msg_send![l,setStrokeColor:cg(self.db.theme.accent())];
+        let tint = match self.db.theme {
+            Theme::Vice => 0x24f2ffff,
+            Theme::Terminal => self.db.theme.accent(),
+            _ => 0xfffffff5,
+        };
+        let _: () = msg_send![l,setLineCap:&*ns("round")];
+        let _: () = msg_send![l,setStrokeColor:cg(tint)];
         let _: () = msg_send![l,setFillColor:cg(0)];
         let _: () = msg_send![layer(parent),addSublayer:l];
         self.controls.ring = l;
@@ -661,26 +696,38 @@ impl App {
         for (f, item) in nodes {
             match item {
                 Item::Rows(layout) => self.controls.rows = Some(rows::Window::new(f, layout)),
+                Item::Wordmark(dot) => marks::wordmark(parent, f, dot, self.db.theme),
+                Item::TrackOutline(state) => marks::outline(parent, f, state, self.db.theme),
                 Item::Logo => {
                     let tile = panel(parent, f, 12., 0x131313ff, 0xffffff32);
                     let v = label(tile, [0., 0., 42., 42.], 28., 0.62, 0xffffffff, 1);
                     let _: () = msg_send![v,setText:&*ns("N")];
                 }
                 Item::ThemeArt(theme, selected) => surface::theme_art(parent, f, theme, selected),
-                Item::DockShade => {
-                    let shade = panel(parent, f, 0., 0, 0);
-                    let c = if self.page == Page::Home {
-                        0x171d2aff
-                    } else {
-                        0x151515ff
-                    };
-                    surface::gradient(
-                        shade,
-                        [0., 0., f[2], f[3]],
-                        &[c & 0xffffff00, c & 0xffffff80, c, c],
-                        false,
-                    )
+                Item::MiniBackdropBlur => surface::mini_backdrop_blur(parent, f),
+                Item::MiniPlayerOutline => {
+                    self.controls.mini_rim = surface::mini_player_outline(parent, f, self.db.theme)
                 }
+                Item::ScrollTitle(title) => {
+                    let artist = matches!(self.page, Page::Artist(_));
+                    let tint = if artist {
+                        self.db.theme.heading_color()
+                    } else {
+                        0xffffffff
+                    };
+                    let v = label(parent, f, 20., 0.3, tint, 1);
+                    if artist && self.db.theme == Theme::Terminal {
+                        let font: Obj = msg_send![class!(UIFont),monospacedSystemFontOfSize:20f64,weight:0.3f64];
+                        let _: () = msg_send![v,setFont:font];
+                    }
+                    if !artist {
+                        let _: () = msg_send![v,setMinimumScaleFactor:0.8f64];
+                    }
+                    let _: () = msg_send![v,setText:&*ns(&title)];
+                    let _: () = msg_send![v,setAlpha:0f64];
+                    self.controls.scroll_title = v;
+                }
+                Item::DockShade { neutral_blend } => surface::dock_shade(parent, f, neutral_blend),
                 Item::Value(value, size, c) => {
                     let v = label(parent, f, size, 0., c, 2);
                     let _: () = msg_send![v,setMinimumScaleFactor:0.65f64];
@@ -816,6 +863,18 @@ impl App {
                         let _: () = msg_send![v,setNumberOfLines:2isize];
                     }
                     let _: () = msg_send![v,setText:&*ns(&s)];
+                    if scrolling
+                        && size == 25.
+                        && matches!(&self.page, Page::Artist(name) if name == &s)
+                    {
+                        // The same label can contain one or two vertically centered lines.
+                        // Cache the actual text edge in scroll coordinates, not the avatar edge.
+                        let bounds: NSRect = msg_send![v, bounds];
+                        let text: NSRect =
+                            msg_send![v,textRectForBounds:bounds,limitedToNumberOfLines:2isize];
+                        self.controls.artist_title_bottom =
+                            Some(f[1] + (text.origin.y + text.size.height).min(f[3]));
+                    }
                     if marquee && !UIAccessibilityIsReduceMotionEnabled().as_bool() {
                         let size: NSSize = msg_send![v, intrinsicContentSize];
                         if size.width > f[2] + 2. {
@@ -832,13 +891,28 @@ impl App {
                         }
                     }
                 }
-                Item::Symbol("heart.fill", size, _)
-                    if size > 45. && matches!(self.page, Page::Library | Page::Likes) =>
-                {
-                    heart_art(parent, f, size, self.db.theme)
+                Item::FavoriteHeart => {
+                    if self.page == Page::Library {
+                        self.controls.library_heart = Some((parent, f));
+                    }
+                    heart_art(parent, f, self.db.theme)
                 }
                 Item::Symbol(icon, size, c) => {
-                    let v = symbol(parent, f, icon, size, c);
+                    let v = if !scrolling
+                        && !self.controls.mini_rim.is_null()
+                        && matches!(icon, "pause.fill" | "play.fill")
+                    {
+                        symbol_weight(
+                            parent,
+                            f,
+                            if icon == "pause.fill" { "pause" } else { icon },
+                            size,
+                            c,
+                            3,
+                        )
+                    } else {
+                        symbol(parent, f, icon, size, c)
+                    };
                     self.controls.symbols.push((v, icon));
                 }
                 Item::Cover(id, r) => {
@@ -906,6 +980,10 @@ impl App {
                     }
                     if matches!(action, Action::QueueMenu) {
                         self.queue_menu(b);
+                        continue;
+                    }
+                    if matches!(action, Action::TrackOptions) {
+                        self.track_options(b);
                         continue;
                     }
                     if matches!(action, Action::SortMenu) {
@@ -1104,16 +1182,20 @@ impl App {
                     }
                 }
                 Item::Ring => self.ring(parent, f),
+                Item::InlineLyric(layout) => self.mount_inline(parent, layout),
                 Item::LiveLine => {
-                    let v = label(
-                        parent,
-                        f,
-                        if self.page == Page::Home { 17. } else { 19. },
-                        0.3,
-                        0xffffffdf,
-                        1,
-                    );
-                    let _: () = msg_send![v,setNumberOfLines:2isize];
+                    let v = if self.page == Page::Home {
+                        words::lyric_label(
+                            parent,
+                            f,
+                            !self.db.settings.static_text,
+                            ui::LyricStyle::HOME,
+                        )
+                    } else {
+                        let v = label(parent, f, 19., 0.3, 0xffffffdf, 1);
+                        let _: () = msg_send![v,setNumberOfLines:2isize];
+                        v
+                    };
                     self.controls.lines.views[2] = v;
                 }
                 Item::LyricLine(relative) => {
@@ -1186,8 +1268,27 @@ impl App {
                     let _: () = msg_send![v,setAccessibilityLabel:&*caption];
                     let _: () = msg_send![v,setAccessibilityHint:&*ns("Выбрать аудиовыход на этом устройстве")];
                     let mut line = f;
-                    if !self.scene_model().notice.is_empty() {
-                        line[3] = 24.;
+                    let model = self.scene_model();
+                    let notice = !model.notice.is_empty();
+                    let source = model.playing_caption();
+                    if notice || source.is_some() {
+                        line[3] = 23.;
+                    }
+                    if let Some(source) = source.filter(|_| !notice) {
+                        let caption = ns(&source);
+                        let _: () = msg_send![v,setAccessibilityValue:&*caption];
+                        let subtitle = label(
+                            parent,
+                            [f[0], f[1] + 23., f[2], 20.],
+                            12.5,
+                            0.16,
+                            0xffffffb8,
+                            1,
+                        );
+                        let _: () = msg_send![subtitle,setText:&*caption];
+                        let _: () = msg_send![subtitle,setMinimumScaleFactor:0.84f64];
+                        let _: () = msg_send![subtitle,setIsAccessibilityElement:false];
+                        let _: () = msg_send![subtitle,setUserInteractionEnabled:false];
                     }
                     let text = label(parent, line, 15., 0.3, 0xffffffff, 1);
                     let _: () = msg_send![text,setText:&*caption];
@@ -1247,12 +1348,35 @@ impl App {
     pub(super) unsafe fn progress(&mut self) {
         self.progress_at(self.db.queue.position)
     }
+    pub(super) unsafe fn update_mini_progress(&mut self, pos: f64, duration: f64) {
+        let c = &mut self.controls;
+        if c.ring.is_null() {
+            return;
+        }
+        let (end, loading) =
+            crate::playback::mini_progress(pos, duration, self.player.loading_buffer());
+        let spin = loading && !UIAccessibilityIsReduceMotionEnabled().as_bool();
+        let _: () = msg_send![c.ring,setStrokeEnd:end];
+        if spin == c.spinning {
+            return;
+        }
+        c.spinning = spin;
+        let key = ns("transform.rotation.z");
+        if spin {
+            let a: Obj = msg_send![class!(CABasicAnimation),animationWithKeyPath:&*key];
+            let angle: Obj = msg_send![class!(NSNumber),numberWithDouble:std::f64::consts::TAU];
+            let _: () = msg_send![a,setByValue:angle];
+            let _: () = msg_send![a,setDuration:1.4f64];
+            let _: () = msg_send![a,setRepeatCount:f32::MAX];
+            let _: () = msg_send![c.ring,addAnimation:a,forKey:&*key];
+        } else {
+            let _: () = msg_send![c.ring,removeAnimationForKey:&*key];
+        }
+    }
     unsafe fn progress_at(&mut self, mut pos: f64) {
         let duration = self.duration();
+        self.update_mini_progress(pos, duration);
         let c = &mut self.controls;
-        if !c.ring.is_null() {
-            let _: () = msg_send![c.ring,setStrokeEnd:fraction(pos,duration)];
-        }
         if !c.slider.is_null() {
             let tracking: bool = msg_send![c.slider, isTracking];
             if tracking {
@@ -1314,6 +1438,7 @@ impl App {
                 &self.query
             },
             playing: self.player.playing,
+            playback: &self.live.replica,
             signed_in: !self.account.is_empty(),
             email: &self.email,
             challenge: self.challenge.is_some(),
@@ -1476,7 +1601,9 @@ impl App {
         if let Some((page, index, view)) = self.visible.take().filter(|(p, _, _)| !p.is_player()) {
             let p: NSPoint = msg_send![view, contentOffset];
             if self.positions.len() > 150 {
-                self.positions.clear()
+                self.positions.retain(|key, _| {
+                    self.stack.contains(key) || key == &(self.page.clone(), self.offset)
+                })
             }
             self.positions.insert((page, index), p.y.max(0.));
         }
@@ -1484,10 +1611,16 @@ impl App {
         let track = self.db.queue.current().map(str::to_string);
         let new_track = !changed && self.controls.track != track;
         self.pending_draw = false;
+        let inline_visible =
+            self.page == Page::Full && !changed && !new_track && self.controls.lines.visible;
+        // The outgoing container owns these views until the swap below.
+        let heart = self.controls.library_heart;
+        let sheet = self.controls.library_sheet;
         self.controls = Controls {
             track,
             ..Default::default()
         };
+        self.controls.lines.visible = inline_visible;
         self.art.reset();
         self.buttons.clear();
         self.inputs.clear();
@@ -1526,7 +1659,7 @@ impl App {
         let s = if self.page.is_player() {
             add(parent, msg_send![class!(UIView), new], scene.viewport)
         } else {
-            let s = add(parent, msg_send![class!(UIScrollView), new], scene.viewport);
+            let s = surface::list_scroll(parent, &scene);
             let _: () = msg_send![s,setContentInsetAdjustmentBehavior:2isize];
             let _: () = msg_send![s,setKeyboardDismissMode:if self.page.support_panel(){2isize}else{1isize}];
             if matches!(self.page, Page::Support | Page::Ticket(_)) {
@@ -1555,6 +1688,7 @@ impl App {
             self.paint(s, scene.content, true);
             self.mount_rows();
         }
+        self.update_scroll_title(s, false);
         if self.page == Page::Home {
             let _: () = msg_send![s,setScrollEnabled:false];
             gesture(s, self.delegate, 4)
@@ -1567,14 +1701,35 @@ impl App {
         } else if !self.stack.is_empty() {
             gesture(parent, self.delegate, 1)
         }
+        use ui::LibraryTransition::*;
+        let transition = previous
+            .as_ref()
+            .map_or(Standard, |p| p.library_transition(&self.page));
         if changed && scene_sheet_is_none {
-            self.transition(previous.as_ref());
+            if transition == Standard {
+                self.transition(previous.as_ref());
+            } else {
+                let root_layer: Obj = msg_send![&*self.root, layer];
+                let _: () = msg_send![root_layer,removeAnimationForKey:&*ns("page")];
+            }
         }
         let _: () = msg_send![&*self.root,addSubview:&*container];
-        if let Some(old) = self.scroll.replace(container) {
-            let _: () = msg_send![&*old, removeFromSuperview];
+        if let Some(old) = self.scroll.replace(container.clone()) {
+            let animated =
+                transition != Standard && !UIAccessibilityIsReduceMotionEnabled().as_bool();
+            if let Some((dim, host)) = sheet.filter(|_| animated && transition == DismissSheet) {
+                motion::dismiss_sheet(&self.root, dim, host);
+            }
+            if let Some(source) = heart.filter(|_| animated && transition == RevealLikes) {
+                motion::reveal_likes(container, old, source, self.db.theme);
+            } else {
+                let _: () = msg_send![&*old, removeFromSuperview];
+            }
         }
         if new_track {
+            if !self.controls.mini_rim.is_null() {
+                animation(self.controls.mini_rim, "lineWidth", 2.2, 1.1, 0.55, false);
+            }
             self.controls.carousel.appear();
         }
         if self.player.playing

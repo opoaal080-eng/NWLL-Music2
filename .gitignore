@@ -14,3 +14,16 @@ __pycache__/
 /nightwell-core/target/
 /ios-rust/target/
 /ios-rust/NightwellRust.xcodeproj/
+/NightwellRust.xcodeproj/
+
+# Local iOS builds and signing outputs
+*.ipa
+*.dSYM/
+*.xcarchive/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+*.mobileprovision
+*.p12
+*.p8
+.DS_Store

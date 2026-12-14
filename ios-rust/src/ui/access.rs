@@ -38,10 +38,12 @@ impl Draw<'_> {
         detail: &str,
         change: Option<Change>,
         warning: bool,
+        playing_id: Option<&str>,
     ) {
         let y = self.y;
         let w = self.w;
-        self.panel([35., y, w - 70., 64.], 18., 0xffffff0d, 0);
+        let height = if playing_id.is_some() { 124. } else { 64. };
+        self.panel([35., y, w - 70., height], 18., 0xffffff0d, 0);
         self.symbol([45., y, 34., 64.], icon, 19., WHITE);
         self.text([89., y + 10., w - 177., 25.], name, 15., 0.23, WHITE);
         self.text(
@@ -73,7 +75,19 @@ impl Draw<'_> {
         } else if detail == "Это устройство" {
             self.symbol(f, "checkmark.circle.fill", 17., SOFT);
         }
-        self.y += 79.;
+        if let Some(id) = playing_id {
+            self.panel([49., y + 63., w - 98., 1.], 0., 0xffffff15, 0);
+            self.cover([49., y + 72., 40., 40.], id, 9.);
+            let (title, artist) = if self.m.db.tracks.contains_key(id) {
+                let (name, artist) = track_names(self.m.db, id);
+                (format!("Играет {name}"), artist)
+            } else {
+                ("Сейчас играет".into(), "Загружаем трек…".into())
+            };
+            self.text([100., y + 70., w - 147., 21.], title, 14., 0.28, WHITE);
+            self.text([100., y + 92., w - 147., 19.], artist, 13., 0., SOFT);
+        }
+        self.y += height + 15.;
     }
     pub(super) fn account_details(&mut self) {
         let a = &self.m.db.session.access;
@@ -128,6 +142,7 @@ impl Draw<'_> {
                             detail,
                             (!device.current).then(|| Change::Unlink(device.id.clone())),
                             device.blocked,
+                            d.m.device_track(device),
                         )
                     }
                 } else if !a.busy() {
@@ -249,6 +264,7 @@ impl Draw<'_> {
                             &format!("До {}", invite.date),
                             Some(Change::Revoke(invite.id.clone())),
                             false,
+                            None,
                         )
                     }
                 }

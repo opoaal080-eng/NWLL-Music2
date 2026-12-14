@@ -343,3 +343,13 @@ fn legacy_acoustic_profile_preserves_transport() {
     assert_eq!(s.volume, 0.75);
     assert_eq!(s.pitch, 0.);
 }
+
+#[test]
+fn mini_progress_switches_from_loading_to_playback() {
+    assert_eq!(mini_progress(20., 0., Some(5.)), (0.22, true));
+    assert_eq!(mini_progress(20., 100., Some(0.5)), (0.22, true));
+    assert_eq!(mini_progress(20., 100., Some(f64::NAN)), (0.22, true));
+    assert_eq!(mini_progress(20., 100., Some(1.)), (0.01, false));
+    assert_eq!(mini_progress(20., 100., Some(120.)), (1., false));
+    assert_eq!(mini_progress(20., 100., None), (0.2, false));
+}

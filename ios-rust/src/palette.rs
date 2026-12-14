@@ -91,6 +91,53 @@ pub fn extract(pixels: &[u8]) -> Option<Palette> {
     Some([p, second])
 }
 
+/// One monotonic clock for all six lights, independent of track and playback state.
+#[derive(Default)]
+pub struct OrbitClock {
+    start: Option<std::time::Instant>,
+    paused: Option<std::time::Instant>,
+}
+impl OrbitClock {
+    pub const PERIOD: f64 = 1. / 0.085;
+    pub fn phase(&mut self, now: std::time::Instant) -> f64 {
+        let time = self.paused.unwrap_or(now);
+        let start = *self.start.get_or_insert(time);
+        (time.duration_since(start).as_secs_f64() / Self::PERIOD).fract()
+    }
+    pub fn pause(&mut self, now: std::time::Instant) {
+        self.paused.get_or_insert(now);
+    }
+    pub fn resume(&mut self, now: std::time::Instant) -> bool {
+        let Some(paused) = self.paused.take() else {
+            return false;
+        };
+        if let Some(start) = &mut self.start {
+            *start += now.duration_since(paused);
+        }
+        true
+    }
+    pub fn paused(&self) -> bool {
+        self.paused.is_some()
+    }
+}
+
+/// A missing animation can be restored immediately. Allow two consecutive
+/// stationary samples before treating an installed animation as stalled.
+#[derive(Default)]
+pub struct OrbitProbe {
+    last: Option<[f64; 2]>,
+    stationary: bool,
+}
+impl OrbitProbe {
+    pub fn needs_restart(&mut self, installed: bool, position: Option<[f64; 2]>) -> bool {
+        let unchanged = position == self.last;
+        let restart = !installed || (unchanged && self.stationary);
+        self.last = if restart { None } else { position };
+        self.stationary = !restart && unchanged;
+        restart
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
     Perimeter,
@@ -104,6 +151,10 @@ pub struct Light {
     pub tint: usize,
 }
 impl Placement {
+    pub fn animated(self, reduced: bool) -> bool {
+        self == Self::Perimeter && !reduced
+    }
+
     pub fn count(self) -> usize {
         if self == Self::Perimeter {
             8
@@ -122,6 +173,7 @@ impl Placement {
                     tint: 0,
                 };
             }
+            let phase = if reduced { 0. } else { phase };
             let d = (phase + i as f64 / 6.).rem_euclid(1.) * 2. * (w + h);
             let center = if d < w {
                 [d, 0.]
@@ -139,40 +191,17 @@ impl Placement {
                 tint: i % 2,
             };
         }
-        let (y, inner, dir) = if self == Self::Top {
-            (0., h * 0.12, 1.)
+        // The static edge lights stay in the same place across redraws and track changes.
+        let (y, inner) = if self == Self::Top {
+            (0., h * 0.12)
         } else {
-            (h, h * 0.88, -1.)
-        };
-        let a = phase * std::f64::consts::TAU;
-        let (wave, drift, second) = if reduced {
-            (0., 0., 0.)
-        } else {
-            (a.sin(), a.cos(), (a + 0.67 * std::f64::consts::PI).sin())
+            (h, h * 0.88)
         };
         let (center, radius, opacity) = match i {
-            0 => ([w * (0.5 + 0.25 * wave), y], w.max(h) * 0.55, 0.30),
-            1 => (
-                [
-                    short * 0.12 * (1. + drift),
-                    inner + dir * short * 0.055 * wave,
-                ],
-                short * 0.72,
-                0.57,
-            ),
-            2 => (
-                [
-                    w - short * 0.12 * (1. - drift),
-                    inner - dir * short * 0.055 * wave,
-                ],
-                short * 0.72,
-                0.48,
-            ),
-            _ => (
-                [w * (0.5 - 0.25 * second), y + dir * short * 0.04 * drift],
-                short * 0.64,
-                0.42,
-            ),
+            0 => ([w * 0.5, y], w.max(h) * 0.55, 0.30),
+            1 => ([short * 0.12, inner], short * 0.72, 0.57),
+            2 => ([w - short * 0.12, inner], short * 0.72, 0.48),
+            _ => ([w * 0.5, y], short * 0.64, 0.42),
         };
         Light {
             center,

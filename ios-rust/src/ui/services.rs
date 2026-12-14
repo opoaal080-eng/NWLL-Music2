@@ -153,27 +153,12 @@ impl Draw<'_> {
                     0xffffffdd,
                 );
                 self.y += 46.;
-                if db.settings.menu_navigation {
-                    for (icon, title, page) in [
-                        ("house", "Главная", Home),
-                        ("magnifyingglass", "Поиск", Search),
-                        ("square.stack", "Медиатека", Library),
-                        ("star", "Nightwell Premium", Subscription),
-                        ("gearshape", "Настройки", Menu),
-                        ("person.2", "Устройства и семья", Devices),
-                    ] {
-                        self.sheet_row(icon, title, Go(page), 46.)
-                    }
-                }
                 for (icon, title, page) in [
                     ("person.2.wave.2", "Слушать вместе", Together),
                     ("square.and.arrow.down", "Перенос плейлистов", TransferList),
                     ("envelope", "Обращения и поддержка", Support),
                 ] {
                     self.sheet_row(icon, title, Go(page), 46.5)
-                }
-                if db.settings.menu_navigation {
-                    self.sheet_row("person.crop.circle", "Профиль", Go(Account), 46.)
                 }
             }
             Widgets => {

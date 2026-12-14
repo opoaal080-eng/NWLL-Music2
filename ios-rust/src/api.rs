@@ -75,6 +75,7 @@ pub enum Job {
     },
     Lyrics(String),
     Cover(String),
+    PublicArt(String, crate::covers::Fallback),
     Metadata(String),
     Download(String),
     Effects(String, String),
@@ -155,6 +156,14 @@ impl Request {
             Avatar => ("GET", "profile/avatar".into()),
             UploadAvatar => ("POST", "profile/avatar".into()),
             Quality => ("GET", "audio-quality/options".into()),
+            PublicArt(_, step) => {
+                return Self {
+                    path: step.url().to_owned(),
+                    method: "GET",
+                    body: Value::Null,
+                    job,
+                }
+            }
             PhotoSearch(name, stage) => {
                 return Self {
                     path: stage.url(name),

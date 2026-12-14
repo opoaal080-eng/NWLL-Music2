@@ -130,7 +130,6 @@ impl Library {
 #[serde(default)]
 pub struct Preferences {
     pub quality: usize,
-    pub menu_navigation: bool,
     pub depth: bool,
     pub clean: bool,
     pub seamless: bool,
@@ -143,13 +142,11 @@ pub struct Preferences {
     pub static_text: bool,
     pub buffer: u8,
     pub auto_download: bool,
-    pub immersive: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             quality: 0,
-            menu_navigation: false,
             depth: false,
             clean: false,
             seamless: true,
@@ -162,12 +159,12 @@ impl Default for Preferences {
             static_text: false,
             buffer: 0,
             auto_download: false,
-            immersive: false,
         }
     }
 }
 #[derive(Default)]
 pub struct SessionData {
+    pub api_offline: bool,
     pub credits: crate::credits::Index,
     pub services: crate::preferences::Services,
     pub support: crate::support::Desk,

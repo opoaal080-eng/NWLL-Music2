@@ -29,7 +29,7 @@ def compact(scope):
 def project(value):
     # Explicit allowlist. Metadata (including artwork) is resolved locally by ID.
     result = {k: value[k] for k in ("revision", "track_id", "playing", "device_id",
-                                   "device_name", "output_name") if k in value}
+                                   "device_name", "output_name", "playback_source") if k in value}
     result["compact"] = True
     return result
 
@@ -95,14 +95,14 @@ def _account(scope):
     return None
 
 
-def _label(raw):
+def _label(raw, limit=64):
     try:
-        text = unquote(raw[:768].decode("ascii"), errors="strict")
+        text = unquote(raw[:limit * 12].decode("ascii"), errors="strict")
     except UnicodeError:
         return ""
     text = "".join(c for c in text if unicodedata.category(c) != "Cc"
                    and not 0x202A <= ord(c) <= 0x202E and not 0x2066 <= ord(c) <= 0x2069)
-    return " ".join(text[:64].split())
+    return " ".join(text[:limit].split())
 
 
 class PlaybackEvents:
@@ -130,14 +130,15 @@ class PlaybackEvents:
         if type(revision) is not int or revision < 0 or not 1 <= len(device) <= 100:
             return
         name = _label(headers.get(b"x-nw-playback-name", b""))
-        if not name:
+        source = _label(headers.get(b"x-nw-playback-source", b""), 80)
+        if not name and not source:
             return
         output = _label(headers.get(b"x-nw-playback-output", b""))
         now = time.monotonic()
         while self.labels and (len(self.labels) >= 2048 or next(iter(self.labels.values()))[0] <= now):
             self.labels.popitem(last=False)
         key = (account, device, revision)
-        self.labels[key] = (now + 86400, name, output)
+        self.labels[key] = (now + 86400, name, output, source)
         self.labels.move_to_end(key)
 
     def attach_labels(self, scope, value):
@@ -147,7 +148,10 @@ class PlaybackEvents:
             return
         entry = self.labels.get((account, device, value["revision"]))
         if entry and entry[0] > time.monotonic():
-            value["device_name"], value["output_name"] = entry[1:]
+            if entry[1]:
+                value["device_name"], value["output_name"] = entry[1:3]
+            if entry[3] and compact(scope):
+                value["playback_source"] = entry[3]
 
     def notify(self, account):
         # A signal never carries data. A newly connected client may still be
@@ -279,7 +283,7 @@ class PlaybackEvents:
                                           status_code=status, headers=HEADERS)(scope, receive, send)
             return await Response(state, media_type="application/json",
                                   headers=HEADERS)(scope, receive, send)
-        if path == STATE and method == "PUT":
+        if path in (STATE, "/api/playback/sync") and method == "PUT":
             if compact(scope):
                 try:
                     scope, receive = await asyncio.wait_for(adapt_write(scope, receive), timeout=5)

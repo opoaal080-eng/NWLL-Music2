@@ -264,6 +264,25 @@ impl App {
     }
 }
 impl App {
+    pub(super) unsafe fn track_options(&self, b: Obj) {
+        let m = Menu::new(self.epoch);
+        let state = &self.db.session.browse;
+        m.item(
+            if state.actions.selected.is_some() {
+                "Завершить выбор"
+            } else {
+                "Выбрать треки"
+            },
+            "checkmark.circle",
+            SelectTracks,
+        );
+        m.item("Перемешать все", "shuffle", ShuffleCollection);
+        if state.query.as_deref().is_some_and(|q| !q.trim().is_empty()) && !state.shown.is_empty() {
+            m.item("Слушать найденное", "play.fill", Play(0));
+            m.item("Перемешать найденное", "shuffle", ShuffleAll);
+        }
+        m.attach(b)
+    }
     pub(super) unsafe fn sort_menu(&self, b: Obj) {
         use crate::browse::Order::*;
         let m = Menu::new(self.epoch);
@@ -522,35 +541,20 @@ impl App {
 
 impl App {
     pub(super) unsafe fn preference_menu(&self, b: Obj, action: &Action) -> bool {
-        if !matches!(action, Navigation(_) | Go(Page::Swipes)) {
+        if !matches!(action, Go(Page::Swipes)) {
             return false;
         }
         let m = Menu::new(self.epoch);
-        if matches!(action, Navigation(_)) {
-            for (v, title) in [(false, "Под миниплеером"), (true, "Через меню")]
-            {
-                m.item(
-                    title,
-                    if self.db.settings.menu_navigation == v {
-                        "checkmark"
-                    } else {
-                        "rectangle.bottomthird.inset.filled"
-                    },
-                    Navigation(v),
-                )
-            }
-        } else {
-            for (v, icon, title) in crate::ui::SwipeUp::OPTIONS {
-                m.item(
-                    title,
-                    if self.db.swipe_up == v {
-                        "checkmark"
-                    } else {
-                        icon
-                    },
-                    SetSwipe(v),
-                )
-            }
+        for (v, icon, title) in crate::ui::SwipeUp::OPTIONS {
+            m.item(
+                title,
+                if self.db.swipe_up == v {
+                    "checkmark"
+                } else {
+                    icon
+                },
+                SetSwipe(v),
+            )
         }
         m.attach(b);
         true
