@@ -727,7 +727,10 @@ impl App {
                     let _: () = msg_send![v,setAlpha:0f64];
                     self.controls.scroll_title = v;
                 }
-                Item::DockShade { neutral_blend } => surface::dock_shade(parent, f, neutral_blend),
+                Item::DockShade { blend, colored_tabs } => {
+                    surface::dock_shade(parent, f, blend, colored_tabs)
+                }
+                Item::LibraryIcon(tint) => surface::library_icon(parent, f, tint),
                 Item::Value(value, size, c) => {
                     let v = label(parent, f, size, 0., c, 2);
                     let _: () = msg_send![v,setMinimumScaleFactor:0.65f64];

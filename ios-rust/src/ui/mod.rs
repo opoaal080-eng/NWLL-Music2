@@ -432,7 +432,8 @@ pub enum Item {
     FavoriteHeart,
     Adjust(crate::preferences::Slider),
     Value(String, f64, Color),
-    DockShade { neutral_blend: Option<f64> },
+    DockShade { blend: f64, colored_tabs: bool },
+    LibraryIcon(Color),
     MiniBackdropBlur,
     MiniPlayerOutline,
     ScrollTitle(String),
@@ -1029,12 +1030,13 @@ impl Draw<'_> {
         if self.m.db.theme != Theme::Terminal {
             self.node(panel, Item::MiniBackdropBlur);
         }
-        // Both layers share one clipped frame. Outside Home the neutral base
-        // fades in over the lower half of the capsule and covers the tabs.
+        // The entire capsule gets the same backdrop on every page. Only
+        // the area below its lower edge may show the animated Home colors.
         self.node(
             [0., cy, w, self.h - cy],
             Item::DockShade {
-                neutral_blend: (*self.m.page != Home).then_some(h / 2.),
+                blend: h / 2.,
+                colored_tabs: *self.m.page == Home,
             },
         );
         let slot = (w - 16.) / 3.;
@@ -1050,7 +1052,6 @@ impl Draw<'_> {
                 "Главная",
             ),
             (Search, "magnifyingglass", "Поиск"),
-            (Library, "books.vertical", "Медиатека"),
         ]
         .into_iter()
         .enumerate()
@@ -1064,6 +1065,10 @@ impl Draw<'_> {
                 title,
             );
         }
+        let library = [8. + slot * 2., tab, slot, 46.];
+        let tint = if selected == 2 { WHITE } else { DIM };
+        self.node(library, Item::LibraryIcon(tint));
+        self.tap(library, Go(Library), "Медиатека");
         self.node(panel, Item::MiniPlayerOutline);
         let compact = panel[2] < 350. || h < 60.;
         let play_x = w - if h < 60. { 52. } else { 54. };
@@ -1367,7 +1372,7 @@ impl Theme {
                     *c = self.heading_color()
                 }
                 Item::Symbol("heart" | "heart.fill", TRACK_HEART_SIZE | 19., _) => {}
-                Item::Symbol(_, _, c) if *c == WHITE => *c = self.accent(),
+                Item::Symbol(_, _, c) | Item::LibraryIcon(c) if *c == WHITE => *c = self.accent(),
                 Item::Cover(_, r) if self == Self::Terminal => *r = 3.,
                 _ => {}
             }

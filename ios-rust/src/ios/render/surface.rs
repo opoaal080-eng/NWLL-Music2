@@ -12,14 +12,36 @@ pub(super) unsafe fn gradient(parent: Obj, f: Frame, palette: &[u32], diagonal: 
     let _: () = msg_send![l,setEndPoint:NSPoint::new(if diagonal{1.}else{0.},1.)];
     let _: () = msg_send![layer(parent),addSublayer:l];
 }
-pub(super) unsafe fn dock_shade(parent: Obj, frame: Frame, neutral_blend: Option<f64>) {
+pub(super) unsafe fn dock_shade(parent: Obj, frame: Frame, blend: f64, colored_tabs: bool) {
     let [_, _, w, h] = frame;
     let host = panel(parent, frame, 0., 0, 0);
-    if let Some(blend) = neutral_blend {
-        gradient(host, [0., 0., w, blend], &ui::DOCK_BLEND, false);
+    gradient(host, [0., 0., w, blend], &ui::DOCK_BLEND, false);
+    if colored_tabs {
+        // Fade back to the cover colors before the center of the tab icons.
+        let mut fade = ui::DOCK_BLEND;
+        fade.reverse();
+        gradient(host, [0., blend, w, 23.], &fade, false);
+    } else {
         panel(host, [0., blend, w, h - blend], 0., ui::DOCK_BASE, 0);
     }
     gradient(host, [0., 0., w, h], &ui::DOCK_GRADIENT, false)
+}
+
+// Two upright spines and one leaning book. Keep the outline independent
+// of the system symbol version and leave the full tab available for taps.
+pub(super) unsafe fn library_icon(parent: Obj, frame: Frame, tint: u32) {
+    let [x, y, w, h] = frame;
+    let left = x + w / 2. - 11.25;
+    let top = y + h / 2. - 10.5;
+    for offset in [0., 7.] {
+        let spine = panel(parent, [left + offset, top, 5.5, 21.], 1.5, 0, tint);
+        let _: () = msg_send![layer(spine),setBorderWidth:1.5f64];
+    }
+    let book = panel(parent, [left + 15.5, top + 2.75, 5.5, 18.], 1.5, 0, tint);
+    let _: () = msg_send![layer(book),setBorderWidth:1.5f64];
+    let tilt = (-15.0_f64).to_radians();
+    let angle: Obj = msg_send![class!(NSNumber),numberWithDouble:tilt];
+    let _: () = msg_send![layer(book),setValue:angle,forKeyPath:&*ns("transform.rotation.z")];
 }
 
 // Fade only the rows passing behind the mini player. The mask is on a

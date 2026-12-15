@@ -271,11 +271,7 @@ fn screens_fit_and_controls_are_distinct() {
                     .0;
                 let mid = capsule[1] + capsule[3] / 2.;
                 assert_eq!(frame, [0., mid, w, h - mid], "{page:?}");
-                assert_eq!(
-                    blend,
-                    (page != Page::Home).then_some(capsule[3] / 2.),
-                    "{page:?}"
-                );
+                assert_eq!(blend, capsule[3] / 2., "{page:?}");
             }
             if page.is_player() {
                 assert_eq!(screen.height, screen.viewport[3]);
@@ -1382,9 +1378,9 @@ fn output_label_stays_between_the_player_buttons() {
     }
 }
 
-fn dock_layer(screen: &Scene) -> Option<(Frame, Option<f64>)> {
+fn dock_layer(screen: &Scene) -> Option<(Frame, f64)> {
     let mut layers = screen.fixed.iter().filter_map(|(frame, item)| match item {
-        Item::DockShade { neutral_blend } => Some((*frame, *neutral_blend)),
+        Item::DockShade { blend, .. } => Some((*frame, *blend)),
         _ => None,
     });
     let first = layers.next();
@@ -1509,12 +1505,40 @@ fn theme_does_not_recolor_player_favorites() {
 }
 
 #[test]
-fn only_home_shows_cover_lighting_through_the_dock() {
+fn library_tab_uses_the_same_three_books_and_full_hit_area_on_every_tab() {
+    for page in [Page::Home, Page::Search, Page::Library, Page::Likes] {
+        let scene = build(page.clone(), 393., 852., 63., 34.);
+        let expected = match page {
+            Page::Home | Page::Search => 0xffffff79,
+            _ => 0xffffffff,
+        };
+        let books: Vec<_> = scene
+            .fixed
+            .iter()
+            .filter_map(|(frame, item)| match item {
+                Item::LibraryIcon(tint) => Some((*frame, *tint)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(books.len(), 1);
+        let (frame, tint) = books[0];
+        assert_eq!(tint, expected);
+        assert!(frame[2] >= 44. && frame[3] >= 44.);
+        assert!(scene.fixed.iter().any(|(f, item)| *f == frame
+            && matches!(item, Item::Tap(Action::Go(Page::Library), title) if title == "Медиатека")));
+    }
+}
+
+#[test]
+fn same_capsule_fade_everywhere_with_cover_colors_only_under_home_tabs() {
     for theme in [Theme::Standard, Theme::Vice, Theme::Winter, Theme::Terminal] {
         let view = |page| build_styled(page, 393., 852., 63., 34., theme, true);
         let home = view(Page::Home);
         let (home_frame, home_blend) = dock_layer(&home).unwrap();
-        assert_eq!(home_blend, None);
+        assert_eq!(home_blend, 34.);
+        assert!(home.fixed.iter().any(|(_, item)| {
+            matches!(item, Item::DockShade { colored_tabs: true, .. })
+        }));
         assert_eq!(home.background.as_deref(), Some("0"));
         let menu = view(Page::Track("1".into()));
         assert_eq!(menu.background.as_deref(), Some("1"));
@@ -1528,11 +1552,10 @@ fn only_home_shows_cover_lighting_through_the_dock() {
             view(Page::Artist("A".into())),
             view(Page::Downloads),
         ] {
-            assert_eq!(
-                dock_layer(&page),
-                Some((home_frame, Some(34.))),
-                "{theme:?}"
-            );
+            assert_eq!(dock_layer(&page), Some((home_frame, home_blend)), "{theme:?}");
+            assert!(page.fixed.iter().any(|(_, item)| {
+                matches!(item, Item::DockShade { colored_tabs: false, .. })
+            }));
         }
     }
 }
@@ -1686,7 +1709,7 @@ fn old_menu_preference_keeps_tabs_under_the_empty_player_and_the_same_fade_bound
             let (frame, blend) = dock_layer(&view).unwrap();
             let middle = player[1] + player[3] / 2.;
             assert_eq!(frame, [0., middle, w, h - middle]);
-            assert_eq!(blend, (page != Page::Home).then_some(player[3] / 2.));
+            assert_eq!(blend, player[3] / 2.);
         }
     }
 }
