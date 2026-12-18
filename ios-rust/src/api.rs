@@ -22,6 +22,7 @@ pub enum Job {
     Refill(u64, String),
     Widget(bool),
     WidgetState,
+    WidgetAuto,
     Together(String, &'static str),
     Statistics,
     Access,
@@ -128,7 +129,7 @@ impl Request {
             ReadPlayback(_) => ("GET", "playback/state".into()),
             PublishPlayback(_) => ("PUT", "playback/state".into()),
             Renewal => ("GET", "premium/lava/renewal".into()),
-            WidgetState => ("POST", "widgets/state".into()),
+            WidgetState | WidgetAuto => ("POST", "widgets/state".into()),
             Widget(revoke) => (
                 "POST",
                 if *revoke {

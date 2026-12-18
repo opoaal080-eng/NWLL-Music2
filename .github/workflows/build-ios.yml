@@ -5,6 +5,8 @@ on:
     branches: [rust/local-first-ios-117]
     paths:
       - 'ios-rust/**'
+      - 'NightwellWidgetShared/**'
+      - 'NightwellWidgets/**'
       - 'nightwell-core/**'
       - 'scripts/fixtures/transfer-*.json'
       - 'project.yml'
@@ -12,6 +14,8 @@ on:
   pull_request:
     paths:
       - 'ios-rust/**'
+      - 'NightwellWidgetShared/**'
+      - 'NightwellWidgets/**'
       - 'nightwell-core/**'
       - 'scripts/fixtures/transfer-*.json'
       - 'project.yml'
@@ -43,6 +47,11 @@ jobs:
           test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = "Nightwell Music"
           test "$(plutil -extract CFBundleName raw "$app/Info.plist")" = "Nightwell Music"
           version=$(plutil -extract CFBundleVersion raw "$app/Info.plist")
+          ext="$app/PlugIns/NightwellWidgets.appex"
+          test -x "$ext/NightwellWidgets"
+          test "$(plutil -extract CFBundleIdentifier raw "$ext/Info.plist")" = fun.nightwell.music.widgets
+          test "$(plutil -extract CFBundleVersion raw "$ext/Info.plist")" = "$version"
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$ext/Info.plist")" = com.apple.widgetkit-extension
           mkdir -p "$RUNNER_TEMP/package/Payload"
           ditto "$app" "$RUNNER_TEMP/package/Payload/NightwellRust.app"
           cd "$RUNNER_TEMP/package"

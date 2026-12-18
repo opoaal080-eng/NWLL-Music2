@@ -8,4 +8,10 @@ targets:
     settings:
       base:
         NIGHTWELL_RUST_DIR: ios-rust
-        INFO_PLIST_FILE: ios-rust/Info.plist
+        INFOPLIST_FILE: ios-rust/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NightwellMusic/NightwellMusic.entitlements
+  NightwellWidgets:
+    settings:
+      base:
+        INFOPLIST_FILE: ios-rust/Widgets-Info.plist
+        CODE_SIGN_ENTITLEMENTS: NightwellWidgets/NightwellWidgets.entitlements

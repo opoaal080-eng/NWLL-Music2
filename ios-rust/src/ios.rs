@@ -14,6 +14,7 @@ mod services;
 mod support;
 mod transfer;
 mod view;
+mod widgets;
 use crate::{api::*, library::*, playback::Recovery, search::Query};
 use network::Reply;
 use objc2::{
@@ -110,6 +111,7 @@ struct App {
     dir: PathBuf,
     delayed: Vec<(Instant, Request, u8)>,
     downloading: HashSet<String>,
+    widgets: widgets::Widgets,
     commands: Receiver<player::Command>,
     player: player::Player,
     last_size: (i32, i32),
@@ -462,6 +464,7 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
             a.poll_room();
             redraw |= a.update_player();
             redraw |= a.sync_playback();
+            a.update_widgets();
             if a.connected
                 && a.player.playing
                 && a.db.queue.wave
@@ -596,6 +599,7 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             dir: PathBuf::new(),
             delayed: vec![],
             downloading: HashSet::new(),
+            widgets: Default::default(),
             commands: player::controls(),
             player: Default::default(),
             last_size: (0, 0),
@@ -664,6 +668,7 @@ impl App {
         self.plan = Default::default();
         self.wave.clear();
         self.downloading.clear();
+        self.widgets.reset();
         self.page = Page::Account;
         self.offset = 0;
         self.challenge = None;
@@ -966,7 +971,12 @@ impl App {
         }
         if status != 401 {
             match request.job {
+                Job::WidgetAuto => {
+                    self.widgets.completed((200..300).contains(&status) && v["ok"] != false);
+                    return false;
+                }
                 Job::WidgetState => {
+                    widgets::nw_widget_reload();
                     let s = &mut self.db.session.services;
                     s.widget_busy = false;
                     s.widget_message = if (200..300).contains(&status) && v["ok"] != false {
@@ -978,6 +988,7 @@ impl App {
                     return self.page == Page::Widgets;
                 }
                 Job::Widget(revoke) => {
+                    widgets::nw_widget_reload();
                     let s = &mut self.db.session.services;
                     s.widget_busy = false;
                     s.widget_message = if (200..300).contains(&status) && v["ok"] != false {
@@ -1039,6 +1050,7 @@ impl App {
         }
         if let Job::Download(id) = &job {
             self.downloading.remove(id);
+            if status==200 {self.widgets.saved+=1} else {self.widgets.failed+=1}
             if status != 401 && status != 200 {
                 let b = &mut self.db.session.browse;
                 let message = if status == 202 {
@@ -1387,6 +1399,7 @@ impl App {
             | Job::PlaybackDevices(_)
             | Job::PublishPlayback(_)
             | Job::Together(..)
+            | Job::WidgetAuto
             | Job::WidgetState
             | Job::Widget(_)
             | Job::Renewal

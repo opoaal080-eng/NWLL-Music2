@@ -9,21 +9,28 @@ targets:
     sources:
       - path: Branding.xcassets
         buildPhase: resources
+      - path: WidgetHost.swift
+      - path: ../NightwellWidgetShared
+    dependencies:
+      - target: NightwellWidgets
+        embed: true
     preBuildScripts:
       - name: Compile Rust
         script: bash "$SRCROOT/$NIGHTWELL_RUST_DIR/build.sh"
         basedOnDependencyAnalysis: false
     settings:
       base:
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_ENTITLEMENTS: ../NightwellMusic/NightwellMusic.entitlements
         NIGHTWELL_RUST_DIR: "."
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         PRODUCT_BUNDLE_IDENTIFIER: fun.nightwell.music
         TARGETED_DEVICE_FAMILY: "1,2"
         MARKETING_VERSION: 1.3.11
-        CURRENT_PROJECT_VERSION: "155"
+        CURRENT_PROJECT_VERSION: "156"
         ASSETCATALOG_COMPILER_APPICON_NAME: NightwellRustIcon
         GENERATE_INFOPLIST_FILE: NO
-        INFO_PLIST_FILE: Info.plist
+        INFOPLIST_FILE: Info.plist
         OTHER_LDFLAGS:
           - $(inherited)
           - -Wl,-u,_main
@@ -43,6 +50,24 @@ targets:
           - -lcompression
           - -liconv
           - -lobjc
+  NightwellWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../NightwellWidgets
+      - path: ../NightwellWidgetShared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fun.nightwell.music.widgets
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: 1.3.11
+        CURRENT_PROJECT_VERSION: "156"
+        CODE_SIGN_ENTITLEMENTS: ../NightwellWidgets/NightwellWidgets.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Widgets-Info.plist
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
 schemes:
   NightwellRust:
     build:

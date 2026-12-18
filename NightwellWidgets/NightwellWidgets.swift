@@ -310,6 +310,15 @@ private actor NWReversePairing {
     private var running: Task<NWEntry, Never>?
 
     func current() async -> NWEntry {
+        // A signed App Group can also refresh while the phone is offline.
+        if NWWidgetStorage.isAvailable {
+            let state = NWWidgetStorage.read()
+            if !state.trackID.isEmpty {
+                let theme = NWWidgetStorage.sharedGroup.flatMap { UserDefaults(suiteName: $0)?.string(forKey: "nw-widget-theme") }
+                return NWEntry(date: .now, snapshot: state, cover: NWWidgetStorage.cover(for: state),
+                               theme: theme == "vice" ? "vice" : "standard")
+            }
+        }
         if let running { return await running.value }
         let job = Task { await self.fetch() }
         running = job
