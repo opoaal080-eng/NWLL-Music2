@@ -1,0 +1,57 @@
+name: Android 56 screenshots
+on:
+  push:
+    branches: [screens/android-56]
+    paths: ['.github/workflows/screens-56.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nightwell-Music-Android-Rust-debug
+          run-id: 50348558545
+          github-token: ${{ github.token }}
+      - name: Verify original APK and prepare emulator
+        run: |
+          echo '8d21c14d628b7b1ca12d80318265217b582f6e7cd3ec93d2907f07083474a92a  app-debug.apk' | sha256sum -c -
+          sudo chmod 666 /dev/kvm
+          mkdir screens
+          cat > capture.sh <<'SCRIPT'
+          set -eu
+          adb install -r app-debug.apk
+          adb shell wm size 1080x2400
+          adb shell wm density 420
+          adb shell settings put secure immersive_mode_confirmations confirmed
+          app=fun.nightwell.music
+          adb shell am start -W -n "$app/.MainActivity"
+          sleep 3
+          adb exec-out screencap -p > screens/first-run.png
+          for screen in Главная Поиск Медиатека Избранное Плейлисты playlist-tracks player player-lyrics queue wave-settings menu profile history identity settings settings-customization settings-playback premium-sound themes transfer auth artist-profile; do
+            adb shell am force-stop "$app"
+            adb shell am start -W -n "$app/.MainActivity" --ez nativeSmoke true --es screen "$screen"
+            sleep 2.5
+            adb exec-out screencap -p > "screens/$screen.png"
+          done
+          SCRIPT
+      - name: Capture Android screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash capture.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-56-screens
+          path: screens/*.png
+          retention-days: 7
+          if-no-files-found: error
