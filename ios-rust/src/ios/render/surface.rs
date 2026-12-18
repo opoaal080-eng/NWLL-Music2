@@ -1,6 +1,21 @@
 use super::*;
 
 pub(super) unsafe fn gradient(parent: Obj, f: Frame, palette: &[u32], diagonal: bool) {
+    gradient_axis(
+        parent,
+        f,
+        palette,
+        NSPoint::new(0., 0.),
+        NSPoint::new(if diagonal { 1. } else { 0. }, 1.),
+    );
+}
+pub(super) unsafe fn gradient_axis(
+    parent: Obj,
+    f: Frame,
+    palette: &[u32],
+    start: NSPoint,
+    end: NSPoint,
+) {
     let l: Obj = msg_send![class!(CAGradientLayer), layer];
     let _: () = msg_send![l,setFrame:rect(f)];
     let colors: Obj = msg_send![class!(NSMutableArray), array];
@@ -8,8 +23,8 @@ pub(super) unsafe fn gradient(parent: Obj, f: Frame, palette: &[u32], diagonal: 
         let _: () = msg_send![colors,addObject:cg(c)];
     }
     let _: () = msg_send![l,setColors:colors];
-    let _: () = msg_send![l,setStartPoint:NSPoint::new(0.,0.)];
-    let _: () = msg_send![l,setEndPoint:NSPoint::new(if diagonal{1.}else{0.},1.)];
+    let _: () = msg_send![l,setStartPoint:start];
+    let _: () = msg_send![l,setEndPoint:end];
     let _: () = msg_send![layer(parent),addSublayer:l];
 }
 pub(super) unsafe fn dock_shade(parent: Obj, frame: Frame, blend: f64) {

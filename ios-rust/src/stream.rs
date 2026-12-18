@@ -261,7 +261,6 @@ impl Diagnostics {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BufferDisplay {
     pub fraction: f64,
-    pub seconds: f64,
     pub preparing: bool,
 }
 impl BufferDisplay {
@@ -279,17 +278,10 @@ impl BufferDisplay {
         }
         Self {
             fraction: crate::playback::fraction(until, duration),
-            seconds: until - position,
             preparing,
         }
     }
-    pub fn caption(self) -> String {
-        if self.seconds > 0. {
-            format!("Буфер · {:.1} с", self.seconds)
-        } else if self.preparing {
-            "Загрузка…".into()
-        } else {
-            String::new()
-        }
+    pub fn show_shimmer(self) -> bool {
+        self.preparing && self.fraction == 0.
     }
 }

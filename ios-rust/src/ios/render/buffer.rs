@@ -4,16 +4,15 @@ use crate::stream::BufferDisplay;
 pub(super) struct BufferTrack {
     fill: Obj,
     shimmer: Obj,
-    caption: Obj,
     width: f64,
-    previous: Option<(bool, u64)>,
+    travel: f64,
     moving: bool,
 }
 impl BufferTrack {
     pub(super) unsafe fn mount(
         parent: Obj,
         slider: Obj,
-        [x, y, w, h]: Frame,
+        [x, y, _, _]: Frame,
         theme: Theme,
     ) -> Self {
         let bounds: NSRect = msg_send![slider, bounds];
@@ -41,58 +40,45 @@ impl BufferTrack {
         );
         let span = (width * 0.38).min(94.);
         let shimmer = panel(base, [(width - span) / 2., 0., span, 4.], 2., 0, 0);
-        surface::gradient(
+        surface::gradient_axis(
             shimmer,
             [0., 0., span, 4.],
             &[0, if vice { 0x24f2ff90 } else { 0xffffff7b }, 0],
-            true,
+            NSPoint::new(0., 0.5),
+            NSPoint::new(1., 0.5),
         );
         let _: () = msg_send![shimmer,setHidden:true];
         let _: () = msg_send![parent,bringSubviewToFront:slider];
-        let caption = label(
-            parent,
-            [x + 56., y + h - 2., (w - 112.).max(0.), 16.],
-            11.,
-            0.12,
-            0xffffff99,
-            1,
-        );
-        let font: Obj =
-            msg_send![class!(UIFont),monospacedDigitSystemFontOfSize:11f64,weight:0.12f64];
-        let _: () = msg_send![caption,setFont:font];
         Self {
             fill,
             shimmer,
-            caption,
             width,
-            previous: None,
+            travel: (width + span) * 0.5,
             moving: false,
         }
     }
     pub(super) unsafe fn update(&mut self, display: BufferDisplay) {
         let _: () = msg_send![self.fill,setFrame:rect([0.,0.,self.width*display.fraction,4.])];
-        let moving = display.preparing && display.fraction == 0.;
-        if moving != self.moving {
-            self.moving = moving;
-            let _: () = msg_send![self.shimmer,setHidden:!moving];
-            let l = layer(self.shimmer);
-            if moving {
-                animation(
-                    l,
-                    "transform.translation.x",
-                    -self.width * 0.64,
-                    self.width * 0.64,
-                    1.45,
-                    true,
-                );
-            } else {
-                let _: () = msg_send![l,removeAnimationForKey:&*ns("transform.translation.x")];
-            }
+        let moving = display.show_shimmer();
+        if moving == self.moving {
+            return;
         }
-        let key = (display.preparing, (display.seconds * 10.).round() as u64);
-        if self.previous != Some(key) {
-            self.previous = Some(key);
-            let _: () = msg_send![self.caption,setText:&*ns(&display.caption())];
+        self.moving = moving;
+        let _: () = msg_send![self.shimmer,setHidden:!moving];
+        let l = layer(self.shimmer);
+        let key = ns("transform.translation.x");
+        if !moving {
+            let _: () = msg_send![l,removeAnimationForKey:&*key];
+        } else if !UIAccessibilityIsReduceMotionEnabled().as_bool() {
+            // One horizontal pass, restarting only when both edges are outside the track.
+            let a: Obj = msg_send![class!(CABasicAnimation),animationWithKeyPath:&*key];
+            let start: Obj = msg_send![class!(NSNumber),numberWithDouble:-self.travel];
+            let end: Obj = msg_send![class!(NSNumber),numberWithDouble:self.travel];
+            let _: () = msg_send![a,setFromValue:start];
+            let _: () = msg_send![a,setToValue:end];
+            let _: () = msg_send![a,setDuration:1.45f64];
+            let _: () = msg_send![a,setRepeatCount:f32::MAX];
+            let _: () = msg_send![l,addAnimation:a,forKey:&*key];
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Shared controls and transient state for the native settings sheets.
 use crate::collections::Preferences;
-pub const VERSION: &str = "Nightwell Music 1.3.11 (154)";
+pub const VERSION: &str = "Nightwell Music 1.3.11 (155)";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slider {
     Fade,
