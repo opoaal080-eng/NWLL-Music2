@@ -1,0 +1,80 @@
+name: Nightwell native Rust Android
+on:
+  push:
+    branches: [rust/android-native]
+    paths: ['android-rust/**', 'ios-rust/src/**', 'nightwell-core/**', '.github/workflows/native-android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.3.13750724"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cd android-rust
+          cargo test --locked
+          bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nightwell-native
+          path: android-rust/target/Nightwell.apk
+  phone:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nightwell-native
+      - run: |
+          sudo chmod 666 /dev/kvm
+          mkdir screens
+          cat > capture.sh <<'SH'
+          set -eu
+          adb install Nightwell.apk
+          adb shell wm size 1080x2400
+          adb shell wm density 420
+          app=fun.nightwell.music
+          adb shell am start -W -n "$app/android.app.NativeActivity"
+          sleep 4
+          adb exec-out screencap -p > screens/login.png
+          adb shell am force-stop "$app"
+          adb shell am start -W -n "$app/android.app.NativeActivity" --ez preview true
+          sleep 3
+          adb exec-out screencap -p > screens/home.png
+          for pair in library:885 search:540; do
+            adb shell input tap "${pair#*:}" 2260
+            sleep 1
+            adb exec-out screencap -p > "screens/${pair%:*}.png"
+          done
+          adb shell input tap 350 2090
+          sleep 1
+          adb exec-out screencap -p > screens/player.png
+          adb shell pidof "$app"
+          adb logcat -d -t 300 | grep -E 'AndroidRuntime|nightwell|JNI DETECTED|Rust' || true
+          SH
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash capture.sh || (adb logcat -d -t 350; exit 1)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Native-screens
+          path: screens

@@ -1,0 +1,293 @@
+use super::*;
+use music::ui::{Action, Page};
+impl App {
+    pub fn receive(&mut self, job: Job, status: isize, mut v: Value) {
+        use Job::*;
+        if matches!(job, Auth(_) | Register) {
+            self.busy = false
+        }
+        if matches!(job, Wave(_)) {
+            self.wave_loading = false
+        }
+        if let Download(id) = &job {
+            self.downloading.remove(id);
+        }
+        if job == Logout {
+            self.reset_account();
+            return;
+        }
+        if let Support(serial, t) = &job {
+            use music::support::Outcome;
+            match self.db.session.support.finish(*serial, t, status, v) {
+                Outcome::Created(id) | Outcome::Reload(id) => {
+                    self.act(Action::Go(Page::Ticket(id)))
+                }
+                _ => (),
+            }
+            return;
+        }
+        if let Manage(g, c) = &job {
+            self.db.session.access.finish(*g, c, status, &v);
+            self.act(Action::RefreshAccess);
+            return;
+        }
+        if let Devices(g) = job {
+            self.db
+                .session
+                .access
+                .read_devices(g, status, v, &self.session.device);
+            return;
+        }
+        if let Family(g) = job {
+            self.db
+                .session
+                .access
+                .read_family(g, status, v, &self.session.account);
+            return;
+        }
+        if let PublishPlayback(_) = job {
+            self.live.complete(status, v["revision"].as_u64());
+            return;
+        }
+        if !(200..300).contains(&status) && !(job == Register && status == 404) {
+            if let Refill(g, _) = job {
+                self.refill.receive(&mut self.db, g, vec![], now());
+                return;
+            }
+            if status == 401 && self.signed() {
+                self.reset_account();
+                return;
+            }
+            if matches!(job, Me | Register) {
+                self.online = false;
+                self.db.session.api_offline = true;
+            }
+            if matches!(
+                job,
+                Auth(_)
+                    | Register
+                    | Download(_)
+                    | Search(_)
+                    | Wave(_)
+                    | Create
+                    | Edit(_)
+                    | Rename(_)
+                    | Nickname
+                    | DeleteList(_)
+            ) || job == Me && status <= 0
+            {
+                self.notice = v["error"]
+                    .as_str()
+                    .or(v["message"].as_str())
+                    .unwrap_or("Не удалось подключиться к Nightwell")
+                    .into()
+            }
+            return;
+        }
+        let rows = job.take_tracks(&mut v).unwrap_or_default();
+        match job {
+            Auth(_) | Me => {
+                if let Some(csrf) = v["csrf"].as_str() {
+                    self.session.csrf = csrf.into()
+                }
+                if let Some(id) = v["challenge"]["id"].as_str() {
+                    self.fields.clear();
+                    self.challenge = Some((id.into(), v["challenge"]["action"] == "register"));
+                    self.notice = "Код отправлен на почту".into();
+                    return;
+                }
+                if let Some(id) = v["user"]["id"].as_str().filter(|s| !s.is_empty()) {
+                    if self.session.account != id {
+                        self.epoch += 1;
+                        self.session.token.clear();
+                        self.session.account = id.into();
+                        self.dir = library::scoped(&self.root, ORIGIN, id);
+                        self.db = Library::load(&self.dir).unwrap_or_default();
+                    }
+                    let _ = fs::create_dir_all(&self.dir);
+                    self.fields.clear();
+                    self.challenge = None;
+                    self.notice.clear();
+                    self.session.email = v["user"]["email"].as_str().unwrap_or("").into();
+                    self.db.session.support.authorized = v["user"]["is_admin"] == true;
+                    let mut body = json!({"name":"Nightwell Android","platform":"android","device_id":self.session.device});
+                    if !self.session.token.is_empty() {
+                        body["device_token"] = json!(self.session.token)
+                    }
+                    self.send(Register, body);
+                } else if self.signed() && v["user"].is_null() {
+                    self.reset_account();
+                    return;
+                }
+                self.session.save(&self.root);
+            }
+            Register => {
+                if v["ok"] == false {
+                    self.notice = "Проверь лимит устройств".into();
+                    return;
+                }
+                if let Some(token) = v["device_token"].as_str() {
+                    self.session.token = token.into()
+                }
+                self.session.save(&self.root);
+                self.online = true;
+                self.db.session.api_offline = false;
+                if self.page == Page::Account {
+                    self.page = Page::Home;
+                    self.scroll = 0.;
+                }
+                for job in [
+                    Likes,
+                    Lists,
+                    Profile,
+                    Tracks,
+                    ReadPlayback(0),
+                    Daily,
+                    Artists(vec![]),
+                    Smart,
+                    Quality,
+                    Premium,
+                ] {
+                    self.get(job)
+                }
+                for (id, yes) in self.db.pending.clone() {
+                    self.get(Like(id, yes))
+                }
+            }
+            ReadPlayback(_) => {
+                if let Some(s) = live::Snapshot::parse(v) {
+                    if self.live.observe(&s, &self.session.device) {
+                        self.playing = false;
+                        self.loading = false;
+                        self.gen += 1;
+                        self.pending.push(Effect::Stop);
+                        s.mirror(&mut self.db.queue);
+                        if !self.db.tracks.contains_key(&s.track_id) {
+                            self.get(Metadata(s.track_id))
+                        }
+                    }
+                    return;
+                }
+            }
+            Tracks => {
+                self.db.catalog = self.db.merge(rows);
+                if !self.query.is_empty() {
+                    self.rank()
+                }
+            }
+            Metadata(_) => {
+                self.db.merge(rows);
+            }
+            Artists(batch) => {
+                self.db.artists.sync(&self.session.account, &batch, &v);
+            }
+            Artist(n) => {
+                let ids = self.db.merge(rows);
+                if self.page == Page::Artist(n) && !ids.is_empty() {
+                    self.artist = ids
+                }
+            }
+            Daily => {
+                if let Ok(rows) = serde_json::from_value(v) {
+                    self.db.set_daily(rows)
+                }
+            }
+            SaveDaily(..) => {
+                self.get(Daily);
+                self.get(Lists)
+            }
+            Smart => {
+                if let Ok(p) = serde_json::from_value(v["playlists"].take()) {
+                    self.db.session.smart = p
+                }
+            }
+            SmartTracks(id) => {
+                let ids = self.db.merge(rows);
+                self.db.session.smart_tracks.insert(id, ids);
+            }
+            CreateSmart => self.get(Smart),
+            Profile | Nickname => {
+                if v["user_id"] == self.session.account {
+                    if let Some(n) = v["nickname"].as_str() {
+                        self.db.nickname = n.into();
+                    }
+                }
+            }
+            Likes => {
+                if let Ok(ids) = serde_json::from_value(v["ids"].take()) {
+                    self.db.sync_likes(ids)
+                }
+            }
+            Like(id, yes) => {
+                if self.db.pending.get(&id) == Some(&yes) && v["ok"] != false {
+                    self.db.pending.remove(&id);
+                }
+            }
+            Lists => {
+                if let Ok(lists) = serde_json::from_value(v["playlists"].take()) {
+                    self.db.lists = lists
+                }
+            }
+            Playlist(id) => {
+                let ids = self.db.merge(rows);
+                self.db.contents.insert(id, ids);
+            }
+            Create | Rename(_) | DeleteList(_) => {
+                if matches!(self.page, Page::Editor(..)) {
+                    self.act(Action::Back)
+                }
+                self.get(Lists)
+            }
+            Edit(id) => self.get(Playlist(id)),
+            Search(q) if q == self.query => {
+                self.db.merge(rows);
+                self.rank()
+            }
+            Wave(settings) if settings == self.db.wave_settings => {
+                let mut ids =
+                    self.db
+                        .profile
+                        .arrange(&rows, self.db.queue.current().unwrap_or(""), now());
+                self.db.merge(rows);
+                if self.db.settings.clean {
+                    ids.retain(|id| {
+                        self.db
+                            .tracks
+                            .get(id)
+                            .is_some_and(|t| t.explicit != Some(true))
+                    })
+                }
+                if ids.is_empty() {
+                    self.notice = "Подборка пока пуста".into()
+                } else {
+                    self.db.queue.start(&ids, 0, true);
+                    self.start()
+                }
+            }
+            Refill(g, _) => {
+                self.refill.receive(&mut self.db, g, rows, now());
+            }
+            Lyrics(id) => {
+                if let Ok(l) = serde_json::from_value(v) {
+                    self.db.lyrics.insert(id, l);
+                }
+            }
+            Download(id) => {
+                if let Some(len) = v["bytes"].as_u64() {
+                    self.db.downloaded(id, len)
+                }
+            }
+            Statistics => {
+                self.db.session.identity.remote = serde_json::from_value(v)
+                    .map(music::identity::Remote::Ready)
+                    .unwrap_or(music::identity::Remote::Failed)
+            }
+            Quality => self.db.session.quality_available = v["available"] == true,
+            _ => (),
+        }
+        self.save = true;
+        if self.page == Page::Home {
+            self.db.refresh_home(self.online, now())
+        }
+    }
+}

@@ -1,0 +1,508 @@
+// The NativeActivity looper owns all UI and playback state. JNI references crossing
+// a callback or a worker boundary are global references, never local handles.
+use super::*;
+use jni::objects::JValueGen::{Bool as Z, Float as F, Int as I, Object as O};
+use jni::{
+    errors::Result,
+    objects::{GlobalRef, JObject, JString},
+    JNIEnv, JavaVM,
+};
+use ndk_sys::*;
+use std::{
+    ffi::{c_void, CStr},
+    ptr::null_mut,
+    sync::{mpsc, Arc},
+    time::Instant,
+};
+mod io;
+mod paint;
+mod platform;
+use io::{Reply, Task, Work};
+fn clear(e: &mut JNIEnv) {
+    if e.exception_check().unwrap_or(false) {
+        let _ = e.exception_clear();
+    }
+}
+fn text(e: &mut JNIEnv, s: JObject) -> Result<String> {
+    let s = JString::from(s);
+    let value = e.get_string(&s)?;
+    Ok(value.into())
+}
+
+#[derive(Clone)]
+enum Target {
+    Cmd(Action),
+    Edit(usize, String, bool),
+    Seek,
+    Slider(music::preferences::Slider),
+    Param(music::personal::Parameter),
+    Shelf(ui::HomeSection, f64),
+}
+struct Native {
+    app: App,
+    activity: GlobalRef,
+    surface: Option<GlobalRef>,
+    queue: *mut AInputQueue,
+    fd: i32,
+    active: bool,
+    dirty: bool,
+    scale: f64,
+    viewport: f64,
+    max_scroll: f64,
+    hits: Vec<(Frame, Target)>,
+    drag: Option<(f64, f64, f64, Instant, f64)>,
+    edit: Option<(GlobalRef, GlobalRef, usize)>,
+    menu: Vec<(String, Action)>,
+    art: HashMap<String, Option<GlobalRef>>,
+    player: Option<GlobalRef>,
+    eq: Option<GlobalRef>,
+    events: u64,
+    rx: mpsc::Receiver<(u64, Reply)>,
+    http: mpsc::Sender<Task>,
+    audio: mpsc::Sender<Task>,
+    stream: mpsc::Sender<Task>,
+    updated: Instant,
+    save_at: u64,
+    session_start: u64,
+    heard: f64,
+}
+impl Native {
+    fn task(&self, w: Work) {
+        let pool = match w {
+            Work::Audio(..) => &self.audio,
+            Work::Events => &self.stream,
+            _ => &self.http,
+        };
+        let _ = pool.send(Task {
+            auth: self.app.session.clone(),
+            dir: self.app.dir.clone(),
+            epoch: self.app.epoch,
+            work: w,
+        });
+    }
+    fn act(&mut self, a: Action) {
+        self.menu.clear();
+        self.app.act(a);
+        self.dirty = true;
+    }
+    fn back(&mut self) -> bool {
+        if !self.menu.is_empty() {
+            self.menu.clear();
+            self.dirty = true;
+            return true;
+        }
+        if self.app.history.is_empty() {
+            if !self.app.signed() || self.app.page == Page::Home {
+                return false;
+            }
+            self.act(Action::Go(Page::Home))
+        } else {
+            self.act(Action::Back)
+        }
+        true
+    }
+    fn touch(&mut self, e: &mut JNIEnv, kind: i32, x: f64, y: f64) -> Result<()> {
+        if kind == 0 {
+            let base = self
+                .hits
+                .iter()
+                .find_map(|(f, t)| {
+                    if inside(*f, x, y) {
+                        if let Target::Shelf(k, _) = t {
+                            return self.app.db.session.home_offsets.get(k).copied();
+                        }
+                        None
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_default();
+            self.drag = Some((x, y, self.app.scroll, Instant::now(), base));
+            return Ok(());
+        }
+        let Some((sx, sy, offset, start, base)) = self.drag else {
+            return Ok(());
+        };
+        let (dx, dy) = (x - sx, y - sy);
+        if kind == 3 {
+            self.drag = None;
+            return Ok(());
+        }
+        if kind == 1 {
+            self.drag = None
+        }
+        self.dirty = true;
+        let hit = self
+            .hits
+            .iter()
+            .rev()
+            .find(|(f, t)| inside(*f, sx, sy) && !matches!(t, Target::Shelf(..)))
+            .cloned();
+        if let Some(([left, _, w, _], target)) = &hit {
+            let p = ((x - left) / w).clamp(0., 1.);
+            match target {
+                Target::Seek => {
+                    if kind == 1 {
+                        self.act(Action::SeekTo(p * self.app.observed_duration()))
+                    }
+                    return Ok(());
+                }
+                Target::Slider(s) => {
+                    let (min, max) = s.range();
+                    s.set(&mut self.app.db.settings, min + (max - min) * p as f32);
+                    self.app.save = true;
+                    if kind == 1 {
+                        self.app.pending.push(Effect::Sound)
+                    }
+                    return Ok(());
+                }
+                Target::Param(key) => {
+                    let ed = &mut self.app.db.session.editor;
+                    let (a, b, _) = ed.range(*key);
+                    ed.change(*key, a + (b - a) * p);
+                    return Ok(());
+                }
+                _ => (),
+            }
+        }
+        if dx.abs() > dy.abs() && dx.abs() > 10. {
+            for (f, t) in &self.hits {
+                if inside(*f, sx, sy) {
+                    if let Target::Shelf(k, max) = t {
+                        self.app
+                            .db
+                            .session
+                            .home_offsets
+                            .insert(*k, (base - dx).clamp(0., *max));
+                        return Ok(());
+                    }
+                }
+            }
+            if kind == 1 && dx.abs() > 54. {
+                if self.app.page.is_player()
+                    || self.hits.iter().any(|(f, t)| {
+                        matches!(t, Target::Cmd(Action::Go(Page::Full))) && inside(*f, sx, sy)
+                    })
+                {
+                    self.act(if dx < 0. { Action::Next } else { Action::Prev })
+                } else if dx > 0. {
+                    self.back();
+                }
+            }
+            return Ok(());
+        }
+        if dy.abs() > 9. {
+            let scroll = offset - dy;
+            self.app.scroll = scroll.clamp(0., self.max_scroll);
+            if kind == 1 {
+                if self.app.page == Page::Home {
+                    use ui::HomeRelease::*;
+                    match ui::home_release(
+                        self.viewport,
+                        offset,
+                        scroll,
+                        -dy / (start.elapsed().as_millis().max(1) as f64),
+                        scroll,
+                    ) {
+                        Settings => self.act(Action::Go(Page::Wave)),
+                        Snap(y) => self.app.scroll = y.min(self.max_scroll),
+                        Free => (),
+                    }
+                } else if offset < 2.
+                    && dy > 78.
+                    && (self.app.page.modal() || self.app.page.is_player())
+                {
+                    self.back();
+                } else if self.app.page == Page::Full && dy < -66. {
+                    self.act(Action::Go(Page::Queue))
+                }
+            }
+            return Ok(());
+        }
+        if kind != 1 {
+            return Ok(());
+        }
+        match hit {
+            Some((_, Target::Cmd(a))) => self.act(a),
+            Some((_, Target::Edit(i, name, secret))) => self.edit(e, i, &name, secret)?,
+            _ => self.menu.clear(),
+        }
+        Ok(())
+    }
+    fn tick(&mut self, e: &mut JNIEnv) -> Result<()> {
+        self.poll_dialog(e)?;
+        while let Ok((epoch, response)) = self.rx.try_recv() {
+            if epoch != self.app.epoch {
+                continue;
+            }
+            self.dirty = true;
+            match response {
+                Reply::Http(job, status, v, cookie) => {
+                    if !cookie.is_empty() {
+                        self.app.session.cookie = cookie
+                    }
+                    self.app.receive(job, status, v);
+                    if self.app.epoch != epoch {
+                        self.events = 0;
+                        self.art.clear()
+                    }
+                }
+                Reply::Art(id, art) => {
+                    if self.art.len() > 100 {
+                        self.art.clear()
+                    }
+                    self.art.insert(id, art);
+                }
+                Reply::Audio(g, player) => {
+                    if self.app.gen == g {
+                        self.app.loading = false;
+                        self.player = player;
+                        if self.player.is_some() {
+                            self.ready(e)?
+                        } else {
+                            self.app.notice = "Не удалось воспроизвести трек".into();
+                            self.toast(e, &self.app.notice)?
+                        }
+                    } else if let Some(old) = player {
+                        e.call_method(&old, "release", "()V", &[])?;
+                    }
+                }
+                Reply::Event(s) => {
+                    if self.app.live.observe(&s, &self.app.session.device) {
+                        self.stop(e);
+                        self.app.gen += 1;
+                        self.app.loading = false;
+                        self.app.playing = false;
+                        s.mirror(&mut self.app.db.queue);
+                        if !self.app.db.tracks.contains_key(&s.track_id) {
+                            self.app.get(Job::Metadata(s.track_id))
+                        }
+                    }
+                }
+                Reply::Closed => self.events = now() + 25,
+            }
+        }
+        if self.app.online && !self.app.preview {
+            if now() >= self.events {
+                self.events = u64::MAX;
+                self.task(Work::Events)
+            }
+            if let Some(body) = self.app.live.write(
+                &self.app.db.queue,
+                &self.app.session.device,
+                self.app.playing,
+            ) {
+                self.app.send(Job::PublishPlayback(0), body)
+            }
+        }
+        for effect in std::mem::take(&mut self.app.pending) {
+            self.effect(e, effect)?;
+        }
+        if self.app.sleep != 0 && self.app.sleep <= now() {
+            self.app.sleep = 0;
+            if self.app.playing {
+                self.act(Action::Toggle)
+            }
+        }
+        if self.updated.elapsed().as_millis() >= 250 {
+            self.updated = Instant::now();
+            self.poll_player(e)?;
+            self.dirty |= self.app.db.poll_home()
+                || self.app.playing
+                || self.app.loading
+                || self.app.wave_loading;
+        }
+        if self.app.save && now() >= self.save_at {
+            self.persist()
+        }
+        if self.active && self.dirty && self.surface.is_some() {
+            self.draw(e)?;
+            self.dirty = false
+        }
+        Ok(())
+    }
+    fn persist(&mut self) {
+        if !self.app.preview && self.app.signed() && self.app.save {
+            let _ = self.app.db.save(&self.app.dir);
+        }
+        self.app.save = false;
+        self.save_at = now() + 3
+    }
+}
+fn inside([x, y, w, h]: Frame, a: f64, b: f64) -> bool {
+    a >= x && a <= x + w && b >= y && b <= y + h
+}
+
+type Activity = *mut ANativeActivity;
+unsafe fn state<'a>(a: Activity) -> &'a mut Native {
+    &mut *((*a).instance as *mut Native)
+}
+unsafe fn callback(a: Activity, f: impl FnOnce(&mut Native, &mut JNIEnv) -> Result<()>) {
+    let mut e = JNIEnv::from_raw((*a).env.cast()).unwrap();
+    let result = e.with_local_frame(120, |e| f(state(a), e));
+    if result.is_err() {
+        let _ = e.exception_describe();
+        clear(&mut e);
+    }
+}
+unsafe extern "C" fn timer(fd: i32, _: i32, data: *mut c_void) -> i32 {
+    let mut ticks = 0u64;
+    libc::read(fd, (&mut ticks as *mut u64).cast(), 8);
+    callback(data.cast(), |s, e| s.tick(e));
+    1
+}
+unsafe extern "C" fn input(_: i32, _: i32, data: *mut c_void) -> i32 {
+    callback(data.cast(), |s, e| {
+        let mut event = null_mut();
+        while AInputQueue_getEvent(s.queue, &mut event) >= 0 {
+            if AInputQueue_preDispatchEvent(s.queue, event) != 0 {
+                continue;
+            }
+            let handled = match AInputEvent_getType(event) {
+                2 => {
+                    let _ = s.touch(
+                        e,
+                        AMotionEvent_getAction(event) & 255,
+                        AMotionEvent_getX(event, 0) as f64 / s.scale,
+                        AMotionEvent_getY(event, 0) as f64 / s.scale,
+                    );
+                    clear(e);
+                    true
+                }
+                1 if AKeyEvent_getKeyCode(event) == 4 => {
+                    AKeyEvent_getAction(event) == 0 || s.back()
+                }
+                _ => false,
+            };
+            AInputQueue_finishEvent(s.queue, event, handled as i32)
+        }
+        Ok(())
+    });
+    1
+}
+unsafe extern "C" fn attach(a: Activity, q: *mut AInputQueue) {
+    state(a).queue = q;
+    AInputQueue_attachLooper(q, ALooper_forThread(), -1, Some(input), a.cast())
+}
+unsafe extern "C" fn detach(a: Activity, q: *mut AInputQueue) {
+    AInputQueue_detachLooper(q);
+    state(a).queue = null_mut()
+}
+unsafe extern "C" fn window(a: Activity, w: *mut ANativeWindow) {
+    callback(a, |s, e| {
+        let surface = JObject::from_raw(ANativeWindow_toSurface(e.get_raw().cast(), w).cast());
+        s.surface = Some(e.new_global_ref(surface)?);
+        s.dirty = true;
+        Ok(())
+    })
+}
+unsafe extern "C" fn redraw(a: Activity, _: *mut ANativeWindow) {
+    state(a).dirty = true;
+}
+unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
+    state(a).surface = None;
+}
+unsafe extern "C" fn resume(a: Activity) {
+    let s = state(a);
+    s.active = true;
+    s.dirty = true;
+}
+unsafe extern "C" fn pause(a: Activity) {
+    let s = state(a);
+    s.active = false;
+    s.persist();
+}
+unsafe extern "C" fn destroy(a: Activity) {
+    callback(a, |s, e| {
+        s.stop(e);
+        s.persist();
+        Ok(())
+    });
+    let s = Box::from_raw((*a).instance as *mut Native);
+    ALooper_removeFd(ALooper_forThread(), s.fd);
+    libc::close(s.fd);
+    (*a).instance = null_mut();
+}
+#[no_mangle]
+unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: usize) {
+    let mut e = JNIEnv::from_raw((*a).env.cast()).unwrap();
+    let vm = Arc::new(e.get_java_vm().unwrap());
+    let activity = e
+        .new_global_ref(JObject::from_raw((*a).clazz.cast()))
+        .unwrap();
+    let preview = (|| -> Result<bool> {
+        let intent = e
+            .call_method(&activity, "getIntent", "()Landroid/content/Intent;", &[])?
+            .l()?;
+        let key = e.new_string("preview")?;
+        Ok(e.call_method(
+            intent,
+            "getBooleanExtra",
+            "(Ljava/lang/String;Z)Z",
+            &[O(&key), Z(0)],
+        )?
+        .z()?)
+    })()
+    .unwrap_or(false);
+    clear(&mut e);
+    let root = PathBuf::from(
+        CStr::from_ptr((*a).internalDataPath)
+            .to_string_lossy()
+            .as_ref(),
+    )
+    .join("native");
+    let (tx, rx) = mpsc::channel();
+    let fd = libc::timerfd_create(
+        libc::CLOCK_MONOTONIC,
+        libc::TFD_CLOEXEC | libc::TFD_NONBLOCK,
+    );
+    let period = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 33_333_333,
+    };
+    let spec = libc::itimerspec {
+        it_interval: period,
+        it_value: period,
+    };
+    libc::timerfd_settime(fd, 0, &spec, null_mut());
+    let s = Box::new(Native {
+        app: App::new(root, preview),
+        activity,
+        fd,
+        rx,
+        surface: None,
+        queue: null_mut(),
+        scale: 1.,
+        active: true,
+        dirty: true,
+        drag: None,
+        hits: vec![],
+        viewport: 0.,
+        max_scroll: 0.,
+        edit: None,
+        menu: vec![],
+        art: HashMap::new(),
+        player: None,
+        eq: None,
+        events: 0,
+        updated: Instant::now(),
+        save_at: 0,
+        heard: 0.,
+        session_start: 0,
+        http: io::pool(vm.clone(), tx.clone(), 4),
+        audio: io::pool(vm.clone(), tx.clone(), 2),
+        stream: io::pool(vm, tx, 1),
+    });
+    (*a).instance = Box::into_raw(s).cast();
+    let c = &mut *(*a).callbacks;
+    c.onNativeWindowCreated = Some(window);
+    c.onNativeWindowDestroyed = Some(lost);
+    c.onNativeWindowRedrawNeeded = Some(redraw);
+    c.onNativeWindowResized = Some(redraw);
+    c.onInputQueueCreated = Some(attach);
+    c.onInputQueueDestroyed = Some(detach);
+    c.onResume = Some(resume);
+    c.onPause = Some(pause);
+    c.onDestroy = Some(destroy);
+    ALooper_addFd(ALooper_forThread(), fd, -1, 1, Some(timer), a.cast());
+}

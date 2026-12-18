@@ -1,0 +1,375 @@
+#![cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
+use music::{
+    api::{Job, Request, ORIGIN},
+    browse,
+    library::{self, Library},
+    live,
+    ui::{self, Action, Frame, Item, Page},
+};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+mod actions;
+#[cfg(target_os = "android")]
+mod android;
+mod reply;
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+fn random() -> usize {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_nanos() as usize
+}
+
+#[derive(Default, Clone)]
+struct Session {
+    device: String,
+    token: String,
+    cookie: String,
+    csrf: String,
+    account: String,
+    email: String,
+}
+impl Session {
+    fn load(dir: &std::path::Path) -> Self {
+        let v: Value = fs::read(dir.join("session.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let field = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let mut s = Self {
+            device: field("device"),
+            account: field("account"),
+            token: field("token"),
+            cookie: field("cookie"),
+            csrf: field("csrf"),
+            email: field("email"),
+        };
+        if s.device.is_empty() {
+            use std::io::Read;
+            let mut id = [0; 16];
+            if fs::File::open("/dev/urandom")
+                .and_then(|mut f| f.read_exact(&mut id))
+                .is_ok()
+            {
+                s.device = id.iter().map(|b| format!("{b:02x}")).collect();
+            }
+        }
+        s
+    }
+    fn save(&self, dir: &std::path::Path) {
+        let s = json!({"device":self.device,"token":self.token,"cookie":self.cookie,"csrf":self.csrf,"account":self.account,"email":self.email});
+        let _ = library::atomic(&dir.join("session.json"), s.to_string().as_bytes());
+    }
+}
+
+enum Effect {
+    Http(Request),
+    Play,
+    Pause,
+    Resume,
+    Seek(f64),
+    Stop,
+    Share(String),
+    Alert(String),
+    Sort,
+    Options,
+    Sound,
+}
+struct App {
+    root: PathBuf,
+    dir: PathBuf,
+    db: Library,
+    session: Session,
+    page: Page,
+    history: Vec<(Page, f64)>,
+    scroll: f64,
+    library_tab: Option<(Page, f64, Vec<(Page, f64)>)>,
+    query: String,
+    results: Vec<String>,
+    artist: Vec<String>,
+    fields: Vec<String>,
+    challenge: Option<(String, bool)>,
+    notice: String,
+    busy: bool,
+    online: bool,
+    playing: bool,
+    loading: bool,
+    duration: f64,
+    wave_loading: bool,
+    refill: music::wave::Refill,
+    live: live::Replica,
+    downloading: HashSet<String>,
+    pending: Vec<Effect>,
+    preview: bool,
+    epoch: u64,
+    sleep: u64,
+    save: bool,
+    gen: u64,
+}
+impl App {
+    fn new(root: PathBuf, preview: bool) -> Self {
+        let _ = fs::create_dir_all(&root);
+        let session = if preview {
+            Session {
+                account: "preview".into(),
+                ..Session::default()
+            }
+        } else {
+            Session::load(&root)
+        };
+        let dir = library::scoped(&root, ORIGIN, &session.account);
+        let signed = !session.account.is_empty();
+        let mut db = if signed && !preview {
+            Library::load(&dir).unwrap_or_default()
+        } else {
+            Library::default()
+        };
+        if preview {
+            use library::{Playlist, Track};
+            db.catalog = db.merge(
+                (0..24)
+                    .map(|i| Track {
+                        id: format!("{:032x}", i + 1),
+                        title: [
+                            "Северный свет",
+                            "Далеко",
+                            "Пульс",
+                            "Невесомость",
+                            "До утра",
+                            "Облака",
+                        ][i % 6]
+                            .into(),
+                        artist: format!("Nightwell · {}", i / 6 + 1),
+                        duration: Some(213.),
+                        ..Track::default()
+                    })
+                    .collect(),
+            );
+            db.likes = db.catalog[..12].to_vec();
+            db.queue.start_from(&db.likes, 0, false, "Избранное");
+            db.lists.push(Playlist {
+                id: "1".into(),
+                name: "В дороге".into(),
+            });
+            db.contents.insert("1".into(), db.likes.clone());
+            db.refresh_home(true, now());
+        }
+        let mut s = Self {
+            root,
+            dir,
+            db,
+            session,
+            page: if signed { Page::Home } else { Page::Account },
+            history: vec![],
+            scroll: 0.,
+            library_tab: None,
+            query: String::new(),
+            results: vec![],
+            artist: vec![],
+            fields: vec![],
+            challenge: None,
+            notice: String::new(),
+            busy: false,
+            online: preview,
+            playing: false,
+            loading: false,
+            duration: 0.,
+            wave_loading: false,
+            refill: Default::default(),
+            live: Default::default(),
+            downloading: Default::default(),
+            pending: vec![],
+            preview,
+            epoch: 0,
+            sleep: 0,
+            save: false,
+            gen: 0,
+        };
+        if !preview {
+            s.get(Job::Me)
+        }
+        s
+    }
+    fn signed(&self) -> bool {
+        !self.session.account.is_empty()
+    }
+    fn send(&mut self, job: Job, body: Value) {
+        if !self.preview {
+            self.pending.push(Effect::Http(Request::new(job, body)))
+        }
+    }
+    fn get(&mut self, job: Job) {
+        self.send(job, Value::Null)
+    }
+    fn ids(&self) -> Vec<String> {
+        use Page::*;
+        let db = &self.db;
+        let ids: &[String] = match &self.page {
+            Library | Likes => &db.likes,
+            Catalog => &db.catalog,
+            History => &db.history,
+            Downloads => &db.downloads,
+            Queue => &db.queue.ids,
+            Search if !music::search::blank(&self.query) => &self.results,
+            Mix(m) => &m.ids,
+            Artist(_) => &self.artist,
+            List(id) => db.contents.get(id).map(Vec::as_slice).unwrap_or_default(),
+            Selection(id) => db
+                .daily
+                .playlists
+                .iter()
+                .find(|p| &p.id == id)
+                .map(|p| p.ids.as_slice())
+                .unwrap_or_default(),
+            Rule(id) => db
+                .session
+                .smart_tracks
+                .get(id)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+            TransferList => &db.session.services.imported,
+            _ => &[],
+        };
+        if self.page.collection() {
+            browse::project(db, &self.page, ids, self.online, now())
+        } else {
+            ids.to_vec()
+        }
+    }
+    fn model<'a>(&'a self, ids: &'a [String]) -> ui::Model<'a> {
+        ui::Model {
+            db: &self.db,
+            page: &self.page,
+            ids,
+            offset: 0,
+            query: &self.query,
+            playing: self.playing,
+            playback: &self.live,
+            signed_in: self.signed(),
+            email: &self.session.email,
+            challenge: self.challenge.is_some(),
+            busy: self.busy,
+            connected: self.online,
+            notice: &self.notice,
+            wave_loading: self.wave_loading,
+            minutes: (self.sleep > 0).then(|| self.sleep.saturating_sub(now()).div_ceil(60)),
+            downloading: &self.downloading,
+        }
+    }
+    fn observed_duration(&self) -> f64 {
+        if self.duration > 0. {
+            self.duration
+        } else {
+            self.db
+                .queue
+                .current()
+                .and_then(|id| self.db.tracks.get(id))
+                .and_then(|t| t.duration)
+                .unwrap_or_default()
+        }
+    }
+    fn reset_account(&mut self) {
+        self.pending.clear();
+        let mut app = Self::new(self.root.clone(), false);
+        app.pending.clear();
+        app.epoch = self.epoch + 1;
+        app.session = Session {
+            device: self.session.device.clone(),
+            ..Session::default()
+        };
+        app.session.save(&self.root);
+        app.db = Library::default();
+        app.dir = library::scoped(&app.root, ORIGIN, "");
+        app.page = Page::Account;
+        app.pending.push(Effect::Stop);
+        *self = app;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ui::{Action::*, Page};
+    fn app() -> App {
+        App::new(std::env::temp_dir(), true)
+    }
+    #[test]
+    fn preview_is_isolated_and_empty_query_never_lists_catalog() {
+        let mut a = app();
+        a.act(Go(Page::Search));
+        assert!(a.ids().is_empty());
+        a.fields = vec!["Пульс".into()];
+        a.act(Find);
+        assert!(!a.ids().is_empty());
+        assert!(a.pending.is_empty());
+        a.fields = vec!["  ".into()];
+        a.act(Find);
+        assert!(a.ids().is_empty());
+    }
+    #[test]
+    fn library_scroll_survives_tab_change_but_not_restart() {
+        let mut a = app();
+        a.act(Go(Page::Library));
+        a.act(Go(Page::Likes));
+        a.scroll = 150.;
+        a.act(Go(Page::Search));
+        a.act(Go(Page::Library));
+        assert_eq!(a.page, Page::Likes);
+        assert_eq!(a.scroll, 150.);
+        a.act(Back);
+        assert_eq!(a.page, Page::Library);
+        assert_eq!(app().page, Page::Home);
+    }
+    #[test]
+    fn collection_playback_and_queue() {
+        let mut a = app();
+        a.act(Go(Page::Likes));
+        a.act(Play(2));
+        assert_eq!(a.db.queue.source_name(), "Избранное");
+        let id = a.db.likes[2].clone();
+        assert_eq!(a.db.queue.current(), Some(id.as_str()));
+        a.act(Like(id.clone()));
+        assert!(!a.db.likes.contains(&id));
+        a.act(Next);
+        assert_eq!(a.db.queue.index, 3);
+        a.act(Prev);
+        assert_eq!(a.db.queue.index, 2);
+        a.act(SeekTo(33.));
+        assert_eq!(a.db.queue.position, 33.);
+    }
+    #[test]
+    fn layouts_at_phone_sizes() {
+        let mut a = app();
+        for p in [
+            Page::Account,
+            Page::Home,
+            Page::Library,
+            Page::Likes,
+            Page::Full,
+            Page::Menu,
+            Page::Queue,
+            Page::Search,
+            Page::Playback,
+            Page::Wave,
+            Page::Identity,
+            Page::Themes,
+        ] {
+            a.act(Go(p));
+            let ids = a.ids();
+            let scene = ui::scene(&a.model(&ids), 411., 914., 35., 32.);
+            assert!(!scene.content.is_empty());
+            assert!(scene.height >= scene.viewport[3]);
+        }
+    }
+}

@@ -1,0 +1,897 @@
+use super::*;
+use music::ui::{HomeFilter, Page};
+const WHITE: u32 = 0xffffffff;
+const SOFT: u32 = 0xffffffaa;
+const DIM: u32 = 0xffffff45;
+fn color(c: u32) -> i32 {
+    c.rotate_right(8) as i32
+}
+fn f(n: f64) -> jni::objects::JValue<'static, 'static> {
+    F(n as f32)
+}
+struct Brush<'a, 'b> {
+    e: &'a mut JNIEnv<'b>,
+    canvas: &'a JObject<'b>,
+    p: JObject<'b>,
+}
+impl Brush<'_, '_> {
+    fn tint(&mut self, c: u32) -> Result<()> {
+        self.e
+            .call_method(&self.p, "setColor", "(I)V", &[I(color(c))])?;
+        Ok(())
+    }
+    fn rect(&mut self, [x, y, w, h]: Frame, r: f64, c: u32) -> Result<()> {
+        if w <= 0. || h <= 0. {
+            return Ok(());
+        }
+        self.tint(c)?;
+        self.e.call_method(
+            self.canvas,
+            "drawRoundRect",
+            "(FFFFFFLandroid/graphics/Paint;)V",
+            &[f(x), f(y), f(x + w), f(y + h), f(r), f(r), O(&self.p)],
+        )?;
+        Ok(())
+    }
+    fn line(&mut self, x: f64, y: f64, x2: f64, y2: f64, width: f64, c: u32) -> Result<()> {
+        self.tint(c)?;
+        self.e
+            .call_method(&self.p, "setStrokeWidth", "(F)V", &[f(width)])?;
+        self.e.call_method(
+            self.canvas,
+            "drawLine",
+            "(FFFFLandroid/graphics/Paint;)V",
+            &[f(x), f(y), f(x2), f(y2), O(&self.p)],
+        )?;
+        Ok(())
+    }
+    fn style(&mut self, stroke: bool, width: f64) -> Result<()> {
+        let t = self
+            .e
+            .get_static_field(
+                "android/graphics/Paint$Style",
+                if stroke { "STROKE" } else { "FILL" },
+                "Landroid/graphics/Paint$Style;",
+            )?
+            .l()?;
+        self.e.call_method(
+            &self.p,
+            "setStyle",
+            "(Landroid/graphics/Paint$Style;)V",
+            &[O(&t)],
+        )?;
+        self.e
+            .call_method(&self.p, "setStrokeWidth", "(F)V", &[f(width)])?;
+        Ok(())
+    }
+    fn outline(&mut self, a: Frame, r: f64, c: u32, width: f64) -> Result<()> {
+        self.style(true, width)?;
+        self.rect(a, r, c)?;
+        self.style(false, 1.)
+    }
+    fn clip(&mut self, [x, y, w, h]: Frame) -> Result<()> {
+        self.e.call_method(self.canvas, "save", "()I", &[])?;
+        self.e.call_method(
+            self.canvas,
+            "clipRect",
+            "(FFFF)Z",
+            &[f(x), f(y), f(x + w), f(y + h)],
+        )?;
+        Ok(())
+    }
+    fn restore(&mut self) -> Result<()> {
+        self.e.call_method(self.canvas, "restore", "()V", &[])?;
+        Ok(())
+    }
+    fn text(
+        &mut self,
+        [x, y, w, h]: Frame,
+        value: &str,
+        size: f64,
+        bold: bool,
+        c: u32,
+        center: bool,
+    ) -> Result<()> {
+        if value.is_empty() || w < 2. || h <= 0. {
+            return Ok(());
+        }
+        self.tint(c)?;
+        self.e
+            .call_method(&self.p, "setTextSize", "(F)V", &[f(size)])?;
+        self.e
+            .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(bold as u8)])?;
+        let max_lines = ((h / (size * 1.23)).floor() as usize).clamp(1, 8);
+        let mut lines = vec![];
+        let mut rest = value;
+        while !rest.is_empty() && lines.len() < max_lines {
+            let mut line = rest.split('\n').next().unwrap_or("").to_string();
+            let s = self.e.new_string(&line)?;
+            let width = self
+                .e
+                .call_method(&self.p, "measureText", "(Ljava/lang/String;)F", &[O(&s)])?
+                .f()? as f64;
+            if width > w {
+                let last = lines.len() + 1 == max_lines;
+                let fit = self
+                    .e
+                    .call_method(
+                        &self.p,
+                        "breakText",
+                        "(Ljava/lang/String;ZF[F)I",
+                        &[
+                            O(&s),
+                            Z(1),
+                            f(if last { w - size } else { w }),
+                            O(&JObject::null()),
+                        ],
+                    )?
+                    .i()? as usize;
+                let mut used = 0;
+                let mut cut = 0;
+                for ch in line.chars() {
+                    used += ch.len_utf16();
+                    if used > fit {
+                        break;
+                    }
+                    cut += ch.len_utf8()
+                }
+                if !last {
+                    cut = line[..cut].rfind(' ').filter(|n| *n > 0).unwrap_or(cut)
+                }
+                if cut == 0 {
+                    break;
+                }
+                line.truncate(cut);
+                rest = rest[cut..].trim_start();
+                if last {
+                    line.push('…')
+                }
+            } else {
+                rest = rest[line.len()..].trim_start()
+            }
+            lines.push(line)
+        }
+        let top = y + (h - lines.len() as f64 * size * 1.2) / 2.;
+        for (i, line) in lines.iter().enumerate() {
+            let s = self.e.new_string(line)?;
+            let dx = if center {
+                (w - self
+                    .e
+                    .call_method(&self.p, "measureText", "(Ljava/lang/String;)F", &[O(&s)])?
+                    .f()? as f64)
+                    / 2.
+            } else {
+                0.
+            };
+            self.e.call_method(
+                self.canvas,
+                "drawText",
+                "(Ljava/lang/String;FFLandroid/graphics/Paint;)V",
+                &[
+                    O(&s),
+                    f(x + dx),
+                    f(top + size * (0.95 + 1.2 * i as f64)),
+                    O(&self.p),
+                ],
+            )?;
+        }
+        self.e
+            .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(0)])?;
+        Ok(())
+    }
+    fn icon(&mut self, a: Frame, s: &str, size: f64, c: u32) -> Result<()> {
+        let [x, y, w, h] = a;
+        let (cx, cy) = (x + w / 2., y + h / 2.);
+        let d = size / 2.;
+        match s {
+            "magnifyingglass" => {
+                self.outline([cx - d, cy - d, size * 0.72, size * 0.72], d, c, 2.)?;
+                self.line(cx + d * 0.24, cy + d * 0.24, cx + d, cy + d, 2.4, c)
+            }
+            "library" => {
+                for i in 0..2 {
+                    self.outline([cx - d + 7. * i as f64, cy - d, 4., size], 1., c, 1.7)?
+                }
+                self.line(cx + 3., cy - d + 1., cx + 9., cy + d, 2., c)?;
+                self.line(cx + 7., cy - d, cx + 13., cy + d - 1., 2., c)
+            }
+            "house.fill" | "house" => {
+                self.line(cx - d, cy, cx, cy - d * 0.92, 2.6, c)?;
+                self.line(cx, cy - d * 0.92, cx + d, cy, 2.6, c)?;
+                self.outline([cx - d * 0.65, cy - 1., 1.3 * d, d], 1.2, c, 2.)?;
+                if s.ends_with("fill") {
+                    self.rect([cx - d * 0.65, cy - 2., 1.3 * d, d], 1., c)?;
+                    self.rect([cx - 2.6, cy + 2., 5.2, d - 2.], 1., 0x16161aff)?
+                }
+                Ok(())
+            }
+            "line.3.horizontal" => {
+                for i in [-1., 0., 1.] {
+                    self.line(cx - d, cy + i * d * 0.58, cx + d, cy + i * d * 0.58, 2., c)?
+                }
+                Ok(())
+            }
+            "pause.fill" => {
+                for dx in [-0.38, 0.38] {
+                    self.rect(
+                        [cx + dx * d - d * 0.22, cy - d * 0.8, d * 0.44, d * 1.6],
+                        1.6,
+                        c,
+                    )?
+                }
+                Ok(())
+            }
+            "chevron.left" | "chevron.right" | "chevron.down" | "chevron.compact.up" => {
+                let sign = if s.ends_with("left") || s.ends_with("up") {
+                    -1.
+                } else {
+                    1.
+                };
+                for i in [-1., 1.] {
+                    if s.ends_with("left") || s.ends_with("right") {
+                        self.line(
+                            cx - sign * d * 0.4,
+                            cy + i * d * 0.74,
+                            cx + sign * d * 0.4,
+                            cy,
+                            2.,
+                            c,
+                        )?
+                    } else {
+                        self.line(
+                            cx + i * d * 0.76,
+                            cy - sign * d * 0.4,
+                            cx,
+                            cy + sign * d * 0.4,
+                            2.,
+                            c,
+                        )?
+                    }
+                }
+                Ok(())
+            }
+            "waveform.path" | "slider.vertical.3" => {
+                for (i, v) in [0.25, 0.58, 0.98, 0.6, 0.28].iter().enumerate() {
+                    self.rect(
+                        [
+                            cx + (i as f64 - 2.) * d * 0.39 - 1.,
+                            cy - d * v,
+                            2.,
+                            size * v,
+                        ],
+                        1.,
+                        c,
+                    )?
+                }
+                Ok(())
+            }
+            _ => {
+                let glyph = match s {
+                    "heart" => "♡",
+                    "heart.fill" => "♥",
+                    "play.fill" => "▶︎",
+                    "forward.end" | "forward.end.fill" => "▶︎▏",
+                    "backward.end" | "backward.end.fill" => "▕◀︎",
+                    "gearshape" => "⚙︎",
+                    "ellipsis" => "•••",
+                    "shuffle" => "⤨",
+                    "repeat" => "↻",
+                    "repeat.1" => "↻¹",
+                    "xmark" | "xmark.circle.fill" => "×",
+                    "plus" | "plus.circle.fill" => "+",
+                    "person.2" | "person.crop.circle" => "♙",
+                    "music.note.list" | "music.mic" => "♫",
+                    "list.bullet" => "☷",
+                    "envelope" => "✉︎",
+                    "sparkles" | "sparkle" => "✦",
+                    "lock" => "⌑",
+                    "at" => "@",
+                    "arrow.right.circle.fill" => "➜",
+                    "hand.thumbsdown" | "hand.thumbsdown.fill" => "−",
+                    "text.bubble" | "text.bubble.fill" => "❞",
+                    "clock.arrow.circlepath" | "arrow.clockwise" => "↻",
+                    "trash" => "×",
+                    "square.and.arrow.up" => "↑",
+                    "checkmark" | "checkmark.circle.fill" => "✓",
+                    _ if s.contains("down") => "↓",
+                    _ if s.contains("plus") => "+",
+                    _ => "◉",
+                };
+                self.text(
+                    [cx - size, cy - size * 0.65, size * 2., size * 1.3],
+                    glyph,
+                    if s == "ellipsis" { size * 0.8 } else { size },
+                    false,
+                    c,
+                    true,
+                )
+            }
+        }
+    }
+    fn glow(&mut self, x: f64, y: f64, r: f64, c: u32) -> Result<()> {
+        let clamp = self
+            .e
+            .get_static_field(
+                "android/graphics/Shader$TileMode",
+                "CLAMP",
+                "Landroid/graphics/Shader$TileMode;",
+            )?
+            .l()?;
+        let shader = self.e.new_object(
+            "android/graphics/RadialGradient",
+            "(FFFIILandroid/graphics/Shader$TileMode;)V",
+            &[
+                f(x),
+                f(y),
+                f(r),
+                I(color(c)),
+                I(color(c & 0xffffff00)),
+                O(&clamp),
+            ],
+        )?;
+        self.e.call_method(
+            &self.p,
+            "setShader",
+            "(Landroid/graphics/Shader;)Landroid/graphics/Shader;",
+            &[O(&shader)],
+        )?;
+        self.rect([x - r, y - r, 2. * r, 2. * r], 0., WHITE)?;
+        self.e.call_method(
+            &self.p,
+            "setShader",
+            "(Landroid/graphics/Shader;)Landroid/graphics/Shader;",
+            &[O(&JObject::null())],
+        )?;
+        Ok(())
+    }
+    fn image(&mut self, a: Frame, rad: f64, bitmap: &GlobalRef) -> Result<()> {
+        let [x, y, w, h] = a;
+        let rect = self.e.new_object(
+            "android/graphics/RectF",
+            "(FFFF)V",
+            &[f(x), f(y), f(x + w), f(y + h)],
+        )?;
+        let path = self.e.new_object("android/graphics/Path", "()V", &[])?;
+        let dir = self
+            .e
+            .get_static_field(
+                "android/graphics/Path$Direction",
+                "CW",
+                "Landroid/graphics/Path$Direction;",
+            )?
+            .l()?;
+        self.e.call_method(
+            &path,
+            "addRoundRect",
+            "(Landroid/graphics/RectF;FFLandroid/graphics/Path$Direction;)V",
+            &[O(&rect), f(rad), f(rad), O(&dir)],
+        )?;
+        self.clip(a)?;
+        self.e.call_method(
+            self.canvas,
+            "clipPath",
+            "(Landroid/graphics/Path;)Z",
+            &[O(&path)],
+        )?;
+        self.tint(WHITE)?;
+        self.e.call_method(self.canvas,"drawBitmap","(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V",&[O(bitmap.as_obj()),O(&JObject::null()),O(&rect),O(&self.p)])?;
+        self.restore()
+    }
+    fn slider(&mut self, [x, y, w, h]: Frame, p: f64) -> Result<()> {
+        let y = y + h / 2.;
+        let a = p.clamp(0., 1.) * w;
+        self.rect([x, y - 2., w, 4.], 2., DIM)?;
+        self.rect([x, y - 2., a, 4.], 2., WHITE)?;
+        self.rect([x + a - 4., y - 4., 8., 8.], 4., WHITE)
+    }
+}
+impl Native {
+    fn cover(&mut self, b: &mut Brush, a: Frame, id: &str, r: f64) -> Result<()> {
+        if let Some(Some(bitmap)) = self.art.get(id) {
+            return b.image(a, r, bitmap);
+        }
+        if !id.is_empty() && !self.app.preview && !self.art.contains_key(id) {
+            let url = self
+                .app
+                .db
+                .tracks
+                .get(id)
+                .and_then(music::covers::server_url)
+                .unwrap_or_else(|| Request::new(Job::Cover(id.into()), Value::Null).path);
+            self.art.insert(id.into(), None);
+            self.task(Work::Art(id.into(), url));
+        }
+        b.rect(a, r, 0x353544ff)?;
+        b.text(a, "N", a[2] * 0.37, true, 0xffffff60, true)
+    }
+    pub(super) fn draw(&mut self, e: &mut JNIEnv) -> Result<()> {
+        let surface = self.surface.as_ref().unwrap().clone();
+        let canvas = e
+            .call_method(
+                &surface,
+                "lockCanvas",
+                "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;",
+                &[O(&JObject::null())],
+            )?
+            .l()?;
+        if canvas.is_null() {
+            return Ok(());
+        }
+        let result = (|| -> Result<()> {
+            let width = e.call_method(&canvas, "getWidth", "()I", &[])?.i()? as f64;
+            let height = e.call_method(&canvas, "getHeight", "()I", &[])?.i()? as f64;
+            let res = e
+                .call_method(
+                    &self.activity,
+                    "getResources",
+                    "()Landroid/content/res/Resources;",
+                    &[],
+                )?
+                .l()?;
+            let dm = e
+                .call_method(
+                    res,
+                    "getDisplayMetrics",
+                    "()Landroid/util/DisplayMetrics;",
+                    &[],
+                )?
+                .l()?;
+            self.scale = (e.get_field(dm, "density", "F")?.f()? as f64)
+                .min(width / 350.)
+                .max(0.5);
+            let (w, h) = (width / self.scale, height / self.scale);
+            e.call_method(&canvas, "scale", "(FF)V", &[f(self.scale), f(self.scale)])?;
+            e.call_method(&canvas, "drawColor", "(I)V", &[I(0xff08080cu32 as i32)])?;
+            let p = e.new_object("android/graphics/Paint", "(I)V", &[I(3)])?;
+            let mut b = Brush {
+                e,
+                canvas: &canvas,
+                p,
+            };
+            let ids = self.app.ids();
+            let scene = ui::scene(&self.app.model(&ids), w, h, 35., 32.);
+            self.hits.clear();
+            self.viewport = scene.viewport[3];
+            self.max_scroll = (scene.height - self.viewport).max(0.);
+            self.app.scroll = self.app.scroll.clamp(0., self.max_scroll);
+            let home = self.app.page == Page::Home;
+            let vice = self.app.db.theme == ui::Theme::Vice;
+            let base = if self.app.page.is_player() {
+                h * 0.82
+            } else {
+                h * 0.09
+            };
+            let colors = if vice {
+                [0xff429f70, 0x7d31ff80]
+            } else {
+                [0x3064b875, 0x9b495c58]
+            };
+            b.glow(0., base, w * 1.28, colors[0])?;
+            b.glow(w, base + 100., w, colors[1])?;
+            if home {
+                b.glow(w * 0.5, h * 0.67, w * 1.12, 0x11387566)?;
+                for i in 0..58 {
+                    b.rect(
+                        [
+                            (i * 317 % 997) as f64 * w / 997.,
+                            (i * 379 % 977) as f64 * h / 977.,
+                            1.2,
+                            1.2,
+                        ],
+                        0.6,
+                        0xffffff49,
+                    )?
+                }
+            }
+            if let Some(sheet) = scene.sheet {
+                b.rect(sheet, 32., 0x24242bf6)?;
+                b.outline(sheet, 32., DIM, 0.7)?
+            }
+            let [vx, vy, _, _] = scene.viewport;
+            b.clip(scene.viewport)?;
+            for (mut a, item) in scene.content {
+                a[0] += vx;
+                a[1] += vy - self.app.scroll;
+                if matches!(item, Item::HomeFilters(_)) {
+                    a[1] = a[1].max(vy)
+                }
+                if a[1] + a[3] < vy || a[1] > vy + self.viewport {
+                    continue;
+                }
+                if let Item::Rows(rows) = item {
+                    let indices = rows.window(vy - a[1], self.viewport);
+                    for (mut cell, i) in rows.paint(&self.app.model(&ids), a, indices) {
+                        cell[0] += a[0];
+                        if cell[1] + cell[3] >= vy && cell[1] < vy + self.viewport {
+                            self.item(&mut b, cell, i)?
+                        }
+                    }
+                } else {
+                    self.item(&mut b, a, item)?
+                }
+            }
+            b.restore()?;
+            for (a, item) in scene.fixed {
+                self.item(&mut b, a, item)?
+            }
+            if !self.menu.is_empty() {
+                self.hits.clear();
+                b.rect([0., 0., w, h], 0., 0x000000aa)?;
+                let y = h - 54. - self.menu.len() as f64 * 53.;
+                b.rect([12., y - 10., w - 24., h - y - 2.], 26., 0x25252aff)?;
+                for (i, (s, a)) in self.menu.iter().enumerate() {
+                    let frame = [24., y + i as f64 * 53., w - 48., 50.];
+                    b.text(frame, s, 17., true, WHITE, true)?;
+                    self.hits.push((frame, Target::Cmd(a.clone())))
+                }
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = e.exception_describe();
+            clear(e)
+        }
+        e.call_method(
+            &surface,
+            "unlockCanvasAndPost",
+            "(Landroid/graphics/Canvas;)V",
+            &[O(&canvas)],
+        )?;
+        result
+    }
+    fn item(&mut self, b: &mut Brush, a: Frame, item: Item) -> Result<()> {
+        let [x, y, w, h] = a;
+        let pos = self.app.db.queue.position;
+        let duration = self.app.observed_duration();
+        let ratio = music::playback::fraction(pos, duration);
+        let id = self.app.db.queue.current().unwrap_or("").to_string();
+        use Item::*;
+        match item {
+            Panel(c, r, border) => {
+                b.rect(a, r, c)?;
+                if border != 0 {
+                    b.outline(a, r, border, 0.8)?
+                }
+            }
+            Wordmark(dot) => {
+                b.text(a, "Nıghtwell", 24., true, WHITE, false)?;
+                b.rect(
+                    [x + 19.2, y + 5., 4.7, 4.7],
+                    2.35,
+                    match dot {
+                        ui::ConnectionDot::Online => 0x58dc8eff,
+                        ui::ConnectionDot::Limited => 0xffb446ff,
+                        _ => SOFT,
+                    },
+                )?
+            }
+            Avatar | Logo => {
+                let r = if matches!(item, Logo) { 12. } else { w / 2. };
+                b.rect(a, r, 0x050507ff)?;
+                b.outline(a, r, 0xffffff3b, 0.7)?;
+                b.text(a, "N", w * 0.56, true, WHITE, true)?
+            }
+            FavoriteHeart => b.text(
+                [x - w * 0.14, y - h * 0.14, w * 1.28, h * 1.28],
+                "♥",
+                w * 1.02,
+                true,
+                0xc588ffff,
+                true,
+            )?,
+            Symbol(name, sz, c) => b.icon(a, name, sz, c)?,
+            SectionIcon(_, name, sz) => b.icon(a, name, sz, WHITE)?,
+            Text(s, size, weight, c, center) => b.text(a, &s, size, weight >= 0.25, c, center)?,
+            Value(s, size, c) => b.text(a, &s, size, false, c, true)?,
+            LibraryIcon(c) => b.icon(a, "library", 21., c)?,
+            MiniBackdropBlur => b.rect(a, h / 2., 0x141418bf)?,
+            DockShade { blend } => b.rect(
+                [x, y + blend, w, h - blend],
+                0.,
+                if self.app.page == Page::Home {
+                    0x10101425
+                } else {
+                    0x111114f5
+                },
+            )?,
+            MiniPlayerOutline => {
+                b.outline(a, h / 2., 0xffffff50, 0.9)?;
+                if !id.is_empty() {
+                    let side = if h < 60. { 34. } else { 42. };
+                    self.cover(
+                        b,
+                        [x + 14., y + (h - side) / 2., side, side],
+                        &id,
+                        side * 0.28,
+                    )?;
+                    let (title, artist) = ui::track_names(&self.app.db, &id);
+                    b.text(
+                        [x + side + 22., y + h / 2. - 20., w - side - 138., 20.],
+                        &title,
+                        14.,
+                        true,
+                        WHITE,
+                        false,
+                    )?;
+                    b.text(
+                        [x + side + 22., y + h / 2. + 2., w - side - 138., 18.],
+                        &artist,
+                        12.,
+                        false,
+                        SOFT,
+                        false,
+                    )?;
+                }
+            }
+            Ring | Spinner => {
+                b.outline(a, w / 2., DIM, 2.)?;
+                b.style(true, 2.)?;
+                b.tint(WHITE)?;
+                let spin = matches!(item, Spinner) || self.app.loading;
+                let turn = if spin {
+                    (crate::random() % 360) as f64
+                } else {
+                    -90.
+                };
+                b.e.call_method(
+                    b.canvas,
+                    "drawArc",
+                    "(FFFFFFZLandroid/graphics/Paint;)V",
+                    &[
+                        f(x),
+                        f(y),
+                        f(x + w),
+                        f(y + h),
+                        f(turn),
+                        f(if spin { 95. } else { ratio * 360. }),
+                        Z(0),
+                        O(&b.p),
+                    ],
+                )?;
+                b.style(false, 1.)?
+            }
+            TrackOutline(_) => b.outline(a, 16., 0xffffff52, 1.)?,
+            ScrollTitle(s) => {
+                if self.app.scroll
+                    > if matches!(self.app.page, Page::Artist(_)) {
+                        80.
+                    } else {
+                        12.
+                    }
+                {
+                    b.text(a, &s, 20., true, WHITE, true)?
+                }
+            }
+            Cover(key, r) => self.cover(b, a, &key, r)?,
+            Portrait(name) => {
+                b.rect(a, w / 2., 0x30374eff)?;
+                b.text(
+                    a,
+                    &name.chars().take(1).collect::<String>(),
+                    w * 0.4,
+                    true,
+                    WHITE,
+                    true,
+                )?
+            }
+            Tap(action, _) => self.hits.push((a, Target::Cmd(action))),
+            Input(_, _, _) | TextArea(..) => {
+                let (label, value, secret) = match item {
+                    Input(l, s, b) => (l, s, b),
+                    TextArea(s, _) => ("Сообщение", s, false),
+                    _ => unreachable!(),
+                };
+                let i = self
+                    .hits
+                    .iter()
+                    .filter(|(_, t)| matches!(t, Target::Edit(..)))
+                    .count();
+                if self.app.fields.len() <= i {
+                    self.app.fields.push(value)
+                }
+                let s = self.app.input(i);
+                let shown = if s.is_empty() {
+                    label.into()
+                } else if secret {
+                    "•".repeat(s.chars().count().min(22))
+                } else {
+                    s.clone()
+                };
+                b.text(
+                    a,
+                    &shown,
+                    16.,
+                    false,
+                    if s.is_empty() { SOFT } else { WHITE },
+                    false,
+                )?;
+                self.hits.push((a, Target::Edit(i, label.into(), secret)))
+            }
+            Time(end) => b.text(
+                a,
+                &if end {
+                    format!("−{}", music::playback::clock((duration - pos).max(0.)))
+                } else {
+                    music::playback::clock(pos)
+                },
+                12.,
+                false,
+                SOFT,
+                end,
+            )?,
+            Timeline => {
+                b.slider(a, ratio)?;
+                self.hits.push((a, Target::Seek))
+            }
+            Adjust(key) => {
+                let (min, max) = key.range();
+                b.slider(
+                    a,
+                    ((key.read(&self.app.db.settings) - min) / (max - min)) as f64,
+                )?;
+                self.hits.push((a, Target::Slider(key)))
+            }
+            Parameter(key) => {
+                let ed = &self.app.db.session.editor;
+                let (min, max, _) = ed.range(key);
+                b.text([x, y, w, 21.], key.title(), 14., false, SOFT, false)?;
+                b.slider(
+                    [x, y + 19., w, h - 19.],
+                    (ed.value(key) - min) / (max - min).max(0.01),
+                )?;
+                self.hits.push((a, Target::Param(key)))
+            }
+            Route => b.text(
+                a,
+                self.app
+                    .live
+                    .remote()
+                    .map(|d| d.label(None))
+                    .as_deref()
+                    .unwrap_or("Android"),
+                14.,
+                true,
+                WHITE,
+                true,
+            )?,
+            SleepClock => b.text(
+                a,
+                &music::playback::clock(self.app.sleep.saturating_sub(now()) as f64),
+                18.,
+                true,
+                WHITE,
+                true,
+            )?,
+            InlineLyric(_) | LiveLine | LyricLine(_) => {
+                if let Some(l) = self.app.db.lyrics.get(&id) {
+                    let n = if let LyricLine(i) = item { i } else { 0 };
+                    if let Some(line) = l
+                        .active(pos)
+                        .and_then(|i| i.checked_add_signed(n))
+                        .and_then(|i| l.timed().get(i))
+                    {
+                        b.text(
+                            a,
+                            &line.text,
+                            if self.app.page == Page::Karaoke {
+                                23.
+                            } else {
+                                16.
+                            },
+                            true,
+                            if n == 0 { WHITE } else { SOFT },
+                            true,
+                        )?
+                    }
+                }
+            }
+            HomeFilters(filter) => {
+                if y <= 42. + 62. {
+                    b.rect(a, 0., 0x10111afb)?
+                }
+                for (i, (k, name)) in [
+                    (HomeFilter::All, "Всё"),
+                    (HomeFilter::Playlists, "Плейлисты"),
+                    (HomeFilter::Tracks, "Треки"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let frame = [
+                        x + 16. + [0., 65., 171.][i],
+                        y + 9.,
+                        [58., 99., 74.][i],
+                        35.,
+                    ];
+                    b.rect(
+                        frame,
+                        17.5,
+                        if k == filter { 0xffffff26 } else { 0xffffff08 },
+                    )?;
+                    b.text(
+                        frame,
+                        name,
+                        14.,
+                        k == filter,
+                        if k == filter { WHITE } else { SOFT },
+                        true,
+                    )?;
+                    self.hits
+                        .push((frame, Target::Cmd(Action::HomeFilterChoice(k))))
+                }
+            }
+            HomeShelf(row) => {
+                let side = h - 52.;
+                let max = (row.cards.len() as f64 * (side + 14.) + 24. - w).max(0.);
+                let offset = self
+                    .app
+                    .db
+                    .session
+                    .home_offsets
+                    .get(&row.section)
+                    .copied()
+                    .unwrap_or_default()
+                    .min(max);
+                self.hits.push((a, Target::Shelf(row.section, max)));
+                for (i, card) in row.cards.iter().enumerate() {
+                    let left = x + 18. + i as f64 * (side + 14.) - offset;
+                    if left + side < x || left > x + w {
+                        continue;
+                    }
+                    self.cover(
+                        b,
+                        [left, y, side, side],
+                        card.cover.as_deref().unwrap_or(""),
+                        17.,
+                    )?;
+                    let (tx, ty, tw) = if row.featured() {
+                        (left + side + 12., y + 14., w - side - 54.)
+                    } else {
+                        (left, y + side + 3., side)
+                    };
+                    b.text([tx, ty, tw, 23.], &card.title, 15., true, WHITE, false)?;
+                    b.text(
+                        [tx, ty + 24., tw, 19.],
+                        &card.subtitle,
+                        13.,
+                        false,
+                        SOFT,
+                        false,
+                    )?;
+                    self.hits.push((
+                        [left, y, if row.featured() { w - 34. } else { side }, h],
+                        Target::Cmd(card.action.clone()),
+                    ))
+                }
+            }
+            Story(card) => {
+                b.rect(a, 24., 0x212232ff)?;
+                b.text(
+                    [x + 12., y + h * 0.29, w - 24., 45.],
+                    card.title,
+                    20.,
+                    true,
+                    SOFT,
+                    true,
+                )?;
+                b.text(
+                    [x + 12., y + h * 0.48, w - 24., 70.],
+                    &card.value,
+                    26.,
+                    true,
+                    card.tint,
+                    true,
+                )?
+            }
+            ThemeArt(t, selected) => {
+                b.rect(a, 18., t.accent() & 0xffffff56)?;
+                if selected {
+                    b.outline(a, 18., WHITE, 2.)?
+                }
+            }
+            Deck => self.cover(b, a, &id, 20.)?,
+            Fragment | Rows(_) => (),
+        }
+        Ok(())
+    }
+}
