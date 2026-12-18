@@ -31,10 +31,10 @@ jobs:
           adb shell am start -W -n "$app/.MainActivity"
           sleep 3
           adb exec-out screencap -p > screens/first-run.png
-          for screen in Главная Поиск Медиатека Избранное Плейлисты playlist-tracks player player-lyrics queue wave-settings menu profile history identity settings settings-customization settings-playback premium-sound themes transfer auth artist-profile; do
+          for screen in auth transfer artist-profile themes; do
             adb shell am force-stop "$app"
             adb shell am start -W -n "$app/.MainActivity" --ez nativeSmoke true --es screen "$screen"
-            sleep 2.5
+            sleep 3
             adb exec-out screencap -p > "screens/$screen.png"
           done
           SCRIPT
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Android-56-screens
+          name: Android-56-extra
           path: screens/*.png
           retention-days: 7
           if-no-files-found: error
