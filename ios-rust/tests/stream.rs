@@ -224,3 +224,27 @@ fn diagnostics_keep_only_codes_and_the_last_error_per_route() {
     assert!(s.contains("HTTP 503") && s.contains("AVFoundationErrorDomain -11800"));
     assert!(!s.contains("secret") && !s.contains("401"));
 }
+
+#[test]
+fn timeline_shows_the_loaded_endpoint_and_contiguous_seconds() {
+    let end = 35. + ahead(35., 30., 17.5);
+    let status = BufferDisplay::new(35., 100., end, false);
+    assert_eq!(status.fraction, 0.475);
+    assert_eq!(status.caption(), "Буфер · 12.5 с");
+    assert_eq!(BufferDisplay::new(97., 100., 110., false).seconds, 3.);
+    assert_eq!(BufferDisplay::new(70., 100., end, false).caption(), "");
+    assert_eq!(ahead(35., 60., 20.), 0.);
+}
+
+#[test]
+fn startup_and_unknown_duration_never_display_made_up_progress() {
+    for end in [0., f64::NAN, f64::INFINITY] {
+        let preparing = BufferDisplay::new(12., 120., end, true);
+        assert_eq!(preparing.fraction, 0.);
+        assert_eq!(preparing.caption(), "Загрузка…");
+    }
+    let unknown = BufferDisplay::new(12., 0., 17., true);
+    assert_eq!(unknown.fraction, 0.);
+    assert_eq!(unknown.seconds, 5.);
+    assert_eq!(BufferDisplay::default().caption(), "");
+}

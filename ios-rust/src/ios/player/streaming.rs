@@ -7,7 +7,8 @@ use objc2_foundation::NSValue;
 pub(super) struct Transport {
     pub(super) route: Option<Route>,
     watch: Monitor,
-    loading: Option<f64>,
+    loading: bool,
+    pub(super) buffered_until: f64,
     diagnostics: stream::Diagnostics,
     pub(super) next: Option<Prepared>,
     last_sample: Option<Instant>,
@@ -82,8 +83,19 @@ impl Player {
         } else if self.stream.retrying {
             Some(0.)
         } else {
-            self.stream.loading
+            self.stream.loading.then_some(self.stream.buffered_until)
         }
+    }
+    pub(crate) fn buffer_display(&self, pos: f64, duration: f64) -> stream::BufferDisplay {
+        if self.engine.is_some() || self.stream.route.is_none() {
+            return Default::default();
+        }
+        let until = if self.stream.retrying {
+            0.
+        } else {
+            self.stream.buffered_until
+        };
+        stream::BufferDisplay::new(pos, duration, until, self.loading_buffer().is_some())
     }
     pub(crate) fn playback_note(&self) -> &'static str {
         self.stream.note
@@ -120,7 +132,8 @@ impl App {
         s.buffer = key.buffer;
         s.last_sample = None;
         s.watch = Monitor::default();
-        s.loading = Some(0.);
+        s.loading = true;
+        s.buffered_until = 0.;
         if let Some(prepared) = s
             .next
             .take()
@@ -232,9 +245,15 @@ impl App {
             self.pending_draw |= self.page == Page::Playback;
         }
     }
+    pub(super) unsafe fn sample_buffer(&mut self, item: Obj) -> f64 {
+        let pos = self.db.queue.position;
+        let ahead = buffered(item, pos);
+        self.player.stream.buffered_until = if ahead > 0. { pos + ahead } else { 0. };
+        ahead
+    }
     pub(super) unsafe fn poll_stream(&mut self, item: Obj, advancing: bool) -> bool {
         let now = Instant::now();
-        let ahead = buffered(item, self.db.queue.position);
+        let ahead = self.sample_buffer(item);
         let state = self.player.stream.watch.poll(now, advancing, ahead);
         if state == State::Timeout {
             if let Some(route) = self.player.stream.route {
@@ -250,9 +269,9 @@ impl App {
         // playback starts, unless the monitor confirms an actual stall.
         let stream = &mut self.player.stream;
         stream.loading = match state {
-            State::Playing => None,
-            State::Loading if stream.loading.is_none() => None,
-            _ => Some(ahead),
+            State::Playing => false,
+            State::Loading => stream.loading,
+            _ => true,
         };
         if !advancing {
             self.update_mini_progress(self.db.queue.position, self.duration());

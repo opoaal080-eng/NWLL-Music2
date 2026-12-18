@@ -321,7 +321,8 @@ impl Draw<'_> {
             let height = if compact { 64. } else { 68. };
             let f = [x, self.y + (height - size) / 2., size, size];
             self.panel(f, 12., 0xffffff0c, 0);
-            self.symbol(f, icon, if w < 360. { 20. } else { 24. }, 0xffffffe6);
+            let points = if w < 360. { 20. } else { 24. };
+            self.node(f, Item::SectionIcon(page.clone(), icon, points));
             let tx = x + size + 8.;
             let tw = cell - size - 8.;
             let th = if i == 3 || (i == 2 && w < 375.) {

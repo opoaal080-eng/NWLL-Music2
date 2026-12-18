@@ -5,6 +5,7 @@ use Action::*;
 impl App {
     pub(super) fn ids(&self) -> &[String] {
         match &self.page {
+            Page::Mix(mix) => &mix.ids,
             Page::Selection(id) => self
                 .db
                 .daily
@@ -120,6 +121,8 @@ impl App {
         }
     }
     pub(super) unsafe fn lookup(&mut self, query: String) {
+        self.rank_request = None;
+        self.results.clear();
         self.query = query;
         self.offset = 0;
         self.positions.retain(|(page, _), _| *page != Page::Search);
@@ -129,7 +132,6 @@ impl App {
             .retain(|(_, req, _)| !matches!(req.job, Job::Provider { .. }));
         self.plan = crate::search::Plan::new(&self.query);
         if crate::search::blank(&self.query) {
-            self.results.clear();
             return;
         }
         self.search(&[]);
@@ -155,6 +157,8 @@ impl App {
     }
     pub(super) unsafe fn act(&mut self, action: Action) {
         self.notice.clear();
+        // Page history, sheet state and scroll offsets are session-only.
+        let navigation = matches!(action, Go(_) | Back | HomeFilterChoice(_));
         let actions = &mut self.db.session.browse.actions;
         if let Some(t) = &actions.transfer {
             if matches!(&action,Change(list,..)|ConfirmDelete(list) if t.step.dest()==Some(list.as_str()))
@@ -206,6 +210,7 @@ impl App {
         if matches!(
             action,
             Toggle
+                | PlayShelf(..)
                 | Play(_)
                 | Prev
                 | Next
@@ -650,6 +655,10 @@ impl App {
                 }
             }
             Go(mut page) => {
+                if page == Page::Home && self.page == Page::Home {
+                    self.visible = None;
+                    self.positions.remove(&(Page::Home, 0));
+                }
                 if matches!(page, Page::Home | Page::Search) {
                     self.remember_library();
                 }
@@ -958,6 +967,24 @@ impl App {
                     self.act(Go(Page::List(list)))
                 }
             }
+            HomeFilterChoice(filter) => {
+                if self.db.session.home_filter != filter {
+                    self.db.session.home_filter = filter;
+                    if let Some((Page::Home, _, scroll)) = &self.visible {
+                        let bounds: NSRect = msg_send![*scroll, bounds];
+                        let _: () =
+                            msg_send![*scroll,setContentOffset:NSPoint::new(0.,bounds.size.height)];
+                    }
+                }
+            }
+            PlayShelf(mix, i) => {
+                if i >= mix.ids.len() {
+                    return;
+                }
+                self.report(true);
+                self.db.queue.start_from(&mix.ids, i, false, &mix.name);
+                self.start();
+            }
             Play(i) => {
                 if self.db.session.browse.shown.get(i).is_none() {
                     return;
@@ -1085,7 +1112,7 @@ impl App {
                 self.notice = "Трек скрыт из подборок".into()
             }
         }
-        self.dirty = true;
+        self.dirty |= !navigation;
     }
 }
 impl App {

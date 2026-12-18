@@ -60,6 +60,8 @@ fn build_styled(
                 artist: "Агата Кристи".into(),
                 title: if i == 0 {
                     "Агата Кристи — Как на войне.mp3".into()
+                } else if page == Page::Home {
+                    format!("Очень длинное название песни {i}")
                 } else {
                     "Очень длинное название песни".into()
                 },
@@ -269,9 +271,7 @@ fn screens_fit_and_controls_are_distinct() {
                     .find(|(_, i)| matches!(i, Item::Tap(Action::Go(Page::Full), _)))
                     .unwrap()
                     .0;
-                let mid = capsule[1] + capsule[3] / 2.;
-                assert_eq!(frame, [0., mid, w, h - mid], "{page:?}");
-                assert_eq!(blend, capsule[3] / 2., "{page:?}");
+                assert_dock_bounds(&page, frame, blend, capsule, w, h);
             }
             if page.is_player() {
                 assert_eq!(screen.height, screen.viewport[3]);
@@ -962,6 +962,67 @@ fn favorites_reveal_uses_the_library_heart_after_scrolling() {
 }
 
 #[test]
+fn library_sections_reveal_only_from_their_own_tile() {
+    use LibraryTransition::*;
+    use Page::*;
+
+    let scene = build(Library, 393., 852., 63., 34.);
+    for (page, symbol) in [
+        (Lists, "music.note.list"),
+        (Downloads, "arrow.down.to.line"),
+        (Daily, "sparkles"),
+        (Smart, "waveform.path"),
+        (History, "clock.arrow.circlepath"),
+        (Artists, "person.2"),
+    ] {
+        assert_eq!(Library.library_transition(&page), RevealSection);
+        assert!(scene.content.iter().any(|(_, item)| {
+            matches!(item, Item::SectionIcon(target, icon, _) if *target == page && *icon == symbol)
+        }));
+        assert_eq!(page.library_transition(&Library), Standard);
+        for from in [&page, &Home, &Full, &Identity, &Search, &Services, &Menu] {
+            assert_ne!(from.library_transition(&page), RevealSection);
+        }
+    }
+    assert_eq!(Library.library_transition(&List("1".into())), Standard);
+    assert_eq!(Library.library_transition(&Artist("A".into())), Standard);
+}
+
+#[test]
+fn scrolled_section_icons_cover_every_corner_after_expansion() {
+    for (width, height) in [(320., 568.), (393., 852.), (852., 393.), (1024., 1366.)] {
+        let scene = build(Page::Library, width, height, 47., 34.);
+        let [left, top, _, viewport_height] = scene.viewport;
+        let mut count = 0;
+        for (frame, item) in &scene.content {
+            let Item::SectionIcon(page, _, _) = item else {
+                continue;
+            };
+            count += 1;
+            let [x, y, w, h] = *frame;
+            assert!(scene.content.iter().any(|([l, t, tw, th], item)| {
+                matches!(item, Item::Tap(Action::Go(target), _) if target == page)
+                    && x >= *l
+                    && y >= *t
+                    && x + w <= l + tw
+                    && y + h <= t + th
+            }));
+            for offset in [0., (scene.height - viewport_height).max(0.), y - 2.] {
+                let x = left + x;
+                let y = top + y - offset;
+                let scale = section_reveal_scale([x, y, w, h], width, height);
+                assert!(scale.is_finite() && scale > 1.);
+                for (px, py) in [(0., 0.), (width, 0.), (0., height), (width, height)] {
+                    let distance = (px - x - w / 2.).hypot(py - y - h / 2.);
+                    assert!(distance < 0.5 * w.min(h) * scale);
+                }
+            }
+        }
+        assert_eq!(count, 6);
+    }
+}
+
+#[test]
 fn services_are_dismissed_before_opening_a_destination() {
     use Page::*;
     let menu = build(Services, 393., 852., 63., 34.);
@@ -1378,9 +1439,20 @@ fn output_label_stays_between_the_player_buttons() {
     }
 }
 
+fn assert_dock_bounds(page: &Page, frame: Frame, blend: f64, player: Frame, w: f64, h: f64) {
+    let edge = if *page == Page::Home {
+        assert_eq!(blend, 0.);
+        player[1] + player[3]
+    } else {
+        assert_eq!(blend, player[3] / 2.);
+        player[1] + player[3] / 2.
+    };
+    assert_eq!(frame, [0., edge, w, h - edge], "{page:?}");
+}
+
 fn dock_layer(screen: &Scene) -> Option<(Frame, f64)> {
     let mut layers = screen.fixed.iter().filter_map(|(frame, item)| match item {
-        Item::DockShade { blend, .. } => Some((*frame, *blend)),
+        Item::DockShade { blend } => Some((*frame, *blend)),
         _ => None,
     });
     let first = layers.next();
@@ -1419,7 +1491,7 @@ fn dock_tint_stays_neutral_and_translucent() {
 }
 
 #[test]
-fn dock_fades_from_the_mini_player_midpoint_to_the_bottom_edge() {
+fn dock_fades_below_home_player_and_from_midpoint_over_lists() {
     for (w, h, top, bottom) in [
         (320., 568., 20., 0.),
         (393., 852., 63., 34.),
@@ -1433,9 +1505,8 @@ fn dock_fades_from_the_mini_player_midpoint_to_the_bottom_edge() {
                 .find(|(_, i)| matches!(i, Item::Tap(Action::Go(Page::Full), _)))
                 .unwrap()
                 .0;
-            let center = player[1] + player[3] / 2.;
-            let (shade, _) = dock_layer(&p).unwrap();
-            assert_eq!(shade, [0., center, w, h - center]);
+            let (shade, blend) = dock_layer(&p).unwrap();
+            assert_dock_bounds(&page, shade, blend, player, w, h);
             let end = p.viewport[1] + p.viewport[3];
             assert_eq!(
                 end,
@@ -1530,15 +1601,24 @@ fn library_tab_uses_the_same_three_books_and_full_hit_area_on_every_tab() {
 }
 
 #[test]
-fn same_capsule_fade_everywhere_with_cover_colors_only_under_home_tabs() {
+fn home_player_has_no_tint_or_blur_and_lists_keep_their_neutral_fade() {
     for theme in [Theme::Standard, Theme::Vice, Theme::Winter, Theme::Terminal] {
         let view = |page| build_styled(page, 393., 852., 63., 34., theme, true);
         let home = view(Page::Home);
-        let (home_frame, home_blend) = dock_layer(&home).unwrap();
-        assert_eq!(home_blend, 34.);
-        assert!(home.fixed.iter().any(|(_, item)| {
-            matches!(item, Item::DockShade { colored_tabs: true, .. })
-        }));
+        let player = home
+            .fixed
+            .iter()
+            .find(|(_, item)| matches!(item, Item::MiniPlayerOutline))
+            .unwrap()
+            .0;
+        let (shade, blend) = dock_layer(&home).unwrap();
+        assert_eq!(blend, 0.);
+        assert!(!intersects(shade, player));
+        assert_eq!(shade[1], player[1] + player[3]);
+        assert!(!home
+            .fixed
+            .iter()
+            .any(|(_, item)| matches!(item, Item::MiniBackdropBlur)));
         assert_eq!(home.background.as_deref(), Some("0"));
         let menu = view(Page::Track("1".into()));
         assert_eq!(menu.background.as_deref(), Some("1"));
@@ -1552,10 +1632,11 @@ fn same_capsule_fade_everywhere_with_cover_colors_only_under_home_tabs() {
             view(Page::Artist("A".into())),
             view(Page::Downloads),
         ] {
-            assert_eq!(dock_layer(&page), Some((home_frame, home_blend)), "{theme:?}");
-            assert!(page.fixed.iter().any(|(_, item)| {
-                matches!(item, Item::DockShade { colored_tabs: false, .. })
-            }));
+            assert_eq!(
+                dock_layer(&page),
+                Some(([0., 737., 393., 115.], 34.)),
+                "{theme:?}"
+            );
         }
     }
 }
@@ -1707,9 +1788,7 @@ fn old_menu_preference_keeps_tabs_under_the_empty_player_and_the_same_fade_bound
                 ));
             }
             let (frame, blend) = dock_layer(&view).unwrap();
-            let middle = player[1] + player[3] / 2.;
-            assert_eq!(frame, [0., middle, w, h - middle]);
-            assert_eq!(blend, player[3] / 2.);
+            assert_dock_bounds(&page, frame, blend, player, w, h);
         }
     }
 }
@@ -1850,7 +1929,7 @@ fn favorites_match_swift_header_and_track_spacing() {
 }
 
 #[test]
-fn transparent_player_keeps_the_blur_behind_the_dock_in_every_theme() {
+fn player_blurs_scrolling_content_but_never_the_home_background() {
     for theme in [Theme::Standard, Theme::Vice, Theme::Winter, Theme::Terminal] {
         for page in [
             Page::Home,
@@ -1878,13 +1957,14 @@ fn transparent_player_keeps_the_blur_behind_the_dock_in_every_theme() {
                         matches!(i, Item::MiniBackdropBlur).then_some((idx, *f))
                     })
                     .collect();
-                if theme == Theme::Terminal {
+                if page == Page::Home || theme == Theme::Terminal {
                     assert!(backdrop.is_empty());
                 } else {
                     assert_eq!(backdrop, [(dock - 1, player)]);
                 }
                 assert!(dock < rim);
-                assert_eq!(items[dock].0[1], player[1] + player[3] / 2.);
+                let (frame, blend) = dock_layer(&s).unwrap();
+                assert_dock_bounds(&page, frame, blend, player, w, h);
                 assert!(!items.iter().any(|(f, i)| intersects(*f, player)
                     && matches!(i,Item::Panel(color,..) if color & 255 != 0)));
             }
@@ -1942,5 +2022,71 @@ fn favorites_use_full_width_artwork_in_both_swift_header_sizes() {
                 .0[0];
             assert!(name_x - x - w >= 16.);
         }
+    }
+}
+
+#[test]
+fn profile_reveals_from_the_header_avatar_only() {
+    use LibraryTransition::*;
+    use Page::*;
+    for page in [Home, Search] {
+        assert_eq!(page.library_transition(&Account), RevealProfile);
+        let scene = build(page, 393., 852., 63., 34.);
+        let avatar = scene
+            .fixed
+            .iter()
+            .find(|(_, item)| matches!(item, Item::Avatar))
+            .unwrap()
+            .0;
+        assert!(scene
+            .fixed
+            .iter()
+            .any(|(f, item)| *f == avatar && matches!(item, Item::Tap(Action::Go(Account), _))));
+        let [x, y, w, h] = avatar;
+        assert_eq!(w, h);
+        let radius = section_reveal_scale(avatar, 393., 852.) * w / 2.;
+        assert!(radius > (x + w / 2.).hypot(852. - y - h / 2.));
+    }
+    for source in [Account, Devices, Widgets, Identity, Subscription, Library] {
+        assert_eq!(source.library_transition(&Account), Standard);
+    }
+}
+
+#[test]
+fn home_shelves_start_after_rhythm_and_open_real_collections() {
+    for (w, h, top, bottom) in [
+        (320., 568., 24., 16.),
+        (393., 852., 63., 34.),
+        (844., 390., 4., 21.),
+    ] {
+        let home = build(Page::Home, w, h, top, bottom);
+        let boundary = home.viewport[3];
+        assert!(home.height >= 2. * boundary);
+        assert!(home
+            .content
+            .iter()
+            .any(|(f, i)| f[1] == boundary && matches!(i, Item::HomeFilters(HomeFilter::All))));
+        let mut destinations = vec![];
+        let mut last = boundary + 58.;
+        for (frame, item) in home.content {
+            if let Item::HomeShelf(row) = item {
+                assert!(frame[1] >= last);
+                last = frame[1] + frame[3];
+                assert!(last <= home.height);
+                assert!(!row.cards.is_empty());
+                for card in row.cards {
+                    if let Action::Go(p) = card.action {
+                        assert!(p.collection());
+                        destinations.push(p);
+                    }
+                }
+            }
+        }
+        assert!(destinations.contains(&Page::Likes));
+        assert!(destinations.contains(&Page::List("0".into())));
+        assert!(destinations.contains(&Page::Selection("d".into())));
+        assert!(destinations
+            .iter()
+            .any(|p| matches!(p,Page::Mix(m) if m.ids.len()==45)));
     }
 }

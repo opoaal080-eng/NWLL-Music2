@@ -62,7 +62,6 @@ pub(super) unsafe fn reveal_likes(new: Owned, old: Owned, (parent, f): (Obj, Fra
     };
     let start = transform(1.);
     let end = transform(scale);
-    let _: () = msg_send![&*old,setUserInteractionEnabled:false];
     let view = Retained::as_ptr(&new) as Obj;
     let mask = heart_mask(view, [x, y, w, h]);
     let _: () = msg_send![&*mask,setTransform:start];
@@ -70,21 +69,74 @@ pub(super) unsafe fn reveal_likes(new: Owned, old: Owned, (parent, f): (Obj, Fra
     let tint = panel(view, [x, y, w, h], 0., 0, 0);
     surface::gradient(tint, [0., 0., w, h], &heart_palette(theme), true);
     let _: () = msg_send![tint,setTransform:start];
+    animate_reveal(new, old, tint, 1.0, move || {
+        let _: () = msg_send![&*mask,setTransform:end];
+        let _: () = msg_send![tint,setTransform:end];
+    });
+}
+
+pub(super) unsafe fn reveal_icon(new: Owned, old: Owned, icon: Obj, profile: bool) {
+    // Convert before moving the tapped symbol out of its scrolling tile.
+    let local: NSRect = msg_send![icon, bounds];
+    let anchor: NSRect = msg_send![icon,convertRect:local,toView:&*new];
+    let bounds: NSRect = msg_send![&*new, bounds];
+    let (w, h) = (anchor.size.width, anchor.size.height);
+    let frame = [anchor.origin.x, anchor.origin.y, w, h];
+    let scale = ui::section_reveal_scale(frame, bounds.size.width, bounds.size.height);
+    let zoom = |k| CGAffineTransform {
+        a: k,
+        d: k,
+        ..Default::default()
+    };
+
+    let mask: Owned = msg_send![class!(UIView), new];
+    let _: () = msg_send![&*mask,setFrame:anchor];
+    let host = Retained::as_ptr(&mask) as Obj;
+    let fill = if profile {
+        // The avatar is already a solid circle, including the default N.
+        style(host, w / 2., 0xffffffff, 0);
+        None
+    } else {
+        // Fill the gaps in the section symbol as it expands.
+        let f = [0., 0., w, h];
+        let stencil = add(host, msg_send![class!(UIImageView), new], f);
+        let image: Obj = msg_send![icon, image];
+        let _: () = msg_send![stencil,setImage:image];
+        let _: () = msg_send![stencil,setContentMode:4isize];
+        let _: () = msg_send![stencil,setTintColor:color(0xffffffff)];
+        let fill = panel(host, f, 12., 0xffffffff, 0);
+        let _: () = msg_send![fill,setTransform:zoom(0.001)];
+        Some(fill)
+    };
+    let _: () = msg_send![&*new,setMaskView:&*mask];
+
+    let _: () = msg_send![&*new,addSubview:icon];
+    let _: () = msg_send![icon,setFrame:anchor];
+    let duration = if profile { 1.0 } else { 0.6 };
+    animate_reveal(new, old, icon, duration, move || {
+        let _: () = msg_send![&*mask,setTransform:zoom(scale)];
+        let _: () = msg_send![icon,setTransform:zoom(scale)];
+        if let Some(fill) = fill {
+            let _: () = msg_send![fill,setTransform:zoom(1.)];
+        }
+    });
+}
+
+unsafe fn animate_reveal(
+    new: Owned,
+    old: Owned,
+    tint: Obj,
+    duration: f64,
+    expand: impl Fn() + 'static,
+) {
+    let _: () = msg_send![&*old,setUserInteractionEnabled:false];
     let _: () = msg_send![tint,setAlpha:0f64];
-    const REVEAL_DURATION: f64 = 1.0;
-    animation(layer(tint), "opacity", 1., 0., REVEAL_DURATION / 2., false);
-    animate(
-        REVEAL_DURATION,
-        move || {
-            let _: () = msg_send![&*mask,setTransform:end];
-            let _: () = msg_send![tint,setTransform:end];
-        },
-        move || {
-            let _: () = msg_send![&*new,setMaskView:null_mut::<AnyObject>()];
-            let _: () = msg_send![tint, removeFromSuperview];
-            let _: () = msg_send![&*old, removeFromSuperview];
-        },
-    );
+    animation(layer(tint), "opacity", 1., 0., duration / 2., false);
+    animate(duration, expand, move || {
+        let _: () = msg_send![&*new,setMaskView:null_mut::<AnyObject>()];
+        let _: () = msg_send![tint, removeFromSuperview];
+        let _: () = msg_send![&*old, removeFromSuperview];
+    });
 }
 
 /// UIKit handles drag, velocity, cancellation and settling. Only this narrow
@@ -166,6 +218,7 @@ pub(crate) extern "C" fn released(sender: &AnyObject, selector: Sel, v: Obj, dec
 }
 pub(crate) extern "C" fn settled(_: &AnyObject, _: Sel, v: Obj) {
     with_app(|a| unsafe {
+        home::finish_drag(a, v);
         if a.controls.carousel.view == v {
             a.controls.carousel.sync_mini();
             if a.commit_page() {
@@ -195,13 +248,19 @@ impl App {
         true
     }
     pub(crate) unsafe fn moving(&self) -> bool {
-        // Defer background redraws until the heart reveal has removed its mask.
-        self.page == Page::Likes
-            && self.scroll.as_deref().is_some_and(|view| {
-                let mask: Obj = msg_send![view, maskView];
-                !mask.is_null()
-            })
-            || self.controls.carousel.moving()
+        // A data refresh must not replace the masked screen mid-reveal.
+        self.scroll.as_deref().is_some_and(|view| {
+            let mask: Obj = msg_send![view, maskView];
+            !mask.is_null()
+        }) || self.visible.as_ref().is_some_and(|(page, _, view)| {
+            if page.is_player() {
+                return false;
+            }
+            let dragging: bool = msg_send![*view, isDragging];
+            let coasting: bool = msg_send![*view, isDecelerating];
+            dragging || coasting
+        }) || self.controls.carousel.moving()
+            || self.controls.home.moving()
             || self.controls.adjustments.iter().any(|&(_, v, _)| {
                 let tracking: bool = msg_send![v, isTracking];
                 tracking
@@ -357,7 +416,16 @@ impl App {
         if UIAccessibilityIsReduceMotionEnabled().as_bool() {
             return;
         }
-        let (kind, edge) = if let (Page::Stories(a), Page::Stories(b)) = (old, &self.page) {
+        // Vertical CATransition directions are flipped in UIKit. Follow
+        // the downward pull from the top, then dismiss back up.
+        let mut timing = None;
+        let (kind, edge) = if matches!((old, &self.page), (Page::Home, Page::Wave)) {
+            timing = Some((0.44, [0.20f32, 0.78, 0.25, 1.0]));
+            ("moveIn", "fromBottom")
+        } else if matches!((old, &self.page), (Page::Wave, Page::Home)) {
+            timing = Some((0.30, [0.38, 0.0, 0.75, 0.45]));
+            ("reveal", "fromTop")
+        } else if let (Page::Stories(a), Page::Stories(b)) = (old, &self.page) {
             ("push", if b > a { "fromRight" } else { "fromLeft" })
         } else if self.page.is_player() && old.is_player() {
             ("fade", "fromRight")
@@ -407,7 +475,19 @@ impl App {
         let effect: Obj = msg_send![class!(CATransition), animation];
         let _: () = msg_send![effect,setType:&*ns(kind)];
         let _: () = msg_send![effect,setSubtype:&*ns(edge)];
-        let _: () = msg_send![effect,setDuration:if kind=="fade"{0.18f64}else{0.26f64}];
+        let duration = if let Some((seconds, [x1, y1, x2, y2])) = timing {
+            // msg_send! needs named arguments, but this selector has three empty labels.
+            use objc2::runtime::MessageReceiver;
+            let curve: Obj = class!(CAMediaTimingFunction)
+                .send_message(sel!(functionWithControlPoints::::), (x1, y1, x2, y2));
+            let _: () = msg_send![effect,setTimingFunction:curve];
+            seconds
+        } else if kind == "fade" {
+            0.18
+        } else {
+            0.26
+        };
+        let _: () = msg_send![effect,setDuration:duration];
         let _: () = msg_send![layer(Retained::as_ptr(&self.root) as Obj),addAnimation:effect,forKey:&*ns("page")];
     }
 }

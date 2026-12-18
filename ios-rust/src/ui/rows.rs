@@ -14,13 +14,37 @@ impl Rows {
     pub fn height(self) -> f64 {
         self.end.saturating_sub(self.first).div_ceil(self.columns) as f64 * self.stride
     }
+    pub fn block_size(self) -> usize {
+        if self.columns == 2 {
+            4
+        } else {
+            3
+        }
+    }
     pub fn window(self, top: f64, height: f64) -> Range<usize> {
         let row = (top.max(0.) / self.stride).floor() as usize;
-        let batch = if self.columns == 2 { 3 } else { 8 };
+        let batch = self.block_size() / self.columns;
         let base = row / batch * batch;
         let count = (height.max(0.) / self.stride).ceil() as usize;
+        let end = base + (count.div_ceil(batch) + 2) * batch;
         (self.first + base.saturating_sub(batch) * self.columns).min(self.end)
-            ..(self.first + (base + count + batch * 2) * self.columns).min(self.end)
+            ..(self.first + end * self.columns).min(self.end)
+    }
+    pub fn blocks(self, indices: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+        let end = indices.end;
+        let step = self.block_size();
+        indices
+            .step_by(step)
+            .map(move |start| start..(start + step).min(end))
+    }
+    pub fn block_frame(self, frame: Frame, indices: &Range<usize>) -> Frame {
+        let y = frame[1] + ((indices.start - self.first) / self.columns) as f64 * self.stride;
+        [
+            frame[0],
+            y,
+            frame[2],
+            indices.len().div_ceil(self.columns) as f64 * self.stride,
+        ]
     }
     pub fn paint(self, model: &Model<'_>, frame: Frame, indices: Range<usize>) -> Nodes {
         let first = indices.start.max(self.first);

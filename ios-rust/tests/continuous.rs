@@ -194,3 +194,41 @@ fn service_inputs_are_validated_and_duplicate_recordings_resolve_stably() {
         .collect::<Vec<_>>();
     assert_eq!(ids, ["0", "1"]);
 }
+
+#[test]
+fn scrolling_reuses_overlapping_blocks_and_covers_the_last_partial_row() {
+    for (columns, stride, first) in [(1, 62., 0), (1, 75., 6), (2, 229.5, 0)] {
+        let rows = Rows {
+            first,
+            end: 2001,
+            columns,
+            stride,
+        };
+        let frame = [0., 123., 393., rows.height()];
+        let mut previous = Vec::new();
+        let mut created = 0;
+        for row in 0..(rows.end - first).div_ceil(columns) {
+            let top = row as f64 * stride;
+            let visible = rows.window(top, 680.);
+            let groups: Vec<_> = rows.blocks(visible.clone()).collect();
+            assert_eq!(
+                groups.iter().cloned().flatten().collect::<Vec<_>>(),
+                visible.collect::<Vec<_>>()
+            );
+            let mut last_y = None;
+            for group in &groups {
+                let [_, y, _, h] = rows.block_frame(frame, group);
+                if let Some(last) = last_y {
+                    assert_eq!(last, y);
+                }
+                last_y = Some(y + h);
+                if !previous.contains(group) {
+                    created += group.len();
+                }
+            }
+            assert!(last_y.unwrap() >= frame[1] + (top + 680.).min(rows.height()));
+            previous = groups;
+        }
+        assert_eq!(created, rows.end - first);
+    }
+}

@@ -353,3 +353,29 @@ fn mini_progress_switches_from_loading_to_playback() {
     assert_eq!(mini_progress(20., 100., Some(120.)), (1., false));
     assert_eq!(mini_progress(20., 100., None), (0.2, false));
 }
+
+#[test]
+fn prepared_tracks_preserve_playlist_metadata_and_artist_attribution() {
+    let source = json!({"tracks":[{"id":"a","artist":"Artist","title":"Song.mp3"}],
+        "playlist_order_version":52,"search_pending":true});
+    for job in [
+        Job::Tracks,
+        Job::Artist("Artist".into()),
+        Job::Search("song".into()),
+        Job::Playlist("p".into()),
+    ] {
+        let mut reply = source.clone();
+        let rows = job.take_tracks(&mut reply).unwrap();
+        assert_eq!(rows[0].metadata["_artist_attribution_version"], 4);
+        let mut a = Library::default();
+        let mut b = Library::default();
+        a.merge(rows);
+        b.merge(serde_json::from_value(source["tracks"].clone()).unwrap());
+        assert_eq!(a.tracks["a"].display(), b.tracks["a"].display());
+        assert_eq!(reply["playlist_order_version"], 52);
+        assert_eq!(reply["search_pending"], true);
+    }
+    let mut reply = source.clone();
+    assert!(Job::Daily.take_tracks(&mut reply).is_none());
+    assert_eq!(reply, source);
+}

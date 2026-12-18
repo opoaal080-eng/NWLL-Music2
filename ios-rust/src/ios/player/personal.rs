@@ -57,6 +57,7 @@ impl App {
         self.position_av();
     }
     unsafe fn position_av(&mut self) {
+        self.player.stream.buffered_until = 0.;
         self.player.reset_wait();
         self.player.stream.resume_at = (self.player.stream.route.is_some()
             && self.db.queue.position > 0.)

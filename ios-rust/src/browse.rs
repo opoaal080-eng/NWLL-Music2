@@ -281,10 +281,9 @@ fn project_inner(
     } else {
         ids.to_vec()
     };
-    out.retain(|id| !crate::offline::local(id) || db.downloads.contains(id));
-    if !online {
+    if !online || out.iter().any(|id| crate::offline::local(id)) {
         let offline: HashSet<_> = db.downloads.iter().collect();
-        out.retain(|id| offline.contains(id))
+        out.retain(|id| (online && !crate::offline::local(id)) || offline.contains(id))
     }
     if let Some(q) = state
         .query

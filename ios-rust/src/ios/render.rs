@@ -2,6 +2,9 @@
 //! retains its children until the next draw. Playback updates touch only the
 //! small controls and artwork slots, never the entire scroll hierarchy.
 use super::*;
+mod buffer;
+mod home;
+pub(super) use home::{begin_drag, end_drag};
 mod lighting;
 mod marks;
 pub(super) use lighting::Lighting;
@@ -26,7 +29,9 @@ extern "C" {}
 extern "C" {}
 #[derive(Default)]
 pub(super) struct Controls {
+    home: home::Feed,
     library_heart: Option<(Obj, Frame)>,
+    reveal_icons: Vec<(Page, Obj)>,
     library_sheet: Option<(Obj, Obj)>,
     profile_button: Obj,
     scroll_title: Obj,
@@ -45,6 +50,7 @@ pub(super) struct Controls {
     track: Option<String>,
     length: Obj,
     slider: Obj,
+    buffer_track: Option<buffer::BufferTrack>,
     ring: Obj,
     spinning: bool,
     lines: words::Lines,
@@ -248,8 +254,7 @@ pub(super) extern "C" fn hold(_: &AnyObject, _: Sel, g: Obj) {
             with_app(|a| {
                 if a.page == Page::Queue {
                     let v: Obj = msg_send![g, view];
-                    let tag: usize = msg_send![v, tag];
-                    if let Some(Action::Play(i)) = a.buttons.get(tag).cloned() {
+                    if let Some(Action::Play(i)) = a.button_action(v) {
                         if let Some(id) = a.db.queue.ids.get(i).cloned() {
                             a.act(Action::MoveNext(i, id));
                             a.draw()
@@ -335,7 +340,6 @@ pub(super) extern "C" fn swipe(_: &AnyObject, _: Sel, g: Obj) {
                     action
                 }
                 4 if a.controls.carousel.view == msg_send![g, view] => Action::Go(Page::Full),
-                4 => Action::Go(Page::Wave),
                 8 => Action::Back,
                 _ => return,
             };
@@ -695,6 +699,8 @@ impl App {
     unsafe fn paint(&mut self, parent: Obj, nodes: Nodes, scrolling: bool) {
         for (f, item) in nodes {
             match item {
+                Item::HomeFilters(filter) => self.home_filters(parent, f, filter),
+                Item::HomeShelf(row) => self.controls.home.pending.push((f, row)),
                 Item::Rows(layout) => self.controls.rows = Some(rows::Window::new(f, layout)),
                 Item::Wordmark(dot) => marks::wordmark(parent, f, dot, self.db.theme),
                 Item::TrackOutline(state) => marks::outline(parent, f, state, self.db.theme),
@@ -727,9 +733,7 @@ impl App {
                     let _: () = msg_send![v,setAlpha:0f64];
                     self.controls.scroll_title = v;
                 }
-                Item::DockShade { blend, colored_tabs } => {
-                    surface::dock_shade(parent, f, blend, colored_tabs)
-                }
+                Item::DockShade { blend } => surface::dock_shade(parent, f, blend),
                 Item::LibraryIcon(tint) => surface::library_icon(parent, f, tint),
                 Item::Value(value, size, c) => {
                     let v = label(parent, f, size, 0., c, 2);
@@ -899,6 +903,10 @@ impl App {
                         self.controls.library_heart = Some((parent, f));
                     }
                     heart_art(parent, f, self.db.theme)
+                }
+                Item::SectionIcon(page, name, size) => {
+                    let icon = symbol(parent, f, name, size, 0xffffffe6);
+                    self.controls.reveal_icons.push((page, icon));
                 }
                 Item::Symbol(icon, size, c) => {
                     let v = if !scrolling
@@ -1169,7 +1177,9 @@ impl App {
                     .unwrap();
                     let _: () = msg_send![v,addGestureRecognizer:&*tap];
                     let _: () = msg_send![v,setMinimumTrackTintColor:color(0xffffffff)];
-                    let _: () = msg_send![v,setMaximumTrackTintColor:color(0xffffff44)];
+                    let _: () = msg_send![v,setMaximumTrackTintColor:color(0)];
+                    self.controls.buffer_track =
+                        Some(buffer::BufferTrack::mount(parent, v, f, self.db.theme));
                     let _: () = msg_send![v,addTarget:self.delegate,action:sel!(seekSlider:),forControlEvents:4096usize];
                     let _: () = msg_send![v,addTarget:self.delegate,action:sel!(endSeek:),forControlEvents:64usize|128];
                     self.controls.slider = v;
@@ -1248,14 +1258,15 @@ impl App {
                 }
                 Item::Avatar => {
                     let tile = panel(parent, f, f[2] / 2., 0x000000ff, 0xffffff20);
+                    if matches!(self.page, Page::Home | Page::Search) {
+                        self.controls.reveal_icons.push((Page::Account, tile));
+                    }
                     let local = [0., 0., f[2], f[3]];
                     let v = label(tile, local, f[2] * 0.48, 0.62, 0xffffffff, 1);
                     let _: () = msg_send![v,setText:&*ns("N")];
                     if self.db.avatar.is_some() {
-                        let file = self.dir.join("avatar.art");
-                        let img: Obj = msg_send![class!(UIImage),imageWithContentsOfFile:&*ns(&file.to_string_lossy())];
                         let view = add(tile, msg_send![class!(UIImageView), new], local);
-                        let _: () = msg_send![view,setImage:img];
+                        self.art.bind_avatar(view);
                         let _: () = msg_send![view,setContentMode:2isize];
                     }
                 }
@@ -1353,6 +1364,9 @@ impl App {
     }
     pub(super) unsafe fn update_mini_progress(&mut self, pos: f64, duration: f64) {
         let c = &mut self.controls;
+        if let Some(track) = &mut c.buffer_track {
+            track.update(self.player.buffer_display(self.db.queue.position, duration));
+        }
         if c.ring.is_null() {
             return;
         }
@@ -1425,6 +1439,10 @@ impl App {
             self.db.session.identity.clock = calendar()
         }
         self.db.session.services.now = now();
+        if self.page == Page::Home {
+            self.db
+                .refresh_home(self.connected, self.db.session.services.now);
+        }
         self.db.session.browse.shown =
             crate::browse::project(&self.db, &self.page, self.ids(), self.connected, now());
         ui::scene(&self.scene_model(), w, h, top, bottom)
@@ -1477,6 +1495,7 @@ impl App {
         else {
             return;
         };
+        self.results_dirty = false;
         let tail = scene.content.split_off(i + 1);
         let y = scene.content[i].0[1];
         self.controls.rows = None;
@@ -1549,7 +1568,7 @@ impl App {
             };
             let _: () = msg_send![scroll,setContentOffset:NSPoint::new(0.,y)];
         }
-        if changed || editing && redraw {
+        if changed || self.results_dirty || editing && redraw {
             let mut scene = self.scene_at(size);
             // Keep the mounted input and the action at its trailing edge aligned
             // if a network status line appears during editing.
@@ -1610,6 +1629,10 @@ impl App {
             }
             self.positions.insert((page, index), p.y.max(0.));
         }
+        for &(name, row) in &self.controls.home.rows {
+            let point: NSPoint = msg_send![row, contentOffset];
+            self.db.session.home_offsets.insert(name, point.x);
+        }
         let mut scene = self.scene_at((w, h, top, bottom));
         let track = self.db.queue.current().map(str::to_string);
         let new_track = !changed && self.controls.track != track;
@@ -1618,6 +1641,11 @@ impl App {
             self.page == Page::Full && !changed && !new_track && self.controls.lines.visible;
         // The outgoing container owns these views until the swap below.
         let heart = self.controls.library_heart;
+        let source_icon = self
+            .controls
+            .reveal_icons
+            .iter()
+            .find_map(|(page, icon)| (*page == self.page).then_some(*icon));
         let sheet = self.controls.library_sheet;
         self.controls = Controls {
             track,
@@ -1687,14 +1715,17 @@ impl App {
             || self.page.collection() && self.db.session.browse.query.is_some()
         {
             self.paint_results(s, scene, (w, h, top, bottom))
+        } else if self.page == Page::Home {
+            self.paint_home(s, scene);
         } else {
             self.paint(s, scene.content, true);
             self.mount_rows();
         }
         self.update_scroll_title(s, false);
         if self.page == Page::Home {
-            let _: () = msg_send![s,setScrollEnabled:false];
-            gesture(s, self.delegate, 4)
+            let _: () = msg_send![s,setAlwaysBounceVertical:true];
+            let _: () = msg_send![s,setDirectionalLockEnabled:true];
+            self.home_scroll(s);
         } else if self.page == Page::Full {
             gesture(s, self.delegate, 4);
             gesture(s, self.delegate, 8);
@@ -1725,6 +1756,10 @@ impl App {
             }
             if let Some(source) = heart.filter(|_| animated && transition == RevealLikes) {
                 motion::reveal_likes(container, old, source, self.db.theme);
+            } else if let Some(icon) = source_icon
+                .filter(|_| animated && matches!(transition, RevealSection | RevealProfile))
+            {
+                motion::reveal_icon(container, old, icon, transition == RevealProfile);
             } else {
                 let _: () = msg_send![&*old, removeFromSuperview];
             }

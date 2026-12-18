@@ -12,16 +12,11 @@ pub(super) unsafe fn gradient(parent: Obj, f: Frame, palette: &[u32], diagonal: 
     let _: () = msg_send![l,setEndPoint:NSPoint::new(if diagonal{1.}else{0.},1.)];
     let _: () = msg_send![layer(parent),addSublayer:l];
 }
-pub(super) unsafe fn dock_shade(parent: Obj, frame: Frame, blend: f64, colored_tabs: bool) {
+pub(super) unsafe fn dock_shade(parent: Obj, frame: Frame, blend: f64) {
     let [_, _, w, h] = frame;
     let host = panel(parent, frame, 0., 0, 0);
-    gradient(host, [0., 0., w, blend], &ui::DOCK_BLEND, false);
-    if colored_tabs {
-        // Fade back to the cover colors before the center of the tab icons.
-        let mut fade = ui::DOCK_BLEND;
-        fade.reverse();
-        gradient(host, [0., blend, w, 23.], &fade, false);
-    } else {
+    if blend > 0. {
+        gradient(host, [0., 0., w, blend], &ui::DOCK_BLEND, false);
         panel(host, [0., blend, w, h - blend], 0., ui::DOCK_BASE, 0);
     }
     gradient(host, [0., 0., w, h], &ui::DOCK_GRADIENT, false)

@@ -84,6 +84,35 @@ pub enum Job {
     Replace(crate::replacement::Change),
     Report,
 }
+impl Job {
+    /// Extract only track-list replies. Other endpoints (e.g. transfers)
+    /// interpret their own "tracks" field and must keep the original JSON.
+    pub fn take_tracks(&self, value: &mut Value) -> Option<Vec<crate::library::Track>> {
+        use Job::*;
+        if !matches!(
+            self,
+            Tracks
+                | Artist(_)
+                | SmartTracks(_)
+                | Playlist(_)
+                | LoadList(_)
+                | CopySource(_)
+                | CopyVerify(_)
+                | Search(_)
+                | Provider { .. }
+                | Metadata(_)
+                | Wave(_)
+        ) {
+            return None;
+        }
+        let mut rows: Vec<crate::library::Track> =
+            serde_json::from_value(value.get_mut("tracks")?.take()).ok()?;
+        for track in &mut rows {
+            track.resolve_credit();
+        }
+        Some(rows)
+    }
+}
 pub struct Request {
     pub job: Job,
     pub path: String,

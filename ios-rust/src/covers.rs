@@ -145,3 +145,6 @@ fn deezer_cover(raw: &str) -> Option<String> {
     }
     cover_url(raw)
 }
+
+#[cfg(any(test, target_os = "ios"))]
+pub(crate) mod thumbnails;

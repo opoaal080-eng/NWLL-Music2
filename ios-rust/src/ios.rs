@@ -88,6 +88,9 @@ struct App {
     plan: crate::search::Plan,
     fast: Vec<String>,
     results: Vec<String>,
+    rank_request: Option<std::sync::Arc<()>>,
+    results_dirty: bool,
+    rank_queue: Owned,
     wave: Vec<String>,
     tx: Sender<Reply>,
     rx: Receiver<Reply>,
@@ -222,6 +225,14 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
     builder.add_method(
         sel!(swipe:),
         render::swipe as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
+        sel!(scrollViewWillBeginDragging:),
+        render::begin_drag as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
+        sel!(scrollViewWillEndDragging:withVelocity:targetContentOffset:),
+        render::end_drag as extern "C" fn(&'static AnyObject, Sel, Obj, NSPoint, *mut NSPoint),
     );
     builder.add_method(
         sel!(scrollViewDidScroll:),
@@ -364,9 +375,8 @@ extern "C" fn search_changed(_: &AnyObject, _: Sel, field: Obj) {
 }
 extern "C" fn tap(_: &AnyObject, _: Sel, sender: Obj) {
     unsafe {
-        let i: isize = msg_send![sender, tag];
         with_app(|a| {
-            if let Some(action) = a.buttons.get(i as usize).cloned() {
+            if let Some(action) = a.button_action(sender) {
                 a.act(action.clone());
                 a.draw();
                 if matches!(
@@ -467,11 +477,13 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
                 let focus: bool = msg_send![*field, isFirstResponder];
                 focus
             });
-            if !a.moving() && a.visible.is_some() {
+            redraw |= a.db.poll_home() && a.page == Page::Home;
+            let moving = a.moving();
+            if !moving && a.visible.is_some() {
                 redraw |= a.refresh_results(editing, redraw);
             }
             a.pending_draw |= redraw;
-            if (a.pending_draw && !a.moving() && (!editing || a.visible.is_none()))
+            if (a.pending_draw && !moving && (!editing || a.visible.is_none()))
                 || a.last_size != (bounds.size.width as i32, bounds.size.height as i32)
             {
                 a.draw()
@@ -480,7 +492,7 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
             }
             a.sleep_clock();
             a.load_art();
-            if now() > a.last_save + 4 {
+            if !moving && now() > a.last_save + 4 {
                 a.now_playing();
                 if a.dirty {
                     a.save()
@@ -550,6 +562,13 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             plan: Default::default(),
             fast: vec![],
             results: vec![],
+            rank_request: None,
+            results_dirty: false,
+            rank_queue: {
+                let queue: Owned = msg_send![class!(NSOperationQueue), new];
+                let _: () = msg_send![&*queue,setMaxConcurrentOperationCount:1isize];
+                queue
+            },
             wave: vec![],
             tx,
             rx,
@@ -638,6 +657,7 @@ impl App {
         self.db = Library::default();
         self.dirty = false;
         self.results.clear();
+        self.rank_request = None;
         self.query.clear();
         self.lyric_query.clear();
         self.fast.clear();
@@ -700,35 +720,21 @@ impl App {
             self.results.clear();
             return;
         }
-        let mut ids = self.db.catalog.clone();
-        ids.extend(
+        // Snapshot only the fields used for ranking. Metadata, lyrics and
+        // UIKit state never cross the queue boundary.
+        let saved = || {
             self.db
-                .likes
+                .lists
                 .iter()
-                .chain(&self.db.downloads)
-                .chain(
-                    self.db
-                        .lists
-                        .iter()
-                        .filter_map(|p| self.db.contents.get(&p.id))
-                        .flatten(),
-                )
-                .chain(&self.fast)
-                .chain(remote)
-                .cloned(),
-        );
+                .filter_map(|p| self.db.contents.get(&p.id))
+                .flatten()
+        };
         let owned = self
             .db
             .downloads
             .iter()
             .chain(&self.db.likes)
-            .chain(
-                self.db
-                    .lists
-                    .iter()
-                    .filter_map(|p| self.db.contents.get(&p.id))
-                    .flatten(),
-            )
+            .chain(saved())
             .cloned()
             .collect();
         let providers = remote
@@ -736,12 +742,70 @@ impl App {
             .enumerate()
             .map(|(i, id)| (id.clone(), i as i64))
             .collect();
-        self.results = Query::new(&self.query).ordered(
-            ids.iter().filter_map(|id| self.db.tracks.get(id)),
-            &owned,
-            &providers,
-            ids.len(),
-        );
+        let mut seen = HashSet::new();
+        let tracks: Vec<_> = self
+            .db
+            .catalog
+            .iter()
+            .chain(&self.db.likes)
+            .chain(&self.db.downloads)
+            .chain(saved())
+            .chain(&self.fast)
+            .chain(remote)
+            .filter(|id| seen.insert(*id))
+            .filter_map(|id| self.db.tracks.get(id))
+            .map(|t| (t.id.clone(), t.title.clone(), t.artist.clone()))
+            .collect();
+        let query = Query::new(&self.query);
+        let token = std::sync::Arc::new(());
+        let ticket = std::sync::Arc::downgrade(&token);
+        self.rank_request = Some(token);
+        let work = block2::RcBlock::new(move || {
+            let fields = tracks
+                .iter()
+                .take_while(|_| ticket.strong_count() != 0)
+                .map(|(id, title, artist)| (id, title.as_str(), artist.as_str()));
+            let ranked = query.ordered_fields(fields, &owned, &providers, tracks.len());
+            if ticket.strong_count() == 0 {
+                return;
+            }
+            let ticket = ticket.clone();
+            let ranked = RefCell::new(ranked);
+            let apply = block2::RcBlock::new(move || {
+                with_app(|app| unsafe {
+                    if ticket.strong_count() == 0 {
+                        return;
+                    }
+                    app.rank_request = None;
+                    let ranked = ranked.take();
+                    if app.results == ranked {
+                        return;
+                    }
+                    app.results = ranked;
+                    if app.page == Page::Search {
+                        let editing = app
+                            .inputs
+                            .first()
+                            .is_some_and(|field| msg_send![*field, isFirstResponder]);
+                        if editing {
+                            app.results_dirty = true;
+                            if !app.moving() {
+                                app.refresh_results(true, true);
+                            }
+                        } else {
+                            app.pending_draw = true;
+                        }
+                    }
+                })
+            });
+            unsafe {
+                let main: Obj = msg_send![class!(NSOperationQueue), mainQueue];
+                let _: () = msg_send![main,addOperationWithBlock:&*apply];
+            }
+        });
+        unsafe {
+            let _: () = msg_send![&*self.rank_queue,addOperationWithBlock:&*work];
+        }
     }
     unsafe fn receive(&mut self, reply: Reply) -> bool {
         let Reply {
@@ -749,6 +813,7 @@ impl App {
             request,
             status,
             value: v,
+            tracks,
             attempt,
             retry_after,
             ..
@@ -815,10 +880,7 @@ impl App {
                 return false;
             }
             if status != 401 {
-                if let Some(rows) = serde_json::from_value::<Vec<Track>>(v["tracks"].clone())
-                    .ok()
-                    .filter(|_| (200..300).contains(&status))
-                {
+                if let Some(rows) = tracks {
                     let query = Query::new(&self.query);
                     let ids = self.db.merge(rows);
                     let relevant = ids
@@ -1003,7 +1065,7 @@ impl App {
             self.art.metadata.remove(id);
             self.art.checked.insert(id.clone());
             if status == 200 && !self.db.tracks.contains_key(id) {
-                if let Ok(rows) = serde_json::from_value::<Vec<Track>>(v["tracks"].clone()) {
+                if let Some(rows) = tracks {
                     if let Some(t) = rows.into_iter().find(|t| t.id == *id) {
                         self.db.merge(vec![t]);
                         self.dirty = true;
@@ -1158,6 +1220,7 @@ impl App {
                 && (matches!(job, Job::Artist(_) | Job::Avatar)
                     || matches!(job, Job::Artists(_))
                         && !matches!(self.page, Page::Artist(_) | Page::Artists)
+                    || job == Job::Daily && self.page != Page::Daily
                     || job == Job::Profile && self.page != Page::Account)
             {
                 return false;
@@ -1186,7 +1249,6 @@ impl App {
         {
             self.csrf = csrf.into()
         }
-        let tracks = || serde_json::from_value::<Vec<Track>>(v["tracks"].clone());
         let version = v["playlist_order_version"].as_u64().unwrap_or_default();
         match job {
             Job::Me | Job::Auth(_) => {
@@ -1271,7 +1333,7 @@ impl App {
                 }
             }
             Job::Artist(name) => {
-                if let Ok(rows) = tracks() {
+                if let Some(rows) = tracks {
                     let mut ids = self.db.merge(rows);
                     ids.retain(|id| {
                         self.db.tracks.get(id).is_some_and(|t| {
@@ -1290,7 +1352,7 @@ impl App {
             Job::Daily => {
                 if let Ok(reply) = serde_json::from_value(v) {
                     self.db.set_daily(reply)
-                } else {
+                } else if self.page == Page::Daily {
                     self.notice = "Не удалось прочитать подборки".into()
                 }
             }
@@ -1314,7 +1376,7 @@ impl App {
                 }
             }
             Job::SmartTracks(id) => {
-                if let Ok(rows) = tracks() {
+                if let Some(rows) = tracks {
                     let ids = self.db.merge(rows);
                     self.db.session.smart_tracks.insert(id, ids);
                 }
@@ -1332,7 +1394,10 @@ impl App {
             | Job::Devices(_)
             | Job::Family(_)
             | Job::Manage(..) => unreachable!(),
-            Job::Avatar => return self.page == Page::Account || self.page == Page::Home,
+            Job::Avatar => {
+                self.art.avatar_changed();
+                return false;
+            }
             Job::UploadAvatar => {
                 self.notice = "Аватар обновлён".into();
                 self.get(Job::Profile)
@@ -1373,8 +1438,9 @@ impl App {
                 }
             }
             Job::Tracks => {
-                if let Ok(rows) = tracks() {
+                if let Some(rows) = tracks {
                     self.db.catalog = self.db.merge(rows);
+                    self.db.session.home = Default::default();
                     for track in self.db.tracks.values_mut() {
                         self.db.session.credits.correct(track)
                     }
@@ -1408,7 +1474,7 @@ impl App {
                     .cloned()
                 {
                     self.db.session.browse.task = None;
-                    if let Ok(rows) = tracks() {
+                    if let Some(rows) = tracks {
                         self.db.playlist_snapshot(&id, rows, version);
                         self.run_list_action(id, task)
                     } else {
@@ -1419,13 +1485,13 @@ impl App {
                 }
             }
             Job::Playlist(id) => {
-                if let Ok(rows) = tracks() {
+                if let Some(rows) = tracks {
                     self.db.playlist_snapshot(&id, rows, version);
                 }
             }
             Job::Premium | Job::Access | Job::Statistics | Job::Seeded(..) => unreachable!(),
             Job::CopySource(id) => {
-                if let (Ok(rows), Some(p)) = (tracks(), self.db.lists.iter().find(|p| p.id == id)) {
+                if let (Some(rows), Some(p)) = (tracks, self.db.lists.iter().find(|p| p.id == id)) {
                     let name = crate::browse::copy_name(&p.name, &self.db.lists);
                     let ids = self.db.playlist_snapshot(&id, rows, version);
                     if let Some(plan) = self
@@ -1480,7 +1546,7 @@ impl App {
             }
             Job::CopyVerify(id) => {
                 let plan = self.db.session.browse.copying.take();
-                let verified = if let Ok(rows) = tracks() {
+                let verified = if let Some(rows) = tracks {
                     let ids = self.db.merge(rows);
                     let ok = plan.is_some_and(|p| p.dest == id && p.verified(&ids));
                     self.db.contents.insert(id, ids);
@@ -1542,7 +1608,7 @@ impl App {
                 if settings != self.db.wave_settings {
                     return false;
                 }
-                if let Ok(mut rows) = tracks() {
+                if let Some(mut rows) = tracks {
                     for t in &mut rows {
                         t.resolve_credit();
                         self.db.session.credits.correct(t)
@@ -1576,7 +1642,7 @@ impl App {
             }
             Job::Provider { .. } => return false,
             Job::Search(_) => {
-                if let Ok(rows) = tracks() {
+                if let Some(rows) = tracks {
                     let ids = self.db.merge(rows);
                     self.fast = ids;
                     self.search(&self.plan.results())

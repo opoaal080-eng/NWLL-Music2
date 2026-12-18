@@ -78,6 +78,27 @@ impl App {
         menu.attach(b)
     }
     pub(super) unsafe fn track_menu(&self, b: Obj, id: &str) {
+        // Defer building actions, playlist entries and SF Symbols until the
+        // ellipsis is opened. Reopening must reflect the current library.
+        let epoch = self.epoch;
+        let id = id.to_owned();
+        let provider = block2::RcBlock::new(move |complete: &block2::Block<dyn Fn(Obj)>| {
+            let mut items = None;
+            with_app(|app| {
+                if app.epoch == epoch {
+                    items = Some(app.track_actions(&id).children);
+                }
+            });
+            let items = items.unwrap_or_else(|| msg_send![class!(NSArray), new]);
+            complete.call((Retained::as_ptr(&items) as Obj,));
+        });
+        let deferred: Obj =
+            msg_send![class!(UIDeferredMenuElement),elementWithUncachedProvider:&*provider];
+        let menu = Menu::new(epoch);
+        let _: () = msg_send![&*menu.children,addObject:deferred];
+        menu.attach(b);
+    }
+    unsafe fn track_actions(&self, id: &str) -> Menu {
         let menu = Menu::new(self.epoch);
         let db = &self.db;
         let player = self.page.is_player();
@@ -118,8 +139,7 @@ impl App {
                 "trash",
                 Go(Page::RemoveImport(id.into())),
             );
-            menu.attach(b);
-            return;
+            return menu;
         }
         if player {
             let quality = Menu::new(self.epoch);
@@ -260,7 +280,7 @@ impl App {
                 )
             }
         }
-        menu.attach(b)
+        menu
     }
 }
 impl App {

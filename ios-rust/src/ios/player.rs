@@ -381,6 +381,9 @@ impl App {
         let rate: f32 = msg_send![av, rate];
         let ended = rate == 0. && d.is_finite() && d > 0. && t >= d - 0.1;
         if network {
+            if !self.player.playing {
+                self.sample_buffer(item);
+            }
             // A replacement item can report zero before its initial seek
             // completes. Keep the saved playhead until the seek takes effect.
             if let Some(target) = self.player.stream.resume_at {

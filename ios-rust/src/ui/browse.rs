@@ -147,7 +147,10 @@ impl Draw<'_> {
         let y = self.y + if detailed && self.h >= 400. { 30. } else { 8. };
         let f = [20., y, if detailed { 94. } else { 96. }, 96.];
         let n = self.m.ids.len();
-        if matches!(page, Likes | History | List(_) | Artist(_)) {
+        if matches!(
+            page,
+            Likes | History | List(_) | Artist(_) | Selection(_) | Mix(_)
+        ) {
             let (title, sub) = match page {
                 History => {
                     self.panel(f, 26., PANEL, 0xffffff19);
@@ -168,6 +171,10 @@ impl Draw<'_> {
                             .map_or("Плейлист", |p| p.name.as_str()),
                         count(ids.len()),
                     )
+                }
+                Mix(_) | Selection(_) => {
+                    self.mosaic(f, self.m.ids);
+                    (page.playback_source(db), count(n))
                 }
                 Artist(name) => {
                     self.node(f, Item::Portrait(name.clone()));

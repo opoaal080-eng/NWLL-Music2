@@ -55,6 +55,7 @@ pub enum Page {
     StoryPicker,
     Daily,
     Selection(String),
+    Mix(std::sync::Arc<HomeMix>),
     Smart,
     Rule(String),
 }
@@ -62,13 +63,19 @@ pub enum Page {
 pub enum LibraryTransition {
     Standard,
     RevealLikes,
+    RevealSection,
+    RevealProfile,
     DismissSheet,
 }
 
 impl Page {
     pub fn library_transition(&self, destination: &Self) -> LibraryTransition {
         match (self, destination) {
+            (Home | Search, Account) => LibraryTransition::RevealProfile,
             (Library, Likes) => LibraryTransition::RevealLikes,
+            (Library, Lists | Downloads | Daily | Smart | History | Artists) => {
+                LibraryTransition::RevealSection
+            }
             (source, target)
                 if (source == &Services || source.settings())
                     && (target.collection() || matches!(target, Library | Lists | Catalog)) =>
@@ -96,7 +103,7 @@ impl Page {
             stack.push((self.clone(), offset))
         }
     }
-    pub fn playback_source<'a>(&self, db: &'a MusicDb) -> &'a str {
+    pub fn playback_source<'a>(&'a self, db: &'a MusicDb) -> &'a str {
         match self {
             Library | Likes => "Избранное",
             Wave => "Твой ритм",
@@ -105,6 +112,7 @@ impl Page {
                 .iter()
                 .find(|p| &p.id == id)
                 .map_or("", |p| &p.name),
+            Mix(mix) => &mix.name,
             Selection(id) => db
                 .daily
                 .playlists
@@ -129,12 +137,12 @@ impl Page {
     ) -> bool {
         match self {
             Artist(_) => artist_bottom.is_some_and(|bottom| offset >= bottom),
-            Likes | List(_) => offset >= 12. || (visible && offset > 0.5),
+            Likes | List(_) | Mix(_) | Selection(_) => offset >= 12. || (visible && offset > 0.5),
             _ => false,
         }
     }
     pub fn compact_rows(&self) -> bool {
-        matches!(self, Likes | List(_) | Artist(_))
+        matches!(self, Likes | List(_) | Artist(_) | Selection(_) | Mix(_))
     }
     pub fn backdrop_lighting(&self) -> Option<crate::palette::Placement> {
         use crate::palette::Placement::*;
@@ -149,7 +157,7 @@ impl Page {
     pub fn collection(&self) -> bool {
         matches!(
             self,
-            Likes | History | List(_) | Artist(_) | Downloads | Selection(_) | Rule(_)
+            Likes | History | List(_) | Artist(_) | Downloads | Selection(_) | Mix(_) | Rule(_)
         )
     }
     pub fn support_panel(&self) -> bool {
@@ -209,6 +217,8 @@ impl Page {
 }
 #[derive(Clone, Debug)]
 pub enum Action {
+    HomeFilterChoice(HomeFilter),
+    PlayShelf(std::sync::Arc<HomeMix>, usize),
     Help(crate::support::Command),
     ThemeChoice(Theme),
     Back,
@@ -360,8 +370,10 @@ mod identity;
 pub(crate) use screens::count as track_count;
 mod rows;
 pub use rows::Rows;
+mod home;
 mod panels;
 mod personal;
+pub use home::*;
 mod player;
 mod preferences;
 mod replacement;
@@ -374,12 +386,18 @@ mod transfer;
 // All geometry is in iOS points. The scroll view and persistent chrome
 // have independent coordinate spaces and hit targets.
 pub type Frame = [f64; 4];
-/// Scale the solid center of the tilted heart past the farthest screen corner.
-/// The source frame is in screen coordinates, after scrolling the library.
-pub fn heart_reveal_scale([x, y, w, h]: Frame, width: f64, height: f64) -> f64 {
+// Use the live, scrolled position. A circle inside the final mask must
+// cover even the corner diagonally opposite a tile on the last row.
+fn reveal_scale([x, y, w, h]: Frame, width: f64, height: f64, radius: f64) -> f64 {
     let (cx, cy) = (x + w / 2., y + h / 2.);
     let distance = cx.max(width - cx).hypot(cy.max(height - cy));
-    distance / (0.2 * w.min(h).max(1.))
+    distance / (radius * w.min(h).max(1.))
+}
+pub fn heart_reveal_scale(frame: Frame, width: f64, height: f64) -> f64 {
+    reveal_scale(frame, width, height, 0.2)
+}
+pub fn section_reveal_scale(frame: Frame, width: f64, height: f64) -> f64 {
+    reveal_scale(frame, width, height, 0.48)
 }
 
 pub type Color = u32; // RRGGBBAA
@@ -423,6 +441,8 @@ pub enum TrackState {
 }
 #[derive(Debug)]
 pub enum Item {
+    HomeFilters(HomeFilter),
+    HomeShelf(HomeShelf),
     Wordmark(ConnectionDot),
     TrackOutline(TrackState),
     Rows(Rows),
@@ -430,9 +450,10 @@ pub enum Item {
     ThemeArt(Theme, bool),
     Logo,
     FavoriteHeart,
+    SectionIcon(Page, &'static str, f64),
     Adjust(crate::preferences::Slider),
     Value(String, f64, Color),
-    DockShade { blend: f64, colored_tabs: bool },
+    DockShade { blend: f64 },
     LibraryIcon(Color),
     MiniBackdropBlur,
     MiniPlayerOutline,
@@ -720,6 +741,7 @@ impl Draw<'_> {
                 StoryPicker => "Выбрать карточки",
                 Daily => "Подборки",
                 Smart => "Умные плейлисты",
+                Mix(mix) => &mix.name,
                 Selection(id) => self
                     .m
                     .db
@@ -982,6 +1004,13 @@ impl Draw<'_> {
                 return;
             }
             let header = [57., y, w - 114., 44.];
+            if matches!(self.m.page, Mix(_) | Selection(_)) {
+                self.node(
+                    header,
+                    Item::ScrollTitle(self.m.page.playback_source(self.m.db).into()),
+                );
+                return;
+            }
             if let Artist(name) = self.m.page {
                 self.node(header, Item::ScrollTitle(name.clone()));
                 let saved = self.m.db.artists.contains(name);
@@ -1027,18 +1056,15 @@ impl Draw<'_> {
         let y = tab - h - 7.;
         let cy = y + h / 2.;
         let panel = [16., y, w - 32., h];
-        if self.m.db.theme != Theme::Terminal {
+        // Home has no scrolling rows to obscure. Leave the entire capsule
+        // clear and start the tab gradient at its lower edge.
+        let home = *self.m.page == Home;
+        if !home && self.m.db.theme != Theme::Terminal {
             self.node(panel, Item::MiniBackdropBlur);
         }
-        // The entire capsule gets the same backdrop on every page. Only
-        // the area below its lower edge may show the animated Home colors.
-        self.node(
-            [0., cy, w, self.h - cy],
-            Item::DockShade {
-                blend: h / 2.,
-                colored_tabs: *self.m.page == Home,
-            },
-        );
+        let blend = if home { 0. } else { h / 2. };
+        let start = y + h - blend;
+        self.node([0., start, w, self.h - start], Item::DockShade { blend });
         let slot = (w - 16.) / 3.;
         let selected = match self.m.page {
             Home | Wave => 0,

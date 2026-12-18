@@ -166,22 +166,36 @@ impl Query {
         providers: &HashMap<String, i64>,
         limit: usize,
     ) -> Vec<String> {
+        self.ordered_fields(
+            tracks.map(|t| (&t.id, t.title.as_str(), t.artist.as_str())),
+            owned,
+            providers,
+            limit,
+        )
+    }
+    pub fn ordered_fields<'a>(
+        &self,
+        tracks: impl Iterator<Item = (&'a String, &'a str, &'a str)>,
+        owned: &HashSet<String>,
+        providers: &HashMap<String, i64>,
+        limit: usize,
+    ) -> Vec<String> {
         let mut seen = HashSet::new();
         let mut ids = Vec::new();
         let mut rows = Vec::new();
-        for t in tracks {
-            if !seen.insert(&t.id) {
+        for (id, title, artist) in tracks {
+            if !seen.insert(id) {
                 continue;
             }
-            let score = self.score(&t.title, &t.artist);
+            let score = self.score(title, artist);
             if score > 0 {
                 rows.push(NWSearchRank {
                     score,
-                    provider: *providers.get(&t.id).unwrap_or(&i64::MAX),
-                    owned: owned.contains(&t.id) as u64,
+                    provider: *providers.get(id).unwrap_or(&i64::MAX),
+                    owned: owned.contains(id) as u64,
                     offset: ids.len() as u64,
                 });
-                ids.push(&t.id);
+                ids.push(id);
             }
         }
         let k = top_k(&mut rows, limit);

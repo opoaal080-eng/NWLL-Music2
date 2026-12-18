@@ -255,3 +255,41 @@ impl Diagnostics {
         })
     }
 }
+
+/// Only the contiguous range containing the live playhead counts, even when
+/// the user drags the thumb across a gap to preview a different time.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BufferDisplay {
+    pub fraction: f64,
+    pub seconds: f64,
+    pub preparing: bool,
+}
+impl BufferDisplay {
+    pub fn new(position: f64, duration: f64, end: f64, preparing: bool) -> Self {
+        let until = if duration.is_finite() && duration > 0. {
+            end.min(duration)
+        } else {
+            end
+        };
+        if !position.is_finite() || position < 0. || !end.is_finite() || until <= position {
+            return Self {
+                preparing,
+                ..Default::default()
+            };
+        }
+        Self {
+            fraction: crate::playback::fraction(until, duration),
+            seconds: until - position,
+            preparing,
+        }
+    }
+    pub fn caption(self) -> String {
+        if self.seconds > 0. {
+            format!("Буфер · {:.1} с", self.seconds)
+        } else if self.preparing {
+            "Загрузка…".into()
+        } else {
+            String::new()
+        }
+    }
+}

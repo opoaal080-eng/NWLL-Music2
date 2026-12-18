@@ -6,7 +6,7 @@ use security_framework::passwords::{get_generic_password, set_generic_password};
 use std::io::Read;
 use std::sync::mpsc::Sender;
 
-const SERVICE: &str = "fun.nightwell.music.rust.device";
+const SERVICE: &str = "fun.nightwell.music.device";
 pub fn secret(account: &str) -> String {
     get_generic_password(SERVICE, account)
         .ok()
@@ -23,6 +23,7 @@ pub struct Reply {
     pub attempt: u8,
     pub status: isize,
     pub value: Value,
+    pub tracks: Option<Vec<Track>>,
     pub retry_after: f64,
 }
 // Check the staged .m4a with the same decoder as Swift, before replacement.
@@ -176,6 +177,7 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
             attempt,
             status: -1,
             value: Value::Null,
+            tracks: None,
             retry_after: 0.,
         });
         return;
@@ -258,7 +260,7 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
     let tx: Sender<Reply> = app.tx.clone();
     // NSURLSession owns the temporary file only until this block returns.
     let callback = RcBlock::new(move |file: Obj, response: Obj, error: Obj| {
-        let (status, value, retry_after) =
+        let (status, mut value, retry_after) =
             read_response(file, response, error, dest.as_deref(), attachment);
         let request = Request {
             job: request.job.clone(),
@@ -273,7 +275,14 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
         } else {
             None
         };
+        // Deserialize and resolve uploader credits on the URL session queue.
+        let tracks = if (200..300).contains(&status) {
+            request.job.take_tracks(&mut value)
+        } else {
+            None
+        };
         let reply = Reply {
+            tracks,
             effect,
             epoch,
             request,

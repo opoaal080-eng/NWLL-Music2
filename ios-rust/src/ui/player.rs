@@ -148,7 +148,13 @@ impl Draw<'_> {
                 if current { Toggle } else { StartWave },
             )
         }
-        self.y = self.h;
+        self.symbol(
+            [w / 2. - 16., self.h - 17., 32., 15.],
+            "chevron.compact.up",
+            15.,
+            0xffffff66,
+        );
+        self.home_feed();
     }
     pub(super) fn full(&mut self) {
         let q = &self.m.db.queue;

@@ -39,7 +39,9 @@ jobs:
           app="$RUNNER_TEMP/device/Build/Products/Release-iphoneos/NightwellRust.app"
           test -x "$app/NightwellRust"
           test -s "$app/Assets.car"
-          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = fun.nightwell.music.rust
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = fun.nightwell.music
+          test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = "Nightwell Music"
+          test "$(plutil -extract CFBundleName raw "$app/Info.plist")" = "Nightwell Music"
           version=$(plutil -extract CFBundleVersion raw "$app/Info.plist")
           mkdir -p "$RUNNER_TEMP/package/Payload"
           ditto "$app" "$RUNNER_TEMP/package/Payload/NightwellRust.app"
@@ -61,6 +63,6 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/sim" build
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$RUNNER_TEMP/sim/Build/Products/Release-iphonesimulator/NightwellRust.app"
-          pid=$(xcrun simctl launch "$device" fun.nightwell.music.rust | awk '{print $NF}')
+          pid=$(xcrun simctl launch "$device" fun.nightwell.music | awk '{print $NF}')
           sleep 6
           kill -0 "$pid"
