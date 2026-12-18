@@ -12,3 +12,10 @@ __pycache__/
 # Reproducible Rust artifacts
 /build-core/
 /nightwell-core/target/
+
+# Android / JNI
+/android/rust/target/
+/android/app/build/
+/android/.gradle/
+/android/build/
+/android/local.properties

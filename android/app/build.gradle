@@ -6,8 +6,8 @@ android {
         applicationId 'fun.nightwell.music'
         minSdk 26
         targetSdk 36
-        versionCode 55
-        versionName '1.1.22-googleplay'
+        versionCode 56
+        versionName '1.1.23-rust'
         // Direct APK builds enable website checkout. Disable for store builds until regional routing is configured.
         buildConfigField 'boolean', 'EXTERNAL_PREMIUM_PAYMENTS', providers.gradleProperty('nightwellExternalPayments').getOrElse('true') == 'true' ? 'true' : 'false'
     }
@@ -39,3 +39,25 @@ dependencies {
 
 
 
+def rustDir = file('../rust')
+def rustLibs = layout.buildDirectory.dir('generated/rust/jniLibs')
+android.sourceSets.main.jniLibs.srcDir(rustLibs)
+
+def rustAndroid = tasks.register('buildRustAndroid', Exec) {
+    workingDir rustDir
+    commandLine 'bash', 'build.sh', rustLibs.get().asFile.absolutePath
+    // Let Cargo track the lockfile, toolchain and native sources for each ABI.
+    outputs.dir rustLibs
+    outputs.upToDateWhen { false }
+}
+tasks.named('preBuild').configure { dependsOn rustAndroid }
+
+// JVM tests exercise the real JNI methods on the build host.
+def rustHost = tasks.register('buildRustHost', Exec) {
+    workingDir rustDir
+    commandLine 'cargo', 'build', '--locked', '--release', '--target-dir', 'target'
+}
+tasks.withType(Test).configureEach {
+    dependsOn rustHost
+    systemProperty 'java.library.path', new File(rustDir, 'target/release').absolutePath
+}

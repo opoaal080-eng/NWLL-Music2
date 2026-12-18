@@ -3202,22 +3202,14 @@ public final class MainActivity extends Activity {
             if(!id.isEmpty())unique.put(id,t);
         }
         java.util.List<JSONObject> ranked=new java.util.ArrayList<>(unique.values());
-        // Sorting used to normalize titles and artists on every comparator
-        // invocation (O(n log n)). Calculate each relevance score only once.
-        java.util.HashMap<String,Integer> scores=new java.util.HashMap<>(ranked.size());
-        for(JSONObject item:ranked){
-            scores.put(item.optString("id"),RecommendationOrder.searchScore(
-                query,item.optString("title"),item.optString("artist")));
+        int[] keys=new int[ranked.size()];
+        for(int i=0;i<ranked.size();i++){
+            JSONObject item=ranked.get(i);
+            int score=RecommendationOrder.searchScore(query,item.optString("title"),item.optString("artist"));
+            keys[i]=RustCore.searchKey(score,own.contains(item.optString("id")));
         }
-        ranked.removeIf(item->scores.getOrDefault(item.optString("id"),0)<=0);
-        ranked.sort((x,y)->{
-            String a=x.optString("id"),b=y.optString("id");
-            int relevance=Integer.compare(scores.getOrDefault(b,0),scores.getOrDefault(a,0));
-            if(relevance!=0)return relevance;
-            return Boolean.compare(own.contains(b),own.contains(a));
-        });
         JSONArray out=new JSONArray();
-        for(int i=0;i<Math.min(200,ranked.size());i++)out.put(ranked.get(i));
+        for(int index:RustCore.rank(keys,200))out.put(ranked.get(index));
         return out;
     }
     private JSONArray matchingOwnTracks(String query,JSONArray playlistTracks){

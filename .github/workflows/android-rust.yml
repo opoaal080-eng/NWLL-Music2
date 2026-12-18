@@ -1,0 +1,56 @@
+name: Nightwell Music Android Rust
+on:
+  push:
+    branches: [rust/android-local-first]
+    paths:
+      - 'android/**'
+      - 'nightwell-core/**'
+      - '.github/workflows/android-rust.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Install build tools
+        run: |
+          sdkmanager --install 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;27.3.13750724'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+      - name: Test shared core and Android adapter
+        run: |
+          cargo test --locked --manifest-path nightwell-core/Cargo.toml
+          cargo test --locked --manifest-path android/rust/Cargo.toml
+      - name: Build debug APK and run JVM tests
+        working-directory: android
+        run: bash ci-gradle.sh :app:assembleDebug :app:testDebugUnitTest
+      - name: Check packaged libraries
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            unzip -tq "$apk" "lib/$abi/libnightwell_android.so"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nightwell-Music-Android-Rust-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
