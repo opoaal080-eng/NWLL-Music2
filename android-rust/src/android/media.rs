@@ -662,3 +662,39 @@ impl Native {
         Ok(())
     }
 }
+
+// Android 7+ exposes the output used by this player. Querying the route does
+// not need permission to enumerate nearby Bluetooth devices.
+pub(super) fn model_name(e: &mut JNIEnv) -> Result<String> {
+    let s = e
+        .get_static_field("android/os/Build", "MODEL", "Ljava/lang/String;")?
+        .l()?;
+    text(e, s)
+}
+pub(super) fn routed_name(e: &mut JNIEnv, player: &GlobalRef) -> Result<String> {
+    let route = e
+        .call_method(
+            player,
+            "getRoutedDevice",
+            "()Landroid/media/AudioDeviceInfo;",
+            &[],
+        )?
+        .l()?;
+    if route.is_null() {
+        return Ok(String::new());
+    }
+    let kind = e.call_method(&route, "getType", "()I", &[])?.i()?;
+    if matches!(kind, 1 | 2 | 24) {
+        return Ok(String::new());
+    }
+    let product = e
+        .call_method(&route, "getProductName", "()Ljava/lang/CharSequence;", &[])?
+        .l()?;
+    if product.is_null() {
+        return Ok(String::new());
+    }
+    let s = e
+        .call_method(product, "toString", "()Ljava/lang/String;", &[])?
+        .l()?;
+    text(e, s)
+}

@@ -313,6 +313,145 @@ impl Brush<'_, '_> {
         self.rect([x + a - 4., y - 4., 8., 8.], 4., WHITE)
     }
 }
+#[derive(Default)]
+pub(super) struct Frost {
+    bitmap: Option<GlobalRef>,
+    size: (i32, i32),
+    pixels: Vec<i32>,
+    scratch: Vec<i32>,
+}
+
+impl Frost {
+    // Replay the background and scrolling content only. The live controls
+    // are painted afterwards at full resolution, never into this texture.
+    fn draw(
+        &mut self,
+        b: &mut Brush,
+        scene: &JObject,
+        dock: crate::dock::Dock,
+        w: f64,
+        h: f64,
+        home: bool,
+    ) -> Result<()> {
+        let span = h - dock.middle;
+        if span <= 0. {
+            return Ok(());
+        }
+        let width = (w * 0.5).ceil().clamp(1., 640.) as i32;
+        let height = (span * 0.5).ceil().clamp(1., 160.) as i32;
+        let e = &mut *b.e;
+        if self.size != (width, height) {
+            let config = e
+                .get_static_field(
+                    "android/graphics/Bitmap$Config",
+                    "ARGB_8888",
+                    "Landroid/graphics/Bitmap$Config;",
+                )?
+                .l()?;
+            let value = e
+                .call_static_method(
+                    "android/graphics/Bitmap",
+                    "createBitmap",
+                    "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;",
+                    &[I(width), I(height), O(&config)],
+                )?
+                .l()?;
+            self.bitmap = Some(e.new_global_ref(value)?);
+            self.size = (width, height);
+            self.pixels.resize((width * height) as usize, 0);
+            self.scratch.resize(self.pixels.len(), 0);
+        }
+        let bitmap = self.bitmap.as_ref().unwrap();
+        let target = e.new_object(
+            "android/graphics/Canvas",
+            "(Landroid/graphics/Bitmap;)V",
+            &[O(bitmap)],
+        )?;
+        e.call_method(&target, "drawColor", "(I)V", &[I(0xff08080cu32 as i32)])?;
+        e.call_method(
+            &target,
+            "scale",
+            "(FF)V",
+            &[f(width as f64 / w), f(height as f64 / span)],
+        )?;
+        e.call_method(&target, "translate", "(FF)V", &[f(0.), f(-dock.middle)])?;
+        e.call_method(
+            &target,
+            "drawPicture",
+            "(Landroid/graphics/Picture;)V",
+            &[O(scene)],
+        )?;
+        let data = e.new_int_array(width * height)?;
+        let region = [O(&*data), I(0), I(width), I(0), I(0), I(width), I(height)];
+        e.call_method(bitmap, "getPixels", "([IIIIIII)V", &region)?;
+        e.get_int_array_region(&data, 0, &mut self.pixels)?;
+        crate::dock::frost(
+            &mut self.pixels,
+            &mut self.scratch,
+            width as usize,
+            dock.fade * height as f64 / span,
+            home,
+        );
+        e.set_int_array_region(&data, 0, &self.pixels)?;
+        e.call_method(bitmap, "setPixels", "([IIIIIII)V", &region)?;
+        b.image([0., dock.middle, w, span], 0., bitmap)
+    }
+}
+impl Brush<'_, '_> {
+    fn wordmark(&mut self, a: Frame, dot: ui::ConnectionDot, theme: ui::Theme) -> Result<()> {
+        let [x, y, w, h] = a;
+        let name = ui::WORDMARK.replace('\u{0307}', "");
+        let (prefix, _) = name.split_once('ı').unwrap();
+        let ink = if theme == ui::Theme::Vice {
+            0xffc457ff
+        } else {
+            theme.accent()
+        };
+        let size = 25.0_f64.min(w / 4.7);
+        self.text(a, &name, size, true, ink, false)?;
+        let e = &mut *self.e;
+        e.call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(1)])?;
+        let n = e.new_string(prefix)?;
+        let advance = e
+            .call_method(&self.p, "measureText", "(Ljava/lang/String;)F", &[O(&n)])?
+            .f()? as f64;
+        let rect = e.new_object("android/graphics/Rect", "()V", &[])?;
+        let mut bounds = |letter: &str| -> Result<[f64; 3]> {
+            let s = e.new_string(letter)?;
+            e.call_method(
+                &self.p,
+                "getTextBounds",
+                "(Ljava/lang/String;IILandroid/graphics/Rect;)V",
+                &[O(&s), I(0), I(1), O(&rect)],
+            )?;
+            Ok([
+                e.get_field(&rect, "left", "I")?.i()? as f64,
+                e.get_field(&rect, "right", "I")?.i()? as f64,
+                e.get_field(&rect, "top", "I")?.i()? as f64,
+            ])
+        };
+        let [left, right, stem] = bounds("ı")?;
+        let [_, _, top] = bounds("i")?;
+        e.call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(0)])?;
+        let radius = ((right - left) * 0.54).clamp(size * 0.073, size * 0.093);
+        let cx = x + advance + (left + right) * 0.5;
+        let cy = y + h / 2. + size * 0.35 + top.min(stem - 2. * radius - 1.3) + radius;
+        self.tint(match dot {
+            ui::ConnectionDot::Online => 0x34c759ff,
+            ui::ConnectionDot::Limited => 0xff9500ff,
+            ui::ConnectionDot::Checking => 0x007affff,
+            ui::ConnectionDot::Offline => 0x8e8e93ff,
+        })?;
+        self.e.call_method(
+            self.canvas,
+            "drawCircle",
+            "(FFFLandroid/graphics/Paint;)V",
+            &[f(cx), f(cy), f(radius), O(&self.p)],
+        )?;
+        Ok(())
+    }
+}
+
 impl Native {
     fn cover(&mut self, b: &mut Brush, a: Frame, id: &str, r: f64) -> Result<()> {
         if let Some(Some(bitmap)) = self.art.get(id) {
@@ -327,7 +466,11 @@ impl Native {
                 .and_then(music::covers::server_url)
                 .unwrap_or_else(|| Request::new(Job::Cover(id.into()), Value::Null).path);
             self.art.insert(id.into(), None);
-            self.task(Work::Art(id.into(), url));
+            self.task(Work::Art(
+                id.into(),
+                url,
+                self.app.db.tracks.get(id).cloned().map(Box::new),
+            ));
         }
         b.rect(a, r, 0x353544ff)?;
         b.icon(a, "brand", a[2] * 0.33, 0xffffff60)
@@ -371,35 +514,62 @@ impl Native {
             e.call_method(&canvas, "scale", "(FF)V", &[f(self.scale), f(self.scale)])?;
             e.call_method(&canvas, "drawColor", "(I)V", &[I(0xff08080cu32 as i32)])?;
             let p = e.new_object("android/graphics/Paint", "(I)V", &[I(7)])?;
+            let ids = self.app.ids();
+            let scene = ui::scene(&self.app.model(&ids), w, h, 35., 32.);
+            let dock = crate::dock::Dock::from_nodes(&scene.fixed);
+            let recording = if dock.is_some() {
+                let picture = e.new_object("android/graphics/Picture", "()V", &[])?;
+                let plane = e
+                    .call_method(
+                        &picture,
+                        "beginRecording",
+                        "(II)Landroid/graphics/Canvas;",
+                        &[I(w.ceil() as i32), I(h.ceil() as i32)],
+                    )?
+                    .l()?;
+                Some((picture, plane))
+            } else {
+                None
+            };
             let mut b = Brush {
                 e,
-                canvas: &canvas,
+                canvas: recording.as_ref().map_or(&canvas, |(_, c)| c),
                 resources: res,
                 icons: std::mem::take(&mut self.icons),
                 p,
             };
-            let ids = self.app.ids();
-            let scene = ui::scene(&self.app.model(&ids), w, h, 35., 32.);
             self.hits.clear();
             self.viewport = scene.viewport[3];
             self.max_scroll = (scene.height - self.viewport).max(0.);
             self.app.scroll = self.app.scroll.clamp(0., self.max_scroll);
             let home = self.app.page == Page::Home;
             let vice = self.app.db.theme == ui::Theme::Vice;
-            let base = if self.app.page.is_player() {
-                h * 0.82
+            use music::palette::Placement;
+            let position = if home {
+                Placement::Perimeter
+            } else if self.app.page.is_player() {
+                Placement::Bottom
             } else {
-                h * 0.09
+                Placement::Top
             };
-            let colors = if vice {
-                [0xff429f70, 0x7d31ff80]
+            let palette = if vice {
+                [[1., 0.26, 0.62], [0.49, 0.19, 1.]]
             } else {
-                [0x3064b875, 0x9b495c58]
+                scene
+                    .background
+                    .as_ref()
+                    .and_then(|key| self.colors.get(key))
+                    .copied()
+                    .unwrap_or([[0.18, 0.35, 0.62], [0.52, 0.23, 0.31]])
             };
-            b.glow(0., base, w * 1.28, colors[0])?;
-            b.glow(w, base + 100., w, colors[1])?;
+            let phase = self.orbit.phase(Instant::now());
+            for i in 0..position.count() {
+                let light = position.light(i, w, h, phase, false);
+                let [r, g, blue] = palette[light.tint].map(|v| (v * 255.).round() as u8);
+                let c = u32::from_be_bytes([r, g, blue, (light.opacity * 255.) as u8]);
+                b.glow(light.center[0], light.center[1], light.radius, c)?;
+            }
             if home {
-                b.glow(w * 0.5, h * 0.67, w * 1.12, 0x11387566)?;
                 for i in 0..58 {
                     b.rect(
                         [
@@ -418,21 +588,27 @@ impl Native {
                 b.outline(sheet, 32., DIM, 0.7)?
             }
             let [vx, vy, _, _] = scene.viewport;
-            b.clip(scene.viewport)?;
+            // Preserve the original scroll range but let rows pass below the dock.
+            let mut viewport = scene.viewport;
+            if dock.is_some() && self.max_scroll > 0. {
+                viewport[3] = h - vy;
+            }
+            let visible = viewport[3];
+            b.clip(viewport)?;
             for (mut a, item) in scene.content {
                 a[0] += vx;
                 a[1] += vy - self.app.scroll;
                 if matches!(item, Item::HomeFilters(_)) {
                     a[1] = a[1].max(vy)
                 }
-                if a[1] + a[3] < vy || a[1] > vy + self.viewport {
+                if a[1] + a[3] < vy || a[1] > vy + visible {
                     continue;
                 }
                 if let Item::Rows(rows) = item {
-                    let indices = rows.window(vy - a[1], self.viewport);
+                    let indices = rows.window(vy - a[1], visible);
                     for (mut cell, i) in rows.paint(&self.app.model(&ids), a, indices) {
                         cell[0] += a[0];
-                        if cell[1] + cell[3] >= vy && cell[1] < vy + self.viewport {
+                        if cell[1] + cell[3] >= vy && cell[1] < vy + visible {
                             self.item(&mut b, cell, i)?
                         }
                     }
@@ -441,6 +617,23 @@ impl Native {
                 }
             }
             b.restore()?;
+            if let (Some((picture, _)), Some(dock)) = (&recording, dock) {
+                b.e.call_method(picture, "endRecording", "()V", &[])?;
+                b.canvas = &canvas;
+                b.e.call_method(
+                    &canvas,
+                    "drawPicture",
+                    "(Landroid/graphics/Picture;)V",
+                    &[O(picture)],
+                )?;
+                self.frost.draw(&mut b, picture, dock, w, h, home)?;
+                // Underlapping rows must never steal a touch from the dock.
+                let top = dock.middle - dock.fade;
+                self.hits.retain(|(f, _)| f[1] < top);
+                for (f, _) in &mut self.hits {
+                    f[3] = f[3].min(top - f[1]);
+                }
+            }
             for (a, item) in scene.fixed {
                 self.item(&mut b, a, item)?
             }
@@ -484,18 +677,7 @@ impl Native {
                     b.outline(a, r, border, 0.8)?
                 }
             }
-            Wordmark(dot) => {
-                b.text(a, "Nıghtwell", 24., true, WHITE, false)?;
-                b.rect(
-                    [x + 19.2, y + 5., 4.7, 4.7],
-                    2.35,
-                    match dot {
-                        ui::ConnectionDot::Online => 0x58dc8eff,
-                        ui::ConnectionDot::Limited => 0xffb446ff,
-                        _ => SOFT,
-                    },
-                )?
-            }
+            Wordmark(dot) => b.wordmark(a, dot, self.app.db.theme)?,
             Avatar
                 if self.app.signed()
                     && !self.app.preview
@@ -513,6 +695,7 @@ impl Native {
                     self.task(Work::Art(
                         "@avatar".into(),
                         Request::new(Job::Avatar, serde_json::Value::Null).path,
+                        None,
                     ));
                 }
                 let r = if matches!(item, Logo) { 12. } else { w / 2. };
@@ -526,7 +709,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    "Nightwell Music 1.1.27 (60)"
+                    "Nightwell Music 1.1.28 (61)"
                 } else {
                     &s
                 },
@@ -537,17 +720,12 @@ impl Native {
             )?,
             Value(s, size, c) => b.text(a, &s, size, false, c, true)?,
             LibraryIcon(c) => b.icon(a, "library", 24., c)?,
-            MiniBackdropBlur => b.rect(a, h / 2., 0x141418bf)?,
-            DockShade { blend } => b.rect(
-                [x, y + blend, w, h - blend],
-                0.,
-                if self.app.page == Page::Home {
-                    0x10101425
-                } else {
-                    0x111114f5
-                },
-            )?,
+            // The dock is composited before the fixed controls.
+            MiniBackdropBlur | DockShade { .. } => (),
             MiniPlayerOutline => {
+                if self.app.page != Page::Home || self.app.scroll > 0. {
+                    b.rect(a, h * 0.5, 0x10101470)?;
+                }
                 b.outline(a, h / 2., 0xffffff50, 0.9)?;
                 if !id.is_empty() {
                     let side = if h < 60. { 34. } else { 42. };
@@ -603,7 +781,19 @@ impl Native {
                 )?;
                 b.style(false, 1.)?
             }
-            TrackOutline(_) => b.outline(a, 16., 0xffffff52, 1.)?,
+            TrackOutline(state) => {
+                let active = state == ui::TrackState::Playing;
+                b.outline(a, 16., if active { 0xffffff91 } else { 0xffffff43 }, 1.)?;
+                if active {
+                    for (i, height) in [7., 15., 11.].into_iter().enumerate() {
+                        b.rect(
+                            [x + 2. + i as f64 * 2.7, y + (h - height) / 2., 1.5, height],
+                            0.75,
+                            WHITE,
+                        )?;
+                    }
+                }
+            }
             ScrollTitle(s) => {
                 if self.app.scroll
                     > if matches!(self.app.page, Page::Artist(_)) {
@@ -617,6 +807,18 @@ impl Native {
             }
             Cover(key, r) => self.cover(b, a, &key, r)?,
             Portrait(name) => {
+                let key = format!("portrait:{name}");
+                if let Some(Some(bitmap)) = self.art.get(&key) {
+                    return b.image(a, w / 2., bitmap);
+                }
+                if !self.app.preview && !self.art.contains_key(&key) && !name.trim().is_empty() {
+                    self.art.insert(key.clone(), None);
+                    self.task(Work::Art(
+                        key,
+                        Request::new(Job::Portrait(name.clone()), serde_json::Value::Null).path,
+                        None,
+                    ));
+                }
                 b.rect(a, w / 2., 0x30374eff)?;
                 b.text(
                     a,
@@ -687,26 +889,43 @@ impl Native {
             Parameter(key) => {
                 let ed = &self.app.db.session.editor;
                 let (min, max, _) = ed.range(key);
-                b.text([x, y, w, 21.], key.title(), 14., false, SOFT, false)?;
+                b.text([x, y, w - 88., 21.], key.title(), 14., false, SOFT, false)?;
+                b.text(
+                    [x + w - 86., y, 86., 21.],
+                    &key.detail(ed.value(key)),
+                    13.,
+                    true,
+                    WHITE,
+                    true,
+                )?;
                 b.slider(
                     [x, y + 19., w, h - 19.],
                     (ed.value(key) - min) / (max - min).max(0.01),
                 )?;
                 self.hits.push((a, Target::Param(key)))
             }
-            Route => b.text(
-                a,
-                self.app
+            Route => {
+                let name = self
+                    .app
                     .live
                     .remote()
                     .map(|d| d.label(None))
-                    .as_deref()
-                    .unwrap_or("Android"),
-                14.,
-                true,
-                WHITE,
-                true,
-            )?,
+                    .unwrap_or_else(|| self.output.local_label().to_owned());
+                let caption = if self.app.notice.is_empty() {
+                    self.app.model(&[]).playing_caption()
+                } else {
+                    None
+                };
+                let title_h = if caption.is_some() || !self.app.notice.is_empty() {
+                    23.
+                } else {
+                    h
+                };
+                b.text([x, y, w, title_h], &name, 14., true, WHITE, true)?;
+                if let Some(caption) = caption {
+                    b.text([x, y + 23., w, 20.], &caption, 12.5, false, SOFT, true)?
+                }
+            }
             SleepClock => b.text(
                 a,
                 &music::playback::clock(self.app.sleep.saturating_sub(now()) as f64),

@@ -64,6 +64,12 @@ jobs:
             sleep 1
             adb exec-out screencap -p > "screens/${pair%:*}.png"
           done
+          adb shell am start -W -n "$app/.Host" -a nw.likes
+          sleep 1
+          adb exec-out screencap -p > screens/likes.png
+          adb shell input swipe 500 1580 500 1030 420
+          sleep 1
+          adb exec-out screencap -p > screens/scrolled.png
           adb shell input tap 350 2090
           sleep 1
           adb exec-out screencap -p > screens/player.png

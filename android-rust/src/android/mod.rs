@@ -43,6 +43,7 @@ enum Target {
 struct Native {
     app: App,
     media: media::Media,
+    frost: paint::Frost,
     picker: Option<files::Pending>,
     reverb: Option<GlobalRef>,
     room_depth: f64,
@@ -62,6 +63,9 @@ struct Native {
     menu: Vec<(String, Action)>,
     icons: HashMap<&'static str, GlobalRef>,
     art: HashMap<String, Option<GlobalRef>>,
+    colors: HashMap<String, music::palette::Palette>,
+    orbit: music::palette::OrbitClock,
+    artwork: mpsc::Sender<Task>,
     player: Option<GlobalRef>,
     eq: Option<GlobalRef>,
     events: u64,
@@ -69,6 +73,8 @@ struct Native {
     http: mpsc::Sender<Task>,
     audio: mpsc::Sender<Task>,
     stream: mpsc::Sender<Task>,
+    output: live::PlaybackDevice,
+    next_route: u64,
     updated: Instant,
     save_at: u64,
     session_start: u64,
@@ -78,11 +84,23 @@ impl Native {
     fn task(&self, w: Work) {
         let pool = match w {
             Work::Audio(..) => &self.audio,
+            Work::Art(..) => &self.artwork,
             Work::Events => &self.stream,
             _ => &self.http,
         };
+        let mut auth = self.app.session.clone();
+        if matches!(
+            &w,
+            Work::Fetch(Request {
+                job: Job::PublishPlayback(_),
+                ..
+            })
+        ) {
+            auth.output = self.output.clone();
+            auth.source = live::source_header(&self.app.db.queue);
+        }
         let _ = pool.send(Task {
-            auth: self.app.session.clone(),
+            auth,
             dir: self.app.dir.clone(),
             epoch: self.app.epoch,
             work: w,
@@ -297,12 +315,17 @@ impl Native {
                         self.picker = None;
                         self.edit = None;
                         self.menu.clear();
+                        self.colors.clear();
                         self.art.clear()
                     }
                 }
-                Reply::Art(id, art) => {
+                Reply::Art(id, art, colors) => {
                     if self.art.len() > 100 {
+                        self.colors.clear();
                         self.art.clear()
+                    }
+                    if let Some(p) = colors {
+                        self.colors.insert(id.clone(), p);
                     }
                     self.art.insert(id, art);
                 }
@@ -333,6 +356,20 @@ impl Native {
                     }
                 }
                 Reply::Closed => self.events = now() + 25,
+            }
+        }
+        if self.app.playing && now() >= self.next_route {
+            self.next_route = now() + 1;
+            if let Some(player) = &self.player {
+                if let Ok(name) = media::routed_name(e, player) {
+                    let output = live::PlaybackDevice::new(&self.output.name, &name);
+                    if self.output != output {
+                        self.output = output;
+                        self.app.live.output_changed();
+                        self.dirty = true;
+                    }
+                }
+                clear(e);
             }
         }
         if self.app.online && !self.app.preview {
@@ -373,7 +410,8 @@ impl Native {
                 let _ = e.exception_describe();
                 clear(e);
             }
-            self.dirty |= self.app.db.poll_home()
+            self.dirty |= (self.active && self.app.page == Page::Home && self.app.scroll < 1.)
+                || self.app.db.poll_home()
                 || self.app.playing
                 || self.app.loading
                 || self.app.wave_loading;
@@ -470,11 +508,13 @@ unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
 }
 unsafe extern "C" fn resume(a: Activity) {
     let s = state(a);
+    s.orbit.resume(Instant::now());
     s.active = true;
     s.dirty = true;
 }
 unsafe extern "C" fn pause(a: Activity) {
     let s = state(a);
+    s.orbit.pause(Instant::now());
     s.active = false;
     s.persist();
 }
@@ -533,9 +573,17 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         it_value: period,
     };
     libc::timerfd_settime(fd, 0, &spec, null_mut());
+    let name = media::model_name(&mut e)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Android".into());
+    clear(&mut e);
     let s = Box::new(Native {
+        output: live::PlaybackDevice::new(&name, ""),
+        next_route: 0,
         app: App::new(root, preview),
         media: Default::default(),
+        frost: Default::default(),
         picker: None,
         reverb: None,
         room_depth: 0.,
@@ -555,6 +603,9 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         menu: vec![],
         icons: HashMap::new(),
         art: HashMap::new(),
+        colors: HashMap::new(),
+        orbit: Default::default(),
+        artwork: io::pool(vm.clone(), tx.clone(), 2),
         player: None,
         eq: None,
         events: 0,

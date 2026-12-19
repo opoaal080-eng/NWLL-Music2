@@ -7,7 +7,7 @@ pub enum Reply {
 
     Http(Job, isize, Value, String),
     Audio(u64, Option<GlobalRef>),
-    Art(String, Option<GlobalRef>),
+    Art(String, Option<GlobalRef>, Option<music::palette::Palette>),
     Event(live::Snapshot),
     Closed,
 }
@@ -19,7 +19,7 @@ pub enum Work {
     Fetch(Request),
     Audio(u64, String, music::stream::Route),
     Events,
-    Art(String, String),
+    Art(String, String, Option<Box<library::Track>>),
 }
 pub struct Task {
     pub auth: Session,
@@ -72,8 +72,13 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                         Work::Audio(gen, id, route) => {
                             Reply::Audio(gen, prepare(e, &t.auth, &t.dir, &id, route))
                         }
-                        Work::Art(id, url) => {
-                            Reply::Art(id.clone(), art(e, &t.auth, &t.dir, &id, &url).ok())
+                        Work::Art(id, url, track) => {
+                            let image = art(e, &t.auth, &t.dir, &id, &url, track.as_deref()).ok();
+                            let colors = image
+                                .as_ref()
+                                .filter(|_| track.is_some())
+                                .and_then(|b| palette(e, b).ok().flatten());
+                            Reply::Art(id, image, colors)
                         }
                         Work::Events => {
                             let mut r = Request::new(Job::ReadPlayback(0), Value::Null);
@@ -174,7 +179,10 @@ fn fetch(
                 property(e, &c, "Content-Type", "application/json")?;
             }
             if matches!(r.job, Job::PublishPlayback(_)) {
-                for (k, v) in live::PlaybackDevice::new("Android", "").headers() {
+                if r.body["playing"] == true {
+                    property(e, &c, "X-NW-Playback-Source", &auth.source)?;
+                }
+                for (k, v) in auth.output.headers() {
                     property(e, &c, k, &v)?
                 }
             }
@@ -320,54 +328,162 @@ fn fetch(
     let _ = e.call_method(&c, "disconnect", "()V", &[]);
     result
 }
+fn image_bytes(e: &mut JNIEnv, auth: &Session, url: &str) -> Result<(isize, Vec<u8>)> {
+    let c = open(e, auth, url, 10000)?;
+    let result = (|| -> Result<_> {
+        let status = e.call_method(&c, "getResponseCode", "()I", &[])?.i()? as isize;
+        if status != 200 {
+            return Ok((status, vec![]));
+        }
+        let input = e
+            .call_method(&c, "getInputStream", "()Ljava/io/InputStream;", &[])?
+            .l()?;
+        let mut bytes = Vec::new();
+        let arr = e.new_byte_array(16384)?;
+        let mut data = [0i8; 16384];
+        loop {
+            let n = e.call_method(&input, "read", "([B)I", &[O(&arr)])?.i()?;
+            if n <= 0 {
+                break;
+            }
+            if bytes.len() + n as usize > 5_000_000 {
+                return Err(jni::errors::Error::NullPtr("art too large"));
+            }
+            e.get_byte_array_region(&arr, 0, &mut data[..n as usize])?;
+            bytes.extend(data[..n as usize].iter().map(|b| *b as u8))
+        }
+        Ok((status, bytes))
+    })();
+    clear(e);
+    e.call_method(&c, "disconnect", "()V", &[])?;
+    result
+}
+fn portrait(e: &mut JNIEnv, auth: &Session, name: &str, url: &str) -> Result<Vec<u8>> {
+    use music::portrait::{self, Lookup, Next};
+    let (status, json) = image_bytes(e, auth, url)?;
+    if name.trim().is_empty() || matches!(status, 401 | 403 | 429) {
+        return Ok(vec![]);
+    }
+    if status == 200 {
+        let v: Value = serde_json::from_slice(&json).unwrap_or_default();
+        if let Some(photo) = v["image_url"].as_str().and_then(ui::cover_url) {
+            let (code, bytes) = image_bytes(e, auth, &photo)?;
+            if code == 200 && !bytes.is_empty() {
+                return Ok(bytes);
+            }
+        }
+    }
+    let mut next = Next::Query(Lookup::Artists);
+    for _ in 0..5 {
+        match next {
+            Next::End => break,
+            Next::Photo(url) => return image_bytes(e, auth, &url).map(|p| p.1),
+            Next::Query(stage) => {
+                let (code, bytes) = image_bytes(e, auth, &stage.url(name))?;
+                if code != 200 {
+                    break;
+                }
+                next = portrait::advance(
+                    stage,
+                    name,
+                    &serde_json::from_slice(&bytes).unwrap_or_default(),
+                );
+            }
+        }
+    }
+    Ok(vec![])
+}
+
 fn art(
     e: &mut JNIEnv,
     auth: &Session,
     dir: &std::path::Path,
     id: &str,
     url: &str,
+    track: Option<&library::Track>,
 ) -> Result<GlobalRef> {
-    let path = library::cover(dir, id);
-    let bytes = if let Ok(bytes) = fs::read(&path) {
-        bytes
-    } else {
-        if music::offline::local(id) {
-            return Err(jni::errors::Error::NullPtr("local artwork"));
+    use music::covers::{self, Fallback};
+    let mut path = library::cover(dir, id);
+    if let Ok(bytes) = fs::read(&path) {
+        if let Ok(bitmap) = decode(e, &bytes, 960) {
+            return Ok(bitmap);
         }
-        let c = open(e, auth, url, 10000)?;
-        let result = (|| -> Result<Vec<u8>> {
-            if e.call_method(&c, "getResponseCode", "()I", &[])?.i()? != 200 {
-                return Err(jni::errors::Error::NullPtr("art"));
+        clear(e);
+    }
+    if music::offline::local(id) {
+        return Err(jni::errors::Error::NullPtr("local artwork"));
+    }
+    let bytes = if let Some(name) = id.strip_prefix("portrait:") {
+        portrait(e, auth, name, url)?
+    } else {
+        let response = image_bytes(e, auth, url);
+        if response.as_ref().is_ok_and(|(code, _)| *code == 200) {
+            response?.1
+        } else if let Some(track) = track {
+            // The server always gets first refusal. A public cover is stored
+            // separately and cannot replace artwork from Nightwell.
+            path = covers::external_file(dir, id);
+            if let Ok(bytes) = fs::read(&path) {
+                if let Ok(bitmap) = decode(e, &bytes, 960) {
+                    return Ok(bitmap);
+                }
+                clear(e);
             }
-            let input = e
-                .call_method(&c, "getInputStream", "()Ljava/io/InputStream;", &[])?
-                .l()?;
-            let mut bytes = Vec::new();
-            let arr = e.new_byte_array(16384)?;
-            let mut data = [0i8; 16384];
-            loop {
-                let n = e.call_method(&input, "read", "([B)I", &[O(&arr)])?.i()?;
-                if n < 0 {
+            let (status, _) = response?;
+            let mut next = covers::next(track, None, status, &Value::Null);
+            let mut found = vec![];
+            while let Some(step) = next {
+                let (code, data) = image_bytes(e, auth, step.url())?;
+                if code == 200 && !matches!(step, Fallback::Search(_)) {
+                    found = data;
                     break;
                 }
-                if bytes.len() > 5_000_000 {
-                    return Err(jni::errors::Error::NullPtr("art"));
-                }
-                e.get_byte_array_region(&arr, 0, &mut data[..n as usize])?;
-                bytes.extend(data[..n as usize].iter().map(|b| *b as u8))
+                next = covers::next(
+                    track,
+                    Some(&step),
+                    code,
+                    &serde_json::from_slice(&data).unwrap_or_default(),
+                )
             }
-            Ok(bytes)
-        })();
-        clear(e);
-        e.call_method(&c, "disconnect", "()V", &[])?;
-        result?
+            found
+        } else {
+            return Err(jni::errors::Error::NullPtr("art"));
+        }
     };
-    let bitmap = decode(e, &bytes, 960)?;
-    if !path.exists() {
-        let _ = library::atomic(&path, &bytes);
+    if bytes.is_empty() {
+        return Err(jni::errors::Error::NullPtr("empty artwork"));
     }
+    let bitmap = decode(e, &bytes, 960)?;
+    let _ = library::atomic(&path, &bytes);
     Ok(bitmap)
 }
+fn palette(e: &mut JNIEnv, bitmap: &GlobalRef) -> Result<Option<music::palette::Palette>> {
+    use music::palette::{extract, SIDE};
+    let n = SIDE as i32;
+    let thumb = e
+        .call_static_method(
+            "android/graphics/Bitmap",
+            "createScaledBitmap",
+            "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;",
+            &[O(bitmap), I(n), I(n), Z(1)],
+        )?
+        .l()?;
+    let pixels = e.new_int_array(n * n)?;
+    e.call_method(
+        &thumb,
+        "getPixels",
+        "([IIIIIII)V",
+        &[O(&pixels), I(0), I(n), I(0), I(0), I(n), I(n)],
+    )?;
+    let mut words = vec![0i32; SIDE * SIDE];
+    e.get_int_array_region(&pixels, 0, &mut words)?;
+    let rgba: Vec<u8> = words
+        .into_iter()
+        .flat_map(|x| x.rotate_left(8).to_be_bytes())
+        .collect();
+    Ok(extract(&rgba))
+}
+
 pub(super) fn decode(e: &mut JNIEnv, bytes: &[u8], limit: i32) -> Result<GlobalRef> {
     let a = e.byte_array_from_slice(bytes)?;
     let opts = e.new_object("android/graphics/BitmapFactory$Options", "()V", &[])?;

@@ -15,6 +15,7 @@ use std::{
 };
 mod actions;
 mod collections;
+mod dock;
 mod replacement;
 mod rooms;
 mod transfer;
@@ -45,6 +46,9 @@ fn random() -> usize {
 
 #[derive(Default, Clone)]
 struct Session {
+    // Metadata only for the next playback request. Never persisted with login data.
+    output: live::PlaybackDevice,
+    source: String,
     device: String,
     token: String,
     cookie: String,
@@ -60,6 +64,8 @@ impl Session {
             .unwrap_or_default();
         let field = |k: &str| v[k].as_str().unwrap_or("").to_string();
         let mut s = Self {
+            output: Default::default(),
+            source: String::new(),
             device: field("device"),
             account: field("account"),
             token: field("token"),
@@ -486,5 +492,48 @@ mod tests {
         assert_eq!(a.acoustic_depth(), 0.);
         a.act(Go(Page::Sound(id)));
         assert_eq!(a.acoustic_depth(), 0.);
+    }
+
+    #[test]
+    fn blur_starts_at_capsule_middle_across_tabs() {
+        let mut a = app();
+        for page in [
+            Page::Home,
+            Page::Library,
+            Page::Search,
+            Page::Likes,
+            Page::Lists,
+            Page::Artist("Nightwell".into()),
+        ] {
+            a.act(Go(page));
+            for (w, h) in [(320., 568.), (411., 914.), (820., 1180.)] {
+                let ids = a.ids();
+                let scene = ui::scene(&a.model(&ids), w, h, 35., 32.);
+                let dock = dock::Dock::from_nodes(&scene.fixed).unwrap();
+                let (panel, _) = scene
+                    .fixed
+                    .iter()
+                    .find(|(_, item)| matches!(item, Item::MiniPlayerOutline))
+                    .unwrap();
+                assert_eq!(dock.middle, panel[1] + panel[3] / 2.);
+                assert_eq!(dock.middle + dock.fade, panel[1] + panel[3]);
+            }
+        }
+        a.act(Go(Page::Full));
+        assert!(
+            dock::Dock::from_nodes(&ui::scene(&a.model(&[]), 411., 914., 35., 32.).fixed).is_none()
+        );
+    }
+    #[test]
+    fn source_caption_follows_play_and_pause() {
+        let mut a = app();
+        assert_eq!(a.model(&[]).playing_caption(), None);
+        a.act(Toggle);
+        assert_eq!(
+            a.model(&[]).playing_caption().as_deref(),
+            Some("Играет Избранное")
+        );
+        a.act(Toggle);
+        assert_eq!(a.model(&[]).playing_caption(), None);
     }
 }
