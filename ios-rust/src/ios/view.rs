@@ -531,7 +531,8 @@ impl App {
             }
             SoundEnabled => {
                 let s = &mut self.db.session.editor.profile;
-                s.enabled = !s.enabled
+                s.enabled = !s.enabled;
+                self.preview_room()
             }
             SoundPreset(i) => self.db.session.editor.profile.preset(i),
             Acoustic(room) => {

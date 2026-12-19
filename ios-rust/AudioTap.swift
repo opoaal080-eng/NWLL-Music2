@@ -47,7 +47,7 @@ private final class StreamRoom {
         }
         if first == channels, lock.try() { rendered = true; lock.unlock() }
     }
-    func install(_ item: AVPlayerItem, _ track: AVAssetTrack) {
+    func install(_ item: AVPlayerItem, _ track: AVAssetTrack?) {
         let client = Unmanaged.passRetained(self).toOpaque()
         var callbacks = MTAudioProcessingTapCallbacks(version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: client, init: { _, client, storage in storage.pointee = client },
@@ -74,6 +74,11 @@ private final class StreamRoom {
         #endif
         guard status == noErr, let tap else { Unmanaged<StreamRoom>.fromOpaque(client).release(); return }
         let input = AVMutableAudioMixInputParameters(track: track)
+        #if canImport(NowPlaying)
+        if #available(iOS 27.0, *), track == nil {
+            input.trackID = AVAudioMixInputParametersTrackID.mixID.rawValue
+        }
+        #endif
         input.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
         mix.inputParameters = [input]
@@ -96,6 +101,12 @@ public func acoustic(_ raw: UnsafeRawPointer, _ mix: Float) -> Int32 {
     if let current { current.update(mix); return current.active() ? 1 : 0 }
     let room = StreamRoom(mix)
     objc_setAssociatedObject(item, &roomKey, room, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    #if canImport(NowPlaying)
+    if #available(iOS 27.0, *) {
+        room.install(item, nil)
+        return 0
+    }
+    #endif
     Task { @MainActor [weak item] in
         guard let asset = item?.asset,
               let track = try? await asset.loadTracks(withMediaType: .audio).first,
