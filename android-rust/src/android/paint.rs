@@ -13,6 +13,8 @@ struct Brush<'a, 'b> {
     e: &'a mut JNIEnv<'b>,
     canvas: &'a JObject<'b>,
     p: JObject<'b>,
+    resources: JObject<'b>,
+    icons: HashMap<&'static str, GlobalRef>,
 }
 impl Brush<'_, '_> {
     fn tint(&mut self, c: u32) -> Result<()> {
@@ -30,18 +32,6 @@ impl Brush<'_, '_> {
             "drawRoundRect",
             "(FFFFFFLandroid/graphics/Paint;)V",
             &[f(x), f(y), f(x + w), f(y + h), f(r), f(r), O(&self.p)],
-        )?;
-        Ok(())
-    }
-    fn line(&mut self, x: f64, y: f64, x2: f64, y2: f64, width: f64, c: u32) -> Result<()> {
-        self.tint(c)?;
-        self.e
-            .call_method(&self.p, "setStrokeWidth", "(F)V", &[f(width)])?;
-        self.e.call_method(
-            self.canvas,
-            "drawLine",
-            "(FFFFLandroid/graphics/Paint;)V",
-            &[f(x), f(y), f(x2), f(y2), O(&self.p)],
         )?;
         Ok(())
     }
@@ -179,134 +169,72 @@ impl Brush<'_, '_> {
             .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(0)])?;
         Ok(())
     }
-    fn icon(&mut self, a: Frame, s: &str, size: f64, c: u32) -> Result<()> {
-        let [x, y, w, h] = a;
-        let (cx, cy) = (x + w / 2., y + h / 2.);
-        let d = size / 2.;
-        match s {
-            "magnifyingglass" => {
-                self.outline([cx - d, cy - d, size * 0.72, size * 0.72], d, c, 2.)?;
-                self.line(cx + d * 0.24, cy + d * 0.24, cx + d, cy + d, 2.4, c)
-            }
-            "library" => {
-                for i in 0..2 {
-                    self.outline([cx - d + 7. * i as f64, cy - d, 4., size], 1., c, 1.7)?
+    // Resources are resolved once per activity, never per row on scroll.
+    // The canvas already has the device density transform.
+    fn icon(&mut self, [x, y, w, h]: Frame, name: &'static str, size: f64, c: u32) -> Result<()> {
+        if !self.icons.contains_key(name) {
+            let resource = self
+                .e
+                .new_string(format!("nw_{}", name.replace('.', "_")))?;
+            let kind = self.e.new_string("drawable")?;
+            let package = self.e.new_string("fun.nightwell.music")?;
+            let id = self
+                .e
+                .call_method(
+                    &self.resources,
+                    "getIdentifier",
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                    &[O(&resource), O(&kind), O(&package)],
+                )?
+                .i()?;
+            if id == 0 {
+                // A future shared scene may introduce a new symbol.
+                if name != "questionmark.circle" {
+                    return self.icon([x, y, w, h], "questionmark.circle", size, c);
                 }
-                self.line(cx + 3., cy - d + 1., cx + 9., cy + d, 2., c)?;
-                self.line(cx + 7., cy - d, cx + 13., cy + d - 1., 2., c)
+                return Ok(());
             }
-            "house.fill" | "house" => {
-                self.line(cx - d, cy, cx, cy - d * 0.92, 2.6, c)?;
-                self.line(cx, cy - d * 0.92, cx + d, cy, 2.6, c)?;
-                self.outline([cx - d * 0.65, cy - 1., 1.3 * d, d], 1.2, c, 2.)?;
-                if s.ends_with("fill") {
-                    self.rect([cx - d * 0.65, cy - 2., 1.3 * d, d], 1., c)?;
-                    self.rect([cx - 2.6, cy + 2., 5.2, d - 2.], 1., 0x16161aff)?
-                }
-                Ok(())
-            }
-            "line.3.horizontal" => {
-                for i in [-1., 0., 1.] {
-                    self.line(cx - d, cy + i * d * 0.58, cx + d, cy + i * d * 0.58, 2., c)?
-                }
-                Ok(())
-            }
-            "pause.fill" => {
-                for dx in [-0.38, 0.38] {
-                    self.rect(
-                        [cx + dx * d - d * 0.22, cy - d * 0.8, d * 0.44, d * 1.6],
-                        1.6,
-                        c,
-                    )?
-                }
-                Ok(())
-            }
-            "chevron.left" | "chevron.right" | "chevron.down" | "chevron.compact.up" => {
-                let sign = if s.ends_with("left") || s.ends_with("up") {
-                    -1.
-                } else {
-                    1.
-                };
-                for i in [-1., 1.] {
-                    if s.ends_with("left") || s.ends_with("right") {
-                        self.line(
-                            cx - sign * d * 0.4,
-                            cy + i * d * 0.74,
-                            cx + sign * d * 0.4,
-                            cy,
-                            2.,
-                            c,
-                        )?
-                    } else {
-                        self.line(
-                            cx + i * d * 0.76,
-                            cy - sign * d * 0.4,
-                            cx,
-                            cy + sign * d * 0.4,
-                            2.,
-                            c,
-                        )?
-                    }
-                }
-                Ok(())
-            }
-            "waveform.path" | "slider.vertical.3" => {
-                for (i, v) in [0.25, 0.58, 0.98, 0.6, 0.28].iter().enumerate() {
-                    self.rect(
-                        [
-                            cx + (i as f64 - 2.) * d * 0.39 - 1.,
-                            cy - d * v,
-                            2.,
-                            size * v,
-                        ],
-                        1.,
-                        c,
-                    )?
-                }
-                Ok(())
-            }
-            _ => {
-                let glyph = match s {
-                    "heart" => "♡",
-                    "heart.fill" => "♥",
-                    "play.fill" => "▶︎",
-                    "forward.end" | "forward.end.fill" => "▶︎▏",
-                    "backward.end" | "backward.end.fill" => "▕◀︎",
-                    "gearshape" => "⚙︎",
-                    "ellipsis" => "•••",
-                    "shuffle" => "⤨",
-                    "repeat" => "↻",
-                    "repeat.1" => "↻¹",
-                    "xmark" | "xmark.circle.fill" => "×",
-                    "plus" | "plus.circle.fill" => "+",
-                    "person.2" | "person.crop.circle" => "♙",
-                    "music.note.list" | "music.mic" => "♫",
-                    "list.bullet" => "☷",
-                    "envelope" => "✉︎",
-                    "sparkles" | "sparkle" => "✦",
-                    "lock" => "⌑",
-                    "at" => "@",
-                    "arrow.right.circle.fill" => "➜",
-                    "hand.thumbsdown" | "hand.thumbsdown.fill" => "−",
-                    "text.bubble" | "text.bubble.fill" => "❞",
-                    "clock.arrow.circlepath" | "arrow.clockwise" => "↻",
-                    "trash" => "×",
-                    "square.and.arrow.up" => "↑",
-                    "checkmark" | "checkmark.circle.fill" => "✓",
-                    _ if s.contains("down") => "↓",
-                    _ if s.contains("plus") => "+",
-                    _ => "◉",
-                };
-                self.text(
-                    [cx - size, cy - size * 0.65, size * 2., size * 1.3],
-                    glyph,
-                    if s == "ellipsis" { size * 0.8 } else { size },
-                    false,
-                    c,
-                    true,
-                )
-            }
+            let drawable = self
+                .e
+                .call_method(
+                    &self.resources,
+                    "getDrawable",
+                    "(I)Landroid/graphics/drawable/Drawable;",
+                    &[I(id)],
+                )?
+                .l()?;
+            let drawable = self
+                .e
+                .call_method(
+                    drawable,
+                    "mutate",
+                    "()Landroid/graphics/drawable/Drawable;",
+                    &[],
+                )?
+                .l()?;
+            self.icons.insert(name, self.e.new_global_ref(drawable)?);
         }
+        let drawable = self.icons[name].as_obj();
+        if name != "favorite" {
+            self.e
+                .call_method(drawable, "setTint", "(I)V", &[I(color(c))])?;
+        }
+        let side = size.round().max(1.) as i32;
+        let left = (x + (w - side as f64) / 2.).round() as i32;
+        let top = (y + (h - side as f64) / 2.).round() as i32;
+        self.e.call_method(
+            drawable,
+            "setBounds",
+            "(IIII)V",
+            &[I(left), I(top), I(left + side), I(top + side)],
+        )?;
+        self.e.call_method(
+            drawable,
+            "draw",
+            "(Landroid/graphics/Canvas;)V",
+            &[O(self.canvas)],
+        )?;
+        Ok(())
     }
     fn glow(&mut self, x: f64, y: f64, r: f64, c: u32) -> Result<()> {
         let clamp = self
@@ -402,7 +330,7 @@ impl Native {
             self.task(Work::Art(id.into(), url));
         }
         b.rect(a, r, 0x353544ff)?;
-        b.text(a, "N", a[2] * 0.37, true, 0xffffff60, true)
+        b.icon(a, "brand", a[2] * 0.33, 0xffffff60)
     }
     pub(super) fn draw(&mut self, e: &mut JNIEnv) -> Result<()> {
         let surface = self.surface.as_ref().unwrap().clone();
@@ -430,7 +358,7 @@ impl Native {
                 .l()?;
             let dm = e
                 .call_method(
-                    res,
+                    &res,
                     "getDisplayMetrics",
                     "()Landroid/util/DisplayMetrics;",
                     &[],
@@ -442,10 +370,12 @@ impl Native {
             let (w, h) = (width / self.scale, height / self.scale);
             e.call_method(&canvas, "scale", "(FF)V", &[f(self.scale), f(self.scale)])?;
             e.call_method(&canvas, "drawColor", "(I)V", &[I(0xff08080cu32 as i32)])?;
-            let p = e.new_object("android/graphics/Paint", "(I)V", &[I(3)])?;
+            let p = e.new_object("android/graphics/Paint", "(I)V", &[I(7)])?;
             let mut b = Brush {
                 e,
                 canvas: &canvas,
+                resources: res,
+                icons: std::mem::take(&mut self.icons),
                 p,
             };
             let ids = self.app.ids();
@@ -525,6 +455,7 @@ impl Native {
                     self.hits.push((frame, Target::Cmd(a.clone())))
                 }
             }
+            self.icons = b.icons;
             Ok(())
         })();
         if result.is_err() {
@@ -569,21 +500,14 @@ impl Native {
                 let r = if matches!(item, Logo) { 12. } else { w / 2. };
                 b.rect(a, r, 0x050507ff)?;
                 b.outline(a, r, 0xffffff3b, 0.7)?;
-                b.text(a, "N", w * 0.56, true, WHITE, true)?
+                b.icon(a, "brand", w * 0.58, WHITE)?
             }
-            FavoriteHeart => b.text(
-                [x - w * 0.14, y - h * 0.14, w * 1.28, h * 1.28],
-                "♥",
-                w * 1.02,
-                true,
-                0xc588ffff,
-                true,
-            )?,
+            FavoriteHeart => b.icon(a, "favorite", w * 1.09, WHITE)?,
             Symbol(name, sz, c) => b.icon(a, name, sz, c)?,
-            SectionIcon(_, name, sz) => b.icon(a, name, sz, WHITE)?,
+            SectionIcon(_, name, sz) => b.icon(a, name, sz * 1.12, 0xffffffeb)?,
             Text(s, size, weight, c, center) => b.text(a, &s, size, weight >= 0.25, c, center)?,
             Value(s, size, c) => b.text(a, &s, size, false, c, true)?,
-            LibraryIcon(c) => b.icon(a, "library", 21., c)?,
+            LibraryIcon(c) => b.icon(a, "library", 24., c)?,
             MiniBackdropBlur => b.rect(a, h / 2., 0x141418bf)?,
             DockShade { blend } => b.rect(
                 [x, y + blend, w, h - blend],

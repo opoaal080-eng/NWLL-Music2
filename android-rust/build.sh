@@ -29,6 +29,8 @@ build_abi x86_64 x86_64-linux-android
 if [[ "${1:-}" == libs ]]; then exit; fi
 tools="$ANDROID_HOME/build-tools/36.0.0"
 mkdir -p target/res/drawable-nodpi
+rustc --edition 2021 tools/icons.rs -o target/generate-icons
+target/generate-icons target/res/drawable
 cp ../ios-rust/Branding.xcassets/NightwellRustIcon.appiconset/Icon.png target/res/drawable-nodpi/icon.png
 "$tools/aapt2" compile --dir target/res -o target/res.zip
 "$tools/aapt2" link -I "$ANDROID_HOME/platforms/android-36/android.jar" --manifest AndroidManifest.xml --debug-mode -o target/raw.apk target/res.zip
@@ -42,7 +44,10 @@ fi
 "$tools/apksigner" verify target/Nightwell.apk
 python3 - <<'PY'
 from zipfile import ZipFile
+from pathlib import Path
 with ZipFile('target/Nightwell.apk') as z:
+    for icon in Path('target/res/drawable').glob('nw_*.xml'):
+        assert z.getinfo('res/drawable/'+icon.name).file_size > 0
     assert not any(n.endswith('.dex') for n in z.namelist())
     for abi in ('arm64-v8a', 'x86_64'):
         assert b'ANativeActivity_onCreate' in z.read('lib/'+abi+'/libnightwell_android.so')
