@@ -2,6 +2,9 @@
 use super::*;
 use std::io::Write;
 pub enum Reply {
+    Document(Page, Option<files::Document>),
+    Attachment(Job, isize, Vec<u8>),
+
     Http(Job, isize, Value, String),
     Audio(u64, Option<GlobalRef>),
     Art(String, Option<GlobalRef>),
@@ -10,6 +13,9 @@ pub enum Reply {
 }
 pub type Sender = std::sync::mpsc::Sender<(u64, Reply)>;
 pub enum Work {
+    File(GlobalRef, GlobalRef, files::Operation, Page),
+    Upload(Request, String, Vec<u8>),
+
     Fetch(Request),
     Audio(u64, String, music::stream::Route),
     Events,
@@ -36,8 +42,29 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                 let epoch = t.epoch;
                 let response = e.with_local_frame(80, |e| -> Result<Reply> {
                     Ok(match t.work {
+                        Work::File(res, uri, op, page) => {
+                            Reply::Document(page, files::process(e, &t.dir, res, uri, op).ok())
+                        }
+                        Work::Upload(r, boundary, data) => {
+                            let (code, v, cookie) =
+                                fetch(e, &t.auth, &t.dir, &r, None, Some((&boundary, &data)), None)
+                                    .unwrap_or_default();
+                            Reply::Http(r.job, code, v, cookie)
+                        }
+                        Work::Fetch(r)
+                            if matches!(
+                                r.job,
+                                Job::Support(_, music::support::Task::Download(..))
+                            ) =>
+                        {
+                            let mut bytes = Vec::new();
+                            let (code, _, _) =
+                                fetch(e, &t.auth, &t.dir, &r, None, None, Some(&mut bytes))
+                                    .unwrap_or_default();
+                            Reply::Attachment(r.job, code, bytes)
+                        }
                         Work::Fetch(r) => {
-                            let result = fetch(e, &t.auth, &t.dir, &r, None);
+                            let result = fetch(e, &t.auth, &t.dir, &r, None, None, None);
                             let (code, v, cookie) =
                                 result.unwrap_or((-1, Value::Null, String::new()));
                             Reply::Http(r.job, code, v, cookie)
@@ -51,7 +78,7 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                         Work::Events => {
                             let mut r = Request::new(Job::ReadPlayback(0), Value::Null);
                             r.path = format!("{ORIGIN}/api/playback/events");
-                            let _ = fetch(e, &t.auth, &t.dir, &r, Some((&tx, epoch)));
+                            let _ = fetch(e, &t.auth, &t.dir, &r, Some((&tx, epoch)), None, None);
                             Reply::Closed
                         }
                     })
@@ -112,6 +139,8 @@ fn fetch(
     dir: &std::path::Path,
     r: &Request,
     events: Option<(&Sender, u64)>,
+    upload: Option<(&str, &[u8])>,
+    attachment: Option<&mut Vec<u8>>,
 ) -> Result<(isize, Value, String)> {
     let downloading = matches!(r.job, Job::Download(_));
     let c = open(
@@ -134,7 +163,16 @@ fn fetch(
                 &[O(&method)],
             )?;
             property(e, &c, "X-CSRF-Token", &auth.csrf)?;
-            property(e, &c, "Content-Type", "application/json")?;
+            if let Some((key, _)) = upload {
+                property(
+                    e,
+                    &c,
+                    "Content-Type",
+                    &format!("multipart/form-data; boundary={key}"),
+                )?
+            } else {
+                property(e, &c, "Content-Type", "application/json")?;
+            }
             if matches!(r.job, Job::PublishPlayback(_)) {
                 for (k, v) in live::PlaybackDevice::new("Android", "").headers() {
                     property(e, &c, k, &v)?
@@ -144,14 +182,18 @@ fn fetch(
             let out = e
                 .call_method(&c, "getOutputStream", "()Ljava/io/OutputStream;", &[])?
                 .l()?;
-            let body = e.byte_array_from_slice(
-                if r.body.is_null() {
-                    b"{}".to_vec()
-                } else {
-                    r.body.to_string().into_bytes()
-                }
-                .as_slice(),
-            )?;
+            let body = if let Some((_, data)) = upload {
+                e.byte_array_from_slice(data)?
+            } else {
+                e.byte_array_from_slice(
+                    if r.body.is_null() {
+                        b"{}".to_vec()
+                    } else {
+                        r.body.to_string().into_bytes()
+                    }
+                    .as_slice(),
+                )?
+            };
             e.call_method(&out, "write", "([B)V", &[O(&body)])?;
             e.call_method(out, "close", "()V", &[])?;
         }
@@ -230,7 +272,13 @@ fn fetch(
                     return Ok((-1, Value::Null, cookie));
                 }
             } else {
-                if bytes.len() + block.len() > 64 * 1024 * 1024 {
+                if bytes.len() + block.len()
+                    > if attachment.is_some() {
+                        music::support::LIMIT
+                    } else {
+                        64 * 1024 * 1024
+                    }
+                {
                     return Ok((-1, Value::Null, cookie));
                 }
                 bytes.extend_from_slice(block)
@@ -258,6 +306,10 @@ fn fetch(
                 });
             }
         }
+        if let Some(out) = attachment {
+            *out = bytes;
+            return Ok((status, Value::Null, cookie));
+        }
         Ok((
             status,
             serde_json::from_slice(&bytes).unwrap_or_default(),
@@ -279,6 +331,9 @@ fn art(
     let bytes = if let Ok(bytes) = fs::read(&path) {
         bytes
     } else {
+        if music::offline::local(id) {
+            return Err(jni::errors::Error::NullPtr("local artwork"));
+        }
         let c = open(e, auth, url, 10000)?;
         let result = (|| -> Result<Vec<u8>> {
             if e.call_method(&c, "getResponseCode", "()I", &[])?.i()? != 200 {
@@ -307,14 +362,35 @@ fn art(
         e.call_method(&c, "disconnect", "()V", &[])?;
         result?
     };
-    let a = e.byte_array_from_slice(&bytes)?;
+    let bitmap = decode(e, &bytes, 960)?;
+    if !path.exists() {
+        let _ = library::atomic(&path, &bytes);
+    }
+    Ok(bitmap)
+}
+pub(super) fn decode(e: &mut JNIEnv, bytes: &[u8], limit: i32) -> Result<GlobalRef> {
+    let a = e.byte_array_from_slice(bytes)?;
     let opts = e.new_object("android/graphics/BitmapFactory$Options", "()V", &[])?;
-    e.set_field(
-        &opts,
-        "inSampleSize",
-        "I",
-        I(if bytes.len() > 500000 { 4 } else { 1 }),
+    e.set_field(&opts, "inJustDecodeBounds", "Z", Z(1))?;
+    e.call_static_method(
+        "android/graphics/BitmapFactory",
+        "decodeByteArray",
+        "([BIILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;",
+        &[O(&a), I(0), I(bytes.len() as i32), O(&opts)],
     )?;
+    let side = e
+        .get_field(&opts, "outWidth", "I")?
+        .i()?
+        .max(e.get_field(&opts, "outHeight", "I")?.i()?);
+    if !(1..=65536).contains(&side) {
+        return Err(jni::errors::Error::NullPtr("image size"));
+    }
+    let mut sample = 1;
+    while side / sample > limit {
+        sample *= 2
+    }
+    e.set_field(&opts, "inJustDecodeBounds", "Z", Z(0))?;
+    e.set_field(&opts, "inSampleSize", "I", I(sample))?;
     let bitmap = e
         .call_static_method(
             "android/graphics/BitmapFactory",
@@ -326,9 +402,7 @@ fn art(
     if bitmap.is_null() {
         return Err(jni::errors::Error::NullPtr("image"));
     }
-    if !path.exists() {
-        let _ = library::atomic(&path, &bytes);
-    }
+
     e.new_global_ref(bitmap)
 }
 fn prepare(
@@ -340,7 +414,7 @@ fn prepare(
 ) -> Option<GlobalRef> {
     let path = library::audio(dir, id);
     let mut local = path.is_file();
-    let mut route = Some(first);
+    let mut route = (!music::offline::local(id)).then_some(first);
     while local || route.is_some() {
         let player = e.new_object("android/media/MediaPlayer", "()V", &[]).ok()?;
         let result = (|| -> Result<()> {

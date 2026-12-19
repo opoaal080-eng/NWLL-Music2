@@ -52,13 +52,35 @@ impl App {
             }
             Devices => self.access(),
             Account => self.get(Job::Profile),
-            Sound(id) => {
+            SaveQueue | ClearQueue => {
+                self.db.session.browse.actions.queue_snapshot =
+                    self.db.queue.from_current().to_vec()
+            }
+            TransferList => self.db.session.services.imported = self.db.transfer.ids(),
+            Sound(id) | Moments(id) => {
                 self.db.session.editor = music::personal::Editor::new(
-                    self.observed_duration(),
+                    if self.db.queue.current() == Some(&id) {
+                        self.observed_duration()
+                    } else {
+                        self.db
+                            .tracks
+                            .get(&id)
+                            .and_then(|t| t.duration)
+                            .unwrap_or_default()
+                    },
                     self.db.sound.get(&id).copied().unwrap_or_default(),
                 )
             }
-            Identity => self.db.session.identity.clock.now = now(),
+            Identity => {
+                let t = now();
+                let c = &mut self.db.session.identity.clock;
+                c.now = t;
+                c.thirty = t.saturating_sub(30 * 86400);
+                c.annual = t.saturating_sub(365 * 86400);
+                for (i, d) in c.days.iter_mut().enumerate() {
+                    *d = t / 86400 * 86400 - (6 - i.min(6)) as u64 * 86400;
+                }
+            }
             Support => self.support(Task::Inbox(self.db.session.support.admin)),
             Ticket(id) => self.support(Task::Open(self.db.session.support.admin, id)),
             Subscription => {
@@ -79,10 +101,47 @@ impl App {
             self.send(Job::Support(serial, task), body)
         }
     }
+    fn clear_clip(&mut self) {
+        self.clip = None;
+        self.db.session.clip_label = None;
+    }
+    pub fn clip_boundary(&mut self, t: f64) -> bool {
+        let Some(c) = &self.clip else { return false };
+        let (end, restart) = c.boundary(self.observed_duration());
+        if t < end {
+            return false;
+        }
+        let at = restart.unwrap_or(c.clip.start);
+        self.db.queue.position = at;
+        if restart.is_none() {
+            self.playing = false;
+            self.live.changed();
+            self.pending.push(Effect::Pause)
+        }
+        self.pending.push(Effect::Seek(at));
+        true
+    }
+    fn segment(&mut self, id: String, at: f64, clip: Option<music::personal::ActiveClip>) {
+        self.act(Back);
+        if self.db.queue.current() != Some(&id) {
+            self.db.queue.start(&[id.clone()], 0, false)
+        }
+        self.db.queue.position = at;
+        self.start();
+        if let Some(c) = clip {
+            self.db.session.clip_label = Some((id, c.clip.name.clone()));
+            self.clip = Some(c)
+        }
+    }
     pub fn start(&mut self) {
+        self.start_as(true)
+    }
+    pub fn start_as(&mut self, autoplay: bool) {
+        self.clear_clip();
+        self.autoplay = autoplay;
         if let Some(id) = self.db.queue.current().map(String::from) {
             if self.preview {
-                self.playing = true;
+                self.playing = autoplay;
                 return;
             }
             self.gen = self.gen.wrapping_add(1);
@@ -90,7 +149,7 @@ impl App {
             self.playing = false;
             self.loading = true;
             self.pending.push(Effect::Play);
-            if !self.db.lyrics.contains_key(&id) && self.online {
+            if !music::offline::local(&id) && !self.db.lyrics.contains_key(&id) && self.online {
                 self.get(Job::Lyrics(id.clone()))
             }
             self.db.history.retain(|v| v != &id);
@@ -134,8 +193,25 @@ impl App {
     }
     pub fn act(&mut self, action: Action) {
         self.notice.clear();
+        if self.page == TransferList
+            && matches!(action, Go(_) | Back)
+            && !self.db.session.services.import.saving
+        {
+            if matches!(action, Back) && self.db.session.services.import.manual.is_some() {
+                self.import_action(music::transfer::Command::Close);
+                return;
+            }
+            self.stop_import();
+            self.db.session.services.import.manual = None;
+        }
         let input = self.input(0);
         let name = input.trim();
+        if self.page == TransferList
+            && self.db.session.services.import.saving
+            && matches!(action, Go(_) | Back)
+        {
+            return;
+        }
         match action {
             Go(p) => self.navigate(p),
             Back | CloseSettings => {
@@ -217,7 +293,8 @@ impl App {
                 self.db.queue.start(&[id], 0, false);
                 self.start()
             }
-            StartWave | Rhythm(_) => {
+            Rhythm(id) => self.seeded(id),
+            StartWave => {
                 if self.page == Wave {
                     self.act(Back)
                 }
@@ -264,6 +341,9 @@ impl App {
             }
             SeekTo(t) => {
                 let t = t.clamp(0., self.observed_duration());
+                if self.clip.as_ref().is_some_and(|c| !c.contains(t)) {
+                    self.clear_clip()
+                }
                 self.db.queue.position = t;
                 self.pending.push(Effect::Seek(t))
             }
@@ -316,10 +396,87 @@ impl App {
                 self.db.queue.promote(i, &id);
             }
             EditQueue => self.db.session.browse.actions.editing_queue ^= true,
-            ConfirmQueueClear => {
-                let end = self.db.queue.index + 1;
-                self.db.queue.ids.truncate(end);
+            ConfirmQueueSave => self.confirm_queue(true),
+            ConfirmQueueClear => self.confirm_queue(false),
+            Duplicate(id) if self.copy.is_none() && self.online && !self.preview => {
+                self.copy = Some(id.clone());
+                self.get(Job::CopySource(id))
+            }
+            ListAction(id, task) => {
+                if self.online && !self.preview {
+                    self.db.session.browse.task = Some((id.clone(), task));
+                    self.get(Job::LoadList(id))
+                } else {
+                    self.run_list_action(id, task)
+                }
+            }
+            AddSelected(id) if self.db.lists.iter().any(|x| x.id == id) => {
+                let ids = self.db.session.browse.actions.chosen(&self.ids());
+                self.begin_transfer(music::batch::Step::Read(id), ids)
+            }
+            ShareHosted(id) => self.hosted_share(id),
+            ImportList if self.page == TransferList && !self.db.session.services.import.busy => {
+                self.db.transfer.name = input;
+                self.pending.push(Effect::Pick(Pick::List))
+            }
+            PickFiles => self.pending.push(Effect::Pick(Pick::Audio)),
+            PickAvatar => self.pending.push(Effect::Pick(Pick::Avatar)),
+            TransferCommand(cmd) if !self.preview => self.import_action(cmd),
+            Room(_) | LeaveRoom | InviteRoom | RoomCommand(_) | SendToRoom => {
+                self.service_action(action)
+            }
+            WidgetClaim => self.pending.push(Effect::Widget(false)),
+            WidgetRefresh => self.pending.push(Effect::Widget(true)),
+            ManagePremium => self.pending.push(Effect::Url(ORIGIN.into())),
+            FindReplacement(id) => self.find_replacement(id),
+            Audition(id) => self.audition(id),
+            ReplacementMenu(id) => {
+                let state = &self.db.session.replacement;
+                let choices = self
+                    .db
+                    .targets(&state.original, &id, self.online && !self.preview)
+                    .into_iter()
+                    .map(|t| {
+                        (
+                            t.label(&self.db),
+                            ChooseRecording(state.serial, id.clone(), t),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if choices.is_empty() {
+                    self.notice = "Нет доступных списков для замены".into()
+                } else {
+                    self.pending.push(Effect::Menu(choices))
+                }
+            }
+            ChooseRecording(serial, id, t) => self.choose_recording(serial, id, t),
+            ConfirmRecording => self.confirm_recording(),
+            CancelRecording => self.db.session.replacement.selected = None,
+            ConfirmImportRemoval(id)
+                if self.page == RemoveImport(id.clone()) && music::offline::local(&id) =>
+            {
+                self.act(Back);
+                self.act(Delete(id))
+            }
+            GlobalSound => {
+                self.pending.push(Effect::Sound);
                 self.act(Back)
+            }
+            Acoustic(room) => {
+                self.db.session.editor.profile.acoustic_mix = Some(if room { 45. } else { 0. })
+            }
+            ExportCards => {
+                let mask = self.db.session.identity.selected;
+                let cards = self
+                    .db
+                    .stories()
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| (mask & (1 << i) != 0).then_some(c))
+                    .collect::<Vec<_>>();
+                if !cards.is_empty() {
+                    self.pending.push(Effect::Export(cards))
+                }
             }
             Like(id) => {
                 let yes = !self.db.likes.contains(&id);
@@ -350,6 +507,16 @@ impl App {
             }
             Delete(id) => {
                 if fs::remove_file(library::audio(&self.dir, &id)).is_ok() {
+                    if music::offline::local(&id) {
+                        if self.db.queue.current() == Some(&id) {
+                            self.gen += 1;
+                            self.playing = false;
+                            self.loading = false;
+                            self.clear_clip();
+                            self.pending.push(Effect::Stop)
+                        }
+                        let _ = fs::remove_file(library::cover(&self.dir, &id));
+                    }
                     self.db.forget_audio(&id)
                 }
             }
@@ -359,14 +526,19 @@ impl App {
                 self.send(Job::Artists(batch.clone()),json!({"changes":batch.iter().map(|(name,add)|json!({"name":name,"favorite":add})).collect::<Vec<_>>()}))
             }
             Hide(id) => {
-                self.db.profile.hidden.insert(id);
+                if !self.db.profile.hidden.remove(&id) {
+                    self.db.profile.hidden.insert(id);
+                }
                 self.act(Back)
             }
             HideArtist(n) => {
-                self.db
-                    .profile
-                    .hidden_artists
-                    .insert(music::collections::key(&n));
+                let key = music::collections::key(&n)
+                    .chars()
+                    .filter(|c| c.is_alphanumeric())
+                    .collect::<String>();
+                if !self.db.profile.hidden_artists.remove(&key) {
+                    self.db.profile.hidden_artists.insert(key);
+                }
                 self.act(Back)
             }
             HomeFilterChoice(filter) => self.db.session.home_filter = filter,
@@ -438,7 +610,14 @@ impl App {
                     self.act(Back)
                 }
             }
-            SelectTracks => self.db.session.browse.actions.selected = Some(HashSet::new()),
+            SelectTracks => {
+                let s = &mut self.db.session.browse.actions.selected;
+                *s = if s.is_some() {
+                    None
+                } else {
+                    Some(HashSet::new())
+                }
+            }
             ToggleTrack(id) => {
                 if let Some(set) = &mut self.db.session.browse.actions.selected {
                     if !set.remove(&id) {
@@ -468,6 +647,11 @@ impl App {
                 }
             }
             QueueMenu | SelectedMenu | TrackOptions | CollectionMenu(_) => {
+                self.list_target = if let CollectionMenu(v) = action {
+                    v
+                } else {
+                    None
+                };
                 self.pending.push(Effect::Options)
             }
             SaveNickname if music::preferences::nickname_changed(&self.db.nickname, name) => {
@@ -505,7 +689,7 @@ impl App {
             IdentityPeriod(n) => self.db.session.identity.window = n,
             StoryPeriod(n) => self.db.session.identity.story_period = n,
             StoryPage(n) => self.page = Stories(n),
-            SelectCards(n) => self.db.session.identity.selected ^= n,
+            SelectCards(n) => self.db.session.identity.selected = n,
             SoundPreset(n) => self.db.session.editor.profile.preset(n),
             SoundEnabled => self.db.session.editor.profile.enabled ^= true,
             Neutral => self.db.session.editor.profile = Default::default(),
@@ -525,26 +709,55 @@ impl App {
             ClipFromNow => self.db.session.editor.at(self.db.queue.position),
             LoopClip => self.db.session.editor.looping ^= true,
             SaveClip => {
-                if let Sound(id) = &self.page {
+                if let Moments(id) = &self.page {
                     self.db.session.editor.name = input;
                     if let Some(c) = self.db.session.editor.clip() {
-                        self.db.clips.entry(id.clone()).or_default().push(c)
+                        let clips = self.db.clips.entry(id.clone()).or_default();
+                        if clips.len() >= 50 {
+                            self.notice = "Уже сохранено 50 моментов".into()
+                        } else {
+                            clips.insert(0, c);
+                            self.fields.clear();
+                            self.db.session.editor.name.clear();
+                            self.notice = "Момент сохранён".into()
+                        }
                     }
                 }
             }
-            Mark(id) => self
-                .db
-                .moments
-                .entry(id)
-                .or_default()
-                .push((self.db.queue.position * 1000.) as u64),
-            RemoveMoment(id, t) => self.db.moments.entry(id).or_default().retain(|v| *v != t),
-            PlayMoment(id, t) => {
-                if self.db.queue.current() != Some(&id) {
-                    self.act(PlayOne(id))
+            StartClip(i) => {
+                if let Moments(id) = self.page.clone() {
+                    if let Some(c) = self.db.clips.get(&id).and_then(|v| v.get(i)).cloned() {
+                        self.segment(
+                            id,
+                            c.start,
+                            Some(music::personal::ActiveClip {
+                                clip: c,
+                                looping: self.db.session.editor.looping,
+                            }),
+                        )
+                    }
                 }
-                self.act(SeekTo(t as f64 / 1000.))
             }
+            DeleteClip(i) => {
+                if let Moments(id) = &self.page {
+                    if let Some(clips) = self.db.clips.get_mut(id).filter(|v| i < v.len()) {
+                        clips.remove(i);
+                    }
+                }
+            }
+            ClearClip => self.clear_clip(),
+            Mark(id) => {
+                if self.db.queue.current() == Some(&id) {
+                    let t = self.db.queue.position as u64;
+                    let times = self.db.moments.entry(id).or_default();
+                    if !times.contains(&t) {
+                        times.push(t);
+                        times.sort_unstable()
+                    }
+                }
+            }
+            RemoveMoment(id, t) => self.db.moments.entry(id).or_default().retain(|v| *v != t),
+            PlayMoment(id, t) => self.segment(id, t as f64, None),
             Help(cmd) => {
                 let admin = self.db.session.support.admin;
                 match cmd {
@@ -557,7 +770,33 @@ impl App {
                     HelpCmd::Reply(id) => self.support(Task::Reply(admin, id)),
                     HelpCmd::Status(id, i) => self.support(Task::Status(id, i)),
                     HelpCmd::Close => self.act(Back),
-                    _ => self.unavailable(),
+                    HelpCmd::CategoryMenu => self.pending.push(Effect::Menu(
+                        music::support::CATEGORIES
+                            .iter()
+                            .enumerate()
+                            .map(|(i, row)| (row.1.into(), Help(HelpCmd::Category(i))))
+                            .collect(),
+                    )),
+                    HelpCmd::Category(i) => self.db.session.support.category = i,
+                    HelpCmd::StatusMenu(id) => self.pending.push(Effect::Menu(
+                        music::support::STATUSES
+                            .iter()
+                            .enumerate()
+                            .map(|(i, row)| (row.1.into(), Help(HelpCmd::Status(id.clone(), i))))
+                            .collect(),
+                    )),
+                    HelpCmd::AttachMenu(id) => self.pending.push(Effect::Menu(vec![(
+                        "Прикрепить файл".into(),
+                        Help(HelpCmd::Pick(id, false)),
+                    )])),
+                    HelpCmd::Pick(id, _) => {
+                        if self.db.session.support.writable(&id) {
+                            self.pending.push(Effect::Pick(Pick::Attachment))
+                        }
+                    }
+                    HelpCmd::DiscardFile => self.db.session.support.upload = None,
+                    HelpCmd::SendFile(id) => self.support(Task::Upload(id)),
+                    HelpCmd::Download(id, file) => self.support(Task::Download(id, file)),
                 }
             }
             _ => self.unavailable(),

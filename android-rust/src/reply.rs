@@ -3,6 +3,29 @@ use music::ui::{Action, Page};
 impl App {
     pub fn receive(&mut self, job: Job, status: isize, mut v: Value) {
         use Job::*;
+        match job {
+            Import(g, t) => {
+                self.import_reply(g, t, status, v);
+                return;
+            }
+            Together(code, task) => {
+                self.room_reply(code, task, status, v);
+                return;
+            }
+            Alternatives(..) | CheckList(..) | Replace(..) => {
+                self.replacement_reply(job, status, v);
+                return;
+            }
+            Transfer(g, t) => {
+                self.batch_reply(g, t, status, v);
+                return;
+            }
+            ShareLink(g) => {
+                self.share_reply(g, status, v);
+                return;
+            }
+            _ => (),
+        }
         if matches!(job, Auth(_) | Register) {
             self.busy = false
         }
@@ -50,6 +73,11 @@ impl App {
             return;
         }
         if !(200..300).contains(&status) && !(job == Register && status == 404) {
+            if matches!(job, CopySource(_) | LoadList(_)) {
+                self.copy = None;
+                self.db.session.browse.task = None;
+                self.notice = "Не удалось загрузить список".into();
+            }
             if let Refill(g, _) = job {
                 self.refill.receive(&mut self.db, g, vec![], now());
                 return;
@@ -228,9 +256,36 @@ impl App {
                     self.db.lists = lists
                 }
             }
-            Playlist(id) => {
+            CopySource(id) if self.copy.as_ref() == Some(&id) => {
+                self.copy = None;
                 let ids = self.db.merge(rows);
-                self.db.contents.insert(id, ids);
+                if let Some(p) = self.db.lists.iter().find(|p| p.id == id) {
+                    let name = browse::copy_name(&p.name, &self.db.lists);
+                    self.begin_transfer(music::batch::Step::Create(name), ids)
+                }
+            }
+            Seeded(g, _) => {
+                let rows = serde_json::from_value(v["tracks"].take()).unwrap_or_default();
+                self.complete_mix(g, rows);
+            }
+            LoadList(id) | Playlist(id) => {
+                self.db.playlist_snapshot(
+                    &id,
+                    rows,
+                    v["playlist_order_version"].as_u64().unwrap_or_default(),
+                );
+                if self
+                    .db
+                    .session
+                    .browse
+                    .task
+                    .as_ref()
+                    .is_some_and(|(key, _)| key == &id)
+                {
+                    if let Some((id, t)) = self.db.session.browse.task.take() {
+                        self.run_list_action(id, t)
+                    }
+                }
             }
             Create | Rename(_) | DeleteList(_) => {
                 if matches!(self.page, Page::Editor(..)) {

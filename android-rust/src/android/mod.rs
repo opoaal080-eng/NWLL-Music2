@@ -14,7 +14,9 @@ use std::{
     sync::{mpsc, Arc},
     time::Instant,
 };
+mod files;
 mod io;
+mod media;
 mod paint;
 mod platform;
 use io::{Reply, Task, Work};
@@ -40,6 +42,10 @@ enum Target {
 }
 struct Native {
     app: App,
+    media: media::Media,
+    picker: Option<files::Pending>,
+    reverb: Option<GlobalRef>,
+
     activity: GlobalRef,
     surface: Option<GlobalRef>,
     queue: *mut AInputQueue,
@@ -231,20 +237,65 @@ impl Native {
         Ok(())
     }
     fn tick(&mut self, e: &mut JNIEnv) -> Result<()> {
+        self.system_events(e)?;
         self.poll_dialog(e)?;
+        self.dirty |= self.app.poll_import();
+        self.dirty |= self.app.poll_replacements();
+        self.app.poll_room();
         while let Ok((epoch, response)) = self.rx.try_recv() {
             if epoch != self.app.epoch {
                 continue;
             }
             self.dirty = true;
             match response {
+                Reply::Document(page, file) => self.document(e, page, file)?,
+                Reply::Attachment(job, status, bytes) => {
+                    if let Job::Support(serial, music::support::Task::Download(id, file)) = &job {
+                        let desk = &self.app.db.session.support;
+                        let name = desk
+                            .selected
+                            .as_ref()
+                            .filter(|t| t.id == *id)
+                            .and_then(|t| t.file(file))
+                            .map(|f| music::support::safe_name(&f.name));
+                        if let Some(name) = name.filter(|_| {
+                            status == 200
+                                && !bytes.is_empty()
+                                && self.app.page == Page::Ticket(id.clone())
+                                && desk.matches(
+                                    *serial,
+                                    &music::support::Task::Download(id.clone(), file.clone()),
+                                )
+                        }) {
+                            self.app.receive(job, status, json!({"ok":true}));
+                            self.picker(
+                                e,
+                                files::Operation::Write(bytes),
+                                &name,
+                                "application/octet-stream",
+                            )?;
+                        } else {
+                            self.app.receive(job, status, Value::Null)
+                        }
+                    }
+                }
                 Reply::Http(job, status, v, cookie) => {
+                    if job == Job::UploadAvatar && (200..300).contains(&status) && v["ok"] != false
+                    {
+                        self.art.remove("@avatar");
+                        let _ = fs::remove_file(library::cover(&self.app.dir, "@avatar"));
+                        self.toast(e, "Аватар обновлён")?;
+                    }
                     if !cookie.is_empty() {
                         self.app.session.cookie = cookie
                     }
                     self.app.receive(job, status, v);
                     if self.app.epoch != epoch {
                         self.events = 0;
+                        self.media.close(e, &self.activity);
+                        self.picker = None;
+                        self.edit = None;
+                        self.menu.clear();
                         self.art.clear()
                     }
                 }
@@ -297,7 +348,10 @@ impl Native {
             }
         }
         for effect in std::mem::take(&mut self.app.pending) {
-            self.effect(e, effect)?;
+            if self.effect(e, effect).is_err() {
+                clear(e);
+                self.toast(e, "Действие недоступно на этом устройстве")?;
+            }
         }
         if self.app.sleep != 0 && self.app.sleep <= now() {
             self.app.sleep = 0;
@@ -308,6 +362,10 @@ impl Native {
         if self.updated.elapsed().as_millis() >= 250 {
             self.updated = Instant::now();
             self.poll_player(e)?;
+            if self.sync_media(e).is_err() {
+                let _ = e.exception_describe();
+                clear(e);
+            }
             self.dirty |= self.app.db.poll_home()
                 || self.app.playing
                 || self.app.loading
@@ -416,6 +474,7 @@ unsafe extern "C" fn pause(a: Activity) {
 unsafe extern "C" fn destroy(a: Activity) {
     callback(a, |s, e| {
         s.stop(e);
+        s.media.close(e, &s.activity);
         s.persist();
         Ok(())
     });
@@ -435,6 +494,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         let intent = e
             .call_method(&activity, "getIntent", "()Landroid/content/Intent;", &[])?
             .l()?;
+        media::route(&mut e, &intent);
         let key = e.new_string("preview")?;
         Ok(e.call_method(
             intent,
@@ -468,6 +528,9 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
     libc::timerfd_settime(fd, 0, &spec, null_mut());
     let s = Box::new(Native {
         app: App::new(root, preview),
+        media: Default::default(),
+        picker: None,
+        reverb: None,
         activity,
         fd,
         rx,

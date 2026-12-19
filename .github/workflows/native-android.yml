@@ -46,11 +46,11 @@ jobs:
           adb shell wm size 1080x2400
           adb shell wm density 420
           app=fun.nightwell.music
-          adb shell am start -W -n "$app/android.app.NativeActivity"
+          adb shell am start -W -n "$app/.Host"
           sleep 4
           adb exec-out screencap -p > screens/login.png
           adb shell am force-stop "$app"
-          adb shell am start -W -n "$app/android.app.NativeActivity" --ez preview true
+          adb shell am start -W -n "$app/.Host" --ez preview true
           sleep 3
           adb exec-out screencap -p > screens/home.png
           for pair in library:885 search:540; do
@@ -61,6 +61,21 @@ jobs:
           adb shell input tap 350 2090
           sleep 1
           adb exec-out screencap -p > screens/player.png
+          adb shell input tap 540 2048
+          sleep 2
+          adb shell dumpsys media_session | grep -i nightwell || true
+          adb shell dumpsys activity services "$app" | grep -E 'Host|isForeground' || true
+          adb shell input keyevent KEYCODE_HOME
+          sleep 1
+          adb shell cmd media_session dispatch pause
+          sleep 1
+          adb shell cmd media_session dispatch play
+          sleep 1
+          adb shell cmd media_session dispatch next
+          sleep 1
+          adb shell am start -W -n "$app/.Host" -a nw.panel
+          sleep 1
+          adb exec-out screencap -p > screens/controls.png
           adb shell pidof "$app"
           adb logcat -d -t 300 | grep -E 'AndroidRuntime|nightwell|JNI DETECTED|Rust' || true
           SH

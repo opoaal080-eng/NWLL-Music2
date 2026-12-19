@@ -14,12 +14,15 @@ impl Native {
             "(Landroid/content/Context;)V",
             &[O(context)],
         )?;
-        e.call_method(&input, "setSingleLine", "(Z)V", &[Z(1)])?;
+        let multiline = label == "Сообщение";
+        e.call_method(&input, "setSingleLine", "(Z)V", &[Z(!multiline as u8)])?;
         e.call_method(
             &input,
             "setInputType",
             "(I)V",
-            &[I(if secret {
+            &[I(if multiline {
+                0x20001
+            } else if secret {
                 129
             } else if label.contains("почта") {
                 33
@@ -79,7 +82,23 @@ impl Native {
             .call_method(editable, "toString", "()Ljava/lang/String;", &[])?
             .l()?;
         let value = text(e, value)?;
-        self.app.fields[*n] = value.clone();
+        let Some(field) = self.app.fields.get_mut(*n) else {
+            self.edit = None;
+            return Ok(());
+        };
+        *field = value.clone();
+        let db = &mut self.app.db;
+        match &self.app.page {
+            Page::Compose if *n == 0 => db.session.support.subject = value.clone(),
+            Page::Compose => db.session.support.body = value.clone(),
+            Page::Ticket(_) => db.session.support.reply = value.clone(),
+            Page::TransferList if db.session.services.import.manual.is_none() => {
+                db.transfer.name = value.clone()
+            }
+            Page::TransferList => db.session.services.import.query = value.clone(),
+            Page::Moments(_) => db.session.editor.name = value.clone(),
+            _ => (),
+        }
         if self.app.page == Page::Account && self.app.signed() {
             self.app.db.session.services.nickname_draft = Some(value)
         }
@@ -144,7 +163,10 @@ impl Native {
         Ok(())
     }
     pub(super) fn stop(&mut self, e: &mut JNIEnv) {
-        for obj in [self.eq.take(), self.player.take()].into_iter().flatten() {
+        for obj in [self.reverb.take(), self.eq.take(), self.player.take()]
+            .into_iter()
+            .flatten()
+        {
             let _ = e.call_method(&obj, "release", "()V", &[]);
             clear(e)
         }
@@ -156,6 +178,10 @@ impl Native {
         if ms > 0 {
             e.call_method(p, "seekTo", "(I)V", &[I(ms)])?;
         }
+        if !self.app.autoplay {
+            self.app.playing = false;
+            return Ok(());
+        }
         e.call_method(p, "start", "()V", &[])?;
         self.app.playing = true;
         self.app.live.play();
@@ -166,7 +192,54 @@ impl Native {
     }
     fn sound(&mut self, e: &mut JNIEnv) -> Result<()> {
         let Some(p) = &self.player else { return Ok(()) };
-        let bands = self.app.db.settings.bands;
+        let profile = self
+            .app
+            .db
+            .queue
+            .current()
+            .and_then(|id| self.app.db.sound.get(id))
+            .copied()
+            .unwrap_or_default();
+        let sound = music::preferences::combined(profile, &self.app.db.settings);
+        let bands = sound.bands;
+        e.call_method(
+            p,
+            "setVolume",
+            "(FF)V",
+            &[F(sound.volume as f32), F(sound.volume as f32)],
+        )?;
+        let amount = sound.acoustic_mix.unwrap_or_default();
+        let configured = (|| -> Result<()> {
+            if amount > 0. && self.reverb.is_none() {
+                let fx =
+                    e.new_object("android/media/audiofx/PresetReverb", "(II)V", &[I(0), I(0)])?;
+                e.call_method(
+                    &fx,
+                    "setPreset",
+                    "(S)V",
+                    &[jni::objects::JValueGen::Short(5)],
+                )?;
+                if e.call_method(&fx, "setEnabled", "(Z)I", &[Z(1)])?.i()? != 0 {
+                    return Err(jni::errors::Error::NullPtr("reverb unavailable"));
+                }
+                let id = e.call_method(&fx, "getId", "()I", &[])?.i()?;
+                e.call_method(p, "attachAuxEffect", "(I)V", &[I(id)])?;
+                self.reverb = Some(e.new_global_ref(fx)?);
+            }
+            if self.reverb.is_some() {
+                e.call_method(
+                    p,
+                    "setAuxEffectSendLevel",
+                    "(F)V",
+                    &[F(amount as f32 / 100.)],
+                )?;
+            }
+            Ok(())
+        })();
+        if configured.is_err() {
+            clear(e);
+            self.toast(e, "На устройстве недоступен эффект Acoustic")?;
+        }
         if let Some(id) = self.app.db.queue.current() {
             let s = self
                 .app
@@ -211,7 +284,7 @@ impl Native {
                 )?;
             }
         }
-        if self.eq.is_none() && bands != [0; 5] {
+        if self.eq.is_none() && bands != [0.; 5] {
             let id = e.call_method(p, "getAudioSessionId", "()I", &[])?.i()?;
             let eq = e.new_object("android/media/audiofx/Equalizer", "(II)V", &[I(0), I(id)])?;
             self.eq = Some(e.new_global_ref(eq)?);
@@ -224,7 +297,7 @@ impl Native {
                     eq,
                     "setBandLevel",
                     "(SS)V",
-                    &[Short(i), Short(bands[(i * 5 / n) as usize] as i16 * 100)],
+                    &[Short(i), Short((bands[(i * 5 / n) as usize] * 100.) as i16)],
                 )?;
             }
             e.call_method(eq, "setEnabled", "(Z)I", &[Z(1)])?;
@@ -233,7 +306,65 @@ impl Native {
     }
     pub(super) fn effect(&mut self, e: &mut JNIEnv, fx: Effect) -> Result<()> {
         match fx {
-            Effect::Http(req) => self.task(Work::Fetch(req)),
+            Effect::Http(req) => {
+                if matches!(&req.job, Job::Support(_, music::support::Task::Upload(_))) {
+                    if let Some(upload) = &self.app.db.session.support.upload {
+                        let key = format!("Nightwell-{}-{}", now(), crate::random());
+                        let data = upload.multipart(&key);
+                        self.task(Work::Upload(req, key, data))
+                    } else {
+                        self.app.receive(req.job, -1, Value::Null)
+                    }
+                } else {
+                    self.task(Work::Fetch(req))
+                }
+            }
+            Effect::Menu(choices) => self.menu = choices,
+            Effect::Widget(quick) => {
+                if !media::pin(e, &self.activity, quick)? {
+                    self.toast(e, "Добавь виджет через меню главного экрана Android")?
+                }
+            }
+            Effect::Pick(kind) => {
+                let mime = match kind {
+                    Pick::Avatar => "image/*",
+                    Pick::Audio => "audio/*",
+                    _ => "*/*",
+                };
+                self.picker(e, files::Operation::Read(kind), "", mime)?
+            }
+            Effect::Url(url) => {
+                let link = e.new_string(url)?;
+                let uri = e
+                    .call_static_method(
+                        "android/net/Uri",
+                        "parse",
+                        "(Ljava/lang/String;)Landroid/net/Uri;",
+                        &[O(&link)],
+                    )?
+                    .l()?;
+                let key = e.new_string("android.intent.action.VIEW")?;
+                let i = e.new_object(
+                    "android/content/Intent",
+                    "(Ljava/lang/String;Landroid/net/Uri;)V",
+                    &[O(&key), O(&uri)],
+                )?;
+                e.call_method(
+                    &self.activity,
+                    "startActivity",
+                    "(Landroid/content/Intent;)V",
+                    &[O(&i)],
+                )?;
+            }
+            Effect::Export(cards) => {
+                let data = paint::cards(e, &self.activity, cards)?;
+                self.picker(
+                    e,
+                    files::Operation::Write(data),
+                    "Nightwell Music.png",
+                    "image/png",
+                )?
+            }
             Effect::Play => {
                 self.stop(e);
                 let db = &self.app.db;
@@ -280,9 +411,28 @@ impl Native {
                 ]
             }
             Effect::Options => {
-                self.menu = if self.app.page == Page::Queue {
+                self.menu = if let Some(id) = self.app.list_target.take() {
+                    use music::browse::ListTask;
+                    vec![
+                        ("Открыть".into(), Go(Page::List(id.clone()))),
+                        (
+                            "Переименовать".into(),
+                            Go(Page::Editor(Some(id.clone()), false)),
+                        ),
+                        ("Создать копию".into(), Duplicate(id.clone())),
+                        ("Твой ритм".into(), ListAction(id.clone(), ListTask::Rhythm)),
+                        ("Скачать".into(), ListAction(id.clone(), ListTask::Download)),
+                        ("Поделиться ссылкой".into(), ShareHosted(Some(id.clone()))),
+                        (
+                            "Список треков".into(),
+                            ListAction(id.clone(), ListTask::Share),
+                        ),
+                        ("Удалить плейлист".into(), Go(Page::Editor(Some(id), true))),
+                    ]
+                } else if self.app.page == Page::Queue {
                     vec![
                         ("Изменить очередь".into(), EditQueue),
+                        ("Сохранить в плейлист".into(), Go(Page::SaveQueue)),
                         ("Очистить".into(), Go(Page::ClearQueue)),
                     ]
                 } else if self.app.db.session.browse.actions.selected.is_some() {
@@ -298,6 +448,20 @@ impl Native {
                         ("Перемешать".into(), ShuffleAll),
                         ("Поделиться".into(), ShareCollection),
                     ]
+                };
+                if self.app.db.session.browse.actions.selected.is_some()
+                    && self.app.page.collection()
+                {
+                    self.menu.extend(self.app.db.lists.iter().map(|p| {
+                        (
+                            format!("Добавить в «{}»", p.name),
+                            AddSelected(p.id.clone()),
+                        )
+                    }));
+                    self.menu.push(("Завершить выбор".into(), SelectTracks));
+                } else if self.app.page == Page::Likes {
+                    self.menu
+                        .push(("Поделиться ссылкой".into(), ShareHosted(None)))
                 }
             }
         }
@@ -309,6 +473,9 @@ impl Native {
         }
         let Some(p) = &self.player else { return Ok(()) };
         let pos = e.call_method(p, "getCurrentPosition", "()I", &[])?.i()? as f64 / 1000.;
+        if self.app.clip_boundary(pos) {
+            return Ok(());
+        }
         let db = &mut self.app.db;
         let delta = pos - db.queue.position;
         db.queue.position = pos;

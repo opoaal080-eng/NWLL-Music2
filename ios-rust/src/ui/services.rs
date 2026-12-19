@@ -108,6 +108,7 @@ impl Draw<'_> {
             )
         }
     }
+    #[cfg(not(target_os = "android"))]
     fn widget_group(&mut self, title: &str, body: impl FnOnce(&mut Self)) {
         let i = self.n.len();
         let y = self.y;
@@ -161,6 +162,15 @@ impl Draw<'_> {
                     self.sheet_row(icon, title, Go(page), 46.5)
                 }
             }
+            #[cfg(target_os="android")]
+            Widgets => {
+                self.y+=18.;
+                self.heading("Виджеты Nightwell Music");
+                self.note("Добавь виджет на главный экран. Данные берутся из приложения на этом устройстве.",15.,3);
+                self.entry("music.note","Сейчас играет","Текущий трек и обложка",WidgetClaim);
+                self.entry("square.grid.2x2","Быстрый доступ","Поиск, избранное и офлайн",WidgetRefresh);
+            }
+            #[cfg(not(target_os="android"))]
             Widgets => {
                 self.y += 17.;
                 self.symbol([20., self.y, 29., 35.], "square.grid.2x2", 23., WHITE);

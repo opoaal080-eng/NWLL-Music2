@@ -28,12 +28,18 @@ build_abi arm64-v8a aarch64-linux-android
 build_abi x86_64 x86_64-linux-android
 if [[ "${1:-}" == libs ]]; then exit; fi
 tools="$ANDROID_HOME/build-tools/36.0.0"
-mkdir -p target/res/drawable-nodpi
+mkdir -p target/res/drawable-nodpi target/bridge target/dex
+cp -R res/. target/res/
+sdk="$ANDROID_HOME/platforms/android-36/android.jar"
+java com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$sdk" -d target/bridge bridge/Host.java
+java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$sdk" \
+    --output target/dex target/bridge/fun/nightwell/music/Host*.class
 rustc --edition 2021 tools/icons.rs -o target/generate-icons
 target/generate-icons target/res/drawable
 cp ../ios-rust/Branding.xcassets/NightwellRustIcon.appiconset/Icon.png target/res/drawable-nodpi/icon.png
 "$tools/aapt2" compile --dir target/res -o target/res.zip
 "$tools/aapt2" link -I "$ANDROID_HOME/platforms/android-36/android.jar" --manifest AndroidManifest.xml --debug-mode -o target/raw.apk target/res.zip
+(cd target/dex && zip -0 ../raw.apk classes.dex)
 (cd target/apk && zip -0 ../raw.apk lib/*/*.so)
 "$tools/zipalign" -f -P 16 4 target/raw.apk target/aligned.apk
 key="${ANDROID_DEBUG_KEYSTORE:-$PWD/target/debug.keystore}"
@@ -48,7 +54,7 @@ from pathlib import Path
 with ZipFile('target/Nightwell.apk') as z:
     for icon in Path('target/res/drawable').glob('nw_*.xml'):
         assert z.getinfo('res/drawable/'+icon.name).file_size > 0
-    assert not any(n.endswith('.dex') for n in z.namelist())
+    assert b'Host$Playback' in z.read('classes.dex')
     for abi in ('arm64-v8a', 'x86_64'):
         assert b'ANativeActivity_onCreate' in z.read('lib/'+abi+'/libnightwell_android.so')
 PY

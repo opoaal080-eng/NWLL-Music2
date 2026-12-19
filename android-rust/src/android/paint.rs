@@ -496,7 +496,25 @@ impl Native {
                     },
                 )?
             }
+            Avatar
+                if self.app.signed()
+                    && !self.app.preview
+                    && matches!(self.art.get("@avatar"), Some(Some(_))) =>
+            {
+                b.image(a, w / 2., self.art["@avatar"].as_ref().unwrap())?
+            }
             Avatar | Logo => {
+                if matches!(item, Avatar)
+                    && self.app.signed()
+                    && !self.app.preview
+                    && !self.art.contains_key("@avatar")
+                {
+                    self.art.insert("@avatar".into(), None);
+                    self.task(Work::Art(
+                        "@avatar".into(),
+                        Request::new(Job::Avatar, serde_json::Value::Null).path,
+                    ));
+                }
                 let r = if matches!(item, Logo) { 12. } else { w / 2. };
                 b.rect(a, r, 0x050507ff)?;
                 b.outline(a, r, 0xffffff3b, 0.7)?;
@@ -505,7 +523,18 @@ impl Native {
             FavoriteHeart => b.icon(a, "favorite", w * 1.09, WHITE)?,
             Symbol(name, sz, c) => b.icon(a, name, sz, c)?,
             SectionIcon(_, name, sz) => b.icon(a, name, sz * 1.12, 0xffffffeb)?,
-            Text(s, size, weight, c, center) => b.text(a, &s, size, weight >= 0.25, c, center)?,
+            Text(s, size, weight, c, center) => b.text(
+                a,
+                if s == music::preferences::VERSION {
+                    "Nightwell Music 1.1.26 (59)"
+                } else {
+                    &s
+                },
+                size,
+                weight >= 0.25,
+                c,
+                center,
+            )?,
             Value(s, size, c) => b.text(a, &s, size, false, c, true)?,
             LibraryIcon(c) => b.icon(a, "library", 24., c)?,
             MiniBackdropBlur => b.rect(a, h / 2., 0x141418bf)?,
@@ -814,8 +843,98 @@ impl Native {
                 }
             }
             Deck => self.cover(b, a, &id, 20.)?,
-            Fragment | Rows(_) => (),
+            Fragment => {
+                let ed = &self.app.db.session.editor;
+                b.text(
+                    a,
+                    &format!(
+                        "Фрагмент · {}",
+                        music::personal::timestamp(ed.end - ed.start)
+                    ),
+                    15.,
+                    false,
+                    SOFT,
+                    true,
+                )?
+            }
+            Rows(_) => (),
         }
         Ok(())
     }
+}
+
+pub(super) fn cards(
+    e: &mut JNIEnv,
+    ctx: &JObject,
+    rows: Vec<music::identity::Card>,
+) -> Result<Vec<u8>> {
+    let config = e
+        .get_static_field(
+            "android/graphics/Bitmap$Config",
+            "ARGB_8888",
+            "Landroid/graphics/Bitmap$Config;",
+        )?
+        .l()?;
+    let height = 208 + rows.len() as i32 * 320;
+    let bmp = e
+        .call_static_method(
+            "android/graphics/Bitmap",
+            "createBitmap",
+            "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;",
+            &[I(1080), I(height), O(&config)],
+        )?
+        .l()?;
+    let canvas = e.new_object(
+        "android/graphics/Canvas",
+        "(Landroid/graphics/Bitmap;)V",
+        &[O(&bmp)],
+    )?;
+    let resources = e
+        .call_method(
+            ctx,
+            "getResources",
+            "()Landroid/content/res/Resources;",
+            &[],
+        )?
+        .l()?;
+    let p = e.new_object("android/graphics/Paint", "(I)V", &[I(7)])?;
+    let mut b = Brush {
+        e,
+        canvas: &canvas,
+        p,
+        resources,
+        icons: HashMap::new(),
+    };
+    b.rect([0., 0., 1080., height as f64], 0., 0x0d0c14ff)?;
+    b.icon([48., 40., 96., 96.], "brand", 72., WHITE)?;
+    b.text(
+        [166., 40., 870., 96.],
+        &format!("Nightwell  ·  {}", rows[0].period),
+        46.,
+        true,
+        WHITE,
+        false,
+    )?;
+    for (i, row) in rows.iter().enumerate() {
+        let y = 160. + 320. * i as f64;
+        b.rect([48., y, 984., 296.], 52., (row.tint & 0xffffff00) | 0x78)?;
+        b.icon([92., y + 40., 60., 60.], row.icon, 52., WHITE)?;
+        b.text(
+            [174., y + 34., 800., 72.],
+            row.title,
+            42.,
+            true,
+            SOFT,
+            false,
+        )?;
+        b.text(
+            [98., y + 108., 888., 162.],
+            &row.value,
+            58.,
+            true,
+            WHITE,
+            false,
+        )?;
+    }
+    files::encode_bitmap(e, &bmp, "PNG")
 }

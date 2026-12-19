@@ -14,6 +14,18 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 mod actions;
+mod collections;
+mod replacement;
+mod rooms;
+mod transfer;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    List,
+    Audio,
+    Avatar,
+    Attachment,
+}
+
 #[cfg(target_os = "android")]
 mod android;
 mod reply;
@@ -75,6 +87,12 @@ impl Session {
 
 enum Effect {
     Http(Request),
+    Pick(Pick),
+    Widget(bool),
+    Menu(Vec<(String, Action)>),
+    Url(String),
+    Export(Vec<music::identity::Card>),
+
     Play,
     Pause,
     Resume,
@@ -116,6 +134,11 @@ struct App {
     sleep: u64,
     save: bool,
     gen: u64,
+    import: transfer::Import,
+    autoplay: bool,
+    clip: Option<music::personal::ActiveClip>,
+    list_target: Option<String>,
+    copy: Option<String>,
 }
 impl App {
     fn new(root: PathBuf, preview: bool) -> Self {
@@ -195,6 +218,11 @@ impl App {
             sleep: 0,
             save: false,
             gen: 0,
+            import: Default::default(),
+            autoplay: true,
+            clip: None,
+            list_target: None,
+            copy: None,
         };
         if !preview {
             s.get(Job::Me)
@@ -371,5 +399,60 @@ mod tests {
             assert!(!scene.content.is_empty());
             assert!(scene.height >= scene.viewport[3]);
         }
+    }
+
+    #[test]
+    fn clips_loop_only_while_active_and_marks_are_unique() {
+        let mut a = app();
+        let id = a.db.queue.current().unwrap().to_string();
+        a.act(Go(Page::Moments(id.clone())));
+        a.db.session.editor.start = 2.;
+        a.db.session.editor.end = 5.;
+        a.db.session.editor.looping = true;
+        a.fields = vec!["Момент".into()];
+        a.act(SaveClip);
+        a.act(StartClip(0));
+        assert_eq!(a.db.queue.position, 2.);
+        assert!(!a.clip_boundary(4.99));
+        assert!(a.clip_boundary(5.));
+        assert!(a.playing);
+        a.act(ClearClip);
+        assert!(!a.clip_boundary(5.));
+        a.db.queue.position = 19.75;
+        a.act(Mark(id.clone()));
+        a.act(Mark(id.clone()));
+        assert_eq!(a.db.moments[&id], vec![19]);
+    }
+    #[test]
+    fn save_queue_requires_confirmation() {
+        let mut a = app();
+        a.act(Go(Page::Queue));
+        a.act(Go(Page::SaveQueue));
+        assert!(a.db.session.browse.actions.transfer.is_none());
+        a.fields = vec!["Подборка".into()];
+        a.preview = false;
+        a.act(ConfirmQueueSave);
+        assert!(a.db.session.browse.actions.transfer.is_some());
+    }
+    #[test]
+    fn room_join_seeks_and_ignores_outdated_room() {
+        let mut a = app();
+        a.page = Page::Together;
+        let code = "abcdef0123456789abcdef01";
+        let id = a.db.catalog[1].clone();
+        a.receive(Job::Together(code.into(),"join"),200,json!({"room":{"code":code,"playing":false,"members":[{},{}],"position_ms":2500,"track":{"id":id,"title":"Test","artist":"Nightwell","duration":213.0}}}));
+        assert_eq!(a.db.session.services.room, code);
+        assert_eq!(a.db.session.services.members, 2);
+        assert_eq!(a.db.queue.current(), Some(id.as_str()));
+        assert_eq!(a.db.queue.position, 2.5);
+        assert!(!a.playing);
+        a.db.session.services.room_busy = true;
+        a.receive(
+            Job::Together("0123456789abcdef01234567".into(), "read"),
+            404,
+            json!({}),
+        );
+        assert_eq!(a.db.session.services.room, code);
+        assert!(a.db.session.services.room_busy);
     }
 }
