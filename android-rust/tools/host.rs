@@ -287,3 +287,54 @@ impl Class {
         fs::write(dir.join(format!("{base}.class")), out)
     }
 }
+
+// Inspect the actual instructions after D8. A native symbol may be present even if
+// a changed Android callback never calls it or sends the wrong media command.
+#[test]
+fn dex_forwards_framework_events() {
+    let output = std::process::Command::new(
+        Path::new(&env::var_os("ANDROID_HOME").unwrap()).join("build-tools/36.0.0/dexdump"),
+    )
+    .args(["-d", "target/dex/classes.dex"])
+    .output()
+    .unwrap();
+    assert!(output.status.success());
+    let dump = String::from_utf8(output.stdout).unwrap();
+    let method = |name: &str| {
+        dump.split("name          : '")
+            .find(|body| body.split_once('\'').is_some_and(|(n, _)| n == name))
+            .unwrap_or_else(|| panic!("missing method {name}"))
+    };
+    for (name, key) in [
+        ("onPlay", "play"),
+        ("onPause", "pause"),
+        ("onSeekTo", "seek"),
+        ("onSkipToNext", "next"),
+        ("onSkipToPrevious", "prev"),
+        ("onStop", "stop"),
+    ] {
+        let body = method(name);
+        assert!(body.contains(&format!("\"{key}\"")), "{name}");
+        assert!(
+            body.contains("Host;.command:(Ljava/lang/String;J)V"),
+            "{name}"
+        );
+    }
+    for (name, hook) in [
+        ("onActivityResult", RESULT),
+        ("onNewIntent", NAVIGATE),
+        ("onStartCommand", PROMOTE),
+        ("onUpdate", UPDATE),
+    ] {
+        let body = method(name);
+        let target = format!("Host;.{}:{}", hook.0, hook.1);
+        assert!(body.contains(&target), "{name}");
+        if hook == RESULT || hook == NAVIGATE {
+            assert!(
+                body.split_once(&target).unwrap().0.contains("invoke-super"),
+                "{name}"
+            );
+        }
+    }
+    assert!(method("<clinit>").contains("System;.loadLibrary:"));
+}

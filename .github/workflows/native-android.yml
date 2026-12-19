@@ -26,6 +26,8 @@ jobs:
           test -z "$(find . -name target -prune -o -type f \( -name '*.java' -o -name '*.kt' -o -name '*.class' -o -name '*.dex' \) -print)"
           cargo test --locked
           bash build.sh
+          rustc --edition 2021 --test tools/host.rs -o target/test-host
+          target/test-host
       - uses: actions/upload-artifact@v4
         with:
           name: Nightwell-native
