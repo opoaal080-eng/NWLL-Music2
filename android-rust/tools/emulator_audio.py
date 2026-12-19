@@ -42,14 +42,14 @@ def shot(name):
     Path("screens", name + ".png").write_bytes(adb("exec-out", "screencap", "-p"))
 
 
-def check_transition(fade):
+def check_transition(fade, manual=False):
     shell("am", "force-stop", APP)
     account = f"emulator-{fade}"
     folder = digest("https://music.nightwell.fun|" + account)
     shell("run-as", APP, "mkdir", "-p", "files/native/" + folder)
     put("session.json", json.dumps({"account": account}).encode())
     tracks = {}
-    for i, duration in enumerate((8, 24)):
+    for i, duration in enumerate((8, 5 if manual else 24)):
         key = f"local_tone{i}"
         tracks[key] = dict(id=key, title=f"Tone {i+1}", artist="Nightwell", duration=duration)
         put(folder + "/" + digest(key) + ".m4a", tone(220 + 110*i, duration))
@@ -66,18 +66,31 @@ def check_transition(fade):
         session = shell("dumpsys", "media_session")
         if "description=Tone 1, Nightwell" in session and first is None:
             first = time.monotonic()
+            if manual:
+                time.sleep(1.5)
+                shell("input", "tap", "727", "2048")
         if first and "description=Tone 2, Nightwell" in session:
             delay = time.monotonic() - first
             print(f"Android MediaSession switched after {delay:.2f}s with fade={fade}", flush=True)
             shot(f"transition-{fade}")
-            if not 8 - fade - 1.8 < delay < 8 - fade + 1.8:
+            expected = 1.5 if manual else 8 - fade
+            if abs(delay - expected) > 1.8:
                 raise RuntimeError("Unexpected audio transition timing")
             break
         time.sleep(0.25)
     else:
         shot(f"failure-{fade}")
         raise RuntimeError("No second track in MediaSession")
-    if fade:
+    if manual:
+        time.sleep(6)
+        assert "state=PAUSED(2)" in shell("dumpsys", "media_session"), "Queue did not stop"
+        shell("input", "tap", "540", "2048")
+        time.sleep(2)
+        session = shell("dumpsys", "media_session")
+        assert "state=PLAYING(3)" in session, "Replay failed"
+        assert "buffered position=5000" in session, "Missing offline buffer"
+        shot("replay")
+    elif fade:
         shell("input", "swipe", "500", "1360", "500", "540", "420")
         time.sleep(1)
         shot("swipe-queue")
@@ -90,3 +103,4 @@ if __name__ == "__main__":
     shell("svc", "wifi", "disable")
     check_transition(0)
     check_transition(3)
+    check_transition(1, manual=True)

@@ -366,6 +366,7 @@ impl Native {
                 }
             }
             Effect::Resume => {
+                self.clear_completion(e)?;
                 if let Some(p) = &self.player {
                     e.call_method(p, "start", "()V", &[])?;
                     self.app.playing = true;

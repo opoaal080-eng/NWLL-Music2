@@ -636,10 +636,8 @@ impl Native {
             for (mut a, item) in scene.content {
                 a[0] += vx;
                 a[1] += vy - self.app.scroll;
-                if matches!(item, Item::HomeFilters(_)) {
-                    if pinned.is_some() {
-                        continue;
-                    }
+                if pinned.is_some() && matches!(item, Item::HomeFilters(_)) {
+                    continue;
                 }
                 if a[1] + a[3] < top || a[1] >= top + visible {
                     continue;
@@ -951,11 +949,18 @@ impl Native {
             }
             Adjust(key) => {
                 let (min, max) = key.range();
-                b.slider(
-                    a,
-                    ((key.read(&self.app.db.settings) - min) / (max - min)) as f64,
+                let settings = &self.app.db.settings;
+                b.text(
+                    [x + w - 70., y, 70., 26.],
+                    &key.label(settings),
+                    14.,
+                    true,
+                    SOFT,
+                    true,
                 )?;
-                self.hits.push((a, Target::Slider(key)))
+                let track = [x, y + 26., w, h - 26.];
+                b.slider(track, ((key.read(settings) - min) / (max - min)) as f64)?;
+                self.hits.push((track, Target::Slider(key)))
             }
             Parameter(key) => {
                 let ed = &self.app.db.session.editor;

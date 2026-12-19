@@ -221,8 +221,26 @@ impl Native {
         let keep = self.app.autoplay
             && self.app.clip.is_none()
             && (self.app.db.settings.seamless || duration > 0.);
+        // A skip near the end can reuse the same decoder as an automatic switch.
+        // Unlink first so Android cannot start it while we take ownership.
+        let prepared = if keep
+            && self.app.db.queue.position == 0.
+            && self
+                .mix
+                .next
+                .as_ref()
+                .is_some_and(|n| n.id == id && n.route == self.route(&id))
+        {
+            self.mix.next.as_mut().and_then(|n| n.ready.take())
+        } else {
+            None
+        };
         self.discard_next(e);
         self.hold_current(e, duration, keep);
+        if let Some(audio) = prepared {
+            self.app.loading = false;
+            return self.activate(e, audio);
+        }
         if let Err(err) = self.request_audio(e, Ticket::Current(g), id) {
             self.app.loading = false;
             self.stop(e);
@@ -439,9 +457,16 @@ impl Native {
         self.discard_next(e);
         self.finish_tail(e);
     }
-    pub(super) fn reset_buffer_on_seek(&mut self, e: &mut JNIEnv) -> Result<()> {
+    pub(super) fn clear_completion(&self, e: &mut JNIEnv) -> Result<()> {
         if let Some(u) = &self.mix.updates {
             e.set_field(&u.state, "finished", "I", I(0))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn reset_buffer_on_seek(&mut self, e: &mut JNIEnv) -> Result<()> {
+        self.clear_completion(e)?;
+        if let Some(u) = &self.mix.updates {
             if !u.local {
                 e.set_field(&u.state, "percent", "I", I(0))?;
                 self.mix.buffered = 0.;

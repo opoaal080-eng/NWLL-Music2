@@ -273,6 +273,7 @@ pub(super) struct Media {
     session: Option<GlobalRef>,
     last: Option<(String, bool, bool, bool)>,
     position: f64,
+    buffered: f64,
     foreground: bool,
     last_time: Option<Instant>,
 }
@@ -506,7 +507,8 @@ impl Native {
             return Ok(());
         };
         let playing = app.playing;
-        let loading = app.loading;
+        let loading = app.loading || playing && self.mix.waiting;
+        let buffered = self.mix.buffered * app.observed_duration();
         let bitmap = self.art.get(id).and_then(|a| a.as_ref());
         let pos = app.db.queue.position;
         let m = &mut self.media;
@@ -519,7 +521,7 @@ impl Native {
             } else {
                 0.
             };
-        if !changed && (pos - predicted).abs() < 1.2 {
+        if !changed && (pos - predicted).abs() < 1.2 && (buffered - m.buffered).abs() < 1. {
             return Ok(());
         }
         let (title, artist) = ui::track_names(&app.db, id);
@@ -546,6 +548,7 @@ impl Native {
             }
         }
         m.position = pos;
+        m.buffered = buffered;
         m.last_time = Some(Instant::now());
         if !playing && !loading && m.session.is_none() {
             return Ok(());
@@ -557,6 +560,12 @@ impl Native {
             "setActions",
             "(J)Landroid/media/session/PlaybackState$Builder;",
             &[L(1 | 2 | 4 | 16 | 32 | 256 | 512)],
+        )?;
+        e.call_method(
+            &builder,
+            "setBufferedPosition",
+            "(J)Landroid/media/session/PlaybackState$Builder;",
+            &[L((buffered * 1000.) as i64)],
         )?;
         e.call_method(
             &builder,
