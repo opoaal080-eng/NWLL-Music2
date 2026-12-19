@@ -1,0 +1,51 @@
+name: Nightwell Installer
+on:
+  push:
+    branches:
+      - feature/nightwell-installer-20261219
+    paths:
+      - installer/**
+      - .github/workflows/nightwell-installer.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: Nightwell-Installer-Windows-x64
+          - os: macos-15
+            artifact: Nightwell-Installer-macOS-AppleSilicon
+          - os: macos-15-intel
+            artifact: Nightwell-Installer-macOS-Intel
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: installer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release
+      - run: cargo build --release
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist
+          Copy-Item target/release/nightwell-installer.exe dist/Nightwell-Installer.exe
+          Copy-Item README.md dist/
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          bash build-macos.sh
+          ditto -c -k --keepParent dist/Nightwell-Installer.app dist/Nightwell-Installer.zip
+          cp README.md dist/
+          rm -rf dist/Nightwell-Installer.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: installer/dist/
+          if-no-files-found: error
