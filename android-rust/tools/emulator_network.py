@@ -139,7 +139,7 @@ def test_playback():
         return "description=Network test, Nightwell" in state and "state=PLAYING(3)" in state
     wait_for(playing, "Network playback started")
     time.sleep(3)
-    assert playing() and "nas" in Fixture.streams and "file" in Fixture.streams and not Fixture.errors, (Fixture.errors, Fixture.streams)
+    assert playing() and Fixture.streams[:2] == ["nas","file"] and not Fixture.errors, (Fixture.errors, Fixture.streams)
     print("Network playback after NAS failure verified", flush=True)
     shot("network-player")
 

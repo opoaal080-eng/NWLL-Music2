@@ -563,7 +563,7 @@ fn resolved<'a>(
     status: &mut i32,
 ) -> Result<(String, JObject<'a>)> {
     for _ in 0..5 {
-        let conn = open(e, auth, &url, 14000)?;
+        let conn = open(e, auth, &url, if probe { 7500 } else { 14000 })?;
         let result = (|| -> Result<Option<String>> {
             property(e, &conn, "Accept-Encoding", "identity")?;
             property(e, &conn, "User-Agent", "NightwellMusic/1.1.35 (Android)")?;
@@ -694,33 +694,39 @@ fn prepare(
             }
         } else if index > 0 {
             let url = urls[index - 1].clone();
-            if index == 1 {
-                // Fast path: no probe for ordinary Nightwell range playback.
-                stream = Some(url);
-            } else {
-                let mut code = 0;
-                match resolved(e, auth, url.clone(), true, &mut code) {
-                    Ok((resolved, conn)) => {
-                        let _ = e.call_method(conn, "disconnect", "()V", &[]);
-                        clear(e);
-                        if index == 2 {
-                            alternate = Some(url);
-                        }
-                        stream = Some(resolved);
+            // MediaPlayer.prepare() retries a failing origin internally for
+            // tens of seconds. Check even the first route before handing it
+            // to Android, and resolve redirects without forwarding auth.
+            let mut code = 0;
+            match resolved(e, auth, url.clone(), true, &mut code) {
+                Ok((resolved, conn)) => {
+                    let _ = e.call_method(conn, "disconnect", "()V", &[]);
+                    clear(e);
+                    if index <= 2 {
+                        alternate = Some(url);
                     }
-                    Err(_) => {
-                        clear(e);
-                        if code != 0 {
-                            status = code;
+                    stream = Some(resolved);
+                }
+                Err(_) => {
+                    clear(e);
+                    if code != 0 {
+                        status = code;
+                    }
+                    if matches!(code, 401 | 429) {
+                        break;
+                    }
+                    if matches!(code, 416 | 405) && index <= 2 {
+                        // This host refuses Range. Read a bounded file directly
+                        // instead of asking the decoder to issue the same request.
+                        match stage(e, auth, dir, url, stop, &mut status) {
+                            Ok(t) => temp = Some(t),
+                            Err(_) => {
+                                clear(e);
+                                continue;
+                            }
                         }
-                        if code == 401 && index == 2 {
-                            break;
-                        }
-                        if code == 416 || code == 405 {
-                            stream = Some(url)
-                        } else {
-                            continue;
-                        }
+                    } else {
+                        continue;
                     }
                 }
             }
