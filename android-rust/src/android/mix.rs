@@ -81,6 +81,12 @@ pub(super) struct Mixer {
     pub gain: f32,
 }
 
+impl Mixer {
+    pub(super) fn transitioning(&self) -> bool {
+        self.tail.as_ref().is_some_and(|t| t.blending.is_some())
+    }
+}
+
 fn volume(e: &mut JNIEnv, p: &GlobalRef, v: f32) -> Result<()> {
     e.call_method(p, "setVolume", "(FF)V", &[F(v), F(v)])?;
     Ok(())

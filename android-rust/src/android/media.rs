@@ -509,7 +509,7 @@ impl Native {
         let playing = app.playing;
         let loading = app.loading || playing && self.mix.waiting;
         let buffered = self.mix.buffered * app.observed_duration();
-        let bitmap = self.art.get(id).and_then(|a| a.as_ref());
+        let bitmap = self.art.get(id);
         let pos = app.db.queue.position;
         let m = &mut self.media;
         let changed = m.last.as_ref().is_none_or(|(old, p, l, art)| {

@@ -38,7 +38,9 @@ impl App {
         self.fields.clear();
         self.db.session.browse.query = None;
         match to {
-            Home => self.db.refresh_home(self.online, now()),
+            Home => self
+                .db
+                .refresh_home(self.online || self.db.session.home.awaiting_catalog, now()),
             List(id) => self.get(Job::Playlist(id)),
             Daily => self.get(Job::Daily),
             Smart => self.get(Job::Smart),
@@ -217,6 +219,20 @@ impl App {
     }
     pub fn act(&mut self, action: Action) {
         self.notice.clear();
+        let persist = !matches!(
+            &action,
+            Go(_)
+                | Back
+                | CloseSettings
+                | HomeFilterChoice(_)
+                | OpenArtist(_)
+                | SortMenu
+                | TrackOptions
+                | QueueMenu
+                | CollectionMenu(_)
+                | ToggleLyrics
+                | LocalSearch
+        );
         if self.page == TransferList
             && matches!(action, Go(_) | Back)
             && !self.db.session.services.import.saving
@@ -825,7 +841,7 @@ impl App {
             }
             _ => self.unavailable(),
         }
-        self.save = true
+        self.save |= persist
     }
     fn unavailable(&mut self) {
         self.pending

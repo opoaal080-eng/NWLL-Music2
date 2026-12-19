@@ -7,7 +7,12 @@ pub enum Reply {
 
     Http(Job, isize, Value, String),
     Audio(mix::Ticket, Option<mix::Prepared>),
-    Art(String, Option<GlobalRef>, Option<music::palette::Palette>),
+    Art(
+        String,
+        u64,
+        Option<GlobalRef>,
+        Option<music::palette::Palette>,
+    ),
     Event(live::Snapshot),
     Closed,
 }
@@ -19,7 +24,7 @@ pub enum Work {
     Fetch(Request),
     Audio(mix::Ticket, String, music::stream::Route, GlobalRef),
     Events,
-    Art(String, String, Option<Box<library::Track>>),
+    Art(String, String, Option<Box<library::Track>>, i32, u64),
 }
 pub struct Task {
     pub auth: Session,
@@ -72,13 +77,14 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                         Work::Audio(gen, id, route, observer) => {
                             Reply::Audio(gen, prepare(e, &t.auth, &t.dir, &id, route, &observer))
                         }
-                        Work::Art(id, url, track) => {
-                            let image = art(e, &t.auth, &t.dir, &id, &url, track.as_deref()).ok();
+                        Work::Art(id, url, track, size, ticket) => {
+                            let image =
+                                art(e, &t.auth, &t.dir, &id, &url, track.as_deref(), size).ok();
                             let colors = image
                                 .as_ref()
-                                .filter(|_| track.is_some())
+                                .filter(|_| id != "@avatar" && !id.starts_with("portrait:"))
                                 .and_then(|b| palette(e, b).ok().flatten());
-                            Reply::Art(id, image, colors)
+                            Reply::Art(id, ticket, image, colors)
                         }
                         Work::Events => {
                             let mut r = Request::new(Job::ReadPlayback(0), Value::Null);
@@ -401,11 +407,12 @@ fn art(
     id: &str,
     url: &str,
     track: Option<&library::Track>,
+    size: i32,
 ) -> Result<GlobalRef> {
     use music::covers::{self, Fallback};
     let mut path = library::cover(dir, id);
     if let Ok(bytes) = fs::read(&path) {
-        if let Ok(bitmap) = decode(e, &bytes, 960) {
+        if let Ok(bitmap) = decode(e, &bytes, size) {
             return Ok(bitmap);
         }
         clear(e);
@@ -424,7 +431,7 @@ fn art(
             // separately and cannot replace artwork from Nightwell.
             path = covers::external_file(dir, id);
             if let Ok(bytes) = fs::read(&path) {
-                if let Ok(bitmap) = decode(e, &bytes, 960) {
+                if let Ok(bitmap) = decode(e, &bytes, size) {
                     return Ok(bitmap);
                 }
                 clear(e);
@@ -453,12 +460,12 @@ fn art(
     if bytes.is_empty() {
         return Err(jni::errors::Error::NullPtr("empty artwork"));
     }
-    let bitmap = decode(e, &bytes, 960)?;
+    let bitmap = decode(e, &bytes, size)?;
     let _ = library::atomic(&path, &bytes);
     Ok(bitmap)
 }
 fn palette(e: &mut JNIEnv, bitmap: &GlobalRef) -> Result<Option<music::palette::Palette>> {
-    use music::palette::{extract, SIDE};
+    use music::palette::SIDE;
     let n = SIDE as i32;
     let thumb = e
         .call_static_method(
@@ -477,11 +484,7 @@ fn palette(e: &mut JNIEnv, bitmap: &GlobalRef) -> Result<Option<music::palette::
     )?;
     let mut words = vec![0i32; SIDE * SIDE];
     e.get_int_array_region(&pixels, 0, &mut words)?;
-    let rgba: Vec<u8> = words
-        .into_iter()
-        .flat_map(|x| x.rotate_left(8).to_be_bytes())
-        .collect();
-    Ok(extract(&rgba))
+    Ok(performance::art_palette(&words))
 }
 
 pub(super) fn decode(e: &mut JNIEnv, bytes: &[u8], limit: i32) -> Result<GlobalRef> {

@@ -15,9 +15,14 @@ struct Brush<'a, 'b> {
     p: JObject<'b>,
     resources: JObject<'b>,
     icons: HashMap<&'static str, GlobalRef>,
+    opacity: f64,
 }
 impl Brush<'_, '_> {
+    fn faded(&self, c: u32) -> u32 {
+        (c & 0xffffff00) | ((c & 255) as f64 * self.opacity).round() as u32
+    }
     fn tint(&mut self, c: u32) -> Result<()> {
+        let c = self.faded(c);
         self.e
             .call_method(&self.p, "setColor", "(I)V", &[I(color(c))])?;
         Ok(())
@@ -215,6 +220,7 @@ impl Brush<'_, '_> {
             self.icons.insert(name, self.e.new_global_ref(drawable)?);
         }
         let drawable = self.icons[name].as_obj();
+        let c = self.faded(c);
         if name != "favorite" {
             self.e
                 .call_method(drawable, "setTint", "(I)V", &[I(color(c))])?;
@@ -236,42 +242,6 @@ impl Brush<'_, '_> {
         )?;
         Ok(())
     }
-    fn glow(&mut self, x: f64, y: f64, r: f64, c: u32) -> Result<()> {
-        let clamp = self
-            .e
-            .get_static_field(
-                "android/graphics/Shader$TileMode",
-                "CLAMP",
-                "Landroid/graphics/Shader$TileMode;",
-            )?
-            .l()?;
-        let shader = self.e.new_object(
-            "android/graphics/RadialGradient",
-            "(FFFIILandroid/graphics/Shader$TileMode;)V",
-            &[
-                f(x),
-                f(y),
-                f(r),
-                I(color(c)),
-                I(color(c & 0xffffff00)),
-                O(&clamp),
-            ],
-        )?;
-        self.e.call_method(
-            &self.p,
-            "setShader",
-            "(Landroid/graphics/Shader;)Landroid/graphics/Shader;",
-            &[O(&shader)],
-        )?;
-        self.rect([x - r, y - r, 2. * r, 2. * r], 0., WHITE)?;
-        self.e.call_method(
-            &self.p,
-            "setShader",
-            "(Landroid/graphics/Shader;)Landroid/graphics/Shader;",
-            &[O(&JObject::null())],
-        )?;
-        Ok(())
-    }
     fn image(&mut self, a: Frame, rad: f64, bitmap: &GlobalRef) -> Result<()> {
         let [x, y, w, h] = a;
         let rect = self.e.new_object(
@@ -279,31 +249,36 @@ impl Brush<'_, '_> {
             "(FFFF)V",
             &[f(x), f(y), f(x + w), f(y + h)],
         )?;
-        let path = self.e.new_object("android/graphics/Path", "()V", &[])?;
-        let dir = self
-            .e
-            .get_static_field(
-                "android/graphics/Path$Direction",
-                "CW",
-                "Landroid/graphics/Path$Direction;",
-            )?
-            .l()?;
-        self.e.call_method(
-            &path,
-            "addRoundRect",
-            "(Landroid/graphics/RectF;FFLandroid/graphics/Path$Direction;)V",
-            &[O(&rect), f(rad), f(rad), O(&dir)],
-        )?;
-        self.clip(a)?;
-        self.e.call_method(
-            self.canvas,
-            "clipPath",
-            "(Landroid/graphics/Path;)Z",
-            &[O(&path)],
-        )?;
+        if rad > 0. {
+            let path = self.e.new_object("android/graphics/Path", "()V", &[])?;
+            let dir = self
+                .e
+                .get_static_field(
+                    "android/graphics/Path$Direction",
+                    "CW",
+                    "Landroid/graphics/Path$Direction;",
+                )?
+                .l()?;
+            self.e.call_method(
+                &path,
+                "addRoundRect",
+                "(Landroid/graphics/RectF;FFLandroid/graphics/Path$Direction;)V",
+                &[O(&rect), f(rad), f(rad), O(&dir)],
+            )?;
+            self.clip(a)?;
+            self.e.call_method(
+                self.canvas,
+                "clipPath",
+                "(Landroid/graphics/Path;)Z",
+                &[O(&path)],
+            )?;
+        }
         self.tint(WHITE)?;
         self.e.call_method(self.canvas,"drawBitmap","(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V",&[O(bitmap.as_obj()),O(&JObject::null()),O(&rect),O(&self.p)])?;
-        self.restore()
+        if rad > 0. {
+            self.restore()?;
+        }
+        Ok(())
     }
     fn timeline(
         &mut self,
@@ -333,6 +308,79 @@ impl Brush<'_, '_> {
         self.rect([x, y - 2., w, 4.], 2., DIM)?;
         self.rect([x, y - 2., a, 4.], 2., WHITE)?;
         self.rect([x + a - 4., y - 4., 8., 8.], 4., WHITE)
+    }
+}
+// A smooth background needs no screen-resolution texture. Keep one
+// downsampled bitmap and rebuild it only when its palette or orbit changes.
+#[derive(Default)]
+pub(super) struct Lighting {
+    key: Option<(
+        i32,
+        i32,
+        music::palette::Placement,
+        music::palette::Palette,
+        u32,
+    )>,
+    bitmap: Option<GlobalRef>,
+    pixels: Vec<i32>,
+}
+impl Lighting {
+    fn draw(
+        &mut self,
+        b: &mut Brush,
+        w: f64,
+        h: f64,
+        placement: music::palette::Placement,
+        colors: music::palette::Palette,
+        phase: f64,
+    ) -> Result<()> {
+        let width = (w / 5.).ceil().clamp(1., 256.) as i32;
+        let height = (h / 5.).ceil().clamp(1., 320.) as i32;
+        let frame = if placement.animated(false) {
+            (phase * 48.).floor() as u32
+        } else {
+            0
+        };
+        let key = (width, height, placement, colors, frame);
+        if self.key != Some(key) {
+            let e = &mut *b.e;
+            if self.key.is_none_or(|k| (k.0, k.1) != (width, height)) {
+                let cfg = e
+                    .get_static_field(
+                        "android/graphics/Bitmap$Config",
+                        "ARGB_8888",
+                        "Landroid/graphics/Bitmap$Config;",
+                    )?
+                    .l()?;
+                let bitmap = e
+                    .call_static_method(
+                        "android/graphics/Bitmap",
+                        "createBitmap",
+                        "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;",
+                        &[I(width), I(height), O(&cfg)],
+                    )?
+                    .l()?;
+                self.bitmap = Some(e.new_global_ref(bitmap)?);
+                self.pixels.resize((width * height) as usize, 0);
+            }
+            performance::glow(
+                &mut self.pixels,
+                width as usize,
+                colors,
+                placement,
+                frame as f64 / 48.,
+            );
+            let data = e.new_int_array(width * height)?;
+            e.set_int_array_region(&data, 0, &self.pixels)?;
+            e.call_method(
+                self.bitmap.as_ref().unwrap(),
+                "setPixels",
+                "([IIIIIII)V",
+                &[O(&data), I(0), I(width), I(0), I(0), I(width), I(height)],
+            )?;
+            self.key = Some(key);
+        }
+        b.image([0., 0., w, h], 0., self.bitmap.as_ref().unwrap())
     }
 }
 #[derive(Default)]
@@ -475,38 +523,55 @@ impl Brush<'_, '_> {
 }
 
 impl Native {
-    fn cover(&mut self, b: &mut Brush, a: Frame, id: &str, r: f64) -> Result<()> {
-        if let Some(Some(bitmap)) = self.art.get(id) {
-            return b.image(a, r, bitmap);
+    fn request_cover(&mut self, id: &str, size: i32) {
+        if self.app.preview {
+            return;
         }
-        if !id.is_empty() && !self.app.preview && !self.art.contains_key(id) {
-            let url = self
-                .app
-                .db
-                .tracks
-                .get(id)
+        let track = self.app.db.tracks.get(id);
+        if let Some(ticket) = self.art.request(id, size, track.is_some()) {
+            let url = track
                 .and_then(music::covers::server_url)
                 .unwrap_or_else(|| Request::new(Job::Cover(id.into()), Value::Null).path);
-            self.art.insert(id.into(), None);
             self.task(Work::Art(
-                id.into(),
+                id.to_owned(),
                 url,
-                self.app.db.tracks.get(id).cloned().map(Box::new),
+                track.cloned().map(Box::new),
+                size,
+                ticket,
             ));
+        }
+    }
+    fn cover(&mut self, b: &mut Brush, a: Frame, id: &str, r: f64) -> Result<()> {
+        self.request_cover(
+            id,
+            performance::cover_size(a[2], self.app.db.queue.current() == Some(id)),
+        );
+        if let Some(bitmap) = self.art.get(id) {
+            return b.image(a, r, bitmap);
         }
         b.rect(a, r, 0x353544ff)?;
         b.icon(a, "brand", a[2] * 0.33, 0xffffff60)
     }
     pub(super) fn draw(&mut self, e: &mut JNIEnv) -> Result<()> {
         let surface = self.surface.as_ref().unwrap().clone();
-        let canvas = e
-            .call_method(
-                &surface,
-                "lockCanvas",
-                "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;",
-                &[O(&JObject::null())],
-            )?
-            .l()?;
+        let canvas = match e.call_method(
+            &surface,
+            "lockHardwareCanvas",
+            "()Landroid/graphics/Canvas;",
+            &[],
+        ) {
+            Ok(value) => value.l()?,
+            Err(_) => {
+                clear(e);
+                e.call_method(
+                    &surface,
+                    "lockCanvas",
+                    "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;",
+                    &[O(&JObject::null())],
+                )?
+                .l()?
+            }
+        };
         if canvas.is_null() {
             return Ok(());
         }
@@ -537,7 +602,13 @@ impl Native {
             e.call_method(&canvas, "drawColor", "(I)V", &[I(0xff08080cu32 as i32)])?;
             let p = e.new_object("android/graphics/Paint", "(I)V", &[I(7)])?;
             let ids = self.app.ids();
+            self.app.db.session.home.defer_shelves =
+                self.app.page == Page::Home && self.app.scroll <= 0.;
             let scene = ui::scene(&self.app.model(&ids), w, h, 35., 32.);
+            self.app.db.session.home.defer_shelves = false;
+            if let Some(key) = scene.background.as_deref() {
+                self.request_cover(key, performance::LARGE);
+            }
             let dock = crate::dock::Dock::from_nodes(&scene.fixed);
             let recording = if dock.is_some() {
                 let picture = e.new_object("android/graphics/Picture", "()V", &[])?;
@@ -557,6 +628,7 @@ impl Native {
                 e,
                 canvas: recording.as_ref().map_or(&canvas, |(_, c)| c),
                 resources: res,
+                opacity: 1.,
                 icons: std::mem::take(&mut self.icons),
                 p,
             };
@@ -574,23 +646,17 @@ impl Native {
             } else {
                 Placement::Top
             };
-            let palette = if vice {
-                [[1., 0.26, 0.62], [0.49, 0.19, 1.]]
-            } else {
-                scene
-                    .background
-                    .as_ref()
-                    .and_then(|key| self.colors.get(key))
-                    .copied()
-                    .unwrap_or([[0.18, 0.35, 0.62], [0.52, 0.23, 0.31]])
-            };
+            let palette = scene
+                .background
+                .as_deref()
+                .and_then(|id| self.art.palette(id))
+                .unwrap_or(if vice {
+                    [[1., 0.26, 0.62], [0.49, 0.19, 1.]]
+                } else {
+                    music::palette::FALLBACK
+                });
             let phase = self.orbit.phase(Instant::now());
-            for i in 0..position.count() {
-                let light = position.light(i, w, h, phase, false);
-                let [r, g, blue] = palette[light.tint].map(|v| (v * 255.).round() as u8);
-                let c = u32::from_be_bytes([r, g, blue, (light.opacity * 255.) as u8]);
-                b.glow(light.center[0], light.center[1], light.radius, c)?;
-            }
+            self.lights.draw(&mut b, w, h, position, palette, phase)?;
             if home {
                 for i in 0..58 {
                     b.rect(
@@ -647,7 +713,14 @@ impl Native {
                     for (mut cell, i) in rows.paint(&self.app.model(&ids), a, indices) {
                         cell[0] += a[0];
                         if cell[1] + cell[3] >= vy && cell[1] < vy + visible {
-                            self.item(&mut b, cell, i)?
+                            // Fade list labels as they pass behind the capsule.
+                            if let Some(panel) = dock {
+                                let center = cell[1] + cell[3] * 0.5;
+                                let depth = (center - (panel.middle - panel.fade) + 10.) / 24.;
+                                b.opacity = 1. - 0.93 * depth.clamp(0., 1.);
+                            }
+                            self.item(&mut b, cell, i)?;
+                            b.opacity = 1.;
                         }
                     }
                 } else {
@@ -730,25 +803,20 @@ impl Native {
                 }
             }
             Wordmark(dot) => b.wordmark(a, dot, self.app.db.theme)?,
-            Avatar
-                if self.app.signed()
-                    && !self.app.preview
-                    && matches!(self.art.get("@avatar"), Some(Some(_))) =>
-            {
-                b.image(a, w / 2., self.art["@avatar"].as_ref().unwrap())?
-            }
             Avatar | Logo => {
-                if matches!(item, Avatar)
-                    && self.app.signed()
-                    && !self.app.preview
-                    && !self.art.contains_key("@avatar")
-                {
-                    self.art.insert("@avatar".into(), None);
-                    self.task(Work::Art(
-                        "@avatar".into(),
-                        Request::new(Job::Avatar, serde_json::Value::Null).path,
-                        None,
-                    ));
+                if matches!(item, Avatar) && self.app.signed() && !self.app.preview {
+                    if let Some(ticket) = self.art.request("@avatar", performance::SMALL, false) {
+                        self.task(Work::Art(
+                            "@avatar".into(),
+                            Request::new(Job::Avatar, serde_json::Value::Null).path,
+                            None,
+                            performance::SMALL,
+                            ticket,
+                        ));
+                    }
+                    if let Some(bitmap) = self.art.get("@avatar") {
+                        return b.image(a, w / 2., bitmap);
+                    }
                 }
                 let r = if matches!(item, Logo) { 12. } else { w / 2. };
                 b.rect(a, r, 0x050507ff)?;
@@ -761,7 +829,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    "Nightwell Music 1.1.30 (63)"
+                    "Nightwell Music 1.1.31 (64)"
                 } else {
                     &s
                 },
@@ -866,16 +934,20 @@ impl Native {
             Cover(key, r) => self.cover(b, a, &key, r)?,
             Portrait(name) => {
                 let key = format!("portrait:{name}");
-                if let Some(Some(bitmap)) = self.art.get(&key) {
-                    return b.image(a, w / 2., bitmap);
+                if !self.app.preview && !name.trim().is_empty() {
+                    let size = performance::cover_size(w, false);
+                    if let Some(ticket) = self.art.request(&key, size, false) {
+                        self.task(Work::Art(
+                            key.clone(),
+                            Request::new(Job::Portrait(name.clone()), serde_json::Value::Null).path,
+                            None,
+                            size,
+                            ticket,
+                        ));
+                    }
                 }
-                if !self.app.preview && !self.art.contains_key(&key) && !name.trim().is_empty() {
-                    self.art.insert(key.clone(), None);
-                    self.task(Work::Art(
-                        key,
-                        Request::new(Job::Portrait(name.clone()), serde_json::Value::Null).path,
-                        None,
-                    ));
+                if let Some(bitmap) = self.art.get(&key) {
+                    return b.image(a, w / 2., bitmap);
                 }
                 b.rect(a, w / 2., 0x30374eff)?;
                 b.text(
@@ -1012,6 +1084,11 @@ impl Native {
             )?,
             InlineLyric(_) | LiveLine | LyricLine(_) => {
                 if let Some(l) = self.app.db.lyrics.get(&id) {
+                    // InlineLyric is a layout slot, even while the large cover
+                    // occupies it on pause or during remote playback.
+                    if matches!(item, InlineLyric(_)) && !l.inline_visible(pos, self.app.playing) {
+                        return Ok(());
+                    }
                     let n = if let LyricLine(i) = item { i } else { 0 };
                     if let Some(line) = l
                         .active(pos)
@@ -1187,6 +1264,7 @@ pub(super) fn cards(
         canvas: &canvas,
         p,
         resources,
+        opacity: 1.,
         icons: HashMap::new(),
     };
     b.rect([0., 0., 1080., height as f64], 0., 0x0d0c14ff)?;

@@ -53,6 +53,12 @@ struct Native {
     surface: Option<GlobalRef>,
     queue: *mut AInputQueue,
     fd: i32,
+    interval: i64,
+    activity_at: Instant,
+    last_playback_draw: Instant,
+    profile_dirty: bool,
+    saved_profile_at: Instant,
+    lights: paint::Lighting,
     active: bool,
     dirty: bool,
     scale: f64,
@@ -63,8 +69,7 @@ struct Native {
     edit: Option<(GlobalRef, GlobalRef, usize)>,
     menu: Vec<(String, Action)>,
     icons: HashMap<&'static str, GlobalRef>,
-    art: HashMap<String, Option<GlobalRef>>,
-    colors: HashMap<String, music::palette::Palette>,
+    art: performance::Artwork<GlobalRef>,
     orbit: music::palette::OrbitClock,
     artwork: mpsc::Sender<Task>,
     player: Option<GlobalRef>,
@@ -260,6 +265,27 @@ impl Native {
         }
         Ok(())
     }
+    fn set_interval(&mut self, ms: i64) {
+        if self.interval == ms {
+            return;
+        }
+        let period = libc::timespec {
+            tv_sec: (ms / 1000) as _,
+            tv_nsec: ((ms % 1000) * 1_000_000) as _,
+        };
+        let spec = libc::itimerspec {
+            it_interval: period,
+            it_value: period,
+        };
+        if unsafe { libc::timerfd_settime(self.fd, 0, &spec, null_mut()) } == 0 {
+            self.interval = ms;
+        }
+    }
+
+    fn interaction(&mut self) {
+        self.activity_at = Instant::now();
+        self.set_interval(16);
+    }
     fn tick(&mut self, e: &mut JNIEnv) -> Result<()> {
         self.system_events(e)?;
         self.poll_dialog(e)?;
@@ -309,7 +335,7 @@ impl Native {
                 Reply::Http(job, status, v, cookie) => {
                     if job == Job::UploadAvatar && (200..300).contains(&status) && v["ok"] != false
                     {
-                        self.art.remove("@avatar");
+                        self.art.invalidate("@avatar");
                         let _ = fs::remove_file(library::cover(&self.app.dir, "@avatar"));
                         self.toast(e, "Аватар обновлён")?;
                     }
@@ -319,24 +345,18 @@ impl Native {
                     self.app.receive(job, status, v);
                     if self.app.epoch != epoch {
                         self.stop(e);
+                        self.profile_dirty = false;
                         self.events = 0;
                         self.media.close(e, &self.activity);
                         self.picker = None;
                         self.edit = None;
                         self.menu.clear();
-                        self.colors.clear();
-                        self.art.clear()
+                        self.art = Default::default();
                     }
                 }
-                Reply::Art(id, art, colors) => {
-                    if self.art.len() > 100 {
-                        self.colors.clear();
-                        self.art.clear()
-                    }
-                    if let Some(p) = colors {
-                        self.colors.insert(id.clone(), p);
-                    }
-                    self.art.insert(id, art);
+                Reply::Art(id, ticket, art, colors) => {
+                    self.art
+                        .finish(id, ticket, art, colors, self.app.db.queue.current());
                 }
                 Reply::Audio(ticket, audio) => self.audio_reply(e, ticket, audio)?,
                 Reply::Event(s) => {
@@ -411,27 +431,51 @@ impl Native {
                 let _ = e.exception_describe();
                 clear(e);
             }
-            self.dirty |= self.app.db.poll_home()
-                || (self.active && self.app.page == Page::Home && self.app.scroll < 1.)
-                || self.app.playing
-                || self.app.loading
-                || self.app.wave_loading;
+            let settled = self.app.db.poll_home();
+            let home = self.app.page == Page::Home;
+            let player = self.app.page.is_player();
+            let playing = self.app.playing;
+            self.dirty |= self.active
+                && ((settled && home && self.app.scroll > 0.)
+                    || (home && self.app.scroll < 1.)
+                    || (playing
+                        && (player || self.last_playback_draw.elapsed().as_millis() >= 900))
+                    || self.app.wave_loading);
         }
-        if self.app.save && now() >= self.save_at {
+        if (self.app.save && now() >= self.save_at)
+            || (self.profile_dirty && self.saved_profile_at.elapsed().as_secs() >= 90)
+        {
             self.persist()
         }
-        self.dirty |= self.active && (self.app.loading || self.mix.waiting && self.app.playing);
-        if self.active && self.dirty && self.surface.is_some() {
+        let visible = self.active && self.surface.is_some();
+        let loading = self.app.loading || self.mix.waiting && self.app.playing;
+        self.dirty |= visible && loading;
+        let touch = self.activity_at.elapsed().as_millis() < 140;
+        self.set_interval(performance::interval_ms(
+            visible,
+            touch,
+            self.mix.transitioning(),
+            loading,
+            self.app.playing,
+        ));
+        if visible && self.dirty {
             self.draw(e)?;
+            self.last_playback_draw = Instant::now();
             self.dirty = false
         }
         Ok(())
     }
     fn persist(&mut self) {
-        if !self.app.preview && self.app.signed() && self.app.save {
-            let _ = self.app.db.save(&self.app.dir);
+        if !self.app.preview && self.app.signed() && (self.app.save || self.profile_dirty) {
+            if self.app.db.save(&self.app.dir).is_err() {
+                self.save_at = now() + 15;
+                self.saved_profile_at = Instant::now();
+                return;
+            }
         }
         self.app.save = false;
+        self.profile_dirty = false;
+        self.saved_profile_at = Instant::now();
         self.save_at = now() + 3
     }
 }
@@ -459,6 +503,7 @@ unsafe extern "C" fn timer(fd: i32, _: i32, data: *mut c_void) -> i32 {
 }
 unsafe extern "C" fn input(_: i32, _: i32, data: *mut c_void) -> i32 {
     callback(data.cast(), |s, e| {
+        s.interaction();
         let mut event = null_mut();
         while AInputQueue_getEvent(s.queue, &mut event) >= 0 {
             if AInputQueue_preDispatchEvent(s.queue, event) != 0 {
@@ -511,6 +556,7 @@ unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
 unsafe extern "C" fn resume(a: Activity) {
     let s = state(a);
     s.orbit.resume(Instant::now());
+    s.interaction();
     s.active = true;
     s.dirty = true;
 }
@@ -566,15 +612,6 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         libc::CLOCK_MONOTONIC,
         libc::TFD_CLOEXEC | libc::TFD_NONBLOCK,
     );
-    let period = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 33_333_333,
-    };
-    let spec = libc::itimerspec {
-        it_interval: period,
-        it_value: period,
-    };
-    libc::timerfd_settime(fd, 0, &spec, null_mut());
     let name = media::model_name(&mut e)
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -591,6 +628,12 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         room_depth: 0.,
         activity,
         fd,
+        interval: 0,
+        activity_at: Instant::now(),
+        last_playback_draw: Instant::now(),
+        profile_dirty: false,
+        saved_profile_at: Instant::now(),
+        lights: Default::default(),
         rx,
         surface: None,
         queue: null_mut(),
@@ -604,8 +647,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         edit: None,
         menu: vec![],
         icons: HashMap::new(),
-        art: HashMap::new(),
-        colors: HashMap::new(),
+        art: Default::default(),
         orbit: Default::default(),
         artwork: io::pool(vm.clone(), tx.clone(), 2),
         player: None,
@@ -622,6 +664,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         stream: io::pool(vm, tx, 1),
     });
     (*a).instance = Box::into_raw(s).cast();
+    state(a).set_interval(16);
     let c = &mut *(*a).callbacks;
     c.onNativeWindowCreated = Some(window);
     c.onNativeWindowDestroyed = Some(lost);

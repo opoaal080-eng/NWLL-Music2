@@ -16,6 +16,7 @@ use std::{
 mod actions;
 mod collections;
 mod dock;
+mod performance;
 mod replacement;
 mod rooms;
 mod transfer;
@@ -232,6 +233,10 @@ impl App {
             copy: None,
         };
         if !preview {
+            if signed {
+                s.db.session.home.awaiting_catalog = true;
+                s.db.refresh_home(true, now());
+            }
             s.get(Job::Me)
         }
         s
@@ -338,6 +343,48 @@ mod tests {
     use ui::{Action::*, Page};
     fn app() -> App {
         App::new(std::env::temp_dir(), true)
+    }
+    #[test]
+    fn home_uses_cached_content_before_registration_and_updates_after_a_race() {
+        let mut a = app();
+        a.db = Library::default();
+        a.db.session.home.awaiting_catalog = true;
+        a.online = false;
+        a.db.refresh_home(false, now());
+        let initial = ui::scene(&a.model(&[]), 411., 914., 35., 32.);
+        assert!(!initial
+            .content
+            .iter()
+            .any(|(_, i)| matches!(i,Item::Text(t,..) if t.contains("Здесь появится"))));
+        a.online = true;
+        a.receive(
+            Job::Tracks,
+            200,
+            json!({"tracks":(0..10).map(|i|json!({
+            "id":format!("{:032x}",i+1),"artist":"Artist","title":format!("Song {i}")
+        })).collect::<Vec<_>>()}),
+        );
+        let sections = |a: &App| {
+            ui::scene(&a.model(&[]), 411., 914., 35., 32.)
+                .content
+                .into_iter()
+                .filter(|(_, i)| matches!(i, Item::HomeShelf(_)))
+                .count()
+        };
+        assert!(sections(&a) > 0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut completed = 0;
+        while completed < 2 {
+            completed += usize::from(a.db.poll_home());
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(sections(&a) > 0);
+        a.receive(Job::Tracks, 200, json!({"error":"bad response"}));
+        assert_eq!(a.db.catalog.len(), 10);
+        a.online = false;
+        a.db.session.home.awaiting_catalog = true;
+        assert!(sections(&a) > 0);
     }
     #[test]
     fn preview_is_isolated_and_empty_query_never_lists_catalog() {

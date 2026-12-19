@@ -227,15 +227,56 @@ fn shelves(db: &MusicDb, online: bool, filter: HomeFilter) -> Vec<HomeShelf> {
         }
     }
 
+    // Show actual cached tracks while a larger local ranking is in flight.
+    // Avoid a synchronous catalog sort, including on the very first swipe.
+    if rows.is_empty() && (cache.pending.is_some() || cache.awaiting_catalog) {
+        let ids: Vec<_> = db
+            .likes
+            .iter()
+            .chain(&db.downloads)
+            .chain(&db.catalog)
+            .filter(|id| allowed(id) && seen.insert(*id))
+            .take(24)
+            .cloned()
+            .collect();
+        if !ids.is_empty() {
+            if tracks {
+                rows.push(songs(db, HomeSection::Suggested, ids));
+            } else {
+                let mix = Arc::new(HomeMix {
+                    name: "На твоей волне".into(),
+                    ids,
+                });
+                rows.push(HomeShelf {
+                    section: HomeSection::ForYou,
+                    cards: vec![HomeCard::playlist(
+                        &mix.name,
+                        Some(&mix.ids),
+                        Mix(mix.clone()),
+                    )],
+                });
+            }
+        }
+    }
     rows
 }
 
 impl Draw<'_> {
     pub(super) fn home_feed(&mut self) {
         let filter = self.m.db.session.home_filter;
-        let sections = shelves(self.m.db, self.m.connected, filter);
+        let cache = &self.m.db.session.home;
+        if cache.defer_shelves {
+            // Reserve the snap target without allocating off-screen cards.
+            self.y = self.h * 2.;
+            return;
+        }
+        let sections = shelves(
+            self.m.db,
+            self.m.connected || cache.awaiting_catalog,
+            filter,
+        );
         self.y = self.h + 66.;
-        if sections.is_empty() && self.m.db.session.home.pending.is_some() {
+        if sections.is_empty() && (cache.pending.is_some() || cache.awaiting_catalog) {
             self.node([self.w / 2. - 15., self.y + 42., 30., 30.], Item::Spinner);
         } else if sections.is_empty() {
             let playlist = filter == HomeFilter::Playlists;

@@ -477,7 +477,12 @@ impl Native {
                 }
             }
             self.heard = 0.;
-            self.app.save = true;
+            // A position checkpoint is a few bytes. Avoid serializing the
+            // entire catalog on the playback thread every five seconds.
+            self.profile_dirty = true;
+            if !self.app.preview && self.app.signed() {
+                let _ = self.app.db.checkpoint(&self.app.dir);
+            }
         }
         self.check_successor(e, pos)
     }

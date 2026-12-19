@@ -340,7 +340,7 @@ impl Native {
                 let id = item.track.id.clone();
                 let msg = match self.app.db.install_import(&self.app.dir, item) {
                     Ok(true) => {
-                        self.art.remove(&id);
+                        self.art.invalidate(&id);
                         self.app.save = true;
                         "Добавлено в «Офлайн»"
                     }

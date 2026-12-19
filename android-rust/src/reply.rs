@@ -3,6 +3,13 @@ use music::ui::{Action, Page};
 impl App {
     pub fn receive(&mut self, job: Job, status: isize, mut v: Value) {
         use Job::*;
+        let home_data = matches!(
+            job,
+            Register | Tracks | Likes | Lists | Daily | Like(..) | Playlist(_) | Download(_)
+        );
+        if matches!(job, Tracks) {
+            self.db.session.home.awaiting_catalog = false;
+        }
         match job {
             Import(g, t) => {
                 self.import_reply(g, t, status, v);
@@ -89,6 +96,8 @@ impl App {
             if matches!(job, Me | Register) {
                 self.online = false;
                 self.db.session.api_offline = true;
+                self.db.session.home.awaiting_catalog = false;
+                self.db.refresh_home(false, now());
             }
             if matches!(
                 job,
@@ -112,7 +121,12 @@ impl App {
             }
             return;
         }
-        let rows = job.take_tracks(&mut v).unwrap_or_default();
+        let tracks = job.take_tracks(&mut v);
+        if matches!(job, Tracks) && tracks.is_none() {
+            // Keep the last working catalog on a malformed response.
+            return;
+        }
+        let rows = tracks.unwrap_or_default();
         match job {
             Auth(_) | Me => {
                 if let Some(csrf) = v["csrf"].as_str() {
@@ -151,6 +165,7 @@ impl App {
             }
             Register => {
                 if v["ok"] == false {
+                    self.db.session.home.awaiting_catalog = false;
                     self.notice = "Проверь лимит устройств".into();
                     return;
                 }
@@ -159,6 +174,7 @@ impl App {
                 }
                 self.session.save(&self.root);
                 self.online = true;
+                self.db.session.home.awaiting_catalog = true;
                 self.db.session.api_offline = false;
                 if self.page == Page::Account {
                     self.page = Page::Home;
@@ -167,10 +183,10 @@ impl App {
                 for job in [
                     Likes,
                     Lists,
-                    Profile,
+                    Daily,
                     Tracks,
                     ReadPlayback(0),
-                    Daily,
+                    Profile,
                     Artists(vec![]),
                     Smart,
                     Quality,
@@ -199,6 +215,7 @@ impl App {
             }
             Tracks => {
                 self.db.catalog = self.db.merge(rows);
+                self.db.invalidate_home_catalog();
                 if !self.query.is_empty() {
                     self.rank()
                 }
@@ -341,8 +358,9 @@ impl App {
             _ => (),
         }
         self.save = true;
-        if self.page == Page::Home {
-            self.db.refresh_home(self.online, now())
+        if home_data {
+            self.db
+                .refresh_home(self.online || self.db.session.home.awaiting_catalog, now())
         }
     }
 }

@@ -9,6 +9,10 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 #[derive(Default)]
 pub struct HomeCache {
     key: Option<u64>,
+    // Coalesce updates while the previous snapshot is being ranked.
+    refresh: Option<(bool, u64)>,
+    pub awaiting_catalog: bool,
+    pub defer_shelves: bool,
     pub(super) pending: Option<Receiver<Local>>,
     pub(super) ready: Option<Local>,
 }
@@ -52,8 +56,16 @@ fn hash<T: Hash>(value: T) -> u64 {
 }
 
 impl MusicDb {
+    pub fn invalidate_home_catalog(&mut self) {
+        self.session.home.key = None;
+    }
+
     // The catalog replacement also clears the key for same-size metadata edits.
     pub fn refresh_home(&mut self, online: bool, now: u64) {
+        if self.session.home.pending.is_some() {
+            self.session.home.refresh = Some((online, now));
+            return;
+        }
         let lists: Vec<_> = self
             .lists
             .iter()
@@ -74,7 +86,7 @@ impl MusicDb {
             &self.profile.hidden.iter().collect::<Vec<_>>(),
             &self.profile.hidden_artists.iter().collect::<Vec<_>>(),
         ));
-        if self.session.home.key == Some(stamp) || self.session.home.pending.is_some() {
+        if self.session.home.key == Some(stamp) {
             return;
         }
         let input = Snapshot::new(self, online, now);
@@ -102,6 +114,9 @@ impl MusicDb {
             Err(TryRecvError::Disconnected) => cache.key = None,
         }
         cache.pending = None;
+        if let Some((online, now)) = cache.refresh.take() {
+            self.refresh_home(online, now);
+        }
         true
     }
 }

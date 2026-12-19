@@ -1,0 +1,269 @@
+//! Scheduling and artwork policy, independent of the Android looper.
+pub fn interval_ms(
+    visible: bool,
+    touch: bool,
+    transition: bool,
+    loading: bool,
+    playing: bool,
+) -> i64 {
+    match () {
+        _ if visible && touch => 16,
+        _ if transition => 33,
+        _ if visible && loading => 66,
+        _ if visible => 125,
+        _ if playing || loading => 250,
+        _ => 1000,
+    }
+}
+
+pub const SMALL: i32 = 184;
+pub const SHELF: i32 = 384;
+pub const LARGE: i32 = 960;
+pub fn cover_size(width: f64, current: bool) -> i32 {
+    if current || width > 195. {
+        LARGE
+    } else if width > 72. {
+        SHELF
+    } else {
+        SMALL
+    }
+}
+
+pub fn art_palette(argb: &[i32]) -> Option<music::palette::Palette> {
+    let rgba: Vec<_> = argb
+        .iter()
+        .flat_map(|x| x.rotate_left(8).to_be_bytes())
+        .collect();
+    music::palette::extract(&rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn idle_background_has_no_frame_timer() {
+        assert_eq!(interval_ms(false, false, false, false, false), 1000);
+        assert_eq!(interval_ms(false, false, false, false, true), 250);
+        assert_eq!(interval_ms(false, false, true, false, true), 33);
+        assert_eq!(interval_ms(true, true, false, false, true), 16);
+    }
+    #[test]
+    fn artwork_drives_both_lights_without_metadata() {
+        let n = music::palette::SIDE.pow(2);
+        let gold = art_palette(&vec![0xffca862du32 as i32; n]).unwrap();
+        let green = art_palette(&vec![0xff20b86eu32 as i32; n]).unwrap();
+        assert!(gold.iter().all(|[r, g, b]| r > g && g > b));
+        assert!(green.iter().all(|[r, g, b]| g > r && g > b));
+        assert_eq!(art_palette(&vec![0; n]), None);
+    }
+    #[test]
+    fn grid_uses_thumbnails_and_player_gets_full_resolution() {
+        assert_eq!(cover_size(44., false), SMALL);
+        assert_eq!(cover_size(145., false), SHELF);
+        assert_eq!(cover_size(44., true), LARGE);
+    }
+}
+
+use music::palette::Palette;
+use std::{collections::HashMap, time::Instant};
+
+struct Entry<T> {
+    image: Option<T>,
+    palette: Option<Palette>,
+    size: i32,
+    used: Instant,
+    failed: Option<Instant>,
+    metadata: bool,
+}
+pub struct Artwork<T> {
+    cache: HashMap<String, Entry<T>>,
+    requests: HashMap<String, (u64, i32, bool)>,
+    serial: u64,
+}
+impl<T> Default for Artwork<T> {
+    fn default() -> Self {
+        Self {
+            cache: HashMap::new(),
+            requests: HashMap::new(),
+            serial: 0,
+        }
+    }
+}
+impl<T> Artwork<T> {
+    pub fn get(&self, id: &str) -> Option<&T> {
+        self.cache.get(id)?.image.as_ref()
+    }
+    pub fn palette(&self, id: &str) -> Option<Palette> {
+        self.cache.get(id)?.palette
+    }
+    pub fn invalidate(&mut self, id: &str) {
+        self.cache.remove(id);
+        self.requests.remove(id);
+    }
+    pub fn request(&mut self, id: &str, size: i32, metadata: bool) -> Option<u64> {
+        if id.is_empty() || self.requests.contains_key(id) {
+            return None;
+        }
+        if let Some(entry) = self.cache.get_mut(id) {
+            entry.used = Instant::now();
+            if entry.image.is_some() && entry.size >= size {
+                return None;
+            }
+            if entry.failed.is_some_and(|at| at.elapsed().as_secs() < 30)
+                && (!metadata || entry.metadata)
+            {
+                return None;
+            }
+        }
+        // Reserve room for now-playing artwork even during fast scrolling.
+        if self.requests.len() >= if size == LARGE { 14 } else { 12 } {
+            return None;
+        }
+        self.serial = self.serial.wrapping_add(1);
+        self.requests
+            .insert(id.into(), (self.serial, size, metadata));
+        Some(self.serial)
+    }
+    pub fn finish(
+        &mut self,
+        id: String,
+        serial: u64,
+        image: Option<T>,
+        palette: Option<Palette>,
+        current: Option<&str>,
+    ) {
+        let Some(&(ticket, size, metadata)) = self.requests.get(&id) else {
+            return;
+        };
+        if ticket != serial {
+            return;
+        }
+        self.requests.remove(&id);
+        let now = Instant::now();
+        if image.is_none() {
+            if let Some(old) = self.cache.get_mut(&id) {
+                old.failed = Some(now);
+                old.metadata = metadata;
+                return;
+            }
+        }
+        let failed = image.is_none().then_some(now);
+        self.cache.insert(
+            id,
+            Entry {
+                image,
+                palette,
+                size,
+                used: now,
+                failed,
+                metadata,
+            },
+        );
+        // Account for 4 bytes per pixel, retaining a thumbnail while it is upgraded.
+        let mut pixels: i32 = self
+            .cache
+            .values()
+            .filter(|e| e.image.is_some())
+            .map(|e| e.size * e.size)
+            .sum();
+        while pixels > 6 * 1024 * 1024 || self.cache.len() > 96 {
+            let victim = self
+                .cache
+                .iter()
+                .filter(|(k, _)| Some(k.as_str()) != current)
+                .min_by_key(|(_, v)| v.used)
+                .map(|(k, _)| k.clone());
+            let Some(key) = victim else { break };
+            if let Some(entry) = self.cache.remove(&key) {
+                if entry.image.is_some() {
+                    pixels -= entry.size * entry.size;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod art_tests {
+    use super::*;
+    #[test]
+    fn current_art_survives_eviction_upgrades_and_late_replies() {
+        let mut a = Artwork::default();
+        let ticket = a.request("current", SMALL, false).unwrap();
+        let warm = [[0.8, 0.3, 0.1]; 2];
+        a.finish("current".into(), ticket, Some(1), Some(warm), None);
+        let upgrade = a.request("current", LARGE, true).unwrap();
+        assert_eq!(a.get("current"), Some(&1));
+        a.finish("current".into(), upgrade, Some(2), Some(warm), None);
+        for n in 1..160 {
+            let k = n.to_string();
+            let t = a.request(&k, LARGE, true).unwrap();
+            a.finish(k, t, Some(n), None, Some("current"));
+        }
+        assert!(a.cache.len() <= 7);
+        assert_eq!(a.palette("current"), Some(warm));
+        assert_eq!(a.get("current"), Some(&2));
+        a.invalidate("current");
+        a.finish("current".into(), ticket, Some(1), Some(warm), None);
+        assert!(a.get("current").is_none());
+    }
+}
+
+// Match the five opacity stops of the iPhone CAGradientLayer.
+fn intensity(distance: f32) -> f32 {
+    const STOPS: [(f32, f32); 5] = [
+        (0., 1.),
+        (0.24, 0.62),
+        (0.60, 0.19),
+        (0.86, 0.025),
+        (1., 0.),
+    ];
+    for pair in STOPS.windows(2) {
+        let [(x, a), (y, b)] = [pair[0], pair[1]];
+        if distance < y {
+            return a + (b - a) * ((distance - x) / (y - x));
+        }
+    }
+    0.
+}
+
+pub fn glow(
+    pixels: &mut [i32],
+    width: usize,
+    palette: Palette,
+    position: music::palette::Placement,
+    phase: f64,
+) {
+    let h = pixels.len() / width;
+    let lights: Vec<_> = (0..position.count())
+        .map(|i| {
+            let l = position.light(i, width as f64, h as f64, phase, false);
+            let rgb = palette[l.tint].map(|v| (v * 255.) as f32);
+            (
+                l.center.map(|v| v as f32),
+                1. / (std::f32::consts::SQRT_2 * l.radius as f32),
+                l.opacity as f32,
+                rgb,
+            )
+        })
+        .collect();
+    for (y, row) in pixels.chunks_exact_mut(width).enumerate() {
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let mut out = [8f32, 8., 12.];
+            for &([cx, cy], scale, opacity, rgb) in &lights {
+                let dx = (x as f32 + 0.5 - cx) * scale;
+                let dy = (y as f32 + 0.5 - cy) * scale;
+                let d = dx * dx + dy * dy;
+                if d >= 1. {
+                    continue;
+                }
+                let alpha = opacity * intensity(d.sqrt());
+                for i in 0..3 {
+                    out[i] += (rgb[i] - out[i]) * alpha;
+                }
+            }
+            let [r, g, b] = out.map(|x| x.round() as u8);
+            *pixel = i32::from_be_bytes([255, r, g, b]);
+        }
+    }
+}

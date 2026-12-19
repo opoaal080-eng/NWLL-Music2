@@ -9,6 +9,7 @@ import struct
 import subprocess
 import time
 import wave
+import zlib
 
 APP = "fun.nightwell.music"
 
@@ -38,6 +39,35 @@ def tone(hz, seconds):
     return output.getvalue()
 
 
+def swatch(rgb):
+    # Minimal PNG input for the real Android decoder and artwork palette.
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    header = struct.pack(">IIBBBBB", 180, 180, 8, 2, 0, 0, 0)
+    pixels = b"".join(b"\0" + bytes(int(v * (0.45 + y / 330)) for v in rgb) * 180
+                      for y in range(180))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+            chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+
+
+def sample_cpu(label):
+    pid = shell("pidof", APP)
+    def ticks():
+        fields = shell("run-as", APP, "cat", f"/proc/{pid}/stat").rsplit(")", 1)[1].split()
+        return int(fields[11]) + int(fields[12])
+
+    try:
+        # Android /proc reports process CPU in 100 Hz user ticks.
+        start = ticks()
+        before = time.monotonic()
+        time.sleep(5)
+        used = ticks() - start
+        print(f"CPU sample {label}: {used / (time.monotonic()-before):.2f}% of one core", flush=True)
+    except (ValueError, IndexError, subprocess.CalledProcessError) as err:
+        print("No process counters on this emulator", err, flush=True)
+
+
 def shot(name):
     Path("screens", name + ".png").write_bytes(adb("exec-out", "screencap", "-p"))
 
@@ -53,9 +83,26 @@ def check_transition(fade, manual=False):
         key = f"local_tone{i}"
         tracks[key] = dict(id=key, title=f"Tone {i+1}", artist="Nightwell", duration=duration)
         put(folder + "/" + digest(key) + ".m4a", tone(220 + 110*i, duration))
+        put(folder + "/" + digest(key) + ".art", swatch([(237,158,54), (32,196,139)][i]))
     db = dict(tracks=tracks, queue={"ids": list(tracks)}, downloads=list(tracks),
+              likes=list(tracks), history=list(tracks),
+              lyrics={"local_tone0": {"synced": True, "lines": [{"time": 0, "text": "Текст под обложкой"}]}},
               swipe_up="ShowQueue", settings={"seamless": True, "fade": fade})
     put(folder + "/library.json", json.dumps(db).encode())
+    if fade == 0:
+        shell("am", "start", "-W", "-n", APP + "/.Host")
+        time.sleep(1)
+        shot("cached-home")
+        sample_cpu("home")
+        shell("input", "swipe", "500", "1650", "500", "520", "420")
+        time.sleep(1)
+        shot("cached-feed")
+        shell("input", "tap", "540", "2260")
+        time.sleep(1)
+        shot("cached-search")
+        shell("input", "tap", "885", "2260")
+        time.sleep(1)
+        shot("cached-library")
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
     time.sleep(2)
     shot(f"offline-{fade}")
@@ -66,6 +113,9 @@ def check_transition(fade, manual=False):
         session = shell("dumpsys", "media_session")
         if "description=Tone 1, Nightwell" in session and first is None:
             first = time.monotonic()
+            if fade == 0:
+                time.sleep(1)
+                shot("lyric-playing")
             if manual:
                 time.sleep(1.5)
                 shell("input", "tap", "727", "2048")
@@ -90,6 +140,11 @@ def check_transition(fade, manual=False):
         assert "state=PLAYING(3)" in session, "Replay failed"
         assert "buffered position=5000" in session, "Missing offline buffer"
         shot("replay")
+        shell("input", "tap", "540", "2048")
+        time.sleep(1)
+        shell("input", "keyevent", "KEYCODE_HOME")
+        time.sleep(2)
+        sample_cpu("background paused")
     elif fade:
         shell("input", "swipe", "500", "1360", "500", "540", "420")
         time.sleep(1)
