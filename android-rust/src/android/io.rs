@@ -6,7 +6,7 @@ pub enum Reply {
     Attachment(Job, isize, Vec<u8>),
 
     Http(Job, isize, Value, String),
-    Audio(u64, Option<GlobalRef>),
+    Audio(mix::Ticket, Option<mix::Prepared>),
     Art(String, Option<GlobalRef>, Option<music::palette::Palette>),
     Event(live::Snapshot),
     Closed,
@@ -17,7 +17,7 @@ pub enum Work {
     Upload(Request, String, Vec<u8>),
 
     Fetch(Request),
-    Audio(u64, String, music::stream::Route),
+    Audio(mix::Ticket, String, music::stream::Route, GlobalRef),
     Events,
     Art(String, String, Option<Box<library::Track>>),
 }
@@ -69,8 +69,8 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                                 result.unwrap_or((-1, Value::Null, String::new()));
                             Reply::Http(r.job, code, v, cookie)
                         }
-                        Work::Audio(gen, id, route) => {
-                            Reply::Audio(gen, prepare(e, &t.auth, &t.dir, &id, route))
+                        Work::Audio(gen, id, route, observer) => {
+                            Reply::Audio(gen, prepare(e, &t.auth, &t.dir, &id, route, &observer))
                         }
                         Work::Art(id, url, track) => {
                             let image = art(e, &t.auth, &t.dir, &id, &url, track.as_deref()).ok();
@@ -527,13 +527,34 @@ fn prepare(
     dir: &std::path::Path,
     id: &str,
     first: music::stream::Route,
-) -> Option<GlobalRef> {
+    observer: &GlobalRef,
+) -> Option<mix::Prepared> {
     let path = library::audio(dir, id);
     let mut local = path.is_file();
     let mut route = (!music::offline::local(id)).then_some(first);
     while local || route.is_some() {
         let player = e.new_object("android/media/MediaPlayer", "()V", &[]).ok()?;
+        let state = e.new_object(observer, "()V", &[]).ok()?;
+        let from_disk = local;
         let result = (|| -> Result<()> {
+            e.call_method(
+                &player,
+                "setOnBufferingUpdateListener",
+                "(Landroid/media/MediaPlayer$OnBufferingUpdateListener;)V",
+                &[O(&state)],
+            )?;
+            e.call_method(
+                &player,
+                "setOnInfoListener",
+                "(Landroid/media/MediaPlayer$OnInfoListener;)V",
+                &[O(&state)],
+            )?;
+            e.call_method(
+                &player,
+                "setOnCompletionListener",
+                "(Landroid/media/MediaPlayer$OnCompletionListener;)V",
+                &[O(&state)],
+            )?;
             if local {
                 local = false;
                 let path = e.new_string(path.to_string_lossy())?;
@@ -571,7 +592,13 @@ fn prepare(
             Ok(())
         })();
         if result.is_ok() {
-            return e.new_global_ref(player).ok();
+            return Some(mix::Prepared {
+                player: e.new_global_ref(player).ok()?,
+                updates: mix::Updates {
+                    state: e.new_global_ref(state).ok()?,
+                    local: from_disk,
+                },
+            });
         }
         clear(e);
         let _ = e.call_method(player, "release", "()V", &[]);

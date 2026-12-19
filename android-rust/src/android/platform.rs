@@ -162,16 +162,6 @@ impl Native {
         )?;
         Ok(())
     }
-    pub(super) fn stop(&mut self, e: &mut JNIEnv) {
-        self.room_depth = 0.;
-        for obj in [self.reverb.take(), self.eq.take(), self.player.take()]
-            .into_iter()
-            .flatten()
-        {
-            let _ = e.call_method(&obj, "release", "()V", &[]);
-            clear(e)
-        }
-    }
     pub(super) fn ready(&mut self, e: &mut JNIEnv) -> Result<()> {
         let Some(p) = &self.player else { return Ok(()) };
         self.app.duration = e.call_method(p, "getDuration", "()I", &[])?.i()?.max(0) as f64 / 1000.;
@@ -239,12 +229,9 @@ impl Native {
             .unwrap_or_default();
         let sound = music::preferences::combined(profile, &self.app.db.settings);
         let bands = sound.bands;
-        e.call_method(
-            p,
-            "setVolume",
-            "(FF)V",
-            &[F(sound.volume as f32), F(sound.volume as f32)],
-        )?;
+        self.mix.volume = sound.volume as f32;
+        let volume = self.mix.volume * self.mix.gain;
+        e.call_method(p, "setVolume", "(FF)V", &[F(volume), F(volume)])?;
         if let Some(id) = self.app.db.queue.current() {
             let s = self
                 .app
@@ -370,20 +357,10 @@ impl Native {
                     "image/png",
                 )?
             }
-            Effect::Play => {
-                self.stop(e);
-                let db = &self.app.db;
-                if let Some(id) = db.queue.current() {
-                    let route = music::stream::Route::first(
-                        db.tracks.get(id),
-                        db.settings.quality,
-                        db.session.quality_available,
-                    );
-                    self.task(Work::Audio(self.app.gen, id.to_owned(), route))
-                }
-            }
+            Effect::Play(g) => self.play_request(e, g)?,
             Effect::Stop => self.stop(e),
             Effect::Pause => {
+                self.interrupt_transition(e);
                 if let Some(p) = &self.player {
                     e.call_method(p, "pause", "()V", &[])?;
                 }
@@ -399,6 +376,8 @@ impl Native {
                 }
             }
             Effect::Seek(t) => {
+                self.interrupt_transition(e);
+                self.reset_buffer_on_seek(e)?;
                 if let Some(p) = &self.player {
                     e.call_method(p, "seekTo", "(I)V", &[I((t * 1000.) as i32)])?;
                 }
@@ -499,12 +478,6 @@ impl Native {
             self.heard = 0.;
             self.app.save = true;
         }
-        if !e.call_method(p, "isPlaying", "()Z", &[])?.z()?
-            && self.app.duration > 0.
-            && pos + 0.6 >= self.app.duration
-        {
-            self.app.step(true)
-        }
-        Ok(())
+        self.check_successor(e, pos)
     }
 }

@@ -19,6 +19,7 @@ mod dock;
 mod replacement;
 mod rooms;
 mod transfer;
+mod transition;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pick {
     List,
@@ -99,7 +100,7 @@ enum Effect {
     Url(String),
     Export(Vec<music::identity::Card>),
 
-    Play,
+    Play(u64),
     Pause,
     Resume,
     Seek(f64),
@@ -513,7 +514,10 @@ mod tests {
             assert_eq!(filter[1] - scene.viewport[3], 0.);
             assert!(filter[3] <= clip[3]);
             assert!(scene.height - scene.viewport[3] >= filter[1]);
-            assert_eq!(dock.content_viewport(scene.viewport, false, h)[3], h - clip[1]);
+            assert_eq!(
+                dock.content_viewport(scene.viewport, false, h)[3],
+                h - clip[1]
+            );
         }
     }
 
@@ -546,6 +550,38 @@ mod tests {
         assert!(
             dock::Dock::from_nodes(&ui::scene(&a.model(&[]), 411., 914., 35., 32.).fixed).is_none()
         );
+    }
+    #[test]
+    fn upward_swipe_uses_all_saved_actions() {
+        use ui::SwipeUp::*;
+        let mut a = app();
+        let id = a.db.queue.current().unwrap().to_string();
+        for (setting, _, _) in ui::SwipeUp::OPTIONS {
+            a.act(SetSwipe(setting));
+            let action = a.swipe_action();
+            match setting {
+                ShareTrack => assert!(matches!(action,Some(Share(s)) if s == id)),
+                ShowQueue => assert!(matches!(action, Some(Go(Page::Queue)))),
+                Text => assert!(matches!(action, Some(ToggleLyrics))),
+                Favorite => assert!(matches!(action,Some(Like(s)) if s == id)),
+                Audio => assert!(matches!(action,Some(Go(Page::Sound(s))) if s == id)),
+                SleepTimer => assert!(matches!(action, Some(Go(Page::Timer)))),
+                Disabled => assert!(action.is_none()),
+            }
+        }
+        a.db.queue.ids.clear();
+        a.act(SetSwipe(ShowQueue));
+        assert!(a.swipe_action().is_none());
+    }
+    #[test]
+    fn prepared_track_keeps_history_and_does_not_restart_the_decoder() {
+        let mut a = app();
+        a.preview = false;
+        a.online = false;
+        a.db.queue.advance(true, 0);
+        a.begin_track(true, true);
+        assert_eq!(a.db.history[0], a.db.queue.current().unwrap());
+        assert!(!a.loading && a.pending.is_empty());
     }
     #[test]
     fn source_caption_follows_play_and_pause() {

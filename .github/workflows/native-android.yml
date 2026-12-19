@@ -37,6 +37,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: android-rust/tools
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: Nightwell-native
@@ -63,6 +67,11 @@ jobs:
           adb shell input swipe 500 1650 500 520 420
           sleep 1
           adb exec-out screencap -p > screens/feed.png
+          for filter in playlists:322 tracks:550 all:114; do
+            adb shell input tap "${filter#*:}" 344
+            sleep 1
+            adb exec-out screencap -p > "screens/feed-${filter%:*}.png"
+          done
           adb shell input swipe 500 520 500 1650 420
           sleep 1
           adb exec-out screencap -p > screens/home-return.png
@@ -103,6 +112,7 @@ jobs:
           adb exec-out screencap -p > screens/acoustic.png
           adb shell pidof "$app"
           grep 'description=Далеко, Nightwell' session.txt
+          python3 android-rust/tools/emulator_audio.py
           adb logcat -d -t 300 | grep -E 'AndroidRuntime|nightwell|JNI DETECTED|Rust' || true
           SH
       - uses: reactivecircus/android-emulator-runner@v2

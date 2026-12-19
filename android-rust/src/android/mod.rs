@@ -17,6 +17,7 @@ use std::{
 mod files;
 mod io;
 mod media;
+mod mix;
 mod paint;
 mod platform;
 use io::{Reply, Task, Work};
@@ -67,6 +68,8 @@ struct Native {
     orbit: music::palette::OrbitClock,
     artwork: mpsc::Sender<Task>,
     player: Option<GlobalRef>,
+    mix: mix::Mixer,
+    animation_start: Instant,
     eq: Option<GlobalRef>,
     events: u64,
     rx: mpsc::Receiver<(u64, Reply)>,
@@ -240,7 +243,9 @@ impl Native {
                 {
                     self.back();
                 } else if self.app.page == Page::Full && dy < -66. {
-                    self.act(Action::Go(Page::Queue))
+                    if let Some(action) = self.app.swipe_action() {
+                        self.act(action)
+                    }
                 }
             }
             return Ok(());
@@ -263,6 +268,9 @@ impl Native {
         self.app.poll_room();
         while let Ok((epoch, response)) = self.rx.try_recv() {
             if epoch != self.app.epoch {
+                if let Reply::Audio(_, Some(old)) = response {
+                    mix::release(e, old.player);
+                }
                 continue;
             }
             self.dirty = true;
@@ -310,6 +318,7 @@ impl Native {
                     }
                     self.app.receive(job, status, v);
                     if self.app.epoch != epoch {
+                        self.stop(e);
                         self.events = 0;
                         self.media.close(e, &self.activity);
                         self.picker = None;
@@ -329,20 +338,7 @@ impl Native {
                     }
                     self.art.insert(id, art);
                 }
-                Reply::Audio(g, player) => {
-                    if self.app.gen == g {
-                        self.app.loading = false;
-                        self.player = player;
-                        if self.player.is_some() {
-                            self.ready(e)?
-                        } else {
-                            self.app.notice = "Не удалось воспроизвести трек".into();
-                            self.toast(e, &self.app.notice)?
-                        }
-                    } else if let Some(old) = player {
-                        e.call_method(&old, "release", "()V", &[])?;
-                    }
-                }
+                Reply::Audio(ticket, audio) => self.audio_reply(e, ticket, audio)?,
                 Reply::Event(s) => {
                     if self.app.live.observe(&s, &self.app.session.device) {
                         self.stop(e);
@@ -391,6 +387,10 @@ impl Native {
                 self.toast(e, "Действие недоступно на этом устройстве")?;
             }
         }
+        if self.blend(e).is_err() {
+            clear(e);
+            self.finish_tail(e);
+        }
         if self.player.is_some() {
             let depth = self.app.acoustic_depth();
             if depth != self.room_depth {
@@ -399,12 +399,13 @@ impl Native {
         }
         if self.app.sleep != 0 && self.app.sleep <= now() {
             self.app.sleep = 0;
-            if self.app.playing {
+            if self.app.playing || self.app.loading {
                 self.act(Action::Toggle)
             }
         }
         if self.updated.elapsed().as_millis() >= 250 {
             self.updated = Instant::now();
+            self.sample_buffer(e)?;
             self.poll_player(e)?;
             if self.sync_media(e).is_err() {
                 let _ = e.exception_describe();
@@ -419,6 +420,7 @@ impl Native {
         if self.app.save && now() >= self.save_at {
             self.persist()
         }
+        self.dirty |= self.active && (self.app.loading || self.mix.waiting && self.app.playing);
         if self.active && self.dirty && self.surface.is_some() {
             self.draw(e)?;
             self.dirty = false
@@ -607,6 +609,8 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         orbit: Default::default(),
         artwork: io::pool(vm.clone(), tx.clone(), 2),
         player: None,
+        mix: Default::default(),
+        animation_start: Instant::now(),
         eq: None,
         events: 0,
         updated: Instant::now(),

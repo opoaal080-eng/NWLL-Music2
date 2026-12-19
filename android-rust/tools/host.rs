@@ -1,5 +1,5 @@
 //! Emit just the Android component entry points, for conversion to DEX by SDK D8.
-//! No application state here. The native methods are implemented in src/android/media.rs.
+//! No application state here. The native methods are implemented under src/android.
 use std::{env, fs, io, path::Path};
 
 const HOST: &str = "fun/nightwell/music/Host";
@@ -72,6 +72,33 @@ fn main() -> io::Result<()> {
         ],
     );
     host.write(dir)?;
+
+    // One observer per MediaPlayer. Late updates from an old stream cannot
+    // modify the player which replaced it.
+    let mut audio = Class::new("fun/nightwell/music/Host$Audio", "java/lang/Object");
+    for (listener, method) in [
+        (
+            "android/media/MediaPlayer$OnBufferingUpdateListener",
+            ("onBufferingUpdate", "(Landroid/media/MediaPlayer;I)V"),
+        ),
+        (
+            "android/media/MediaPlayer$OnInfoListener",
+            ("onInfo", "(Landroid/media/MediaPlayer;II)Z"),
+        ),
+        (
+            "android/media/MediaPlayer$OnCompletionListener",
+            ("onCompletion", "(Landroid/media/MediaPlayer;)V"),
+        ),
+    ] {
+        audio.interfaces.push(audio.pool.class(listener));
+        audio.method(PUBLIC | NATIVE, method, 0, 0, &[]);
+    }
+    for field in ["percent", "waiting", "finished"] {
+        audio
+            .fields
+            .push([PUBLIC | 0x40, audio.pool.utf(field), audio.pool.utf("I"), 0]);
+    }
+    audio.write(dir)?;
 
     let mut controls = Class::new(
         "fun/nightwell/music/Host$Controls",
@@ -203,6 +230,8 @@ struct Class {
     parent: &'static str,
     pool: Pool,
     methods: Vec<Bytes>,
+    interfaces: Vec<u16>,
+    fields: Vec<[u16; 4]>,
 }
 impl Class {
     fn new(name: &'static str, parent: &'static str) -> Self {
@@ -211,6 +240,8 @@ impl Class {
             parent,
             pool: Pool::default(),
             methods: vec![],
+            interfaces: vec![],
+            fields: vec![],
         };
         c.method(PUBLIC, INIT, 1, 1, &[Op::This, Op::Super(INIT), Op::Return]);
         c
@@ -274,11 +305,16 @@ impl Class {
         for entry in self.pool.0 {
             out.extend(entry);
         }
-        // ACC_PUBLIC | ACC_SUPER, no interfaces or fields.
         words(
             &mut out,
-            &[PUBLIC | 0x20, this, parent, 0, 0, size(self.methods.len())],
+            &[PUBLIC | 0x20, this, parent, size(self.interfaces.len())],
         );
+        words(&mut out, &self.interfaces);
+        words(&mut out, &[size(self.fields.len())]);
+        for field in self.fields {
+            words(&mut out, &field);
+        }
+        words(&mut out, &[size(self.methods.len())]);
         for method in self.methods {
             out.extend(method);
         }
@@ -335,6 +371,9 @@ fn dex_forwards_framework_events() {
                 "{name}"
             );
         }
+    }
+    for hook in ["onBufferingUpdate", "onInfo", "onCompletion"] {
+        assert!(method(hook).contains("NATIVE"));
     }
     assert!(method("<clinit>").contains("System;.loadLibrary:"));
 }

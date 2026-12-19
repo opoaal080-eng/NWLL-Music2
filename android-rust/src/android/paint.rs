@@ -305,6 +305,28 @@ impl Brush<'_, '_> {
         self.e.call_method(self.canvas,"drawBitmap","(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V",&[O(bitmap.as_obj()),O(&JObject::null()),O(&rect),O(&self.p)])?;
         self.restore()
     }
+    fn timeline(
+        &mut self,
+        [x, y, w, h]: Frame,
+        p: f64,
+        buffer: music::stream::BufferDisplay,
+        elapsed: f64,
+    ) -> Result<()> {
+        let cy = y + h / 2.;
+        let played = p.clamp(0., 1.) * w;
+        self.rect([x, cy - 2., w, 4.], 2., 0xffffff21)?;
+        if buffer.show_shimmer() {
+            let span = (w * 0.32).min(94.);
+            let left = (elapsed / 1.45).fract() * (w + span) - span;
+            let start = left.max(0.);
+            let end = (left + span).min(w);
+            self.rect([x + start, cy - 2., end - start, 4.], 2., 0xffffff62)?;
+        } else {
+            self.rect([x, cy - 2., buffer.fraction * w, 4.], 2., 0xffffff5c)?;
+        }
+        self.rect([x, cy - 2., played, 4.], 2., WHITE)?;
+        self.rect([x + played - 4., cy - 4., 8., 8.], 4., WHITE)
+    }
     fn slider(&mut self, [x, y, w, h]: Frame, p: f64) -> Result<()> {
         let y = y + h / 2.;
         let a = p.clamp(0., 1.) * w;
@@ -588,19 +610,38 @@ impl Native {
                 b.outline(sheet, 32., DIM, 0.7)?
             }
             let [vx, vy, _, _] = scene.viewport;
-            let viewport = match dock {
-                Some(dock) if self.max_scroll > 0. => dock.content_viewport(scene.viewport, home, h),
+            let mut viewport = match dock {
+                Some(dock) if self.max_scroll > 0. => {
+                    dock.content_viewport(scene.viewport, home, h)
+                }
                 _ => scene.viewport,
             };
+            // Leave the animated backdrop intact under the pinned filter row.
+            // Clip both the shelves and their hit areas below it.
+            let pinned = home
+                .then(|| {
+                    scene.content.iter().rev().find_map(|(f, item)| match item {
+                        Item::HomeFilters(k) if self.app.scroll >= f[1] => Some((f[3], *k)),
+                        _ => None,
+                    })
+                })
+                .flatten();
+            if let Some((height, _)) = pinned {
+                viewport[1] += height;
+                viewport[3] = (viewport[3] - height).max(0.);
+            }
             let visible = viewport[3];
+            let top = viewport[1];
             b.clip(viewport)?;
             for (mut a, item) in scene.content {
                 a[0] += vx;
                 a[1] += vy - self.app.scroll;
                 if matches!(item, Item::HomeFilters(_)) {
-                    a[1] = a[1].max(vy)
+                    if pinned.is_some() {
+                        continue;
+                    }
                 }
-                if a[1] + a[3] < vy || a[1] >= vy + visible {
+                if a[1] + a[3] < top || a[1] >= top + visible {
                     continue;
                 }
                 if let Item::Rows(rows) = item {
@@ -616,6 +657,20 @@ impl Native {
                 }
             }
             b.restore()?;
+            if let Some((height, filter)) = pinned {
+                for (f, _) in &mut self.hits {
+                    if f[1] < top {
+                        f[3] -= top - f[1];
+                        f[1] = top;
+                    }
+                }
+                self.hits.retain(|(f, _)| f[3] > 0.);
+                self.item(
+                    &mut b,
+                    [vx, vy, viewport[2], height],
+                    Item::HomeFilters(filter),
+                )?;
+            }
             if let (Some((picture, _)), Some(dock)) = (&recording, dock) {
                 b.e.call_method(picture, "endRecording", "()V", &[])?;
                 b.canvas = &canvas;
@@ -708,7 +763,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    "Nightwell Music 1.1.29 (62)"
+                    "Nightwell Music 1.1.30 (63)"
                 } else {
                     &s
                 },
@@ -757,9 +812,15 @@ impl Native {
                 b.outline(a, w / 2., DIM, 2.)?;
                 b.style(true, 2.)?;
                 b.tint(WHITE)?;
-                let spin = matches!(item, Spinner) || self.app.loading;
+                let loading = self.app.loading || self.app.playing && self.mix.waiting;
+                let (progress, pending) = music::playback::mini_progress(
+                    pos,
+                    duration,
+                    loading.then_some(self.mix.buffered * duration),
+                );
+                let spin = matches!(item, Spinner) || pending;
                 let turn = if spin {
-                    (crate::random() % 360) as f64
+                    (self.animation_start.elapsed().as_secs_f64() * 300.) % 360.
                 } else {
                     -90.
                 };
@@ -773,7 +834,7 @@ impl Native {
                         f(x + w),
                         f(y + h),
                         f(turn),
-                        f(if spin { 95. } else { ratio * 360. }),
+                        f(if spin { 95. } else { progress * 360. }),
                         Z(0),
                         O(&b.p),
                     ],
@@ -874,7 +935,18 @@ impl Native {
                 end,
             )?,
             Timeline => {
-                b.slider(a, ratio)?;
+                let buffer = music::stream::BufferDisplay::new(
+                    pos,
+                    duration,
+                    self.mix.buffered * duration,
+                    self.app.loading || self.app.playing && self.mix.waiting,
+                );
+                b.timeline(
+                    a,
+                    ratio,
+                    buffer,
+                    self.animation_start.elapsed().as_secs_f64(),
+                )?;
                 self.hits.push((a, Target::Seek))
             }
             Adjust(key) => {
@@ -957,38 +1029,27 @@ impl Native {
                 }
             }
             HomeFilters(filter) => {
-                if y <= 42. + 62. {
-                    b.rect(a, 0., 0x10111afb)?
-                }
-                for (i, (k, name)) in [
-                    (HomeFilter::All, "Всё"),
-                    (HomeFilter::Playlists, "Плейлисты"),
-                    (HomeFilter::Tracks, "Треки"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let frame = [
-                        x + 16. + [0., 65., 171.][i],
-                        y + 9.,
-                        [58., 99., 74.][i],
-                        35.,
-                    ];
-                    b.rect(
-                        frame,
-                        17.5,
-                        if k == filter { 0xffffff26 } else { 0xffffff08 },
-                    )?;
+                for (key, name, left, width) in [
+                    (HomeFilter::All, "Всё", 16., 54.),
+                    (HomeFilter::Playlists, "Плейлисты", 74., 98.),
+                    (HomeFilter::Tracks, "Треки", 176., 68.),
+                ] {
+                    let active = key == filter;
+                    let frame = [x + left, y + (h - 30.) / 2., width, 30.];
+                    if active {
+                        b.rect(frame, 15., 0xffffff19)?;
+                    }
                     b.text(
                         frame,
                         name,
-                        14.,
-                        k == filter,
-                        if k == filter { WHITE } else { SOFT },
+                        13.5,
+                        active,
+                        if active { 0xfffffff0 } else { SOFT },
                         true,
                     )?;
+                    let hit = [x + left, y + (h - 48.) / 2., width, 48.];
                     self.hits
-                        .push((frame, Target::Cmd(Action::HomeFilterChoice(k))))
+                        .push((hit, Target::Cmd(Action::HomeFilterChoice(key))));
                 }
             }
             HomeShelf(row) => {

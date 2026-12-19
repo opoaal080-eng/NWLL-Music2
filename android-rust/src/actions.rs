@@ -4,6 +4,10 @@ use music::{
     ui::{Action::*, Page::*, Setting::*},
 };
 impl App {
+    pub fn swipe_action(&self) -> Option<Action> {
+        self.db.swipe_up.action(self.db.queue.current()?)
+    }
+
     pub fn input(&self, n: usize) -> String {
         self.fields.get(n).cloned().unwrap_or_default()
     }
@@ -152,6 +156,9 @@ impl App {
         self.start_as(true)
     }
     pub fn start_as(&mut self, autoplay: bool) {
+        self.begin_track(autoplay, false)
+    }
+    pub(super) fn begin_track(&mut self, autoplay: bool, prepared: bool) {
         self.clear_clip();
         self.autoplay = autoplay;
         if let Some(id) = self.db.queue.current().map(String::from) {
@@ -162,8 +169,10 @@ impl App {
             self.gen = self.gen.wrapping_add(1);
             self.duration = 0.;
             self.playing = false;
-            self.loading = true;
-            self.pending.push(Effect::Play);
+            self.loading = !prepared;
+            if !prepared {
+                self.pending.push(Effect::Play(self.gen));
+            }
             if !music::offline::local(&id) && !self.db.lyrics.contains_key(&id) && self.online {
                 self.get(Job::Lyrics(id.clone()))
             }
