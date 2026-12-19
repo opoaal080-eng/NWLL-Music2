@@ -495,6 +495,29 @@ mod tests {
     }
 
     #[test]
+    fn home_filters_enter_above_the_player_and_snap_to_the_feed() {
+        let mut a = app();
+        a.act(Go(Page::Home));
+        for (w, h) in [(320., 568.), (411., 914.), (820., 1180.), (844., 390.)] {
+            let ids = a.ids();
+            let scene = ui::scene(&a.model(&ids), w, h, 35., 32.);
+            let dock = dock::Dock::from_nodes(&scene.fixed).unwrap();
+            let clip = dock.content_viewport(scene.viewport, true, h);
+            let (filter, _) = scene
+                .content
+                .iter()
+                .find(|(_, item)| matches!(item, Item::HomeFilters(_)))
+                .unwrap();
+            assert_eq!(clip[1] + clip[3], dock.middle - dock.fade);
+            assert!(filter[1] >= clip[3]);
+            assert_eq!(filter[1] - scene.viewport[3], 0.);
+            assert!(filter[3] <= clip[3]);
+            assert!(scene.height - scene.viewport[3] >= filter[1]);
+            assert_eq!(dock.content_viewport(scene.viewport, false, h)[3], h - clip[1]);
+        }
+    }
+
+    #[test]
     fn blur_starts_at_capsule_middle_across_tabs() {
         let mut a = app();
         for page in [

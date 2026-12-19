@@ -8,6 +8,14 @@ pub struct Dock {
     pub fade: f64,
 }
 impl Dock {
+    // Home starts its next page at the player edge. Extending its clip would
+    // paint the filters through the transparent capsule even at rest.
+    pub fn content_viewport(self, mut frame: Frame, home: bool, height: f64) -> Frame {
+        let bottom = if home { self.middle - self.fade } else { height };
+        frame[3] = (bottom - frame[1]).max(0.);
+        frame
+    }
+
     pub fn from_nodes(nodes: &[(Frame, Item)]) -> Option<Self> {
         nodes.iter().find_map(|([_, y, _, h], item)| {
             matches!(item, Item::MiniPlayerOutline).then_some(Self {

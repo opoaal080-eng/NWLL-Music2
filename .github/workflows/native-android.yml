@@ -48,6 +48,7 @@ jobs:
           adb install Nightwell.apk
           adb shell wm size 1080x2400
           adb shell wm density 420
+          sleep 8
           app=fun.nightwell.music
           adb shell am start -W -n "$app/.Host"
           sleep 4
@@ -59,6 +60,12 @@ jobs:
           adb shell am start -W -n "$app/.Host" --ez preview true
           sleep 3
           adb exec-out screencap -p > screens/home.png
+          adb shell input swipe 500 1650 500 520 420
+          sleep 1
+          adb exec-out screencap -p > screens/feed.png
+          adb shell input swipe 500 520 500 1650 420
+          sleep 1
+          adb exec-out screencap -p > screens/home-return.png
           for pair in library:885 search:540; do
             adb shell input tap "${pair#*:}" 2260
             sleep 1

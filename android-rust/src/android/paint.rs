@@ -588,11 +588,10 @@ impl Native {
                 b.outline(sheet, 32., DIM, 0.7)?
             }
             let [vx, vy, _, _] = scene.viewport;
-            // Preserve the original scroll range but let rows pass below the dock.
-            let mut viewport = scene.viewport;
-            if dock.is_some() && self.max_scroll > 0. {
-                viewport[3] = h - vy;
-            }
+            let viewport = match dock {
+                Some(dock) if self.max_scroll > 0. => dock.content_viewport(scene.viewport, home, h),
+                _ => scene.viewport,
+            };
             let visible = viewport[3];
             b.clip(viewport)?;
             for (mut a, item) in scene.content {
@@ -601,7 +600,7 @@ impl Native {
                 if matches!(item, Item::HomeFilters(_)) {
                     a[1] = a[1].max(vy)
                 }
-                if a[1] + a[3] < vy || a[1] > vy + visible {
+                if a[1] + a[3] < vy || a[1] >= vy + visible {
                     continue;
                 }
                 if let Item::Rows(rows) = item {
@@ -709,7 +708,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    "Nightwell Music 1.1.28 (61)"
+                    "Nightwell Music 1.1.29 (62)"
                 } else {
                     &s
                 },

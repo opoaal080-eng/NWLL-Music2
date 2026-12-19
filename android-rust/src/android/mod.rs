@@ -410,8 +410,8 @@ impl Native {
                 let _ = e.exception_describe();
                 clear(e);
             }
-            self.dirty |= (self.active && self.app.page == Page::Home && self.app.scroll < 1.)
-                || self.app.db.poll_home()
+            self.dirty |= self.app.db.poll_home()
+                || (self.active && self.app.page == Page::Home && self.app.scroll < 1.)
                 || self.app.playing
                 || self.app.loading
                 || self.app.wave_loading;
