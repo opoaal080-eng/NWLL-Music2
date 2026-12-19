@@ -394,6 +394,9 @@ pub(super) extern "C" fn parameter(_: &AnyObject, _: Sel, v: Obj) {
                 | crate::personal::Parameter::Speed
                 | crate::personal::Parameter::Pitch
         ) {
+            if matches!(key, crate::personal::Parameter::Depth) {
+                a.preview_room()
+            }
             a.pending_draw = true
         }
     })

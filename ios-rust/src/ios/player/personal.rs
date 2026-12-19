@@ -1,6 +1,52 @@
 use super::*;
 use crate::{offline::Staging, personal::ActiveClip};
+extern "C" {
+    fn nw_acoustic(item: *const std::ffi::c_void, mix: f32) -> i32;
+}
 impl App {
+    pub(crate) unsafe fn preview_room(&mut self) {
+        if !matches!(&self.page,crate::ui::Page::Sound(id) if self.db.queue.current()==Some(id)) {
+            return;
+        }
+        let s = self.db.session.editor.profile;
+        let depth = if s.enabled {
+            s.acoustic_mix.unwrap_or_default()
+        } else {
+            0.
+        };
+        self.player.room_preview = Some(depth);
+        if self.player.engine.is_none() && !self.player.room_unavailable {
+            if let Some(av) = self.player.av.as_deref() {
+                let item: Obj = msg_send![av, currentItem];
+                if !item.is_null() {
+                    nw_acoustic(item.cast(), depth as f32);
+                    self.player.room_probe =
+                        (depth > 0.).then_some((self.db.queue.position, depth as f32));
+                }
+            }
+        } else if let Some(engine) = self.player.engine.as_mut() {
+            if !engine.set_depth(depth as f32) && depth > 0. {
+                self.configure_sound()
+            }
+        }
+    }
+    // Count actual playback progress, not the time spent waiting for a network buffer.
+    pub(super) unsafe fn probe_room(&mut self, item: Obj, time: f64) -> bool {
+        let Some((from, depth)) = self.player.room_probe else {
+            return false;
+        };
+        if !self.player.playing || !time.is_finite() || time - from < 1.5 {
+            return false;
+        }
+        self.player.room_probe = None;
+        if nw_acoustic(item.cast(), depth) != 0 {
+            return false;
+        }
+        self.player.room_unavailable = true;
+        self.configure_sound();
+        true
+    }
+
     pub(crate) unsafe fn play_segment(&mut self, id: &str, start: f64, active: Option<ActiveClip>) {
         if self.db.queue.current() != Some(id) || self.player.av.is_none() {
             self.report(true);
@@ -101,9 +147,20 @@ impl App {
         };
         let s = self.profile();
         self.db.session.audio_status = None;
+        let depth = s.acoustic_mix.unwrap_or_default() as f32;
+        let item: Obj = msg_send![av, currentItem];
+        let direct = depth > 0. && !item.is_null() && !self.player.room_unavailable;
+        let only_room = direct && s.bands == [0.; 5] && s.pitch == 0.;
+        self.player.room_probe = None;
+        if !item.is_null() {
+            let active = nw_acoustic(item.cast(), depth) != 0;
+            if only_room && !active {
+                self.player.room_probe = Some((self.db.queue.position, depth))
+            }
+        }
         let pending = self.player.pending.take();
         let had_engine = self.player.engine.take().is_some();
-        if s.needs_engine() {
+        if s.needs_engine() && !only_room {
             let local_file = audio(&self.dir, &id);
             let path = if local_file.is_file() && !self.db.damaged.contains(&id) {
                 Some(&local_file)
@@ -115,6 +172,9 @@ impl App {
                 if let Some(mut engine) = engine::Engine::new(path, s) {
                     if engine.seek(self.db.queue.position, self.end(), self.player.playing) {
                         self.player.duration = engine.duration();
+                        if !item.is_null() {
+                            nw_acoustic(item.cast(), 0.);
+                        }
                         self.player.engine = Some(engine);
                         return;
                     }
@@ -138,7 +198,16 @@ impl App {
         } else {
             self.player.temporary = None;
         }
-        if had_engine || self.player.active.is_some() || self.db.queue.position > 0. {
+        if !had_engine
+            && only_room
+            && self.player.active.is_none()
+            && self
+                .player
+                .time()
+                .is_some_and(|t| (t - self.db.queue.position).abs() < 0.05)
+        {
+            self.apply_sound()
+        } else if had_engine || self.player.active.is_some() || self.db.queue.position > 0. {
             self.position_av()
         } else {
             self.apply_sound()

@@ -535,10 +535,12 @@ impl App {
             }
             SoundPreset(i) => self.db.session.editor.profile.preset(i),
             Acoustic(room) => {
-                self.db.session.editor.profile.acoustic_mix = Some(if room { 45. } else { 0. })
+                self.db.session.editor.profile.acoustic_mix = Some(if room { 45. } else { 0. });
+                self.preview_room();
             }
             Neutral => self.db.session.editor.profile.bands = [0.; 5],
             SaveSound | ResetSound => {
+                self.player.room_preview = None;
                 let Page::Sound(id) = self.page.clone() else {
                     return;
                 };

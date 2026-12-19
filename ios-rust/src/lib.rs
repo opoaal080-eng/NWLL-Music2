@@ -20,6 +20,7 @@ pub mod playback;
 pub mod portrait;
 pub mod preferences;
 pub mod replacement;
+pub mod room;
 pub mod search;
 pub mod stream;
 pub mod support;

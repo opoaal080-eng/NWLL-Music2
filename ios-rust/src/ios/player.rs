@@ -29,6 +29,9 @@ pub(super) struct Player {
     rms: Option<f64>,
     av: Option<Owned>,
     engine: Option<engine::Engine>,
+    room_probe: Option<(f64, f32)>,
+    room_unavailable: bool,
+    pub(super) room_preview: Option<f64>,
     active: Option<crate::personal::ActiveClip>,
     pub(super) pending: Option<String>,
     temporary: Option<crate::offline::Staging>,
@@ -76,6 +79,10 @@ impl App {
                 .unwrap_or_default(),
             &self.db.settings,
         );
+        if let Some(depth) = self.player.room_preview {
+            p.acoustic_mix = Some(depth);
+            p.enabled |= depth > 0.;
+        }
         p.volume *= self.player.gain.unwrap_or(1.);
         p
     }
@@ -199,6 +206,8 @@ impl App {
         let _: bool =
             msg_send![session,setCategory:AVAudioSessionCategoryPlayback,error:null_mut::<Obj>()];
         let _: bool = msg_send![session,setActive:true,error:null_mut::<Obj>()];
+        self.player.room_unavailable = false;
+        self.player.room_probe = None;
         self.player.av = Some(av);
         self.player.playing = playing;
         self.activate();
@@ -322,6 +331,12 @@ impl App {
         }
     }
     pub(super) unsafe fn update_player(&mut self) -> bool {
+        if self.player.room_preview.is_some()
+            && !matches!(&self.page,crate::ui::Page::Sound(id) if self.db.queue.current()==Some(id))
+        {
+            self.player.room_preview = None;
+            self.configure_sound();
+        }
         self.update_blend();
         self.poll_level();
         if self.finish_segment() {
@@ -379,6 +394,9 @@ impl App {
         let duration: CMTime = msg_send![item, duration];
         let (t, d) = (time.seconds(), duration.seconds());
         let rate: f32 = msg_send![av, rate];
+        if self.probe_room(item, t) {
+            return true;
+        }
         let ended = rate == 0. && d.is_finite() && d > 0. && t >= d - 0.1;
         if network {
             if !self.player.playing {

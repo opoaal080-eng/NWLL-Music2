@@ -1,0 +1,6 @@
+#include <stdint.h>
+#include <stdbool.h>
+void *nw_room_create(double rate, uint32_t channels);
+void nw_room_drop(void *room);
+bool nw_room_render(void *room, void *data, uint32_t frames, uint32_t first,
+                    uint32_t channels, uint32_t bits, float depth);

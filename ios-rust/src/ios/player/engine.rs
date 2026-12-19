@@ -30,6 +30,7 @@ pub(super) struct Engine {
     node: Owned,
     file: Owned,
     effects: Vec<Owned>,
+    reverb: Option<Owned>,
     rate: f64,
     length: i64,
     offset: f64,
@@ -83,10 +84,13 @@ impl Engine {
             let _: () = msg_send![&*pitch,setPitch:(s.pitch*100.) as f32];
             effects.push(pitch);
         }
+        let mut reverb = None;
         if let Some(depth) = s.acoustic_mix.filter(|d| *d > 0.) {
             let room: Owned = msg_send![class!(AVAudioUnitReverb), new];
             let _: () = msg_send![&*room,loadFactoryPreset:8isize];
             let _: () = msg_send![&*room,setWetDryMix:depth as f32];
+            let _: () = msg_send![&*room,setBypass:false];
+            reverb = Some(room.clone());
             effects.push(room);
         }
         let desc = Component {
@@ -112,12 +116,20 @@ impl Engine {
             node,
             file,
             effects,
+            reverb,
             rate,
             length,
             offset: 0.,
             paused: None,
             done: Arc::default(),
         })
+    }
+    pub unsafe fn set_depth(&self, depth: f32) -> bool {
+        let Some(room) = self.reverb.as_deref() else {
+            return false;
+        };
+        let _: () = msg_send![room,setWetDryMix:depth];
+        true
     }
     pub unsafe fn volume(&self, v: f32) {
         let mixer: Obj = msg_send![&*self.graph, mainMixerNode];
