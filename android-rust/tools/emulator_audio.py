@@ -94,6 +94,7 @@ def check_transition(fade, manual=False):
         time.sleep(1)
         shot("cached-home")
         sample_cpu("home")
+        shot("idle-home")
         shell("input", "swipe", "500", "1650", "500", "520", "420")
         time.sleep(1)
         shot("cached-feed")
@@ -145,6 +146,11 @@ def check_transition(fade, manual=False):
         shell("input", "keyevent", "KEYCODE_HOME")
         time.sleep(2)
         sample_cpu("background paused")
+    elif fade == 0:
+        shell("input", "keyevent", "KEYCODE_HOME")
+        time.sleep(2)
+        sample_cpu("background playing")
+        assert "state=PLAYING(3)" in shell("dumpsys", "media_session"), "Background playback stopped"
     elif fade:
         shell("input", "swipe", "500", "1360", "500", "540", "420")
         time.sleep(1)

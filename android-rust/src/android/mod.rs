@@ -51,6 +51,7 @@ struct Native {
 
     activity: GlobalRef,
     surface: Option<GlobalRef>,
+    hardware: bool,
     queue: *mut AInputQueue,
     fd: i32,
     interval: i64,
@@ -548,7 +549,18 @@ unsafe extern "C" fn window(a: Activity, w: *mut ANativeWindow) {
     })
 }
 unsafe extern "C" fn redraw(a: Activity, _: *mut ANativeWindow) {
-    state(a).dirty = true;
+    // SurfaceHolder waits for this callback to finish before revealing the
+    // window. Post a complete frame here, before media polling and network I/O.
+    callback(a, |s, e| {
+        s.dirty = true;
+        if s.active && s.surface.is_some() {
+            s.system_events(e)?;
+            s.draw(e)?;
+            s.last_playback_draw = Instant::now();
+            s.dirty = false;
+        }
+        Ok(())
+    });
 }
 unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
     state(a).surface = None;
@@ -636,6 +648,8 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         lights: Default::default(),
         rx,
         surface: None,
+        // Hardware Canvas cannot replay Pictures before Android 9.
+        hardware: (*a).sdkVersion >= 28,
         queue: null_mut(),
         scale: 1.,
         active: true,

@@ -554,23 +554,33 @@ impl Native {
     }
     pub(super) fn draw(&mut self, e: &mut JNIEnv) -> Result<()> {
         let surface = self.surface.as_ref().unwrap().clone();
-        let canvas = match e.call_method(
-            &surface,
-            "lockHardwareCanvas",
-            "()Landroid/graphics/Canvas;",
-            &[],
-        ) {
-            Ok(value) => value.l()?,
-            Err(_) => {
-                clear(e);
-                e.call_method(
+        let canvas = if self.hardware {
+            match e.call_method(
+                &surface,
+                "lockHardwareCanvas",
+                "()Landroid/graphics/Canvas;",
+                &[],
+            ) {
+                Ok(value) => Some(value.l()?),
+                Err(_) => {
+                    clear(e);
+                    self.hardware = false;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let canvas = match canvas {
+            Some(canvas) => canvas,
+            None => e
+                .call_method(
                     &surface,
                     "lockCanvas",
                     "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;",
                     &[O(&JObject::null())],
                 )?
-                .l()?
-            }
+                .l()?,
         };
         if canvas.is_null() {
             return Ok(());
@@ -610,7 +620,11 @@ impl Native {
                 self.request_cover(key, performance::LARGE);
             }
             let dock = crate::dock::Dock::from_nodes(&scene.fixed);
-            let recording = if dock.is_some() {
+            let home = self.app.page == Page::Home;
+            // Nothing scrolls behind the home dock. Its background is already
+            // a soft gradient. Fade the stars at the glass instead of replaying
+            // and blurring the entire scene on every orbit frame.
+            let recording = if dock.is_some() && !home {
                 let picture = e.new_object("android/graphics/Picture", "()V", &[])?;
                 let plane = e
                     .call_method(
@@ -636,7 +650,6 @@ impl Native {
             self.viewport = scene.viewport[3];
             self.max_scroll = (scene.height - self.viewport).max(0.);
             self.app.scroll = self.app.scroll.clamp(0., self.max_scroll);
-            let home = self.app.page == Page::Home;
             let vice = self.app.db.theme == ui::Theme::Vice;
             use music::palette::Placement;
             let position = if home {
@@ -658,18 +671,35 @@ impl Native {
             let phase = self.orbit.phase(Instant::now());
             self.lights.draw(&mut b, w, h, position, palette, phase)?;
             if home {
+                let mut stars = [0f32; 116];
+                let mut n = 0;
                 for i in 0..58 {
-                    b.rect(
-                        [
-                            (i * 317 % 997) as f64 * w / 997.,
-                            (i * 379 % 977) as f64 * h / 977.,
-                            1.2,
-                            1.2,
-                        ],
-                        0.6,
-                        0xffffff49,
-                    )?
+                    let x = (i * 317 % 997) as f64 * w / 997. + 0.6;
+                    let y = (i * 379 % 977) as f64 * h / 977. + 0.6;
+                    if let Some(panel) = dock {
+                        let t = ((y - panel.middle) / panel.fade.max(1.)).clamp(0., 1.);
+                        if t > 0. {
+                            let alpha = (73. * (1. - t * t * (3. - 2. * t))).round() as u32;
+                            if alpha > 0 {
+                                b.rect([x - 0.6, y - 0.6, 1.2, 1.2], 0.6, 0xffffff00 | alpha)?;
+                            }
+                            continue;
+                        }
+                    }
+                    stars[n] = x as f32;
+                    stars[n + 1] = y as f32;
+                    n += 2;
                 }
+                let points = b.e.new_float_array(n as i32)?;
+                b.e.set_float_array_region(&points, 0, &stars[..n])?;
+                b.tint(0xffffff49)?;
+                b.e.call_method(&b.p, "setStrokeWidth", "(F)V", &[f(1.2)])?;
+                b.e.call_method(
+                    b.canvas,
+                    "drawPoints",
+                    "([FLandroid/graphics/Paint;)V",
+                    &[O(&points), O(&b.p)],
+                )?;
             }
             if let Some(sheet) = scene.sheet {
                 b.rect(sheet, 32., 0x24242bf6)?;
@@ -752,6 +782,8 @@ impl Native {
                     &[O(picture)],
                 )?;
                 self.frost.draw(&mut b, picture, dock, w, h, home)?;
+            }
+            if let Some(dock) = dock {
                 // Underlapping rows must never steal a touch from the dock.
                 let top = dock.middle - dock.fade;
                 self.hits.retain(|(f, _)| f[1] < top);
@@ -1086,7 +1118,9 @@ impl Native {
                 if let Some(l) = self.app.db.lyrics.get(&id) {
                     // InlineLyric is a layout slot, even while the large cover
                     // occupies it on pause or during remote playback.
-                    if matches!(item, InlineLyric(_)) && !l.inline_visible(pos, self.app.playing) {
+                    if matches!(item, InlineLyric(_) | LiveLine)
+                        && !l.inline_visible(pos, self.app.playing)
+                    {
                         return Ok(());
                     }
                     let n = if let LyricLine(i) = item { i } else { 0 };
