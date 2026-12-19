@@ -56,7 +56,7 @@ pub(super) struct Controls {
     lines: words::Lines,
     carousel: motion::Carousel,
     results: Option<Results>,
-    rows: Option<rows::Window>,
+    rows: rows::Windows,
 }
 struct Results {
     body: Owned,
@@ -704,7 +704,8 @@ impl App {
             match item {
                 Item::HomeFilters(filter) => self.home_filters(parent, f, filter),
                 Item::HomeShelf(row) => self.controls.home.pending.push((f, row)),
-                Item::Rows(layout) => self.controls.rows = Some(rows::Window::new(f, layout)),
+                Item::Rows(layout) => self.controls.rows.add(f, layout, None),
+                Item::PlayedRows(layout, map) => self.controls.rows.add(f, layout, Some(map)),
                 Item::Wordmark(dot) => marks::wordmark(parent, f, dot, self.db.theme),
                 Item::TrackOutline(state) => marks::outline(parent, f, state, self.db.theme),
                 Item::Logo => {
@@ -1501,7 +1502,7 @@ impl App {
         self.results_dirty = false;
         let tail = scene.content.split_off(i + 1);
         let y = scene.content[i].0[1];
-        self.controls.rows = None;
+        self.controls.rows = Default::default();
         if let Some(previous) = self.controls.results.take() {
             self.buttons.truncate(previous.buttons);
             self.art.truncate(previous.art);
@@ -1706,7 +1707,15 @@ impl App {
             let _: () = msg_send![s,setShowsVerticalScrollIndicator:self.page.settings() || self.page.support_panel() || self.page==Page::TransferList];
             let _: () = msg_send![s,setContentSize:NSSize::new(scene.viewport[2],scene.height)];
             let key = (self.page.clone(), self.offset);
-            if let Some(&offset) = self.positions.get(&key) {
+            let focus = scene.queue_focus.filter(|_| {
+                new_track
+                    || changed
+                        && !matches!(
+                            previous,
+                            Some(Page::Track(_) | Page::SaveQueue | Page::ClearQueue)
+                        )
+            });
+            if let Some(offset) = focus.or_else(|| self.positions.get(&key).copied()) {
                 let y = offset.min((scene.height - scene.viewport[3]).max(0.));
                 let _: () = msg_send![s,setContentOffset:NSPoint::new(0.,y)];
             }

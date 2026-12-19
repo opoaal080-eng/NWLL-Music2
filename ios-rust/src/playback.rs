@@ -54,11 +54,32 @@ impl Queue {
         self.index = index;
         self.recent.retain(|v| v != &self.ids[index]);
         self.recent.insert(0, self.ids[index].clone());
-        self.recent.truncate(50);
+        if !self.wave {
+            self.recent.truncate(50);
+        }
         self.position = 0.;
         for id in &self.ids[..=index] {
             self.manual.remove(id);
         }
+    }
+    /// Original queue positions of selected rhythm tracks still behind the
+    /// playhead. A jump, a random starting point or a moved request can leave
+    /// unplayed entries in the prefix, so the prefix alone is not history.
+    pub fn wave_history(&self) -> Vec<usize> {
+        if !self.wave || self.index == 0 || self.current().is_none() {
+            return Vec::new();
+        }
+        let mut positions: std::collections::HashMap<_, _> = self.ids[..self.index]
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id, i))
+            .collect();
+        positions.remove(&self.ids[self.index]);
+        self.recent
+            .iter()
+            .rev()
+            .filter_map(|id| positions.remove(id))
+            .collect()
     }
     pub fn insert(&mut self, id: &str, next: bool) -> bool {
         if id.is_empty() || self.current().is_none_or(|current| current == id) {

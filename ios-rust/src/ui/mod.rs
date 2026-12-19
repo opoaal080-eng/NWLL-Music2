@@ -446,6 +446,7 @@ pub enum Item {
     Wordmark(ConnectionDot),
     TrackOutline(TrackState),
     Rows(Rows),
+    PlayedRows(Rows, Vec<usize>),
     Panel(Color, f64, Color),
     ThemeArt(Theme, bool),
     Logo,
@@ -561,6 +562,8 @@ impl Model<'_> {
     }
 }
 pub struct Scene {
+    /// Initial scroll position keeps the current song visible below the most recent ones.
+    pub queue_focus: Option<f64>,
     pub sheet: Option<Frame>,
     pub viewport: Frame,
     pub fixed: Nodes,
@@ -570,6 +573,7 @@ pub struct Scene {
     pub ambient: bool,
 }
 struct Draw<'a> {
+    queue_focus: Option<f64>,
     m: &'a Model<'a>,
     n: Nodes,
     w: f64,
@@ -1222,6 +1226,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
         capsule_height + 53.
     };
     let mut d = Draw {
+        queue_focus: None,
         m,
         n: vec![],
         w,
@@ -1294,6 +1299,7 @@ pub fn scene(m: &Model<'_>, width: f64, height: f64, top: f64, bottom: f64) -> S
     // Extend the scroll view behind the mini player. The same extra space after
     // the final row keeps its resting position above the mini player.
     Scene {
+        queue_focus: d.queue_focus,
         sheet,
         viewport: [x, start, w, h + underlap],
         fixed,
