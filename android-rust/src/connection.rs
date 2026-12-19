@@ -1,0 +1,218 @@
+//! Only a registered Android installation may start an authenticated stream.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Connection {
+    pub checking: bool,
+    pub(super) retry_at: Option<u64>,
+    failures: u8,
+    awaiting_track: Option<u64>,
+}
+
+impl Session {
+    // Builds up to 67 persisted just the UUID. Preserve that installation's
+    // suffix and the login cookie, but discard any ID-bound token.
+    pub(super) fn ensure_android_id(&mut self, root: &std::path::Path) {
+        use std::io::Read;
+        if self.device.strip_prefix("android_").is_some_and(|id| {
+            (12..=100).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        }) {
+            return;
+        }
+        let suffix =
+            if self.device.len() == 32 && self.device.bytes().all(|c| c.is_ascii_hexdigit()) {
+                self.device.clone()
+            } else {
+                let mut id = [0; 16];
+                if fs::File::open("/dev/urandom")
+                    .and_then(|mut f| f.read_exact(&mut id))
+                    .is_err()
+                {
+                    self.device.clear();
+                    return;
+                }
+                id.iter().map(|b| format!("{b:02x}")).collect()
+            };
+        self.device = format!("android_{suffix}");
+        self.token.clear();
+        self.save(root);
+    }
+}
+impl App {
+    pub(super) fn check_connection(&mut self) {
+        if self.preview || self.connection.checking || self.busy || self.challenge.is_some() {
+            return;
+        }
+        self.connection.checking = true;
+        self.connection.retry_at = None;
+        self.db.session.api_offline = false;
+        self.get(Job::Me);
+    }
+    pub(super) fn reconnect(&mut self, foreground: bool) {
+        if self
+            .connection
+            .retry_at
+            .is_some_and(|at| foreground || now() >= at)
+        {
+            self.check_connection();
+        }
+    }
+    pub(super) fn connection_failed(&mut self, status: isize) {
+        self.online = false;
+        self.connection.checking = false;
+        self.db.session.home.awaiting_catalog = false;
+        self.db.session.api_offline = true;
+        self.db.refresh_home(false, now());
+        if status <= 0 || matches!(status, 408 | 500..=599) {
+            let delay = [3, 10, 30, 60][self.connection.failures.min(3) as usize];
+            self.connection.failures = self.connection.failures.saturating_add(1);
+            self.connection.retry_at = Some(now() + delay);
+        }
+        if self.connection.awaiting_track.take() == Some(self.gen) && self.loading {
+            self.loading = false;
+            self.pending.push(Effect::Stop);
+            if !self.notice.is_empty() {
+                self.pending.push(Effect::Alert(self.notice.clone()));
+            }
+        }
+    }
+    pub(super) fn connected(&mut self) {
+        let old = std::mem::take(&mut self.connection);
+        self.online = true;
+        self.notice.clear();
+        self.db.session.access.limited = false;
+        self.db.session.api_offline = false;
+        if old.awaiting_track == Some(self.gen) && self.loading {
+            self.pending.push(Effect::Play(self.gen));
+        }
+    }
+    pub(super) fn request_track(&mut self, id: &str) {
+        if self.online
+            || !self.signed()
+            || self.session.cookie.is_empty()
+            || music::offline::local(id)
+            || library::audio(&self.dir, id).is_file()
+        {
+            self.pending.push(Effect::Play(self.gen));
+        } else if self.db.session.access.limited {
+            self.loading = false;
+            self.pending.push(Effect::Stop);
+            self.act(Action::Go(Page::Devices));
+        } else {
+            // A tap on a cached catalog row can beat /me and device registration.
+            self.connection.awaiting_track = Some(self.gen);
+            self.check_connection();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn root() -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("nw-android-{}-{}", std::process::id(), random()));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+    #[test]
+    fn migrate_device_without_losing_account_or_rotating_on_restart() {
+        let dir = root();
+        let initial = Session::load(&dir);
+        assert!(initial.device.starts_with("android_"));
+        assert_eq!(initial.device.len(), 40);
+        assert_eq!(initial.device, Session::load(&dir).device);
+        let id = "0123456789abcdef0123456789abcdef";
+        Session {
+            device: id.into(),
+            token: "old".into(),
+            account: "user".into(),
+            cookie: "nw_session=test".into(),
+            ..Default::default()
+        }
+        .save(&dir);
+        let mut a = App::new(dir.clone(), false);
+        assert_eq!(a.session.cookie, "nw_session=test");
+        assert_eq!(a.session.device, format!("android_{id}"));
+        assert_eq!(a.session.device, Session::load(&dir).device);
+        assert!(a.session.token.is_empty());
+        a.receive(Job::Me, 200, json!({"user":{"id":"user"},"csrf":"csrf"}));
+        assert!(a.pending.iter().any(|e|matches!(e,Effect::Http(r) if r.job==Job::Register &&
+            r.body["device_id"]==a.session.device && r.body["platform"]=="android" && r.body.get("device_token").is_none())));
+        a.receive(Job::Register, 200, json!({"ok":true,"device_token":"new"}));
+        assert!(a.online);
+        assert_eq!(Session::load(&dir).token, "new");
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn registration_gates_streams_but_not_local_audio() {
+        let dir = root();
+        let mut a = App::new(dir.clone(), false);
+        a.session.account = "user".into();
+        a.session.cookie = "nw_session=test".into();
+        a.db.queue
+            .start(&["local_file".into(), "catalog".into()], 0, false);
+        a.start();
+        assert!(a.pending.iter().any(|e| matches!(e, Effect::Play(_))));
+        a.pending.clear();
+        a.db.queue.index = 1;
+        a.start();
+        assert!(a.pending.is_empty());
+        a.receive(Job::Me, 503, Value::Null);
+        assert!(!a.loading && !a.online);
+        a.pending.clear();
+        a.reconnect(true);
+        a.reconnect(true);
+        assert_eq!(a.pending.len(), 1);
+        a.receive(Job::Me, 200, json!({"user":{"id":"user"}}));
+        a.start();
+        a.start();
+        assert!(!a.pending.iter().any(|e| matches!(e, Effect::Play(_))));
+        a.receive(Job::Register, 200, json!({"ok":true}));
+        assert_eq!(
+            a.pending
+                .iter()
+                .filter(|e| matches!(e, Effect::Play(_)))
+                .count(),
+            1
+        );
+        assert!(a
+            .pending
+            .iter()
+            .any(|e| matches!(e,Effect::Play(g) if *g==a.gen)));
+        assert!(a.notice.is_empty() && a.online);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn device_limit_shows_registered_devices_and_requires_confirmation() {
+        let dir = root();
+        let mut a = App::new(dir.clone(), false);
+        a.receive(Job::Me, 200, json!({"user":{"id":"user"}}));
+        a.pending.clear();
+        a.receive(Job::Register, 409, json!({"code":"device_limit","limit":2}));
+        assert!(a.page == Page::Devices && a.db.session.access.limited);
+        assert!(a.connection.retry_at.is_none());
+        let Some(Effect::Http(r)) = a.pending.pop() else {
+            panic!()
+        };
+        assert!(matches!(r.job, Job::Devices(_)) && a.pending.is_empty());
+        a.receive(r.job,200,json!({"count":1,"limit":1,"devices":[{"id":"other","name":"phone","platform":"android","current":false,"blocked":false}]}));
+        let change = music::access::Change::Unlink("other".into());
+        a.act(Action::AccessChange(change.clone()));
+        assert!(a.pending.is_empty() && a.page == Page::ConfirmAccess(change.clone()));
+        a.act(Action::AccessChange(change));
+        let Some(Effect::Http(r)) = a.pending.pop() else {
+            panic!()
+        };
+        assert_eq!(r.method, "DELETE");
+        a.receive(r.job, 200, json!({"ok":true}));
+        assert!(a
+            .pending
+            .iter()
+            .any(|e| matches!(e,Effect::Http(r) if r.job==Job::Me)));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

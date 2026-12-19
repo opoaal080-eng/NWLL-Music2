@@ -73,8 +73,18 @@ impl App {
             return;
         }
         if let Manage(g, c) = &job {
-            self.db.session.access.finish(*g, c, status, &v);
-            self.act(Action::RefreshAccess);
+            let Some(ok) = self.db.session.access.finish(*g, c, status, &v) else {
+                return;
+            };
+            if self.page == Page::ConfirmAccess(c.clone()) {
+                self.act(Action::Back);
+            }
+            if ok && self.db.session.access.limited && matches!(c, music::access::Change::Unlink(_))
+            {
+                self.check_connection();
+            } else {
+                self.act(Action::RefreshAccess);
+            }
             return;
         }
         if let Devices(g) = job {
@@ -95,7 +105,27 @@ impl App {
             self.live.complete(status, v["revision"].as_u64());
             return;
         }
-        if !(200..300).contains(&status) && !(job == Register && status == 404) {
+        if matches!(job, Me | Register | Auth(_)) {
+            self.connection.checking = false;
+        }
+        if status == 409 && v["code"] == "device_limit" && self.signed() {
+            self.db.session.access.limited = true;
+            self.connection_failed(status);
+            if self.page != Page::Devices || job == Register {
+                self.act(Action::Go(Page::Devices));
+            }
+            return;
+        }
+        let invalid = match job {
+            Register => v["ok"] != true,
+            Me | Auth(_) => {
+                v["challenge"]["id"].as_str().is_none()
+                    && !(job == Me && v.get("user") == Some(&Value::Null))
+                    && !v["user"]["id"].as_str().is_some_and(|id| !id.is_empty())
+            }
+            _ => false,
+        };
+        if (!(200..300).contains(&status) || invalid) && !(job == Register && status == 404) {
             if matches!(job, CopySource(_) | LoadList(_)) {
                 self.copy = None;
                 self.db.session.browse.task = None;
@@ -109,12 +139,6 @@ impl App {
                 self.reset_account();
                 return;
             }
-            if matches!(job, Me | Register) {
-                self.online = false;
-                self.db.session.api_offline = true;
-                self.db.session.home.awaiting_catalog = false;
-                self.db.refresh_home(false, now());
-            }
             if matches!(
                 job,
                 Auth(_)
@@ -127,13 +151,26 @@ impl App {
                     | Rename(_)
                     | Nickname
                     | DeleteList(_)
-            ) || job == Me && status <= 0
+            ) || job == Me
             {
                 self.notice = v["error"]
                     .as_str()
+                    .or(v["detail"].as_str())
                     .or(v["message"].as_str())
-                    .unwrap_or("Не удалось подключиться к Nightwell")
-                    .into()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| match status {
+                        s if s <= 0 => "Не удалось подключиться к Nightwell".into(),
+                        200..=299 => "Некорректный ответ Nightwell".into(),
+                        401 => "Проверь данные для входа".into(),
+                        _ => format!("Ошибка Nightwell ({status})"),
+                    });
+            }
+            if matches!(job, Me | Register) {
+                self.connection_failed(if (200..300).contains(&status) {
+                    -1
+                } else {
+                    status
+                });
             }
             return;
         }
@@ -148,6 +185,9 @@ impl App {
         }
         match job {
             Auth(_) | Me => {
+                self.notice.clear();
+                self.db.session.api_offline = false;
+                self.connection.retry_at = None;
                 if let Some(csrf) = v["csrf"].as_str() {
                     self.session.csrf = csrf.into()
                 }
@@ -175,6 +215,7 @@ impl App {
                     if !self.session.token.is_empty() {
                         body["device_token"] = json!(self.session.token)
                     }
+                    self.connection.checking = true;
                     self.send(Register, body);
                 } else if self.signed() && v["user"].is_null() {
                     self.reset_account();
@@ -183,18 +224,15 @@ impl App {
                 self.session.save(&self.root);
             }
             Register => {
-                if v["ok"] == false {
-                    self.db.session.home.awaiting_catalog = false;
-                    self.notice = "Проверь лимит устройств".into();
-                    return;
-                }
-                if let Some(token) = v["device_token"].as_str() {
-                    self.session.token = token.into()
-                }
+                let limited = self.db.session.access.limited;
+                self.session.token = v["device_token"].as_str().unwrap_or_default().into();
                 self.session.save(&self.root);
-                self.online = true;
+                self.connected();
                 self.db.session.home.awaiting_catalog = true;
-                self.db.session.api_offline = false;
+                if limited && self.page == Page::Devices {
+                    self.db.session.access.message = "Устройство подключено".into();
+                    self.act(Action::RefreshAccess);
+                }
                 if self.page == Page::Account {
                     self.page = Page::Home;
                     self.scroll = 0.;

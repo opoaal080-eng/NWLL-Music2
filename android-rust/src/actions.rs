@@ -104,7 +104,9 @@ impl App {
     fn access(&mut self) {
         if let Some(g) = self.db.session.access.refresh() {
             self.get(Job::Devices(g));
-            self.get(Job::Family(g))
+            if !self.db.session.access.limited {
+                self.get(Job::Family(g))
+            }
         }
     }
     pub fn support(&mut self, task: Task) {
@@ -178,7 +180,7 @@ impl App {
             self.playing = false;
             self.loading = !prepared;
             if !prepared {
-                self.pending.push(Effect::Play(self.gen));
+                self.request_track(&id);
             }
             if !music::offline::local(&id) && !self.db.lyrics.contains_key(&id) && self.online {
                 self.get(Job::Lyrics(id.clone()))
@@ -281,7 +283,7 @@ impl App {
                 self.challenge = None
             }
             Logout => self.get(Job::Logout),
-            Refresh => self.get(Job::Me),
+            Refresh => self.check_connection(),
             Find | Suggestion(_) => {
                 let value = if let Suggestion(q) = action {
                     q

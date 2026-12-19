@@ -1,0 +1,160 @@
+"""Integration test against a loopback-only fake Nightwell service, never real accounts."""
+import json
+import os
+import re
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.parse import urlsplit
+from emulator_audio import APP, adb, shell, put, digest, shot, tone, swatch
+
+ORIGIN = "http://127.0.0.1:8137"
+TRACK = "fixture01"
+ACCOUNT = "emulator"
+COOKIE = "nw_session=fixture"
+AUDIO = tone(440, 24)
+IDENTITY = {"user": {"id": ACCOUNT}, "csrf": "fixture-csrf"}
+
+
+class Fixture(BaseHTTPRequestHandler):
+    guest = 0
+    device = None
+    registrations = 0
+    streams = []
+    errors = []
+
+    def log_message(self, *_):
+        pass
+
+    def send(self, code, body, **headers):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        self.send_response(code)
+        for key, value in headers.items():
+            self.send_header(key, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def check(self, condition, name):
+        if not condition:
+            Fixture.errors.append(name)
+            self.send(400, {"detail": name})
+        return condition
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/api/me" and not self.headers.get("Cookie"):
+            Fixture.guest += 1
+            if Fixture.guest == 1:
+                return self.send(503, {})
+            return self.send(200, {"user": None})
+        if not self.check(self.headers.get("Cookie") == COOKIE, "session missing"):
+            return
+        if path == "/api/me":
+            return self.send(200, IDENTITY)
+        if path == "/api/stream/" + TRACK:
+            if not self.check(self.headers.get("X-NW-Device-ID") == Fixture.device and
+                              self.headers.get("X-NW-Device-Token") == "test-token" and
+                              self.headers.get("X-NW-Device-Platform") == "android", "stream identity"):
+                return
+            if "nas=2" in self.path:
+                Fixture.streams.append("nas")
+                return self.send(503, {})
+            Fixture.streams.append("file")
+            headers = {"Content-Type": "audio/wav", "Accept-Ranges": "bytes"}
+            span = self.headers.get("Range")
+            if span:
+                start, end = span.removeprefix("bytes=").split("-")
+                lo, hi = int(start), min(int(end or len(AUDIO)-1), len(AUDIO)-1)
+                if lo > hi:
+                    return self.send(416, {})
+                headers["Content-Range"] = f"bytes {lo}-{hi}/{len(AUDIO)}"
+                return self.send(206, AUDIO[lo:hi+1], **headers)
+            return self.send(200, AUDIO, **headers)
+        if path.startswith("/api/covers/"):
+            return self.send(200, swatch((31, 94, 135)), **{"Content-Type": "image/png"})
+        self.send(200, {"ok": True})
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/login":
+            return self.send(200, IDENTITY, **{"Set-Cookie": COOKIE + "; Path=/; HttpOnly"})
+        if self.path == "/api/devices/register":
+            device = self.headers.get("X-NW-Device-ID", "")
+            if not self.check(self.headers.get("Cookie") == COOKIE and
+                              self.headers.get("X-CSRF-Token") == "fixture-csrf", "login headers"):
+                return
+            if not self.check(re.fullmatch("android_[0-9a-f]{32}", device) and
+                              device == data["device_id"] and
+                              data["platform"] == self.headers.get("X-NW-Device-Platform") == "android" and
+                              Fixture.device in (None, device), "registration identity"):
+                return
+            Fixture.device = device
+            Fixture.registrations += 1
+            return self.send(200, {"ok": True, "device_token": "test-token"})
+        self.send(200, {"ok": True})
+
+
+def wait_for(predicate, message):
+    until = time.monotonic() + 24
+    while time.monotonic() < until:
+        if predicate():
+            print(message, flush=True)
+            return
+        time.sleep(0.3)
+    raise RuntimeError(f"Failed: {message}, errors={Fixture.errors}, routes={Fixture.streams}")
+
+
+def test_playback():
+    shell("am", "start", "-W", "-n", APP + "/.Host")
+    wait_for(lambda: Fixture.guest >= 2, "Recovered from initial HTTP 503")
+    time.sleep(1)
+    for y, value in [(720, "demo@example.org"), (875, "demo")]:
+        shell("input", "tap", "350", str(y))
+        time.sleep(0.6)
+        shell("input", "text", value)
+        time.sleep(0.6)
+    shell("input", "tap", "520", "1060")
+    wait_for(lambda: Fixture.registrations == 1, "Login, cookie, CSRF and Android ID accepted")
+    time.sleep(1)
+    shell("am", "force-stop", APP)
+    # Simulate persisted #67 state. No local audio file exists.
+    put("session.json", json.dumps({"account": ACCOUNT, "cookie": COOKIE,
+                                    "device": Fixture.device.removeprefix("android_")}).encode())
+    folder = digest(ORIGIN + "|" + ACCOUNT)
+    row = dict(id=TRACK, title="Network test", artist="Nightwell", duration=24)
+    put(folder + "/library.json", json.dumps({"tracks": {TRACK: row}, "queue": {"ids": [TRACK]}}).encode())
+    shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
+    wait_for(lambda: Fixture.registrations == 2, "Restored migrated session")
+    time.sleep(1)
+    shell("input", "tap", "540", "2048")
+    def playing():
+        state = shell("dumpsys", "media_session")
+        return "description=Network test, Nightwell" in state and "state=PLAYING(3)" in state
+    wait_for(playing, "Network playback started")
+    time.sleep(3)
+    assert playing() and "nas" in Fixture.streams and "file" in Fixture.streams and not Fixture.errors, (Fixture.errors, Fixture.streams)
+    print("Network playback after NAS failure verified", flush=True)
+    shot("network-player")
+
+
+if __name__ == "__main__":
+    if os.getenv("GITHUB_ACTIONS") != "true" or shell("getprop", "ro.kernel.qemu") != "1":
+        raise RuntimeError("Requires a clean CI emulator")
+    Path("screens").mkdir(exist_ok=True)
+    with ThreadingHTTPServer(("127.0.0.1", 8137), Fixture) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        adb("reverse", "tcp:8137", "tcp:8137")
+        try:
+            test_playback()
+        except Exception:
+            shot("network-failure")
+            raise
+        finally:
+            server.shutdown()

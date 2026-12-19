@@ -129,3 +129,46 @@ jobs:
         with:
           name: Native-screens
           path: screens
+
+  network:
+    # Separate checkout and emulator. Only the normal "apk" job publishes an APK.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build disposable emulator client for localhost
+        run: |
+          sudo chmod 666 /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.3.13750724"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+          rustup target add x86_64-linux-android
+          cd android-rust
+          sed -i 's|^pub const ORIGIN: .*|pub const ORIGIN: \&str = "http://127.0.0.1:8137";|' ../ios-rust/src/api.rs
+          sed -i 's/android:usesCleartextTraffic="false"/android:usesCleartextTraffic="true"/' AndroidManifest.xml
+          sed -i '/^build_abi arm64-v8a/d; s/for abi in (.*):/for abi in ("x86_64",):/' build.sh
+          bash build.sh
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            adb install android-rust/target/Nightwell.apk
+            adb shell wm size 1080x2400
+            adb shell wm density 420
+            sleep 8
+            python3 android-rust/tools/emulator_network.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Network-test-screens
+          path: screens

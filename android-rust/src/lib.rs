@@ -15,6 +15,7 @@ use std::{
 };
 mod actions;
 mod collections;
+mod connection;
 mod dock;
 mod performance;
 mod ranking;
@@ -77,16 +78,7 @@ impl Session {
             csrf: field("csrf"),
             email: field("email"),
         };
-        if s.device.is_empty() {
-            use std::io::Read;
-            let mut id = [0; 16];
-            if fs::File::open("/dev/urandom")
-                .and_then(|mut f| f.read_exact(&mut id))
-                .is_ok()
-            {
-                s.device = id.iter().map(|b| format!("{b:02x}")).collect();
-            }
-        }
+        s.ensure_android_id(dir);
         s
     }
     fn save(&self, dir: &std::path::Path) {
@@ -132,6 +124,7 @@ struct App {
     notice: String,
     busy: bool,
     online: bool,
+    connection: connection::Connection,
     playing: bool,
     loading: bool,
     duration: f64,
@@ -217,6 +210,7 @@ impl App {
             notice: String::new(),
             busy: false,
             online: preview,
+            connection: Default::default(),
             playing: false,
             loading: false,
             duration: 0.,
@@ -241,7 +235,7 @@ impl App {
                 s.db.session.home.awaiting_catalog = true;
                 s.db.refresh_home(true, now());
             }
-            s.get(Job::Me)
+            s.check_connection()
         }
         s
     }
@@ -303,7 +297,7 @@ impl App {
             signed_in: self.signed(),
             email: &self.session.email,
             challenge: self.challenge.is_some(),
-            busy: self.busy,
+            busy: self.busy || (self.signed() && self.connection.checking),
             connected: self.online,
             notice: &self.notice,
             wave_loading: self.wave_loading,

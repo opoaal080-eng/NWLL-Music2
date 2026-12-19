@@ -326,6 +326,7 @@ impl Native {
     fn tick(&mut self, e: &mut JNIEnv) -> Result<()> {
         self.system_events(e)?;
         if self.active {
+            self.app.reconnect(false);
             self.poll_editor(e, false)?;
         }
         if self.app.poll_rank() {
@@ -398,7 +399,11 @@ impl Native {
                         let _ = fs::remove_file(library::cover(&self.app.dir, "@avatar"));
                         self.toast(e, "Аватар обновлён")?;
                     }
-                    if !cookie.is_empty() {
+                    if job == Job::Me && self.app.busy {
+                        self.app.connection.checking = false;
+                        continue;
+                    }
+                    if !cookie.is_empty() && (200..300).contains(&status) {
                         self.app.session.cookie = cookie
                     }
                     self.app.receive(job, status, v);
@@ -647,6 +652,7 @@ unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
 unsafe extern "C" fn resume(a: Activity) {
     let s = state(a);
     s.orbit.resume(Instant::now());
+    s.app.reconnect(true);
     s.interaction();
     s.active = true;
     s.dirty = true;

@@ -223,11 +223,14 @@ fn fetch(
         let status = e.call_method(&c, "getResponseCode", "()I", &[])?.i()? as isize;
         let mut cookie = String::new();
         if matches!(r.job, Job::Me | Job::Auth(_)) {
-            for i in 1..64 {
+            for i in 0..64 {
                 let field = e
                     .call_method(&c, "getHeaderFieldKey", "(I)Ljava/lang/String;", &[I(i)])?
                     .l()?;
                 if field.is_null() {
+                    if i == 0 {
+                        continue;
+                    } // Some HTTP implementations reserve index 0 for the status line.
                     break;
                 }
                 if text(e, field)?.eq_ignore_ascii_case("set-cookie") {
@@ -563,7 +566,7 @@ fn resolved<'a>(
         let conn = open(e, auth, &url, 14000)?;
         let result = (|| -> Result<Option<String>> {
             property(e, &conn, "Accept-Encoding", "identity")?;
-            property(e, &conn, "User-Agent", "NightwellMusic/1.1.34 (Android)")?;
+            property(e, &conn, "User-Agent", "NightwellMusic/1.1.35 (Android)")?;
             if probe {
                 property(e, &conn, "Range", "bytes=0-4095")?;
             }
@@ -760,7 +763,7 @@ fn prepare(
                     .filter(|(_, v)| own && !v.is_empty())
                     .chain([
                         ("android-allow-cross-domain-redirect", "0"),
-                        ("User-Agent", "NightwellMusic/1.1.34 (Android)"),
+                        ("User-Agent", "NightwellMusic/1.1.35 (Android)"),
                         ("Accept-Encoding", "identity"),
                     ])
                 {
