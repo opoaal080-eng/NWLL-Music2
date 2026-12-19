@@ -17,8 +17,10 @@ mod actions;
 mod collections;
 mod dock;
 mod performance;
+mod ranking;
 mod replacement;
 mod rooms;
+mod streaming;
 mod transfer;
 mod transition;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +124,7 @@ struct App {
     scroll: f64,
     library_tab: Option<(Page, f64, Vec<(Page, f64)>)>,
     query: String,
+    ranking: ranking::Ranking,
     results: Vec<String>,
     artist: Vec<String>,
     fields: Vec<String>,
@@ -206,6 +209,7 @@ impl App {
             scroll: 0.,
             library_tab: None,
             query: String::new(),
+            ranking: Default::default(),
             results: vec![],
             artist: vec![],
             fields: vec![],

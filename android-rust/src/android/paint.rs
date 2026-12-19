@@ -407,8 +407,8 @@ impl Frost {
         if span <= 0. {
             return Ok(());
         }
-        let width = (w * 0.5).ceil().clamp(1., 640.) as i32;
-        let height = (span * 0.5).ceil().clamp(1., 160.) as i32;
+        let width = (w * 0.28).ceil().clamp(1., 360.) as i32;
+        let height = (span * 0.28).ceil().clamp(1., 100.) as i32;
         let e = &mut *b.e;
         if self.size != (width, height) {
             let config = e
@@ -611,11 +611,22 @@ impl Native {
             e.call_method(&canvas, "scale", "(FF)V", &[f(self.scale), f(self.scale)])?;
             e.call_method(&canvas, "drawColor", "(I)V", &[I(0xff08080cu32 as i32)])?;
             let p = e.new_object("android/graphics/Paint", "(I)V", &[I(7)])?;
-            let ids = self.app.ids();
-            self.app.db.session.home.defer_shelves =
-                self.app.page == Page::Home && self.app.scroll <= 0.;
-            let scene = ui::scene(&self.app.model(&ids), w, h, 35., 32.);
-            self.app.db.session.home.defer_shelves = false;
+            let reuse = (self.drag.is_some() || self.fling.is_some())
+                && self.edit.is_none()
+                && (self.app.page.collection()
+                    || matches!(
+                        self.app.page,
+                        Page::Queue | Page::Search | Page::Catalog | Page::Track(_)
+                    ));
+            let (scene, ids) = self.layout.take().filter(|_| reuse).unwrap_or_else(|| {
+                self.app.db.session.services.now = now();
+                let ids = self.app.ids();
+                self.app.db.session.home.defer_shelves =
+                    self.app.page == Page::Home && self.app.scroll <= 0.;
+                let scene = ui::scene(&self.app.model(&ids), w, h, 35., 32.);
+                self.app.db.session.home.defer_shelves = false;
+                (scene, ids)
+            });
             if let Some(key) = scene.background.as_deref() {
                 self.request_cover(key, performance::LARGE);
             }
@@ -741,7 +752,15 @@ impl Native {
             let visible = viewport[3];
             let top = viewport[1];
             b.clip(viewport)?;
-            for (mut a, item) in scene.content {
+            self.field_index = 0;
+            for (frame, item) in &scene.content {
+                let mut a = *frame;
+                if let Item::Input(_, value, _) | Item::TextArea(value, true) = item {
+                    if self.app.fields.len() == self.field_index {
+                        self.app.fields.push(value.clone());
+                    }
+                    self.field_index += 1;
+                }
                 a[0] += vx;
                 a[1] += vy - self.app.scroll;
                 if pinned.is_some() && matches!(item, Item::HomeFilters(_)) {
@@ -754,21 +773,26 @@ impl Native {
                     Item::Rows(rows) => (rows, None),
                     Item::PlayedRows(rows, map) => (rows, Some(map)),
                     other => {
-                        self.item(&mut b, a, other)?;
+                        if let Some(panel) = dock.filter(|_| !home && self.max_scroll > 0.) {
+                            b.opacity = crate::dock::opacity(panel, a);
+                        }
+                        self.item(&mut b, a, other.clone())?;
+                        b.opacity = 1.;
                         continue;
                     }
                 };
                 let indices = rows.window(vy - a[1], visible);
-                for (mut cell, i) in
-                    rows.paint_mapped(&self.app.model(&ids), a, indices, positions.as_deref())
-                {
+                for (mut cell, i) in rows.paint_mapped(
+                    &self.app.model(&ids),
+                    a,
+                    indices,
+                    positions.map(Vec::as_slice),
+                ) {
                     cell[0] += a[0];
                     if cell[1] + cell[3] >= vy && cell[1] < vy + visible {
                         // Fade list labels as they pass behind the capsule.
                         if let Some(panel) = dock {
-                            let center = cell[1] + cell[3] * 0.5;
-                            let depth = (center - (panel.middle - panel.fade) + 10.) / 24.;
-                            b.opacity = 1. - 0.93 * depth.clamp(0., 1.);
+                            b.opacity = crate::dock::opacity(panel, cell);
                         }
                         self.item(&mut b, cell, i)?;
                         b.opacity = 1.;
@@ -809,8 +833,11 @@ impl Native {
                     f[3] = f[3].min(top - f[1]);
                 }
             }
-            for (a, item) in scene.fixed {
-                self.item(&mut b, a, item)?
+            for (a, item) in &scene.fixed {
+                self.item(&mut b, *a, item.clone())?
+            }
+            if reuse {
+                self.layout = Some((scene, ids));
             }
             if !self.menu.is_empty() {
                 self.hits.clear();
@@ -843,7 +870,14 @@ impl Native {
         let pos = self.app.db.queue.position;
         let duration = self.app.observed_duration();
         let ratio = music::playback::fraction(pos, duration);
-        let id = self.app.db.queue.current().unwrap_or("").to_string();
+        let id = if matches!(
+            item,
+            MiniPlayerOutline | Deck | InlineLyric(_) | LiveLine | LyricLine(_)
+        ) {
+            self.app.db.queue.current().unwrap_or_default().to_owned()
+        } else {
+            String::new()
+        };
         use Item::*;
         match item {
             Panel(c, r, border) => {
@@ -879,7 +913,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    "Nightwell Music 1.1.31 (64)"
+                    "Nightwell Music 1.1.34 (67)"
                 } else {
                     &s
                 },
@@ -1009,37 +1043,91 @@ impl Native {
                     true,
                 )?
             }
+            Tap(Action::SaveNickname, label) => {
+                let enabled =
+                    music::preferences::nickname_changed(&self.app.db.nickname, &self.app.input(0));
+                b.rect(a, 15., if enabled { 0xffffff34 } else { 0xffffff10 })?;
+                b.outline(a, 15., 0xffffff29, 0.7)?;
+                b.text(
+                    a,
+                    &label,
+                    15.,
+                    true,
+                    if enabled { WHITE } else { SOFT },
+                    true,
+                )?;
+                if enabled {
+                    self.hits.push((a, Target::Cmd(Action::SaveNickname)))
+                }
+            }
             Tap(action, _) => self.hits.push((a, Target::Cmd(action))),
+            TextArea(value, false) => b.text(a, &value, 16., false, WHITE, false)?,
             Input(_, _, _) | TextArea(..) => {
-                let (label, value, secret) = match item {
+                let (label, _value, secret) = match item {
                     Input(l, s, b) => (l, s, b),
                     TextArea(s, _) => ("Сообщение", s, false),
                     _ => unreachable!(),
                 };
-                let i = self
-                    .hits
-                    .iter()
-                    .filter(|(_, t)| matches!(t, Target::Edit(..)))
-                    .count();
-                if self.app.fields.len() <= i {
-                    self.app.fields.push(value)
-                }
+                let i = self.field_index.saturating_sub(1);
                 let s = self.app.input(i);
-                let shown = if s.is_empty() {
-                    label.into()
-                } else if secret {
-                    "•".repeat(s.chars().count().min(22))
+                let mut shown = if secret {
+                    "•".repeat(s.chars().count())
                 } else {
                     s.clone()
                 };
-                b.text(
-                    a,
-                    &shown,
-                    16.,
-                    false,
-                    if s.is_empty() { SOFT } else { WHITE },
-                    false,
-                )?;
+                if let Some(editor) = self.edit.as_ref().filter(|v| v.index == i) {
+                    let mut len = 0;
+                    let prefix = s
+                        .chars()
+                        .take_while(|c| {
+                            len += c.len_utf16();
+                            len <= editor.cursor
+                        })
+                        .count();
+                    let at = shown
+                        .char_indices()
+                        .nth(prefix)
+                        .map_or(shown.len(), |(i, _)| i);
+                    shown.insert(at, '│');
+                    if h < 70. {
+                        let text = b.e.new_string(&shown)?;
+                        b.e.call_method(&b.p, "setTextSize", "(F)V", &[f(16.)])?;
+                        let before = b.e.new_string(&shown[..at])?;
+                        let width =
+                            b.e.call_method(
+                                &b.p,
+                                "measureText",
+                                "(Ljava/lang/String;)F",
+                                &[O(&before)],
+                            )?
+                            .f()? as f64;
+                        b.tint(WHITE)?;
+                        b.clip(a)?;
+                        b.e.call_method(
+                            b.canvas,
+                            "drawText",
+                            "(Ljava/lang/String;FFLandroid/graphics/Paint;)V",
+                            &[
+                                O(&text),
+                                f(x - (width - w + 12.).max(0.)),
+                                f(y + h / 2. + 5.6),
+                                O(&b.p),
+                            ],
+                        )?;
+                        b.restore()?;
+                    } else {
+                        b.text(a, &shown, 16., false, WHITE, false)?;
+                    }
+                } else {
+                    b.text(
+                        a,
+                        if s.is_empty() { label } else { &shown },
+                        16.,
+                        false,
+                        if s.is_empty() { SOFT } else { WHITE },
+                        false,
+                    )?;
+                }
                 self.hits.push((a, Target::Edit(i, label.into(), secret)))
             }
             Time(end) => b.text(

@@ -6,7 +6,7 @@ pub enum Reply {
     Attachment(Job, isize, Vec<u8>),
 
     Http(Job, isize, Value, String),
-    Audio(mix::Ticket, Option<mix::Prepared>),
+    Audio(mix::Ticket, Option<mix::Prepared>, i32),
     Art(
         String,
         u64,
@@ -22,7 +22,14 @@ pub enum Work {
     Upload(Request, String, Vec<u8>),
 
     Fetch(Request),
-    Audio(mix::Ticket, String, music::stream::Route, GlobalRef),
+    Audio(
+        mix::Ticket,
+        String,
+        music::stream::Route,
+        GlobalRef,
+        Arc<std::sync::atomic::AtomicBool>,
+        usize,
+    ),
     Events,
     Art(String, String, Option<Box<library::Track>>, i32, u64),
 }
@@ -74,8 +81,10 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                                 result.unwrap_or((-1, Value::Null, String::new()));
                             Reply::Http(r.job, code, v, cookie)
                         }
-                        Work::Audio(gen, id, route, observer) => {
-                            Reply::Audio(gen, prepare(e, &t.auth, &t.dir, &id, route, &observer))
+                        Work::Audio(gen, id, route, observer, stop, skip) => {
+                            let (audio, status) =
+                                prepare(e, &t.auth, &t.dir, &id, route, &observer, &stop, skip);
+                            Reply::Audio(gen, audio, status)
                         }
                         Work::Art(id, url, track, size, ticket) => {
                             let image =
@@ -524,6 +533,130 @@ pub(super) fn decode(e: &mut JNIEnv, bytes: &[u8], limit: i32) -> Result<GlobalR
 
     e.new_global_ref(bitmap)
 }
+fn response_header(e: &mut JNIEnv, c: &JObject, name: &str) -> Result<String> {
+    let key = e.new_string(name)?;
+    let value = e
+        .call_method(
+            c,
+            "getHeaderField",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[O(&key)],
+        )?
+        .l()?;
+    if value.is_null() {
+        Ok(String::new())
+    } else {
+        text(e, value)
+    }
+}
+
+// Android's MediaHTTPConnection either rejects a cross-host redirect entirely
+// or may forward its original headers. Resolve each hop ourselves instead.
+fn resolved<'a>(
+    e: &mut JNIEnv<'a>,
+    auth: &Session,
+    mut url: String,
+    probe: bool,
+    status: &mut i32,
+) -> Result<(String, JObject<'a>)> {
+    for _ in 0..5 {
+        let conn = open(e, auth, &url, 14000)?;
+        let result = (|| -> Result<Option<String>> {
+            property(e, &conn, "Accept-Encoding", "identity")?;
+            property(e, &conn, "User-Agent", "NightwellMusic/1.1.34 (Android)")?;
+            if probe {
+                property(e, &conn, "Range", "bytes=0-4095")?;
+            }
+            *status = e.call_method(&conn, "getResponseCode", "()I", &[])?.i()?;
+            if matches!(*status, 301 | 302 | 303 | 307 | 308) {
+                let location = response_header(e, &conn, "Location")?;
+                return streaming::redirect(&url, &location)
+                    .map(Some)
+                    .ok_or(jni::errors::Error::NullPtr("unexpected stream redirect"));
+            }
+            if !matches!(*status, 200 | 206) {
+                return Err(jni::errors::Error::NullPtr("stream status"));
+            }
+            let mime = response_header(e, &conn, "Content-Type")?.to_ascii_lowercase();
+            if mime.contains("json") || mime.contains("text/html") {
+                return Err(jni::errors::Error::NullPtr("no audio"));
+            }
+            Ok(None)
+        })();
+        if matches!(result, Ok(None)) {
+            return Ok((url, conn));
+        }
+        clear(e);
+        let _ = e.call_method(&conn, "disconnect", "()V", &[]);
+        clear(e);
+        url = result?.unwrap();
+    }
+    Err(jni::errors::Error::NullPtr("redirect loop"))
+}
+
+struct Temp(PathBuf);
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+// Some servers don't honor Android's Range requests, or return unknown
+// length M4A. Let the decoder seek in a private file as a last resort.
+fn stage(
+    e: &mut JNIEnv,
+    auth: &Session,
+    dir: &std::path::Path,
+    url: String,
+    stop: &std::sync::atomic::AtomicBool,
+    status: &mut i32,
+) -> Result<Temp> {
+    let (_, conn) = resolved(e, auth, url, false, status)?;
+    let result = (|| -> Result<Temp> {
+        let len = e
+            .call_method(&conn, "getContentLengthLong", "()J", &[])?
+            .j()?;
+        let limit = 128 * 1024 * 1024;
+        if len > limit || *status != 200 {
+            return Err(jni::errors::Error::NullPtr("invalid stream length"));
+        }
+        let input = e
+            .call_method(&conn, "getInputStream", "()Ljava/io/InputStream;", &[])?
+            .l()?;
+        let name = dir.join(format!("listen-{}-{}.tmp", now(), crate::random()));
+        let mut f =
+            fs::File::create_new(&name).map_err(|_| jni::errors::Error::NullPtr("cache file"))?;
+        let tmp = Temp(name);
+        let arr = e.new_byte_array(65536)?;
+        let mut data = vec![0i8; 65536];
+        let mut total = 0i64;
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            let count = e.call_method(&input, "read", "([B)I", &[O(&arr)])?.i()?;
+            if count < 0 {
+                break;
+            }
+            total += count as i64;
+            if total > limit {
+                return Err(jni::errors::Error::NullPtr("stream too large"));
+            }
+            e.get_byte_array_region(&arr, 0, &mut data[..count as usize])?;
+            let bytes =
+                unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), count as usize) };
+            f.write_all(bytes)
+                .map_err(|_| jni::errors::Error::NullPtr("cache write"))?;
+        }
+        e.call_method(input, "close", "()V", &[])?;
+        if total < 256 || len > 0 && len != total || stop.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(jni::errors::Error::NullPtr("short stream"));
+        }
+        Ok(tmp)
+    })();
+    clear(e);
+    let _ = e.call_method(conn, "disconnect", "()V", &[]);
+    clear(e);
+    result
+}
+
 fn prepare(
     e: &mut JNIEnv,
     auth: &Session,
@@ -531,50 +664,105 @@ fn prepare(
     id: &str,
     first: music::stream::Route,
     observer: &GlobalRef,
-) -> Option<mix::Prepared> {
+    stop: &std::sync::atomic::AtomicBool,
+    skip: usize,
+) -> (Option<mix::Prepared>, i32) {
     let path = library::audio(dir, id);
-    let mut local = path.is_file();
-    let mut route = (!music::offline::local(id)).then_some(first);
-    while local || route.is_some() {
-        let player = e.new_object("android/media/MediaPlayer", "()V", &[]).ok()?;
-        let state = e.new_object(observer, "()V", &[]).ok()?;
-        let from_disk = local;
-        let result = (|| -> Result<()> {
-            e.call_method(
-                &player,
-                "setOnBufferingUpdateListener",
-                "(Landroid/media/MediaPlayer$OnBufferingUpdateListener;)V",
-                &[O(&state)],
-            )?;
-            e.call_method(
-                &player,
-                "setOnInfoListener",
-                "(Landroid/media/MediaPlayer$OnInfoListener;)V",
-                &[O(&state)],
-            )?;
-            e.call_method(
-                &player,
-                "setOnCompletionListener",
-                "(Landroid/media/MediaPlayer$OnCompletionListener;)V",
-                &[O(&state)],
-            )?;
-            if local {
-                local = false;
-                let path = e.new_string(path.to_string_lossy())?;
-                e.call_method(
-                    &player,
-                    "setDataSource",
-                    "(Ljava/lang/String;)V",
-                    &[O(&path)],
-                )?;
+    let urls = streaming::candidates(id, first);
+    let mut status = 0;
+    let mut alternate = None;
+    let start = skip.max(usize::from(!path.is_file()));
+    for index in start..=urls.len() + 1 {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        let mut temp = None;
+        let mut stream = None;
+        if index > urls.len() {
+            let Some(url) = alternate.take().or_else(|| urls.get(1).cloned()) else {
+                break;
+            };
+            match stage(e, auth, dir, url, stop, &mut status) {
+                Ok(t) => temp = Some(t),
+                Err(_) => {
+                    clear(e);
+                    break;
+                }
+            }
+        } else if index > 0 {
+            let url = urls[index - 1].clone();
+            if index == 1 {
+                // Fast path: no probe for ordinary Nightwell range playback.
+                stream = Some(url);
             } else {
-                let r = route.take().unwrap();
-                route = r.fallback();
-                let url = e.new_string(r.url(id).ok_or(jni::errors::Error::NullPtr("track"))?)?;
+                let mut code = 0;
+                match resolved(e, auth, url.clone(), true, &mut code) {
+                    Ok((resolved, conn)) => {
+                        let _ = e.call_method(conn, "disconnect", "()V", &[]);
+                        clear(e);
+                        if index == 2 {
+                            alternate = Some(url);
+                        }
+                        stream = Some(resolved);
+                    }
+                    Err(_) => {
+                        clear(e);
+                        if code != 0 {
+                            status = code;
+                        }
+                        if code == 401 && index == 2 {
+                            break;
+                        }
+                        if code == 416 || code == 405 {
+                            stream = Some(url)
+                        } else {
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        let Ok(player) = e.new_object("android/media/MediaPlayer", "()V", &[]) else {
+            clear(e);
+            break;
+        };
+        let result = (|| -> Result<mix::Prepared> {
+            let state = e.new_object(observer, "()V", &[])?;
+            for (method, sig) in [
+                (
+                    "setOnBufferingUpdateListener",
+                    "(Landroid/media/MediaPlayer$OnBufferingUpdateListener;)V",
+                ),
+                (
+                    "setOnInfoListener",
+                    "(Landroid/media/MediaPlayer$OnInfoListener;)V",
+                ),
+                (
+                    "setOnCompletionListener",
+                    "(Landroid/media/MediaPlayer$OnCompletionListener;)V",
+                ),
+                (
+                    "setOnErrorListener",
+                    "(Landroid/media/MediaPlayer$OnErrorListener;)V",
+                ),
+            ] {
+                e.call_method(&player, method, sig, &[O(&state)])?;
+            }
+            if let Some(address) = stream.as_deref() {
+                let url = e.new_string(address)?;
                 let map = e.new_object("java/util/HashMap", "()V", &[])?;
+                let own = streaming::own(address);
                 for (k, v) in headers(auth)
                     .into_iter()
-                    .chain([("android-allow-cross-domain-redirect", "0")])
+                    .filter(|(_, v)| own && !v.is_empty())
+                    .chain([
+                        ("android-allow-cross-domain-redirect", "0"),
+                        ("User-Agent", "NightwellMusic/1.1.34 (Android)"),
+                        ("Accept-Encoding", "identity"),
+                    ])
                 {
                     let (k, v) = (e.new_string(k)?, e.new_string(v)?);
                     e.call_method(
@@ -590,22 +778,34 @@ fn prepare(
                     "(Ljava/lang/String;Ljava/util/Map;)V",
                     &[O(&url), O(&map)],
                 )?;
+            } else {
+                let p = temp.as_ref().map_or(&path, |f| &f.0);
+                let name = e.new_string(p.to_string_lossy())?;
+                e.call_method(
+                    &player,
+                    "setDataSource",
+                    "(Ljava/lang/String;)V",
+                    &[O(&name)],
+                )?;
             }
             e.call_method(&player, "prepare", "()V", &[])?;
-            Ok(())
-        })();
-        if result.is_ok() {
-            return Some(mix::Prepared {
-                player: e.new_global_ref(player).ok()?,
+            Ok(mix::Prepared {
+                player: e.new_global_ref(&player)?,
                 updates: mix::Updates {
-                    state: e.new_global_ref(state).ok()?,
-                    local: from_disk,
+                    state: e.new_global_ref(state)?,
+                    local: stream.is_none(),
+                    next_route: index + 1,
                 },
-            });
+            })
+        })();
+        if let Ok(audio) = result {
+            if !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return (Some(audio), 0);
+            }
         }
         clear(e);
         let _ = e.call_method(player, "release", "()V", &[]);
         clear(e);
     }
-    None
+    (None, status)
 }

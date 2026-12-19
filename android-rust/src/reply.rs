@@ -3,6 +3,22 @@ use music::ui::{Action, Page};
 impl App {
     pub fn receive(&mut self, job: Job, status: isize, mut v: Value) {
         use Job::*;
+        if matches!(&job,Search(q) if *q!=self.query) {
+            return;
+        }
+        let persistent = !matches!(
+            job,
+            Search(_)
+                | Statistics
+                | Quality
+                | Premium
+                | Renewal
+                | Access
+                | Register
+                | Me
+                | Profile
+                | ReadPlayback(_)
+        );
         let home_data = matches!(
             job,
             Register | Tracks | Likes | Lists | Daily | Like(..) | Playlist(_) | Download(_)
@@ -127,6 +143,9 @@ impl App {
             return;
         }
         let rows = tracks.unwrap_or_default();
+        if !rows.is_empty() {
+            self.invalidate_search();
+        }
         match job {
             Auth(_) | Me => {
                 if let Some(csrf) = v["csrf"].as_str() {
@@ -251,10 +270,39 @@ impl App {
                 self.db.session.smart_tracks.insert(id, ids);
             }
             CreateSmart => self.get(Smart),
+            Premium | Access => {
+                let family = job == Access;
+                let end = if v["premium"] == true {
+                    v["expires_at"]
+                        .as_f64()
+                        .map(|x| x as u64)
+                        .unwrap_or_else(|| if family { now() + 300 } else { 0 })
+                } else {
+                    0
+                };
+                if family {
+                    self.db.session.browse.family_until = end
+                } else {
+                    self.db.session.browse.premium_until = end
+                }
+            }
+            Renewal => {
+                self.db.session.services.renewal =
+                    Some(v["has_lava_subscription"] == true && v["auto_renewal"] == "active")
+            }
             Profile | Nickname => {
                 if v["user_id"] == self.session.account {
                     if let Some(n) = v["nickname"].as_str() {
                         self.db.nickname = n.into();
+                        let draft = &mut self.db.session.services.nickname_draft;
+                        if job == Nickname && draft.as_deref().is_some_and(|s| s.trim() == n) {
+                            *draft = None;
+                            self.notice = "Ник сохранён".into();
+                        }
+                        if self.page == Page::Account && draft.is_none() {
+                            self.fields = vec![n.into()]
+                        }
+                        self.save = true;
                     }
                 }
             }
@@ -354,10 +402,13 @@ impl App {
                     .map(music::identity::Remote::Ready)
                     .unwrap_or(music::identity::Remote::Failed)
             }
-            Quality => self.db.session.quality_available = v["available"] == true,
+            Quality => {
+                self.db.session.quality_available =
+                    v["available"] == true || v["options"].is_array()
+            }
             _ => (),
         }
-        self.save = true;
+        self.save |= persistent;
         if home_data {
             self.db
                 .refresh_home(self.online || self.db.session.home.awaiting_catalog, now())

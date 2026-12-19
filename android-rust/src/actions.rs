@@ -57,7 +57,12 @@ impl App {
                 self.get(Job::Artist(name))
             }
             Devices => self.access(),
-            Account => self.get(Job::Profile),
+            Account if self.signed() => {
+                self.db.session.services.nickname_draft = None;
+                self.get(Job::Profile);
+                self.get(Job::Premium);
+                self.get(Job::Access)
+            }
             SaveQueue | ClearQueue => {
                 self.db.session.browse.actions.queue_snapshot =
                     self.db.queue.from_current().to_vec()
@@ -197,26 +202,6 @@ impl App {
             self.live.changed()
         }
     }
-    pub fn rank(&mut self) {
-        self.results = if music::search::blank(&self.query) {
-            vec![]
-        } else {
-            let q = music::search::Query::new(&self.query);
-            let mut ids: Vec<_> = self
-                .db
-                .tracks
-                .values()
-                .filter(|t| !self.db.settings.clean || t.explicit != Some(true))
-                .collect();
-            ids.sort_by_key(|t| &t.id);
-            q.ordered(
-                ids.into_iter(),
-                &self.db.likes.iter().cloned().collect(),
-                &HashMap::new(),
-                200,
-            )
-        }
-    }
     pub fn act(&mut self, action: Action) {
         self.notice.clear();
         let persist = !matches!(
@@ -298,17 +283,15 @@ impl App {
             Logout => self.get(Job::Logout),
             Refresh => self.get(Job::Me),
             Find | Suggestion(_) => {
-                self.query = if let Suggestion(q) = action {
+                let value = if let Suggestion(q) = action {
                     q
                 } else {
-                    name.to_string()
+                    name.to_owned()
                 };
-                self.fields = vec![self.query.clone()];
-                self.rank();
-                self.scroll = 0.;
+                self.fields = vec![value.clone()];
+                self.update_search(value);
                 if !music::search::blank(&self.query) {
                     self.db.browse.remember(&self.query);
-                    self.get(Job::Search(self.query.clone()))
                 }
             }
             ClearSearches => self.db.browse.recent.clear(),
@@ -619,6 +602,7 @@ impl App {
             }
             Period(d) => self.db.session.browse.days = d,
             LocalSearch => {
+                self.fields.clear();
                 self.db.session.browse.query = if self.db.session.browse.query.is_some() {
                     None
                 } else {
@@ -710,7 +694,11 @@ impl App {
                     self.pending.push(Effect::Share(link.to_owned()))
                 }
             }
-            PremiumRefresh => self.get(Job::Premium),
+            PremiumRefresh => {
+                self.get(Job::Premium);
+                self.get(Job::Access);
+                self.get(Job::Renewal)
+            }
             SmartKind => self.db.session.smart_kind = (self.db.session.smart_kind + 1) % 3,
             CreateRule => {
                 let kind =

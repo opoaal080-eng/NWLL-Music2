@@ -439,7 +439,7 @@ pub enum TrackState {
     Playing,
     Paused,
 }
-#[derive(Debug)]
+#[derive(Debug,Clone)]
 pub enum Item {
     HomeFilters(HomeFilter),
     HomeShelf(HomeShelf),

@@ -82,6 +82,10 @@ fn main() -> io::Result<()> {
             ("onBufferingUpdate", "(Landroid/media/MediaPlayer;I)V"),
         ),
         (
+            "android/media/MediaPlayer$OnErrorListener",
+            ("onError", "(Landroid/media/MediaPlayer;II)Z"),
+        ),
+        (
             "android/media/MediaPlayer$OnInfoListener",
             ("onInfo", "(Landroid/media/MediaPlayer;II)Z"),
         ),
@@ -93,12 +97,35 @@ fn main() -> io::Result<()> {
         audio.interfaces.push(audio.pool.class(listener));
         audio.method(PUBLIC | NATIVE, method, 0, 0, &[]);
     }
-    for field in ["percent", "waiting", "finished"] {
+    for field in ["percent", "waiting", "finished", "failed"] {
         audio
             .fields
             .push([PUBLIC | 0x40, audio.pool.utf(field), audio.pool.utf("I"), 0]);
     }
     audio.write(dir)?;
+    let mut editor = Class::new("fun/nightwell/music/Host$Editor", "java/lang/Object");
+    editor.interfaces.push(
+        editor
+            .pool
+            .class("android/widget/TextView$OnEditorActionListener"),
+    );
+    editor.method(
+        PUBLIC | NATIVE,
+        (
+            "onEditorAction",
+            "(Landroid/widget/TextView;ILandroid/view/KeyEvent;)Z",
+        ),
+        0,
+        0,
+        &[],
+    );
+    editor.fields.push([
+        PUBLIC | 0x40,
+        editor.pool.utf("action"),
+        editor.pool.utf("I"),
+        0,
+    ]);
+    editor.write(dir)?;
 
     let mut controls = Class::new(
         "fun/nightwell/music/Host$Controls",

@@ -14,6 +14,7 @@ use std::{
     sync::{mpsc, Arc},
     time::Instant,
 };
+mod editor;
 mod files;
 mod io;
 mod media;
@@ -66,9 +67,12 @@ struct Native {
     viewport: f64,
     max_scroll: f64,
     queue_index: Option<usize>,
+    fling: Option<(Instant, f64)>,
+    layout: Option<(ui::Scene, Vec<String>)>,
+    field_index: usize,
     hits: Vec<(Frame, Target)>,
     drag: Option<(f64, f64, f64, Instant, f64)>,
-    edit: Option<(GlobalRef, GlobalRef, usize)>,
+    edit: Option<editor::Editor>,
     menu: Vec<(String, Action)>,
     icons: HashMap<&'static str, GlobalRef>,
     art: performance::Artwork<GlobalRef>,
@@ -117,6 +121,8 @@ impl Native {
         });
     }
     fn act(&mut self, a: Action) {
+        self.fling = None;
+        self.layout = None;
         self.menu.clear();
         self.app.act(a);
         self.dirty = true;
@@ -139,6 +145,24 @@ impl Native {
     }
     fn touch(&mut self, e: &mut JNIEnv, kind: i32, x: f64, y: f64) -> Result<()> {
         if kind == 0 {
+            self.fling = None;
+            self.layout = None;
+            if let Some(editor) = &self.edit {
+                if self.hits.iter().any(|(f, t)| {
+                    matches!(t,Target::Edit(i,..) if *i==editor.index) && inside(*f, x, y)
+                }) {
+                    let kb = self.keyboard(e)?;
+                    e.call_method(
+                        kb,
+                        "showSoftInput",
+                        "(Landroid/view/View;I)Z",
+                        &[O(&editor.view), I(0)],
+                    )?;
+                    self.drag = None;
+                    return Ok(());
+                }
+                self.poll_editor(e, true)?;
+            }
             let base = self
                 .hits
                 .iter()
@@ -249,6 +273,15 @@ impl Native {
                     && (self.app.page.modal() || self.app.page.is_player())
                 {
                     self.back();
+                } else if self.max_scroll > 0.
+                    && self.app.scroll > 0.
+                    && self.app.scroll < self.max_scroll
+                {
+                    let speed =
+                        (-dy / start.elapsed().as_secs_f64().max(0.06)).clamp(-3600., 3600.);
+                    if speed.abs() > 160. {
+                        self.fling = Some((Instant::now(), speed));
+                    }
                 } else if self.app.page == Page::Full && dy < -66. {
                     if let Some(action) = self.app.swipe_action() {
                         self.act(action)
@@ -262,7 +295,9 @@ impl Native {
         }
         match hit {
             Some((_, Target::Cmd(a))) => self.act(a),
-            Some((_, Target::Edit(i, name, secret))) => self.edit(e, i, &name, secret)?,
+            Some((frame, Target::Edit(i, name, secret))) => {
+                self.edit(e, i, &name, secret, frame)?
+            }
             _ => self.menu.clear(),
         }
         Ok(())
@@ -290,18 +325,40 @@ impl Native {
     }
     fn tick(&mut self, e: &mut JNIEnv) -> Result<()> {
         self.system_events(e)?;
-        self.poll_dialog(e)?;
+        if self.active {
+            self.poll_editor(e, false)?;
+        }
+        if self.app.poll_rank() {
+            self.layout = None;
+            self.dirty = true
+        }
+        if let Some((time, v)) = self.fling.take() {
+            let dt = time.elapsed().as_secs_f64().min(0.05);
+            let decay = (-6.8 * dt).exp();
+            self.app.scroll = (self.app.scroll + v * (1. - decay) / 6.8).clamp(0., self.max_scroll);
+            if self.active
+                && v.abs() * decay > 24.
+                && self.app.scroll > 0.
+                && self.app.scroll < self.max_scroll
+            {
+                self.fling = Some((Instant::now(), v * decay));
+            }
+            self.dirty = true;
+        }
         self.dirty |= self.app.poll_import();
         self.dirty |= self.app.poll_replacements();
         self.app.poll_room();
         while let Ok((epoch, response)) = self.rx.try_recv() {
             if epoch != self.app.epoch {
-                if let Reply::Audio(_, Some(old)) = response {
+                if let Reply::Audio(_, Some(old), _) = response {
                     mix::release(e, old.player);
                 }
                 continue;
             }
             self.dirty = true;
+            if !matches!(response, Reply::Art(..)) {
+                self.layout = None;
+            }
             match response {
                 Reply::Document(page, file) => self.document(e, page, file)?,
                 Reply::Attachment(job, status, bytes) => {
@@ -351,7 +408,7 @@ impl Native {
                         self.events = 0;
                         self.media.close(e, &self.activity);
                         self.picker = None;
-                        self.edit = None;
+                        self.close_editor(e, true);
                         self.menu.clear();
                         self.art = Default::default();
                     }
@@ -360,7 +417,9 @@ impl Native {
                     self.art
                         .finish(id, ticket, art, colors, self.app.db.queue.current());
                 }
-                Reply::Audio(ticket, audio) => self.audio_reply(e, ticket, audio)?,
+                Reply::Audio(ticket, audio, status) => {
+                    self.audio_reply(e, ticket, audio, status)?
+                }
                 Reply::Event(s) => {
                     if self.app.live.observe(&s, &self.app.session.device) {
                         self.stop(e);
@@ -444,20 +503,24 @@ impl Native {
                         && (player || self.last_playback_draw.elapsed().as_millis() >= 900))
                     || self.app.wave_loading);
         }
-        if (self.app.save && now() >= self.save_at)
-            || (self.profile_dirty && self.saved_profile_at.elapsed().as_secs() >= 90)
+        let moving = self.drag.is_some() || self.fling.is_some();
+        if !moving
+            && self.edit.is_none()
+            && self.activity_at.elapsed().as_millis() > 500
+            && ((self.app.save && now() >= self.save_at)
+                || (self.profile_dirty && self.saved_profile_at.elapsed().as_secs() >= 90))
         {
             self.persist()
         }
         let visible = self.active && self.surface.is_some();
         let loading = self.app.loading || self.mix.waiting && self.app.playing;
         self.dirty |= visible && loading;
-        let touch = self.activity_at.elapsed().as_millis() < 140;
+        let touch = moving || self.activity_at.elapsed().as_millis() < 140;
         self.set_interval(performance::interval_ms(
             visible,
             touch,
             self.mix.transitioning(),
-            loading,
+            loading || self.edit.is_some(),
             self.app.playing,
         ));
         if visible && self.dirty {
@@ -523,7 +586,20 @@ unsafe extern "C" fn input(_: i32, _: i32, data: *mut c_void) -> i32 {
                     true
                 }
                 1 if AKeyEvent_getKeyCode(event) == 4 => {
-                    AKeyEvent_getAction(event) == 0 || s.back()
+                    if AKeyEvent_getAction(event) == 0 {
+                        true
+                    } else if s.edit.is_some() {
+                        let _ = s.poll_editor(e, true);
+                        clear(e);
+                        true
+                    } else {
+                        s.back()
+                    }
+                }
+                1 if s.edit.is_some() => {
+                    let handled = s.edit_key(e, event).unwrap_or(false);
+                    clear(e);
+                    handled
                 }
                 _ => false,
             };
@@ -544,6 +620,7 @@ unsafe extern "C" fn detach(a: Activity, q: *mut AInputQueue) {
 unsafe extern "C" fn window(a: Activity, w: *mut ANativeWindow) {
     callback(a, |s, e| {
         let surface = JObject::from_raw(ANativeWindow_toSurface(e.get_raw().cast(), w).cast());
+        s.layout = None;
         s.surface = Some(e.new_global_ref(surface)?);
         s.dirty = true;
         Ok(())
@@ -553,6 +630,7 @@ unsafe extern "C" fn redraw(a: Activity, _: *mut ANativeWindow) {
     // SurfaceHolder waits for this callback to finish before revealing the
     // window. Post a complete frame here, before media polling and network I/O.
     callback(a, |s, e| {
+        s.layout = None;
         s.dirty = true;
         if s.active && s.surface.is_some() {
             s.system_events(e)?;
@@ -581,6 +659,7 @@ unsafe extern "C" fn pause(a: Activity) {
 }
 unsafe extern "C" fn destroy(a: Activity) {
     callback(a, |s, e| {
+        s.close_editor(e, true);
         s.stop(e);
         s.media.close(e, &s.activity);
         s.persist();
@@ -660,6 +739,9 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         viewport: 0.,
         max_scroll: 0.,
         queue_index: None,
+        fling: None,
+        layout: None,
+        field_index: 0,
         edit: None,
         menu: vec![],
         icons: HashMap::new(),

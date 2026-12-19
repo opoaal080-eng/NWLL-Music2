@@ -31,11 +31,11 @@ tools="$ANDROID_HOME/build-tools/36.0.0"
 mkdir -p target/res/drawable-nodpi target/dex
 cp -R res/. target/res/
 sdk="$ANDROID_HOME/platforms/android-36/android.jar"
-# Only feed this generator's six outputs to D8, including on incremental builds.
+# Only feed this generator's outputs to D8, including on incremental builds.
 rustc --edition 2021 tools/host.rs -o target/generate-host
 target/generate-host target/host-input
 "$tools/d8" --min-api 26 --lib "$sdk" --output target/dex \
-    target/host-input/Host{,'$Audio','$Controls','$Playback','$Now','$Quick'}.class
+    target/host-input/Host{,'$Audio','$Editor','$Controls','$Playback','$Now','$Quick'}.class
 rustc --edition 2021 tools/icons.rs -o target/generate-icons
 target/generate-icons target/res/drawable
 cp ../ios-rust/Branding.xcassets/NightwellRustIcon.appiconset/Icon.png target/res/drawable-nodpi/icon.png
@@ -59,7 +59,7 @@ with ZipFile('target/Nightwell.apk') as z:
     dex = z.read('classes.dex')
     assert dex == Path('target/dex/classes.dex').read_bytes()
     assert not any(name.endswith(('.class', '.java', '.kt')) for name in z.namelist())
-    for suffix in ('', '$Audio', '$Controls', '$Playback', '$Now', '$Quick'):
+    for suffix in ('', '$Audio', '$Editor', '$Controls', '$Playback', '$Now', '$Quick'):
         assert f'Lfun/nightwell/music/Host{suffix};'.encode() in dex
     assert b'Host.java' not in dex
     for abi in ('arm64-v8a', 'x86_64'):

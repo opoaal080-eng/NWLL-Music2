@@ -17,7 +17,7 @@ pub struct HomeMix {
     pub ids: Vec<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug,Clone)]
 pub struct HomeCard {
     pub title: String,
     pub subtitle: String,
@@ -55,7 +55,7 @@ impl HomeSection {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug,Clone)]
 pub struct HomeShelf {
     pub section: HomeSection,
     pub cards: Vec<HomeCard>,

@@ -101,6 +101,7 @@ impl Job {
                 | Search(_)
                 | Provider { .. }
                 | Metadata(_)
+                | Refill(..)
                 | Wave(_)
         ) {
             return None;

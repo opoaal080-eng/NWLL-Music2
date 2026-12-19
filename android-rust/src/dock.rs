@@ -11,7 +11,11 @@ impl Dock {
     // Home starts its next page at the player edge. Extending its clip would
     // paint the filters through the transparent capsule even at rest.
     pub fn content_viewport(self, mut frame: Frame, home: bool, height: f64) -> Frame {
-        let bottom = if home { self.middle - self.fade } else { height };
+        let bottom = if home {
+            self.middle - self.fade
+        } else {
+            height
+        };
         frame[3] = (bottom - frame[1]).max(0.);
         frame
     }
@@ -24,6 +28,11 @@ impl Dock {
             })
         })
     }
+}
+pub fn opacity(panel: Dock, frame: Frame) -> f64 {
+    let y = frame[1] + frame[3].min(75.) * 0.5;
+    let top = panel.middle - panel.fade;
+    1. - 0.96 * smooth((y - top + 12.) / 24.)
 }
 fn smooth(x: f64) -> f64 {
     let t = x.clamp(0., 1.);

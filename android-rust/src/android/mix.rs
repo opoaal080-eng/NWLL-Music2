@@ -39,6 +39,20 @@ extern "system" fn Java_fun_nightwell_music_Host_00024Audio_onCompletion(
     clear(&mut e);
 }
 
+#[no_mangle]
+extern "system" fn Java_fun_nightwell_music_Host_00024Audio_onError(
+    mut e: JNIEnv,
+    state: JObject,
+    _: JObject,
+    _: i32,
+    _: i32,
+) -> u8 {
+    // A decoder/network failure is not the end of the song.
+    let _ = e.set_field(state, "failed", "I", I(1));
+    clear(&mut e);
+    1
+}
+use std::sync::atomic::{AtomicBool, Ordering};
 pub enum Ticket {
     Current(u64),
     Next(u64),
@@ -46,6 +60,7 @@ pub enum Ticket {
 pub struct Updates {
     pub state: GlobalRef,
     pub local: bool,
+    pub next_route: usize,
 }
 pub struct Prepared {
     pub player: GlobalRef,
@@ -71,6 +86,8 @@ struct Tail {
 #[derive(Default)]
 pub(super) struct Mixer {
     observer: Option<GlobalRef>,
+    current_cancel: Option<Arc<AtomicBool>>,
+    preload_cancel: Option<Arc<AtomicBool>>,
     serial: u64,
     next: Option<Next>,
     tail: Option<Tail>,
@@ -105,7 +122,13 @@ impl Native {
             db.session.quality_available,
         )
     }
-    fn request_audio(&mut self, e: &mut JNIEnv, ticket: Ticket, id: String) -> Result<()> {
+    fn request_audio(
+        &mut self,
+        e: &mut JNIEnv,
+        ticket: Ticket,
+        id: String,
+        skip: usize,
+    ) -> Result<()> {
         if self.mix.observer.is_none() {
             let loader = e
                 .call_method(
@@ -127,16 +150,29 @@ impl Native {
             self.mix.observer = Some(e.new_global_ref(cls)?);
         }
         let route = self.route(&id);
+        let slot = match ticket {
+            Ticket::Current(_) => &mut self.mix.current_cancel,
+            Ticket::Next(_) => &mut self.mix.preload_cancel,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(old) = slot.replace(cancel.clone()) {
+            old.store(true, Ordering::Relaxed)
+        }
         self.task(Work::Audio(
             ticket,
             id,
             route,
             self.mix.observer.as_ref().unwrap().clone(),
+            cancel,
+            skip,
         ));
         Ok(())
     }
 
     fn discard_next(&mut self, e: &mut JNIEnv) {
+        if let Some(flag) = self.mix.preload_cancel.take() {
+            flag.store(true, Ordering::Relaxed)
+        }
         if let Some(next) = self.mix.next.take() {
             if next.linked {
                 if let Some(p) = &self.player {
@@ -176,6 +212,9 @@ impl Native {
     }
 
     fn release_current(&mut self, e: &mut JNIEnv) {
+        if let Some(flag) = self.mix.current_cancel.take() {
+            flag.store(true, Ordering::Relaxed)
+        }
         self.room_depth = 0.;
         self.mix.updates = None;
         self.mix.buffered = 0.;
@@ -247,7 +286,7 @@ impl Native {
             self.app.loading = false;
             return self.activate(e, audio);
         }
-        if let Err(err) = self.request_audio(e, Ticket::Current(g), id) {
+        if let Err(err) = self.request_audio(e, Ticket::Current(g), id, 0) {
             self.app.loading = false;
             self.stop(e);
             return Err(err);
@@ -260,6 +299,7 @@ impl Native {
         e: &mut JNIEnv,
         ticket: Ticket,
         audio: Option<Prepared>,
+        status: i32,
     ) -> Result<()> {
         match ticket {
             Ticket::Current(g) if g == self.app.gen && self.app.loading => {
@@ -268,7 +308,16 @@ impl Native {
                     self.activate(e, audio)?;
                 } else {
                     self.stop(e);
-                    self.app.notice = "Не удалось воспроизвести трек".into();
+                    self.app.playing = false;
+                    self.app.live.changed();
+                    self.app.notice = match status {
+                        401 => "Сессия истекла. Войди снова".into(),
+                        403 => "Сервер ограничил доступ к треку".into(),
+                        404 | 410 => "Трек недоступен у источника".into(),
+                        429 => "Слишком много запросов. Попробуй позже".into(),
+                        500..=599 => format!("Сервис музыки временно недоступен ({status})"),
+                        _ => "Не удалось открыть аудиопоток".into(),
+                    };
                     self.toast(e, &self.app.notice)?;
                 }
             }
@@ -327,6 +376,22 @@ impl Native {
         let Some(u) = &self.mix.updates else {
             return Ok(());
         };
+        if e.get_field(&u.state, "failed", "I")?.i()? != 0 {
+            let skip = u.next_route;
+            if let Some(id) = self.app.db.queue.current().map(str::to_owned) {
+                self.app.autoplay = self.app.playing;
+                self.app.playing = false;
+                self.app.loading = true;
+                self.stop(e);
+                self.dirty = true;
+                self.app.gen = self.app.gen.wrapping_add(1);
+                if let Err(err) = self.request_audio(e, Ticket::Current(self.app.gen), id, skip) {
+                    self.app.loading = false;
+                    return Err(err);
+                }
+            }
+            return Ok(());
+        }
         let fraction = if u.local {
             1.
         } else {
@@ -409,7 +474,7 @@ impl Native {
                         linked: false,
                         overlap: fade,
                     });
-                    self.request_audio(e, Ticket::Next(serial), id)?;
+                    self.request_audio(e, Ticket::Next(serial), id, 0)?;
                 }
             }
         } else {
