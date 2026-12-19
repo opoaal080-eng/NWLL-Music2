@@ -122,13 +122,43 @@ impl Draw<'_> {
     }
     pub(super) fn queue(&mut self) {
         self.transfer_status();
+        let q = &self.m.db.queue;
+        if q.current().is_some() && q.wave {
+            let played = q.wave_history();
+            if !played.is_empty() {
+                self.heading("Играло ранее");
+                let rows = Rows {
+                    first: 0,
+                    end: played.len(),
+                    columns: 1,
+                    stride: 75.,
+                };
+                if played.len() > 8 {
+                    self.node(
+                        [0., self.y, self.w, rows.height()],
+                        Item::PlayedRows(rows, played),
+                    );
+                    self.y += rows.height();
+                } else {
+                    for i in played {
+                        self.track(i, false);
+                    }
+                }
+                // Keep the last two songs in sight. The whole history is
+                // available by scrolling up, even after a long session.
+                let context = (self.h - 170.).clamp(0., 2. * rows.stride);
+                let offset = self.y - context;
+                self.queue_focus = Some(if offset <= 48. { 0. } else { offset });
+            } else {
+                self.queue_focus = Some(0.);
+            }
+        }
         if self.m.db.session.browse.actions.editing_queue {
             let f = [self.w - 108., self.y, 90., 44.];
             self.center(f, "Готово", 15., 0.3, WHITE);
             self.tap(f, EditQueue, "Готово");
             self.y += 44.;
         }
-        let q = &self.m.db.queue;
         if q.current().is_some() {
             self.heading("Сейчас играет");
             self.track(q.index, false);

@@ -47,10 +47,20 @@ impl Rows {
         ]
     }
     pub fn paint(self, model: &Model<'_>, frame: Frame, indices: Range<usize>) -> Nodes {
+        self.paint_mapped(model, frame, indices, None)
+    }
+    pub fn paint_mapped(
+        self,
+        model: &Model<'_>,
+        frame: Frame,
+        indices: Range<usize>,
+        positions: Option<&[usize]>,
+    ) -> Nodes {
         let first = indices.start.max(self.first);
         let end = indices.end.min(self.end).min(model.ids.len());
         let y = frame[1] + ((first - self.first) / self.columns) as f64 * self.stride;
         let mut d = Draw {
+            queue_focus: None,
             m: model,
             n: vec![],
             w: frame[2],
@@ -61,7 +71,8 @@ impl Rows {
             d.cards(first, end)
         } else {
             for i in first..end {
-                d.track(i, false)
+                let index = positions.map_or(i, |map| map[i]);
+                d.track(index, false)
             }
         }
         model.db.theme.apply(&mut d.n);

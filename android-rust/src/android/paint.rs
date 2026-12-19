@@ -649,6 +649,18 @@ impl Native {
             self.hits.clear();
             self.viewport = scene.viewport[3];
             self.max_scroll = (scene.height - self.viewport).max(0.);
+            if let Some(offset) = scene.queue_focus {
+                let index = self.app.db.queue.index;
+                if self.queue_index != Some(index) {
+                    self.app.scroll = offset;
+                }
+                self.queue_index = Some(index);
+            } else if !matches!(
+                self.app.page,
+                Page::Track(_) | Page::SaveQueue | Page::ClearQueue
+            ) {
+                self.queue_index = None;
+            }
             self.app.scroll = self.app.scroll.clamp(0., self.max_scroll);
             let vice = self.app.db.theme == ui::Theme::Vice;
             use music::palette::Placement;
@@ -738,23 +750,29 @@ impl Native {
                 if a[1] + a[3] < top || a[1] >= top + visible {
                     continue;
                 }
-                if let Item::Rows(rows) = item {
-                    let indices = rows.window(vy - a[1], visible);
-                    for (mut cell, i) in rows.paint(&self.app.model(&ids), a, indices) {
-                        cell[0] += a[0];
-                        if cell[1] + cell[3] >= vy && cell[1] < vy + visible {
-                            // Fade list labels as they pass behind the capsule.
-                            if let Some(panel) = dock {
-                                let center = cell[1] + cell[3] * 0.5;
-                                let depth = (center - (panel.middle - panel.fade) + 10.) / 24.;
-                                b.opacity = 1. - 0.93 * depth.clamp(0., 1.);
-                            }
-                            self.item(&mut b, cell, i)?;
-                            b.opacity = 1.;
-                        }
+                let (rows, positions) = match item {
+                    Item::Rows(rows) => (rows, None),
+                    Item::PlayedRows(rows, map) => (rows, Some(map)),
+                    other => {
+                        self.item(&mut b, a, other)?;
+                        continue;
                     }
-                } else {
-                    self.item(&mut b, a, item)?
+                };
+                let indices = rows.window(vy - a[1], visible);
+                for (mut cell, i) in
+                    rows.paint_mapped(&self.app.model(&ids), a, indices, positions.as_deref())
+                {
+                    cell[0] += a[0];
+                    if cell[1] + cell[3] >= vy && cell[1] < vy + visible {
+                        // Fade list labels as they pass behind the capsule.
+                        if let Some(panel) = dock {
+                            let center = cell[1] + cell[3] * 0.5;
+                            let depth = (center - (panel.middle - panel.fade) + 10.) / 24.;
+                            b.opacity = 1. - 0.93 * depth.clamp(0., 1.);
+                        }
+                        self.item(&mut b, cell, i)?;
+                        b.opacity = 1.;
+                    }
                 }
             }
             b.restore()?;
@@ -1252,7 +1270,7 @@ impl Native {
                     true,
                 )?
             }
-            Rows(_) => (),
+            Rows(_) | PlayedRows(..) => (),
         }
         Ok(())
     }

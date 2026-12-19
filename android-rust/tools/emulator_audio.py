@@ -79,12 +79,13 @@ def check_transition(fade, manual=False):
     shell("run-as", APP, "mkdir", "-p", "files/native/" + folder)
     put("session.json", json.dumps({"account": account}).encode())
     tracks = {}
-    for i, duration in enumerate((8, 5 if manual else 24)):
+    durations = (8, 24, 9) if fade == 3 else (8, 5 if manual else 24)
+    for i, duration in enumerate(durations):
         key = f"local_tone{i}"
         tracks[key] = dict(id=key, title=f"Tone {i+1}", artist="Nightwell", duration=duration)
         put(folder + "/" + digest(key) + ".m4a", tone(220 + 110*i, duration))
-        put(folder + "/" + digest(key) + ".art", swatch([(237,158,54), (32,196,139)][i]))
-    db = dict(tracks=tracks, queue={"ids": list(tracks)}, downloads=list(tracks),
+        put(folder + "/" + digest(key) + ".art", swatch([(237,158,54), (32,196,139), (118,90,234)][i]))
+    db = dict(tracks=tracks, queue={"ids": list(tracks), "wave": fade == 3, "recent": ["local_tone0"]}, downloads=list(tracks),
               likes=list(tracks), history=list(tracks),
               lyrics={"local_tone0": {"synced": True, "lines": [{"time": 0, "text": "Текст под обложкой"}]}},
               swipe_up="ShowQueue", settings={"seamless": True, "fade": fade})
@@ -155,6 +156,10 @@ def check_transition(fade, manual=False):
         shell("input", "swipe", "500", "1360", "500", "540", "420")
         time.sleep(1)
         shot("swipe-queue")
+        shell("input", "tap", "300", "467")
+        time.sleep(2)
+        assert "description=Tone 1, Nightwell" in shell("dumpsys", "media_session"), "Rhythm history replay failed"
+        shot("rhythm-replay")
 
 
 if __name__ == "__main__":

@@ -232,3 +232,105 @@ fn scrolling_reuses_overlapping_blocks_and_covers_the_last_partial_row() {
         assert_eq!(created, rows.end - first);
     }
 }
+
+#[test]
+fn rhythm_queue_keeps_real_history_across_refills_and_replay() {
+    use nightwell_ios::wave::{Refill, RefillResult};
+    let mut db = Library::default();
+    let track = |i: usize| Track {
+        id: i.to_string(),
+        title: format!("Трек {i}"),
+        artist: format!("Артист {i}"),
+        ..Default::default()
+    };
+    let ids = db.merge((0..6).map(track).collect());
+    db.queue.start(&ids, 1, true);
+    assert!(db.queue.wave_history().is_empty());
+    db.queue.select(4);
+    let mut refill = Refill::default();
+    let (generation, _) = refill.request(&db, 12).unwrap();
+    assert!(db.queue.advance(true, 0));
+    assert_eq!(
+        refill.receive(&mut db, generation, vec![track(8)], 13),
+        RefillResult::Added
+    );
+    assert_eq!(db.queue.wave_history(), [1, 4]);
+    assert_eq!(db.queue.from_current(), ["5", "8"]);
+    db.queue.select(4);
+    assert_eq!(db.queue.wave_history(), [1]);
+    assert_eq!(db.queue.from_current(), ["4", "5", "8"]);
+    assert!(db.queue.wave);
+    db.queue.start(&ids, 3, true);
+    assert!(db.queue.wave_history().is_empty());
+    db.queue.start(&ids, 0, false);
+    db.queue.advance(true, 0);
+    assert!(db.queue.wave_history().is_empty());
+}
+
+#[test]
+fn long_rhythm_history_and_next_rows_are_independent_and_replay_original_indices() {
+    let mut db = Library::default();
+    let ids = db.merge(
+        (0..240)
+            .map(|i| Track {
+                id: i.to_string(),
+                title: format!("Трек {i}"),
+                ..Default::default()
+            })
+            .collect(),
+    );
+    db.queue.start(&ids, 0, true);
+    for i in (2..=140).step_by(2) {
+        db.queue.select(i);
+    }
+    db.session.browse.actions.editing_queue = true;
+    let m = Model {
+        db: &db,
+        ids: &db.queue.ids,
+        page: &Page::Queue,
+        playback: &Default::default(),
+        playing: true,
+        connected: true,
+        signed_in: true,
+        downloading: &HashSet::new(),
+        offset: 0,
+        query: "",
+        email: "",
+        challenge: false,
+        busy: false,
+        notice: "",
+        wave_loading: false,
+        minutes: None,
+    };
+    let s = scene(&m, 393., 852., 63., 34.);
+    let (f, rows, map) = s
+        .content
+        .iter()
+        .find_map(|(f, item)| match item {
+            Item::PlayedRows(rows, map) => Some((*f, *rows, map)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(map.len(), 70);
+    assert_eq!((map[0], map[69]), (0, 138));
+    assert!(s
+        .content
+        .iter()
+        .any(|(_, i)| matches!(i, Item::Rows(r) if r.first==141 && r.end==240)));
+    let y = s.queue_focus.unwrap();
+    let current = s
+        .content
+        .iter()
+        .find(|(_, i)| matches!(i, Item::TrackOutline(_)))
+        .unwrap()
+        .0;
+    assert!(current[1] > y && current[1] + current[3] < y + s.viewport[3]);
+    let nodes = rows.paint_mapped(&m, f, rows.window(y - f[1], s.viewport[3]), Some(map));
+    assert!(nodes
+        .iter()
+        .any(|(_, i)| matches!(i, Item::Tap(Action::Play(138), _))));
+    assert!(!nodes.iter().any(|(_, i)| matches!(
+        i,
+        Item::TrackOutline(_) | Item::Tap(Action::MoveNext(..) | Action::Remove(..), _)
+    )));
+}

@@ -1,25 +1,32 @@
 use super::*;
 use std::ops::Range;
-pub(super) struct Window {
-    layout: ui::Rows,
-    frame: Frame,
-    indices: Range<usize>,
+#[derive(Default)]
+pub(super) struct Windows {
+    sections: Vec<Section>,
+    // All sections share one artwork slot array, in mounting order.
     mounted: Vec<Block>,
 }
+struct Section {
+    layout: ui::Rows,
+    frame: Frame,
+    positions: Option<Vec<usize>>,
+    indices: Range<usize>,
+}
 struct Block {
+    section: usize,
     first: usize,
     view: Owned,
     actions: Vec<Action>,
     artwork: Range<usize>,
 }
-impl Window {
-    pub(super) fn new(frame: Frame, layout: ui::Rows) -> Self {
-        Self {
+impl Windows {
+    pub(super) fn add(&mut self, frame: Frame, layout: ui::Rows, positions: Option<Vec<usize>>) {
+        self.sections.push(Section {
             layout,
             frame,
+            positions,
             indices: 0..0,
-            mounted: Vec::new(),
-        }
+        });
     }
 }
 pub(crate) extern "C" fn scrolled(_: &AnyObject, _: Sel, scroll: Obj) {
@@ -80,7 +87,6 @@ impl App {
         let block = self
             .controls
             .rows
-            .as_ref()?
             .mounted
             .iter()
             .find(|b| std::ptr::eq(Retained::as_ptr(&b.view), parent))?;
@@ -90,24 +96,35 @@ impl App {
         let Some((_, _, scroll)) = self.visible else {
             return false;
         };
-        let Some(window) = self.controls.rows.as_ref() else {
-            return false;
-        };
-        let bounds: NSRect = msg_send![scroll, bounds];
-        let f = window.frame;
-        let indices = window
-            .layout
-            .window(bounds.origin.y - f[1], bounds.size.height);
-        if window.indices == indices {
+        if self.controls.rows.sections.is_empty() {
             return false;
         }
-        let mut window = self.controls.rows.take().unwrap();
+        let bounds: NSRect = msg_send![scroll, bounds];
+        let mut changed = false;
+        for section in &mut self.controls.rows.sections {
+            let top = bounds.origin.y - section.frame[1];
+            let h = bounds.size.height;
+            let indices = if top >= section.frame[3] || top + h <= 0. {
+                0..0
+            } else {
+                section.layout.window(top, h)
+            };
+            changed |= indices != section.indices;
+            section.indices = indices;
+        }
+        if !changed {
+            return false;
+        }
+        let mut window = std::mem::take(&mut self.controls.rows);
         // Blocks are stored in mounting order, just like their artwork slots.
         // Leave the common part of the window (including loaded images) intact.
         let mut removed = 0;
         window.mounted.retain_mut(|block| {
             block.artwork = block.artwork.start - removed..block.artwork.end - removed;
-            if indices.contains(&block.first) {
+            if window.sections[block.section]
+                .indices
+                .contains(&block.first)
+            {
                 return true;
             }
             removed += block.artwork.len();
@@ -120,33 +137,45 @@ impl App {
             .results
             .as_ref()
             .map_or(scroll, |r| Retained::as_ptr(&r.body) as Obj);
-        for block in window.layout.blocks(indices.clone()) {
-            if window.mounted.iter().any(|b| b.first == block.start) {
-                continue;
+        for (section, group) in window.sections.iter().enumerate() {
+            let f = group.frame;
+            for block in group.layout.blocks(group.indices.clone()) {
+                if window
+                    .mounted
+                    .iter()
+                    .any(|b| b.section == section && b.first == block.start)
+                {
+                    continue;
+                }
+                let frame = group.layout.block_frame(f, &block);
+                let first = block.start;
+                let nodes = group.layout.paint_mapped(
+                    &self.scene_model(),
+                    f,
+                    block,
+                    group.positions.as_deref(),
+                );
+                let view: Owned = msg_send![class!(UIView), new];
+                // Use content coordinates for artwork visibility and hit testing.
+                let _: () = msg_send![&*view,setFrame:rect(frame)];
+                let _: () = msg_send![&*view,setBounds:rect(frame)];
+                let _: () = msg_send![parent,addSubview:&*view];
+                let buttons = self.buttons.len();
+                let art = self.art.len();
+                let symbols = self.controls.symbols.len();
+                self.paint(Retained::as_ptr(&view) as Obj, nodes, true);
+                // Row badges and ellipses do not participate in transport pulses.
+                self.controls.symbols.truncate(symbols);
+                window.mounted.push(Block {
+                    section,
+                    first,
+                    view,
+                    actions: self.buttons.split_off(buttons),
+                    artwork: art..self.art.len(),
+                });
             }
-            let frame = window.layout.block_frame(f, &block);
-            let first = block.start;
-            let nodes = window.layout.paint(&self.scene_model(), f, block);
-            let view: Owned = msg_send![class!(UIView), new];
-            // Use content coordinates for artwork visibility and hit testing.
-            let _: () = msg_send![&*view,setFrame:rect(frame)];
-            let _: () = msg_send![&*view,setBounds:rect(frame)];
-            let _: () = msg_send![parent,addSubview:&*view];
-            let buttons = self.buttons.len();
-            let art = self.art.len();
-            let symbols = self.controls.symbols.len();
-            self.paint(Retained::as_ptr(&view) as Obj, nodes, true);
-            // Row badges and ellipses do not participate in transport pulses.
-            self.controls.symbols.truncate(symbols);
-            window.mounted.push(Block {
-                first,
-                view,
-                actions: self.buttons.split_off(buttons),
-                artwork: art..self.art.len(),
-            });
         }
-        window.indices = indices;
-        self.controls.rows = Some(window);
+        self.controls.rows = window;
         true
     }
 }
