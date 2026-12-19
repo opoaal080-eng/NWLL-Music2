@@ -526,7 +526,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    "Nightwell Music 1.1.26 (59)"
+                    "Nightwell Music 1.1.27 (60)"
                 } else {
                     &s
                 },

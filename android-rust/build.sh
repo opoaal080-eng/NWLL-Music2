@@ -28,12 +28,14 @@ build_abi arm64-v8a aarch64-linux-android
 build_abi x86_64 x86_64-linux-android
 if [[ "${1:-}" == libs ]]; then exit; fi
 tools="$ANDROID_HOME/build-tools/36.0.0"
-mkdir -p target/res/drawable-nodpi target/bridge target/dex
+mkdir -p target/res/drawable-nodpi target/dex
 cp -R res/. target/res/
 sdk="$ANDROID_HOME/platforms/android-36/android.jar"
-java com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$sdk" -d target/bridge bridge/Host.java
-java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$sdk" \
-    --output target/dex target/bridge/fun/nightwell/music/Host*.class
+# Only feed this generator's five outputs to D8, including on incremental builds.
+rustc --edition 2021 tools/host.rs -o target/generate-host
+target/generate-host target/host-input
+"$tools/d8" --min-api 26 --lib "$sdk" --output target/dex \
+    target/host-input/Host{,'$Controls','$Playback','$Now','$Quick'}.class
 rustc --edition 2021 tools/icons.rs -o target/generate-icons
 target/generate-icons target/res/drawable
 cp ../ios-rust/Branding.xcassets/NightwellRustIcon.appiconset/Icon.png target/res/drawable-nodpi/icon.png
@@ -54,7 +56,16 @@ from pathlib import Path
 with ZipFile('target/Nightwell.apk') as z:
     for icon in Path('target/res/drawable').glob('nw_*.xml'):
         assert z.getinfo('res/drawable/'+icon.name).file_size > 0
-    assert b'Host$Playback' in z.read('classes.dex')
+    dex = z.read('classes.dex')
+    assert dex == Path('target/dex/classes.dex').read_bytes()
+    assert not any(name.endswith(('.class', '.java', '.kt')) for name in z.namelist())
+    for suffix in ('', '$Controls', '$Playback', '$Now', '$Quick'):
+        assert f'Lfun/nightwell/music/Host{suffix};'.encode() in dex
+    assert b'Host.java' not in dex
     for abi in ('arm64-v8a', 'x86_64'):
-        assert b'ANativeActivity_onCreate' in z.read('lib/'+abi+'/libnightwell_android.so')
+        lib = z.read('lib/'+abi+'/libnightwell_android.so')
+        assert b'ANativeActivity_onCreate' in lib
+        for hook in ('command', 'promote', 'update', 'navigate', 'result'):
+            assert hook.encode() in dex
+            assert ('Java_fun_nightwell_music_Host_'+hook).encode() in lib
 PY

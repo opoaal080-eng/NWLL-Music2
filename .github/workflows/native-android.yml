@@ -23,6 +23,7 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
           rustup target add aarch64-linux-android x86_64-linux-android
           cd android-rust
+          test -z "$(find . -name target -prune -o -type f \( -name '*.java' -o -name '*.kt' -o -name '*.class' -o -name '*.dex' \) -print)"
           cargo test --locked
           bash build.sh
       - uses: actions/upload-artifact@v4
@@ -49,6 +50,9 @@ jobs:
           adb shell am start -W -n "$app/.Host"
           sleep 4
           adb exec-out screencap -p > screens/login.png
+          adb shell dumpsys appwidget > widgets.txt
+          grep -F 'Host$Now' widgets.txt
+          grep -F 'Host$Quick' widgets.txt
           adb shell am force-stop "$app"
           adb shell am start -W -n "$app/.Host" --ez preview true
           sleep 3
