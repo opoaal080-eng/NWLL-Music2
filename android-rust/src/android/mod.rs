@@ -45,6 +45,7 @@ struct Native {
     media: media::Media,
     picker: Option<files::Pending>,
     reverb: Option<GlobalRef>,
+    room_depth: f64,
 
     activity: GlobalRef,
     surface: Option<GlobalRef>,
@@ -353,6 +354,12 @@ impl Native {
                 self.toast(e, "Действие недоступно на этом устройстве")?;
             }
         }
+        if self.player.is_some() {
+            let depth = self.app.acoustic_depth();
+            if depth != self.room_depth {
+                self.apply_acoustic(e, depth)?;
+            }
+        }
         if self.app.sleep != 0 && self.app.sleep <= now() {
             self.app.sleep = 0;
             if self.app.playing {
@@ -531,6 +538,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         media: Default::default(),
         picker: None,
         reverb: None,
+        room_depth: 0.,
         activity,
         fd,
         rx,

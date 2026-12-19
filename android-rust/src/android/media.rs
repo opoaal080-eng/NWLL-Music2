@@ -462,6 +462,16 @@ impl Media {
         let note = e
             .call_method(&b, "build", "()Landroid/app/Notification;", &[])?
             .l()?;
+        if self.foreground {
+            // Updating a playing service from the lock screen needs no new start.
+            e.call_method(
+                &manager,
+                "notify",
+                "(ILandroid/app/Notification;)V",
+                &[I(NOTIFICATION), O(&note)],
+            )?;
+            return Ok(());
+        }
         let i = intent(e, true, "notify")?;
         let arg = e.new_string("media")?;
         e.call_method(

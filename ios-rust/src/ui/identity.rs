@@ -330,10 +330,12 @@ impl Draw<'_> {
         }
         self.y += 8.;
         if selected != 0 {
-            self.primary(
-                &format!("Поделиться · {}", selected.count_ones()),
-                ExportCards,
-            )
+            let verb = if cfg!(target_os = "android") {
+                "Сохранить PNG"
+            } else {
+                "Поделиться"
+            };
+            self.primary(&format!("{verb} · {}", selected.count_ones()), ExportCards)
         }
     }
 }

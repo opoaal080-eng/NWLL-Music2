@@ -101,6 +101,21 @@ impl App {
             self.send(Job::Support(serial, task), body)
         }
     }
+    // Only the current track's editor overrides the saved mix during preview.
+    pub fn acoustic_depth(&self) -> f64 {
+        let Some(id) = self.db.queue.current() else {
+            return 0.;
+        };
+        let profile = match &self.page {
+            Sound(editing) if editing == id => self.db.session.editor.profile,
+            _ => self.db.sound.get(id).copied().unwrap_or_default(),
+        };
+        if profile.enabled {
+            profile.safe().acoustic_mix.unwrap_or_default()
+        } else {
+            0.
+        }
+    }
     fn clear_clip(&mut self) {
         self.clip = None;
         self.db.session.clip_label = None;
@@ -692,7 +707,7 @@ impl App {
             SelectCards(n) => self.db.session.identity.selected = n,
             SoundPreset(n) => self.db.session.editor.profile.preset(n),
             SoundEnabled => self.db.session.editor.profile.enabled ^= true,
-            Neutral => self.db.session.editor.profile = Default::default(),
+            Neutral => self.db.session.editor.profile.bands = [0.; 5],
             ResetSound | SaveSound => {
                 if let Sound(id) = &self.page {
                     if matches!(action, ResetSound) {

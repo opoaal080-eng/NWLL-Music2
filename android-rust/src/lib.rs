@@ -455,4 +455,36 @@ mod tests {
         assert_eq!(a.db.session.services.room, code);
         assert!(a.db.session.services.room_busy);
     }
+
+    #[test]
+    fn acoustic_preview_restores_on_back_and_saves_per_track() {
+        let mut a = app();
+        let id = a.db.queue.current().unwrap().to_string();
+        a.act(Go(Page::Sound(id.clone())));
+        a.act(SoundEnabled);
+        a.act(Acoustic(true));
+        a.act(Neutral);
+        let ids = a.ids();
+        let scene = ui::scene(&a.model(&ids), 1080. / 2.625, 2400. / 2.625, 35., 32.);
+        assert!(scene.content.iter().any(|(_, item)| matches!(
+            item,
+            ui::Item::Parameter(music::personal::Parameter::Depth)
+        )));
+        assert_eq!(a.acoustic_depth(), 45.);
+        a.act(Back);
+        assert_eq!(a.acoustic_depth(), 0.);
+        a.act(Go(Page::Sound(id.clone())));
+        a.act(SoundEnabled);
+        a.act(Acoustic(true));
+        a.db.session
+            .editor
+            .change(music::personal::Parameter::Depth, 60.);
+        assert_eq!(a.acoustic_depth(), 60.);
+        a.act(SaveSound);
+        assert_eq!(a.acoustic_depth(), 60.);
+        a.act(Next);
+        assert_eq!(a.acoustic_depth(), 0.);
+        a.act(Go(Page::Sound(id)));
+        assert_eq!(a.acoustic_depth(), 0.);
+    }
 }

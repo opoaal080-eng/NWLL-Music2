@@ -163,6 +163,7 @@ impl Native {
         Ok(())
     }
     pub(super) fn stop(&mut self, e: &mut JNIEnv) {
+        self.room_depth = 0.;
         for obj in [self.reverb.take(), self.eq.take(), self.player.take()]
             .into_iter()
             .flatten()
@@ -190,25 +191,9 @@ impl Native {
         self.app.pending.push(Effect::Sound);
         Ok(())
     }
-    fn sound(&mut self, e: &mut JNIEnv) -> Result<()> {
+    pub(super) fn apply_acoustic(&mut self, e: &mut JNIEnv, amount: f64) -> Result<()> {
         let Some(p) = &self.player else { return Ok(()) };
-        let profile = self
-            .app
-            .db
-            .queue
-            .current()
-            .and_then(|id| self.app.db.sound.get(id))
-            .copied()
-            .unwrap_or_default();
-        let sound = music::preferences::combined(profile, &self.app.db.settings);
-        let bands = sound.bands;
-        e.call_method(
-            p,
-            "setVolume",
-            "(FF)V",
-            &[F(sound.volume as f32), F(sound.volume as f32)],
-        )?;
-        let amount = sound.acoustic_mix.unwrap_or_default();
+        self.room_depth = amount;
         let configured = (|| -> Result<()> {
             if amount > 0. && self.reverb.is_none() {
                 let fx =
@@ -240,6 +225,26 @@ impl Native {
             clear(e);
             self.toast(e, "На устройстве недоступен эффект Acoustic")?;
         }
+        Ok(())
+    }
+    fn sound(&mut self, e: &mut JNIEnv) -> Result<()> {
+        let Some(p) = &self.player else { return Ok(()) };
+        let profile = self
+            .app
+            .db
+            .queue
+            .current()
+            .and_then(|id| self.app.db.sound.get(id))
+            .copied()
+            .unwrap_or_default();
+        let sound = music::preferences::combined(profile, &self.app.db.settings);
+        let bands = sound.bands;
+        e.call_method(
+            p,
+            "setVolume",
+            "(FF)V",
+            &[F(sound.volume as f32), F(sound.volume as f32)],
+        )?;
         if let Some(id) = self.app.db.queue.current() {
             let s = self
                 .app
@@ -387,7 +392,8 @@ impl Native {
                 if let Some(p) = &self.player {
                     e.call_method(p, "start", "()V", &[])?;
                     self.app.playing = true;
-                    self.app.live.play()
+                    self.app.live.play();
+                    self.app.pending.push(Effect::Sound)
                 } else {
                     self.app.start()
                 }

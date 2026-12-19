@@ -63,20 +63,27 @@ jobs:
           adb exec-out screencap -p > screens/player.png
           adb shell input tap 540 2048
           sleep 2
-          adb shell dumpsys media_session | grep -i nightwell || true
-          adb shell dumpsys activity services "$app" | grep -E 'Host|isForeground' || true
+          adb shell dumpsys media_session | grep -i nightwell
+          adb shell dumpsys activity services "$app" | grep 'isForeground=true'
           adb shell input keyevent KEYCODE_HOME
           sleep 1
-          adb shell cmd media_session dispatch pause
-          sleep 1
-          adb shell cmd media_session dispatch play
-          sleep 1
-          adb shell cmd media_session dispatch next
-          sleep 1
+          # Preview has no audio focus. Target this session explicitly.
+          { echo pause; sleep 1; echo play; sleep 1; echo next; sleep 1; echo q; } |
+            adb shell "cmd media_session monitor 'Nightwell Music'"
+          adb shell dumpsys media_session > session.txt
+          grep -i nightwell session.txt
           adb shell am start -W -n "$app/.Host" -a nw.panel
           sleep 1
           adb exec-out screencap -p > screens/controls.png
+          adb shell input tap 860 2235
+          sleep 1
+          adb shell input tap 540 491
+          sleep 1
+          adb shell input tap 789 1423
+          sleep 1
+          adb exec-out screencap -p > screens/acoustic.png
           adb shell pidof "$app"
+          grep 'description=Далеко, Nightwell' session.txt
           adb logcat -d -t 300 | grep -E 'AndroidRuntime|nightwell|JNI DETECTED|Rust' || true
           SH
       - uses: reactivecircus/android-emulator-runner@v2
