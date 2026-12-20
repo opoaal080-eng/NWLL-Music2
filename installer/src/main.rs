@@ -2,7 +2,7 @@
 mod package;
 mod engine;
 use eframe::egui::{self,Color32,CornerRadius,RichText,Stroke,Vec2};
-use engine::Event;
+use engine::{Event,AnisetteChoice};
 use isideload::auth::apple_account::{TwoFactorCallbackParams,TwoFactorCallbackResponse};
 use package::Source;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,Sender},time::Duration};
@@ -25,7 +25,7 @@ enum Prompt {
     Team(Vec<(String,String)>,Sender<Option<String>>),
 }
 struct Installer {
-    source:Source,email:String,password:String,consent:bool,
+    source:Source,email:String,password:String,consent:bool,choice:AnisetteChoice,reset_anisette:bool,
     rx:Option<Receiver<Event>>,prompt:Option<Prompt>,code:String,status:String,progress:f32,
     result:Option<Result<String,String>>,ready:bool,busy:bool,
 }
@@ -47,7 +47,7 @@ impl Installer {
         cc.egui_ctx.set_style(style);
         let source=std::env::current_exe().ok().and_then(|p|p.parent().map(|p|p.join("Nightwell-Music.ipa")))
             .filter(|p|p.is_file()).map(Source::Local).unwrap_or(Source::Online);
-        Self{source,email:String::new(),password:String::new(),consent:false,rx:None,prompt:None,code:String::new(),
+        Self{source,email:String::new(),password:String::new(),consent:false,choice:AnisetteChoice::Iloader,reset_anisette:false,rx:None,prompt:None,code:String::new(),
             status:"Готов к установке".into(),progress:0.0,result:None,ready,busy:false}
     }
     fn receive(&mut self){
@@ -67,7 +67,7 @@ impl Installer {
         let (tx,rx)=mpsc::channel();
         self.rx=Some(rx);self.busy=true;self.result=None;self.progress=0.01;
         self.status="Подготавливаем установку".into();
-        engine::start(self.source.clone(),self.email.trim().into(),Zeroizing::new(std::mem::take(&mut self.password)),tx);
+        engine::start(self.source.clone(),self.email.trim().into(),Zeroizing::new(std::mem::take(&mut self.password)),self.choice,std::mem::take(&mut self.reset_anisette),tx);
     }
     fn button(ui:&mut egui::Ui,text:&str,enabled:bool)->bool{
         ui.add_enabled(enabled,egui::Button::new(RichText::new(text).size(16.0).strong().color(Color32::from_rgb(22,20,27)))
@@ -151,6 +151,7 @@ impl eframe::App for Installer {
                         Err(message)=>{
                             ui.colored_label(Color32::from_rgb(250,158,145),RichText::new("Установка не завершена").size(19.0).strong());
                             ui.label(message);
+                            if ui.button("Скопировать диагностику").clicked(){ui.ctx().copy_text(message.clone());}
                         }
                     }
                     if Self::button(ui,"Повторить / обновить подпись",true){self.result=None;}
@@ -170,7 +171,14 @@ impl eframe::App for Installer {
                     ui.label(RichText::new("Apple Account для личной подписи").size(16.0).strong());
                     ui.add_sized([ui.available_width(),34.0],egui::TextEdit::singleline(&mut self.email).hint_text("Email Apple Account"));
                     ui.add_sized([ui.available_width(),34.0],egui::TextEdit::singleline(&mut self.password).hint_text("Пароль").password(true));
-                    ui.small("Вход выполняется локально через Apple. Nightwell не получает пароль или код. Сертификаты хранятся в системном хранилище; используется внешний Anisette-сервис ani.iloader.app.");
+                    ui.small("Вход выполняется локально через Apple. Nightwell не получает пароль или код. Сертификаты хранятся в системном хранилище. Anisette получает служебные данные.");
+                    egui::ComboBox::from_id_salt("anisette-choice").selected_text(self.choice.label()).width(ui.available_width())
+                        .show_ui(ui,|ui|{
+                            for c in AnisetteChoice::all(){ui.selectable_value(&mut self.choice,c,c.label());}
+                        });
+                    ui.small(self.choice.url());
+                    ui.checkbox(&mut self.reset_anisette,"Сбросить кэш Anisette перед входом");
+                    ui.small("Сброс касается только выбранного сервера Anisette, не удаляет сертификаты и приложения.");
                     ui.checkbox(&mut self.consent,"Понимаю, что подпись бесплатного аккаунта действует до 7 дней.");
                     if !self.ready{ui.colored_label(Color32::LIGHT_RED,"Не удалось инициализировать ядро подписи.");}
                     let enabled=self.ready && self.consent && !self.email.trim().is_empty() && !self.password.is_empty();
@@ -179,7 +187,7 @@ impl eframe::App for Installer {
                 }
                 ui.add_space(10.0);
                 ui.separator();
-                ui.small("Nightwell Studio · v0.1.0 · USB-установка");
+                ui.small("Nightwell Studio · v0.1.1 · USB-установка");
                 ui.add_space(8.0);
             });
         });

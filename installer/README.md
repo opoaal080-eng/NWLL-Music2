@@ -1,4 +1,4 @@
-# Nightwell Installer · 0.1.0
+# Nightwell Installer · 0.1.1
 
 Экспериментальный нативный установщик **основной Nightwell Music** для Windows и macOS. Никакого AltStore, сервера хранения Apple Account или загрузки пароля на сервис Nightwell. Подпись и USB-установка выполняются локально на базе MIT-библиотеки isideload 0.6.4.
 
@@ -34,3 +34,7 @@ python tools/make_manifest.py Nightwell-Music.ipa --url https://music.nightwell.
 - isideload (MIT): https://github.com/nab138/isideload — API подписи, Apple Account, 2FA, сертификаты и установка.
 - idevice: https://github.com/jkcoxson/idevice — USB.
 - Apple: https://developer.apple.com/help/account/basics/about-your-developer-account/
+
+
+## Если не удаётся войти в Apple Account (0.1.1)
+Проверьте вход на account.apple.com и двухфакторное подтверждение. В установщике теперь можно выбрать iLoader, SideStore или Jkcoxson; каждый провайдер хранит отдельный локальный кэш. Для ошибки AUTH-22410 отметьте «Сбросить кэш Anisette» и повторите вход один раз. Если проблема остаётся, смените провайдер. Не повторяйте пароль много раз при ошибках доступа/ограничении Apple. Кнопка копирования передаёт только классифицированную диагностику (не пароль, email, код 2FA, токены или сырой ответ Apple). Повторные запросы при HTTP 429 отключены.
