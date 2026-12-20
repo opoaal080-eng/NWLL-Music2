@@ -61,6 +61,7 @@ pub struct Updates {
     pub state: GlobalRef,
     pub local: bool,
     pub next_route: usize,
+    pub route: &'static str,
 }
 pub struct Prepared {
     pub player: GlobalRef,
@@ -113,7 +114,32 @@ pub(super) fn release(e: &mut JNIEnv, player: GlobalRef) {
     clear(e);
 }
 
+// A network decoder may wait for a socket during release(). Silence it on
+// the looper, then dispose it on a separate thread from new audio requests.
+pub(super) fn release_queue(vm: Arc<JavaVM>) -> mpsc::Sender<GlobalRef> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok(mut e) = vm.attach_current_thread() else {
+            return;
+        };
+        for player in rx {
+            let _ = e.with_local_frame(8, |e| -> Result<()> {
+                release(e, player);
+                Ok(())
+            });
+        }
+    });
+    tx
+}
 impl Native {
+    pub(super) fn retire(&self, e: &mut JNIEnv, player: GlobalRef) {
+        if volume(e, &player, 0.).is_err() {
+            clear(e);
+            release(e, player);
+        } else if let Err(failed) = self.retired.send(player) {
+            release(e, failed.0);
+        }
+    }
     fn route(&self, id: &str) -> music::stream::Route {
         let db = &self.app.db;
         music::stream::Route::first(
@@ -186,14 +212,14 @@ impl Native {
                 }
             }
             if let Some(audio) = next.ready {
-                release(e, audio.player);
+                self.retire(e, audio.player);
             }
         }
     }
 
     pub(super) fn finish_tail(&mut self, e: &mut JNIEnv) {
         if let Some(old) = self.mix.tail.take() {
-            release(e, old.player);
+            self.retire(e, old.player);
             for effect in old.effects.into_iter().flatten() {
                 release(e, effect);
             }
@@ -219,10 +245,10 @@ impl Native {
         self.mix.updates = None;
         self.mix.buffered = 0.;
         self.mix.waiting = false;
-        for obj in [self.player.take(), self.reverb.take(), self.eq.take()]
-            .into_iter()
-            .flatten()
-        {
+        if let Some(player) = self.player.take() {
+            self.retire(e, player);
+        }
+        for obj in [self.reverb.take(), self.eq.take()].into_iter().flatten() {
             release(e, obj);
         }
     }
@@ -299,8 +325,9 @@ impl Native {
         e: &mut JNIEnv,
         ticket: Ticket,
         audio: Option<Prepared>,
-        status: i32,
+        failure: streaming::Failure,
     ) -> Result<()> {
+        let status = failure.status;
         match ticket {
             Ticket::Current(g) if g == self.app.gen && self.app.loading => {
                 if audio.is_none() && self.app.renew_stream(status) {
@@ -314,13 +341,19 @@ impl Native {
                     self.stop(e);
                     self.app.playing = false;
                     self.app.live.changed();
+                    self.app.db.session.last_stream_failure = Some(failure.summary());
                     self.app.notice = match status {
+                        409 => "Проверь доступ устройства в профиле".into(),
+                        202 => "Аудио ещё готовится. Повтори через несколько секунд".into(),
+                        -1 => "Android не смог декодировать аудио".into(),
+                        0 => "Не удалось связаться с сервером аудио".into(),
                         401 => "Сессия истекла. Войди снова".into(),
                         403 => "Сервер ограничил доступ к треку".into(),
                         404 | 410 => "Трек недоступен у источника".into(),
                         429 => "Слишком много запросов. Попробуй позже".into(),
                         500..=599 => format!("Сервис музыки временно недоступен ({status})"),
-                        _ => "Не удалось открыть аудиопоток".into(),
+                        200 | 206 => "Получен неполный или неверный аудиофайл".into(),
+                        _ => format!("Ошибка аудиопотока ({status})"),
                     };
                     self.toast(e, &self.app.notice)?;
                 }
@@ -330,7 +363,7 @@ impl Native {
             }
             _ => {
                 if let Some(old) = audio {
-                    release(e, old.player);
+                    self.retire(e, old.player);
                 }
             }
         }
@@ -338,6 +371,7 @@ impl Native {
     }
 
     fn activate(&mut self, e: &mut JNIEnv, audio: Prepared) -> Result<()> {
+        self.app.db.session.transport = Some(audio.updates.route.into());
         self.mix.updates = Some(audio.updates);
         self.player = Some(audio.player);
         self.mix.gain = if self.mix.tail.as_ref().is_some_and(|t| t.duration > 0.) {
@@ -402,7 +436,8 @@ impl Native {
             transition::buffer_fraction(e.get_field(&u.state, "percent", "I")?.i()?)
         };
         let waiting = !u.local && e.get_field(&u.state, "waiting", "I")?.i()? != 0;
-        self.dirty |= self.mix.buffered != fraction || self.mix.waiting != waiting;
+        // Buffer percentage belongs to the live timeline, not the static scene.
+        self.dirty |= self.mix.waiting != waiting;
         self.mix.buffered = fraction;
         self.mix.waiting = waiting;
         Ok(())
@@ -516,7 +551,7 @@ impl Native {
                         self.app.begin_track(true, true);
                         return self.activate(e, audio);
                     }
-                    release(e, audio.player);
+                    self.retire(e, audio.player);
                 }
             }
         }

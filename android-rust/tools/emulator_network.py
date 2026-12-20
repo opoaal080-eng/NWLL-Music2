@@ -2,6 +2,9 @@
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,8 +20,24 @@ AUDIO = tone(440, 24)
 IDENTITY = {"user": {"id": ACCOUNT}, "csrf": "fixture-csrf"}
 
 
+def exported_audio():
+    # Exercise the actual M4A container when the runner has FFmpeg.
+    if not shutil.which("ffmpeg"):
+        return AUDIO, "audio/wav"
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "track.m4a"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-c:a", "aac",
+                        "-movflags", "+faststart", str(path)], input=AUDIO, check=True, timeout=30)
+        return path.read_bytes(), "audio/mp4"
+
+
+EXPORT, EXPORT_TYPE = exported_audio()
+
+
 class Fixture(BaseHTTPRequestHandler):
     guest = 0
+    recovery = []
+    exports = 0
     device = None
     registrations = 0
     streams = []
@@ -58,6 +77,32 @@ class Fixture(BaseHTTPRequestHandler):
             return
         if path == "/api/me":
             return self.send(200, IDENTITY)
+        if path.endswith("/gateway") or path.endswith("/single"):
+            if not self.check(self.headers.get("X-NW-Device-Token") == f"test-token-{Fixture.registrations}",
+                              "missing device credentials on fallback"):
+                return
+            if path == "/api/stream/single":
+                # A non-seekable response must not be discarded and fetched again.
+                Fixture.recovery.append("single")
+                if Fixture.recovery.count("single") > 1:
+                    return self.send(502, {})
+                return self.send(200, AUDIO, **{"Content-Type": "audio/wav"})
+            if path == "/api/offline-export/gateway":
+                if not self.check(self.headers.get("Range") is None and "wait=true" in self.path,
+                                  "invalid full export request"):
+                    return
+                Fixture.exports += 1
+                if Fixture.exports == 1:
+                    return self.send(200, {"status": "preparing"})
+                return self.send(200, EXPORT, **{"Content-Type": EXPORT_TYPE})
+            if path in ("/api/stream/gateway", "/api/audio-quality/stream/gateway"):
+                if "format=hls" in self.path and not self.check("Range" not in self.headers, "Range on HLS"):
+                    return
+                Fixture.recovery.append(self.path)
+                return self.send(502, {})
+            if path.startswith("/api/covers/"):
+                return self.send(200, swatch((120, 60, 170)), **{"Content-Type": "image/png"})
+            return self.send(200, {"ok": True})
         if path == "/api/stream/" + TRACK:
             if not self.check(self.headers.get("X-NW-Device-ID") == Fixture.device and
                               self.headers.get("X-NW-Device-Token") == f"test-token-{Fixture.registrations}" and
@@ -132,7 +177,9 @@ def test_playback():
                                     "device": Fixture.device.removeprefix("android_")}).encode())
     folder = digest(ORIGIN + "|" + ACCOUNT)
     row = dict(id=TRACK, title="Network test", artist="Nightwell", duration=24)
-    put(folder + "/library.json", json.dumps({"tracks": {TRACK: row}, "queue": {"ids": [TRACK]}}).encode())
+    tracks = {TRACK: row, "gateway": dict(row, id="gateway", title="Gateway test"),
+              "single": dict(row, id="single", title="Single response")}
+    put(folder + "/library.json", json.dumps({"tracks": tracks, "queue": {"ids": list(tracks)}}).encode())
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
     wait_for(lambda: Fixture.registrations == 2, "Restored migrated session")
     time.sleep(1)
@@ -145,6 +192,25 @@ def test_playback():
     assert playing() and Fixture.registrations == 3 and Fixture.streams[:3] == ["expired","nas","file"] and not Fixture.errors, (Fixture.errors, Fixture.streams)
     print("Network playback after 401 revalidation and NAS failure verified", flush=True)
     shot("network-player")
+
+    for title in ("Gateway test", "Single response"):
+        shell("input", "tap", "727", "2048")
+        def switched():
+            state = shell("dumpsys", "media_session")
+            return (f"description={title}, Nightwell" in state and "state=PLAYING(3)" in state
+                    and re.search(r"buffered position=2[34]\d{3}", state))
+        wait_for(switched, title + " started")
+        time.sleep(2)
+        assert switched(), "Playback stopped after initial buffering"
+        shot("network-" + title.split()[0].lower())
+        assert not Fixture.errors, Fixture.errors
+        assert "listen-" not in shell("run-as", APP, "ls", "files/native/" + folder)
+        if title == "Gateway test":
+            assert Fixture.exports == 2 and any("quality=auto" in u for u in Fixture.recovery)
+            print("Playback after HTTP 502 on all streams verified", EXPORT_TYPE, flush=True)
+        else:
+            assert Fixture.recovery.count("single") == 1
+            print("Playback from a single response verified", flush=True)
 
 
 if __name__ == "__main__":

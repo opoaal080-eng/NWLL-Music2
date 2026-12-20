@@ -1,12 +1,13 @@
 // Blocking Android system APIs run only on attached worker threads.
 use super::*;
 use std::io::Write;
+use streaming::{Failure, Mode};
 pub enum Reply {
     Document(Page, Option<files::Document>),
     Attachment(Job, isize, Vec<u8>),
 
     Http(Job, isize, Value, String, Option<Vec<library::Track>>),
-    Audio(mix::Ticket, Option<mix::Prepared>, i32),
+    Audio(mix::Ticket, Option<mix::Prepared>, Failure),
     Art(
         String,
         u64,
@@ -133,8 +134,17 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                             Reply::Http(r.job, code, v, cookie, rows)
                         }
                         Work::Audio(gen, id, route, observer, stop, skip) => {
-                            let (audio, status) =
-                                prepare(e, &t.auth, &t.dir, &id, route, &observer, &stop, skip);
+                            let (audio, status) = prepare(
+                                e,
+                                &t.auth,
+                                &t.dir,
+                                &id,
+                                route,
+                                &observer,
+                                &stop,
+                                skip,
+                                matches!(gen, mix::Ticket::Current(_)),
+                            );
                             Reply::Audio(gen, audio, status)
                         }
                         Work::Art(id, url, track, size, ticket, _) => {
@@ -610,11 +620,21 @@ fn resolved<'a>(
     e: &mut JNIEnv<'a>,
     auth: &Session,
     mut url: String,
-    probe: bool,
+    mode: Mode,
     status: &mut i32,
 ) -> Result<(String, JObject<'a>)> {
     for _ in 0..5 {
-        let conn = open(e, auth, &url, if probe { 7500 } else { 14000 })?;
+        *status = 0;
+        let conn = open(
+            e,
+            auth,
+            &url,
+            match mode {
+                Mode::Export => 30000,
+                Mode::File => 14000,
+                _ => 7500,
+            },
+        )?;
         let result = (|| -> Result<Option<String>> {
             property(e, &conn, "Accept-Encoding", "identity")?;
             property(
@@ -623,7 +643,7 @@ fn resolved<'a>(
                 "User-Agent",
                 concat!("NightwellMusic/", env!("CARGO_PKG_VERSION"), " (Android)"),
             )?;
-            if probe {
+            if mode == Mode::Range {
                 property(e, &conn, "Range", "bytes=0-4095")?;
             }
             *status = e.call_method(&conn, "getResponseCode", "()I", &[])?.i()?;
@@ -633,10 +653,38 @@ fn resolved<'a>(
                     .map(Some)
                     .ok_or(jni::errors::Error::NullPtr("unexpected stream redirect"));
             }
+            // Signed CDN URLs can expire separately from the Nightwell login.
+            if !streaming::own(&url) && matches!(*status, 401 | 403) {
+                *status = 410;
+            }
             if !matches!(*status, 200 | 206) {
                 return Err(jni::errors::Error::NullPtr("stream status"));
             }
             let mime = response_header(e, &conn, "Content-Type")?.to_ascii_lowercase();
+            if mode == Mode::Export && mime.contains("json") {
+                // Older servers signal preparation in the body of HTTP 200.
+                let input = e
+                    .call_method(&conn, "getInputStream", "()Ljava/io/InputStream;", &[])?
+                    .l()?;
+                let data = e.new_byte_array(4096)?;
+                let mut bytes = Vec::new();
+                while bytes.len() < 4096 {
+                    let n = e.call_method(&input, "read", "([B)I", &[O(&data)])?.i()?;
+                    if n <= 0 {
+                        break;
+                    }
+                    let part = e.convert_byte_array(&data)?;
+                    bytes.extend_from_slice(&part[..n as usize]);
+                }
+                if let Ok(doc) = serde_json::from_slice::<Value>(&bytes) {
+                    if matches!(
+                        doc["status"].as_str(),
+                        Some("pending" | "queued" | "preparing" | "processing" | "loading")
+                    ) {
+                        *status = 202;
+                    }
+                }
+            }
             if mime.contains("json") || mime.contains("text/html") {
                 return Err(jni::errors::Error::NullPtr("no audio"));
             }
@@ -663,19 +711,27 @@ impl Drop for Temp {
 // length M4A. Let the decoder seek in a private file as a last resort.
 fn stage(
     e: &mut JNIEnv,
-    auth: &Session,
+    conn: JObject,
     dir: &std::path::Path,
-    url: String,
     stop: &std::sync::atomic::AtomicBool,
-    status: &mut i32,
+    status: i32,
 ) -> Result<Temp> {
-    let (_, conn) = resolved(e, auth, url, false, status)?;
     let result = (|| -> Result<Temp> {
         let len = e
             .call_method(&conn, "getContentLengthLong", "()J", &[])?
             .j()?;
         let limit = 128 * 1024 * 1024;
-        if len > limit || *status != 200 {
+        let len = if status == 206 {
+            let size = streaming::complete_range(&response_header(e, &conn, "Content-Range")?)
+                .ok_or(jni::errors::Error::NullPtr("partial audio"))?;
+            if len > 0 && len != size {
+                return Err(jni::errors::Error::NullPtr("mismatched range"));
+            }
+            size
+        } else {
+            len
+        };
+        if len > limit {
             return Err(jni::errors::Error::NullPtr("invalid stream length"));
         }
         let input = e
@@ -708,6 +764,16 @@ fn stage(
         {
             return Err(jni::errors::Error::NullPtr("short stream"));
         }
+        drop(f);
+        // Reject truncated MPEG-4 even if the transfer had no Content-Length.
+        let mut header = [0u8; 8];
+        use std::io::Read;
+        if let Ok(mut file) = fs::File::open(&tmp.0) {
+            if file.read_exact(&mut header).is_ok() && &header[4..] == b"ftyp" {
+                music::offline::inspect(&tmp.0, Some(total as u64))
+                    .map_err(|_| jni::errors::Error::NullPtr("incomplete m4a"))?;
+            }
+        }
         Ok(tmp)
     })();
     clear(e);
@@ -725,69 +791,87 @@ fn prepare(
     observer: &GlobalRef,
     stop: &std::sync::atomic::AtomicBool,
     skip: usize,
-) -> (Option<mix::Prepared>, i32) {
+    current: bool,
+) -> (Option<mix::Prepared>, Failure) {
+    use std::sync::atomic::Ordering;
     let path = library::audio(dir, id);
     let urls = streaming::candidates(id, first);
-    let mut status = 0;
-    let mut alternate = None;
+    let mut failure = Failure::default();
+    let mut offline = 0;
     let start = skip.max(usize::from(!path.is_file()));
-    for index in start..=urls.len() + 1 {
-        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+    for index in start..=urls.len() {
+        if stop.load(Ordering::Relaxed) || failure.terminal() {
             break;
         }
         let mut temp = None;
         let mut stream = None;
-        if index > urls.len() {
-            let Some(url) = alternate.take().or_else(|| urls.get(1).cloned()) else {
+        let mut label = "Локально";
+        if index > 0 {
+            let route = &urls[index - 1];
+            label = route.name;
+            // Do not request large temporary files for speculative preloads.
+            if !current && matches!(route.mode, Mode::File | Mode::Export) {
                 break;
-            };
-            match stage(e, auth, dir, url, stop, &mut status) {
-                Ok(t) => temp = Some(t),
-                Err(_) => {
-                    clear(e);
-                    break;
-                }
             }
-        } else if index > 0 {
-            let url = urls[index - 1].clone();
-            // MediaPlayer.prepare() retries a failing origin internally for
-            // tens of seconds. Check even the first route before handing it
-            // to Android, and resolve redirects without forwarding auth.
             let mut code = 0;
-            match resolved(e, auth, url.clone(), true, &mut code) {
-                Ok((resolved, conn)) => {
-                    let _ = e.call_method(conn, "disconnect", "()V", &[]);
-                    clear(e);
-                    if index <= 2 {
-                        alternate = Some(url);
-                    }
-                    stream = Some(resolved);
+            let mut retries = 0;
+            let source = loop {
+                let result = resolved(e, auth, route.url.clone(), route.mode, &mut code);
+                if result.is_ok() || route.mode != Mode::Export || code != 202 || retries >= 2 {
+                    break result;
                 }
-                Err(_) => {
-                    clear(e);
-                    if code != 0 {
-                        status = code;
+                clear(e);
+                retries += 1;
+                for _ in 0..15 {
+                    if stop.load(Ordering::Relaxed) {
+                        return (None, failure);
                     }
-                    if matches!(code, 401 | 429) {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            };
+            let Ok((address, conn)) = source else {
+                clear(e);
+                failure.record(label, code);
+                // Repeated connection failures to the same API host should
+                // not keep a skipped song occupying an audio worker for minutes.
+                if code == 0 {
+                    offline += 1;
+                    if offline >= 2 {
                         break;
                     }
-                    if matches!(code, 416 | 405) && index <= 2 {
-                        // This host refuses Range. Read a bounded file directly
-                        // instead of asking the decoder to issue the same request.
-                        match stage(e, auth, dir, url, stop, &mut status) {
-                            Ok(t) => temp = Some(t),
-                            Err(_) => {
-                                clear(e);
-                                continue;
-                            }
-                        }
-                    } else {
+                } else {
+                    offline = 0;
+                }
+                continue;
+            };
+            offline = 0;
+            let mime = response_header(e, &conn, "Content-Type")
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            clear(e);
+            // Reuse a complete response if the gateway ignored Range. Closing it
+            // and handing Android the URL causes a second, sometimes invalid GET.
+            let whole_file = route.mode == Mode::Range
+                && code == 200
+                && (mime.starts_with("audio/") || mime.contains("octet-stream"))
+                && !mime.contains("mpegurl")
+                && !address.contains(".m3u8");
+            if matches!(route.mode, Mode::File | Mode::Export) || (current && whole_file) {
+                match stage(e, conn, dir, stop, code) {
+                    Ok(t) => temp = Some(t),
+                    Err(_) => {
+                        clear(e);
+                        failure.record(label, code);
                         continue;
                     }
                 }
+            } else {
+                let _ = e.call_method(conn, "disconnect", "()V", &[]);
+                clear(e);
+                stream = Some(address);
             }
         }
-        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+        if stop.load(Ordering::Relaxed) {
             break;
         }
         let Ok(player) = e.new_object("android/media/MediaPlayer", "()V", &[]) else {
@@ -863,17 +947,22 @@ fn prepare(
                     state: e.new_global_ref(state)?,
                     local: stream.is_none(),
                     next_route: index + 1,
+                    route: label,
                 },
             })
         })();
         if let Ok(audio) = result {
             if !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                return (Some(audio), 0);
+                return (Some(audio), failure);
             }
         }
+        failure.record(label, -1);
         clear(e);
         let _ = e.call_method(player, "release", "()V", &[]);
         clear(e);
     }
-    (None, status)
+    if failure.attempts.is_empty() {
+        failure.record("Плеер", -1);
+    }
+    (None, failure)
 }

@@ -88,6 +88,7 @@ struct Native {
     artwork: mpsc::Sender<Task>,
     player: Option<GlobalRef>,
     mix: mix::Mixer,
+    retired: mpsc::Sender<GlobalRef>,
     animation_start: Instant,
     eq: Option<GlobalRef>,
     events: u64,
@@ -203,7 +204,8 @@ impl Native {
         };
         let (dx, dy) = (x - sx, y - sy);
         if kind == 3 {
-            self.dirty |= self.pager.take().is_some();
+            self.dirty = true;
+            self.pager = None;
             self.drag = None;
             return Ok(());
         }
@@ -237,7 +239,8 @@ impl Native {
             self.pager_frame = true;
             return Ok(());
         }
-        self.dirty = true;
+        // Tiny finger movements and drags against a boundary change no pixels.
+        self.dirty |= kind == 1;
         let hit = self
             .hits
             .iter()
@@ -254,6 +257,7 @@ impl Native {
                     return Ok(());
                 }
                 Target::Slider(s) => {
+                    self.dirty = true;
                     let (min, max) = s.range();
                     s.set(&mut self.app.db.settings, min + (max - min) * p as f32);
                     self.app.save = true;
@@ -263,6 +267,7 @@ impl Native {
                     return Ok(());
                 }
                 Target::Param(key) => {
+                    self.dirty = true;
                     let ed = &mut self.app.db.session.editor;
                     let (a, b, _) = ed.range(*key);
                     ed.change(*key, a + (b - a) * p);
@@ -275,11 +280,9 @@ impl Native {
             for (f, t) in &self.hits {
                 if inside(*f, sx, sy) {
                     if let Target::Shelf(k, max) = t {
-                        self.app
-                            .db
-                            .session
-                            .home_offsets
-                            .insert(*k, (base - dx).clamp(0., *max));
+                        let position = (base - dx).clamp(0., *max);
+                        let old = self.app.db.session.home_offsets.insert(*k, position);
+                        self.dirty |= old.unwrap_or_default() != position;
                         return Ok(());
                     }
                 }
@@ -295,7 +298,9 @@ impl Native {
         }
         if dy.abs() > 9. {
             let scroll = offset - dy;
-            self.app.scroll = scroll.clamp(0., self.max_scroll);
+            let next = scroll.clamp(0., self.max_scroll);
+            self.dirty |= next != self.app.scroll;
+            self.app.scroll = next;
             if kind == 1 {
                 if self.app.page == Page::Home {
                     use ui::HomeRelease::*;
@@ -423,7 +428,7 @@ impl Native {
         while let Ok((epoch, response)) = self.rx.try_recv() {
             if epoch != self.app.epoch {
                 if let Reply::Audio(_, Some(old), _) = response {
-                    mix::release(e, old.player);
+                    self.retire(e, old.player);
                 }
                 continue;
             }
@@ -442,6 +447,7 @@ impl Native {
                     &response,
                     Reply::Closed
                         | Reply::Http(Job::PublishPlayback(_), ..)
+                        | Reply::Art(..)
                         | Reply::Audio(mix::Ticket::Next(_), ..)
                 )
             {
@@ -518,8 +524,9 @@ impl Native {
                     }
                 }
                 Reply::Art(id, ticket, art, colors) => {
-                    self.art
-                        .finish(id, ticket, art, colors, self.app.db.queue.current());
+                    self.dirty |=
+                        self.art
+                            .finish(id, ticket, art, colors, self.app.db.queue.current());
                 }
                 Reply::Audio(ticket, audio, status) => {
                     self.audio_reply(e, ticket, audio, status)?
@@ -914,6 +921,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         artwork: io::pool(vm.clone(), tx.clone(), 2),
         player: None,
         mix: Default::default(),
+        retired: mix::release_queue(vm.clone()),
         animation_start: Instant::now(),
         eq: None,
         events: 0,

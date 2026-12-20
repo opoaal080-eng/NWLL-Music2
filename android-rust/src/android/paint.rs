@@ -42,6 +42,8 @@ pub(super) struct Layer {
 
 #[derive(Default)]
 pub(super) struct Labels {
+    // All list thumbnails of a given size share one rounded clip.
+    masks: HashMap<[u64; 3], (GlobalRef, GlobalRef)>,
     pub(super) words: Option<words::Words>,
     // Strings include artist and track names. Limit retained JNI references
     // and drop them on account switch.
@@ -349,35 +351,55 @@ impl Brush<'_, '_> {
     }
     fn image(&mut self, a: Frame, rad: f64, bitmap: &GlobalRef) -> Result<()> {
         let [x, y, w, h] = a;
-        let rect = self.e.new_object(
-            "android/graphics/RectF",
-            "(FFFF)V",
-            &[f(x), f(y), f(x + w), f(y + h)],
-        )?;
-        if rad > 0. {
-            let path = self.e.new_object("android/graphics/Path", "()V", &[])?;
-            let dir = self
-                .e
-                .get_static_field(
-                    "android/graphics/Path$Direction",
-                    "CW",
-                    "Landroid/graphics/Path$Direction;",
-                )?
-                .l()?;
-            self.e.call_method(
-                &path,
-                "addRoundRect",
-                "(Landroid/graphics/RectF;FFLandroid/graphics/Path$Direction;)V",
-                &[O(&rect), f(rad), f(rad), O(&dir)],
-            )?;
-            self.clip(a)?;
+        let rect = if rad > 0. {
+            let key = [w.to_bits(), h.to_bits(), rad.to_bits()];
+            if !self.labels.masks.contains_key(&key) {
+                if self.labels.masks.len() >= 24 {
+                    self.labels.masks.clear();
+                }
+                let rect = self.e.new_object(
+                    "android/graphics/RectF",
+                    "(FFFF)V",
+                    &[f(0.), f(0.), f(w), f(h)],
+                )?;
+                let path = self.e.new_object("android/graphics/Path", "()V", &[])?;
+                let dir = self
+                    .e
+                    .get_static_field(
+                        "android/graphics/Path$Direction",
+                        "CW",
+                        "Landroid/graphics/Path$Direction;",
+                    )?
+                    .l()?;
+                self.e.call_method(
+                    &path,
+                    "addRoundRect",
+                    "(Landroid/graphics/RectF;FFLandroid/graphics/Path$Direction;)V",
+                    &[O(&rect), f(rad), f(rad), O(&dir)],
+                )?;
+                self.labels.masks.insert(
+                    key,
+                    (self.e.new_global_ref(rect)?, self.e.new_global_ref(path)?),
+                );
+            }
+            let (rect, path) = &self.labels.masks[&key];
+            self.e.call_method(self.canvas, "save", "()I", &[])?;
+            self.e
+                .call_method(self.canvas, "translate", "(FF)V", &[f(x), f(y)])?;
             self.e.call_method(
                 self.canvas,
                 "clipPath",
                 "(Landroid/graphics/Path;)Z",
-                &[O(&path)],
+                &[O(path)],
             )?;
-        }
+            self.e.new_local_ref(rect)?
+        } else {
+            self.e.new_object(
+                "android/graphics/RectF",
+                "(FFFF)V",
+                &[f(x), f(y), f(x + w), f(y + h)],
+            )?
+        };
         self.tint(WHITE)?;
         self.e.call_method(self.canvas,"drawBitmap","(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V",&[O(bitmap.as_obj()),O(&JObject::null()),O(&rect),O(&self.p)])?;
         if rad > 0. {
@@ -493,6 +515,7 @@ impl Lighting {
 }
 #[derive(Default)]
 pub(super) struct Frost {
+    sampled: Option<Instant>,
     bitmap: Option<GlobalRef>,
     size: (i32, i32),
     pixels: Vec<i32>,
@@ -579,6 +602,7 @@ impl Frost {
         );
         e.set_int_array_region(data, 0, &self.pixels)?;
         e.call_method(bitmap, "setPixels", "([IIIIIII)V", &region)?;
+        self.sampled = Some(Instant::now());
         b.image([0., dock.middle, w, span], 0., bitmap)
     }
 }
@@ -888,7 +912,17 @@ impl Native {
             }
             let mut artwork = None;
             let mut overlays = vec![];
-            let recording = if player || dock.is_some() && (!home || cacheable) {
+            // The blurred strip changes slowly. During motion send most frames
+            // straight to the hardware canvas, avoiding a full Picture replay
+            // on the CPU. Always resample on release and on navigation.
+            let reuse_frost = moving
+                && !home
+                && self.frost.bitmap.is_some()
+                && self
+                    .frost
+                    .sampled
+                    .is_some_and(|t| t.elapsed().as_millis() < 80);
+            let recording = if player || dock.is_some() && (!home || cacheable) && !reuse_frost {
                 let e = &mut *b.e;
                 let picture = e.new_object("android/graphics/Picture", "()V", &[])?;
                 let plane = e
@@ -1183,6 +1217,10 @@ impl Native {
                     &[O(picture)],
                 )?;
                 self.frost.draw(&mut b, picture, dock, w, h, home)?;
+            } else if let Some(panel) = dock.filter(|_| reuse_frost) {
+                if let Some(bitmap) = self.frost.bitmap.as_ref() {
+                    b.image([0., panel.middle, w, h - panel.middle], 0., bitmap)?;
+                }
             }
             if let Some(dock) = dock {
                 // Underlapping rows must never steal a touch from the dock.
@@ -1377,7 +1415,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (72)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (73)")
                 } else {
                     &s
                 },

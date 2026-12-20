@@ -68,6 +68,25 @@ def sample_cpu(label):
         print("No process counters on this emulator", err, flush=True)
 
 
+def queue_frame_sample():
+    # NativeActivity posts to a SurfaceView, not the View hierarchy measured
+    # by gfxinfo. Use actual presentation timestamps when the emulator has them.
+    try:
+        layers = shell("dumpsys", "SurfaceFlinger", "--list").splitlines()
+        layer = next(s for s in layers if APP in s and "SurfaceView" in s and "BLAST" in s)
+        import shlex
+        stats = shell("dumpsys", "SurfaceFlinger", "--latency", shlex.quote(layer))
+        stamps = [int(row.split()[1]) for row in stats.splitlines()
+                  if len(row.split()) == 3 and row.split()[1].isdigit()]
+        times = [n for n in stamps if 0 < n < 2**63 - 1]
+        gaps = sorted((b - a) / 1e6 for a,b in zip(times, times[1:]) if b > a)
+        if len(gaps) >= 10:
+            print(f"Queue frame gaps ({len(gaps)}): median {gaps[len(gaps)//2]:.1f} ms, "
+                  f"p95 {gaps[int(len(gaps)*0.95)]:.1f} ms", flush=True)
+    except (StopIteration, ValueError, subprocess.SubprocessError):
+        print("No presentation timestamps available", flush=True)
+
+
 def shot(name):
     Path("screens", name + ".png").write_bytes(adb("exec-out", "screencap", "-p"))
 
@@ -245,8 +264,10 @@ if __name__ == "__main__":
     shell("input", "swipe", "500", "1360", "500", "540", "420")
     time.sleep(1)
     shot("long-queue")
+    shell("dumpsys", "SurfaceFlinger", "--latency-clear")
     for _ in range(4):
         shell("input", "swipe", "500", "1760", "500", "420", "400")
+    queue_frame_sample()
     time.sleep(1)
     shot("long-queue-scrolled")
     assert shell("pidof", APP), "App exited during queue scrolling"

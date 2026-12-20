@@ -246,17 +246,26 @@ impl<T> Artwork<T> {
         image: Option<T>,
         palette: Option<Palette>,
         current: Option<&str>,
-    ) {
+    ) -> bool {
         if !self.requests.get(&id).is_some_and(|r| r.serial == serial) {
-            return;
+            return false;
         }
-        let Pending { size, metadata, .. } = self.requests.remove(&id).unwrap();
+        // An offscreen response can populate the cache without rebuilding the
+        // visible screen. A full request queue still needs to drain.
+        let saturated = self.requests.len() >= 12;
+        let Pending {
+            size,
+            metadata,
+            visible,
+            ..
+        } = self.requests.remove(&id).unwrap();
+        let repaint = saturated || (image.is_some() && (visible || current == Some(&id)));
         let now = Instant::now();
         if image.is_none() {
             if let Some(old) = self.cache.get_mut(&id) {
                 old.failed = Some(now);
                 old.metadata = metadata;
-                return;
+                return repaint;
             }
         }
         let failed = image.is_none().then_some(now);
@@ -292,12 +301,27 @@ impl<T> Artwork<T> {
                 }
             }
         }
+        repaint
     }
 }
 
 #[cfg(test)]
 mod art_tests {
     use super::*;
+    #[test]
+    fn only_visible_art_invalidates_the_screen() {
+        let mut a = Artwork::<usize>::default();
+        let t = a.request("past", SMALL, true).unwrap();
+        let _worker = a.lease("past").upgrade().unwrap();
+        a.begin_frame();
+        a.end_frame(None);
+        assert!(!a.finish("past".into(), t, Some(1), None, None));
+        assert_eq!(a.get("past"), Some(&1));
+        let t = a.request("here", SMALL, true).unwrap();
+        assert!(a.finish("here".into(), t, Some(2), None, None));
+        let t = a.request("missing", SMALL, true).unwrap();
+        assert!(!a.finish("missing".into(), t, None, None, None));
+    }
     #[test]
     fn scrolling_cancels_only_queued_offscreen_images() {
         let mut a = Artwork::<usize>::default();
