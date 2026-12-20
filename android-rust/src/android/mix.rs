@@ -303,6 +303,10 @@ impl Native {
     ) -> Result<()> {
         match ticket {
             Ticket::Current(g) if g == self.app.gen && self.app.loading => {
+                if audio.is_none() && self.app.renew_stream(status) {
+                    self.stop(e);
+                    return Ok(());
+                }
                 self.app.loading = false;
                 if let Some(audio) = audio {
                     self.activate(e, audio)?;

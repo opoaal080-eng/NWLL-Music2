@@ -14,7 +14,13 @@ fn f(n: f64) -> jni::objects::JValue<'static, 'static> {
 pub(super) struct ScrollLayout {
     scene: ui::Scene,
     ids: Vec<String>,
-    windows: HashMap<usize, (std::ops::Range<usize>, ui::Nodes)>,
+    windows: HashMap<(usize, usize), RowBlock>,
+}
+
+struct RowBlock {
+    nodes: ui::Nodes,
+    // Art can arrive between any two display frames. Keep it out of the picture.
+    painted: Option<(GlobalRef, Vec<(Frame, Target)>)>,
 }
 
 // Only timer-only frames may replay a picture. Input, navigation, artwork,
@@ -22,8 +28,9 @@ pub(super) struct ScrollLayout {
 pub(super) struct Layer {
     picture: GlobalRef,
     size: (f64, f64),
-    dock: crate::dock::Dock,
-    home: bool,
+    dock: Option<crate::dock::Dock>,
+    page: Page,
+    inline: Option<(ui::PlayerArt, f64, f64)>,
     palette: music::palette::Palette,
     overlays: ui::Nodes,
     hit_count: usize,
@@ -653,6 +660,33 @@ impl Native {
         b.rect(a, r, 0x353544ff)?;
         b.icon(a, "brand", a[2] * 0.33, 0xffffff60)
     }
+    fn draw_overlays(&mut self, b: &mut Brush, layer: &Layer) -> Result<()> {
+        self.hits.truncate(layer.hit_count);
+        let mut opacity = 1.;
+        if let Some((art, offset_x, offset_y)) = layer.inline {
+            if let Some(id) = self.app.db.queue.current().map(str::to_owned) {
+                let show = self.app.db.lyrics.get(&id).is_some_and(|l| {
+                    l.inline_visible(self.app.db.queue.position, self.app.playing)
+                });
+                let progress = self.cover_motion.update(self.app.gen, show, Instant::now());
+                let mut frame = performance::cover_frame(art, progress);
+                frame[0] += offset_x;
+                frame[1] += offset_y;
+                self.cover(b, frame, &id, 24f64.min(frame[2] * 0.12))?;
+                // Only reveal text once the bottom edge has cleared the lyric slot.
+                opacity = ((progress - 0.80) * 5.).clamp(0., 1.);
+            }
+        }
+        for (area, node) in &layer.overlays {
+            if matches!(node, Item::InlineLyric(_)) {
+                b.opacity = opacity;
+            }
+            self.item(b, *area, node.clone())?;
+            b.opacity = 1.;
+        }
+        Ok(())
+    }
+
     pub(super) fn draw(&mut self, e: &mut JNIEnv, clock_only: bool) -> Result<()> {
         let surface = self.surface.as_ref().unwrap().clone();
         let canvas = if self.hardware {
@@ -726,7 +760,7 @@ impl Native {
             if let Some(layer) = self.layer.take().filter(|l| {
                 clock_only
                     && l.size == (w, h)
-                    && l.home == home
+                    && l.page == self.app.page
                     && l.generation == self.app.gen
                     && l.playing == self.app.playing
                     && self.menu.is_empty()
@@ -748,19 +782,12 @@ impl Native {
                     "(Landroid/graphics/Picture;)V",
                     &[O(&layer.picture)],
                 )?;
-                if !home {
+                if let Some(dock) = layer.dock.filter(|_| !home) {
                     if let Some(bitmap) = self.frost.bitmap.as_ref() {
-                        b.image(
-                            [0., layer.dock.middle, w, h - layer.dock.middle],
-                            0.,
-                            bitmap,
-                        )?;
+                        b.image([0., dock.middle, w, h - dock.middle], 0., bitmap)?;
                     }
                 }
-                self.hits.truncate(layer.hit_count);
-                for (area, node) in &layer.overlays {
-                    self.item(&mut b, *area, node.clone())?;
-                }
+                self.draw_overlays(&mut b, &layer)?;
                 self.icons = b.icons;
                 self.labels = b.labels;
                 self.layer = Some(layer);
@@ -814,8 +841,26 @@ impl Native {
                                 | Page::Track(_)
                         )
                 });
+            // The player has no dock. Keep transport buttons, labels and
+            // backdrop in one Picture while the clock and lyrics advance.
+            let player = self.app.page.is_player()
+                && self.menu.is_empty()
+                && self.edit.is_none()
+                && dock.is_none()
+                && scene.height <= scene.viewport[3] + 0.5;
+            let inline = if player {
+                scene.content.iter().find_map(|(_, item)| match item {
+                    Item::InlineLyric(art) => Some((*art, scene.viewport[0], scene.viewport[1])),
+                    _ => None,
+                })
+            } else {
+                None
+            };
+            if inline.is_none() {
+                self.cover_motion = Default::default();
+            }
             let mut overlays = vec![];
-            let recording = if dock.is_some() && (!home || cacheable) {
+            let recording = if player || dock.is_some() && (!home || cacheable) {
                 let e = &mut *b.e;
                 let picture = e.new_object("android/graphics/Picture", "()V", &[])?;
                 let plane = e
@@ -956,6 +1001,17 @@ impl Native {
                         self.shelf(&mut b, a, row)?;
                         continue;
                     }
+                    Item::Cover(_, _) if inline.is_some() => continue,
+                    Item::Timeline
+                    | Item::Time(_)
+                    | Item::InlineLyric(_)
+                    | Item::LyricLine(_)
+                    | Item::Spinner
+                        if player =>
+                    {
+                        overlays.push((a, item.clone()));
+                        continue;
+                    }
                     Item::LiveLine | Item::Spinner if home && recording.is_some() => {
                         overlays.push((a, item.clone()));
                         continue;
@@ -969,28 +1025,105 @@ impl Native {
                         continue;
                     }
                 };
-                let indices = rows.window(vy - a[1], visible);
-                let (window, nodes) = windows.entry(section).or_default();
-                if *window != indices {
-                    *nodes = rows.paint_mapped(
-                        &self.app.model(&ids),
-                        [0., 0., a[2], a[3]],
-                        indices.clone(),
-                        positions.map(Vec::as_slice),
-                    );
-                    *window = indices;
-                }
-                for (frame, i) in nodes.iter() {
-                    let mut cell = *frame;
-                    cell[0] += a[0];
-                    cell[1] += a[1];
-                    if cell[1] + cell[3] >= vy && cell[1] < vy + visible {
-                        // Fade list labels as they pass behind the capsule.
-                        if let Some(panel) = dock {
-                            b.opacity = crate::dock::opacity(panel, cell);
+                let indices = rows.window(top - a[1], visible);
+                windows.retain(|(s, first), _| *s != section || indices.contains(first));
+                for range in rows.blocks(indices) {
+                    let [left, y, width, height] = rows.block_frame(a, &range);
+                    if y + height < top || y >= top + visible {
+                        continue;
+                    }
+                    let block = windows.entry((section, range.start)).or_insert_with(|| {
+                        let mut nodes = rows.paint_mapped(
+                            &self.app.model(&ids),
+                            [0., 0., width, height],
+                            range,
+                            positions.map(Vec::as_slice),
+                        );
+                        for (f, _) in &mut nodes {
+                            f[1] -= y - a[1];
                         }
-                        self.item(&mut b, cell, i.clone())?;
-                        b.opacity = 1.;
+                        RowBlock {
+                            nodes,
+                            painted: None,
+                        }
+                    });
+                    // Retain three rows at a time during a drag. Rows entering
+                    // the dock still use per-element opacity and the live blur.
+                    let cache = reuse
+                        && rows.columns == 1
+                        && dock.is_none_or(|d| y + height <= d.middle - d.fade - 12.);
+                    if cache {
+                        if block.painted.is_none() {
+                            let picture = b.e.new_object("android/graphics/Picture", "()V", &[])?;
+                            let plane =
+                                b.e.call_method(
+                                    &picture,
+                                    "beginRecording",
+                                    "(II)Landroid/graphics/Canvas;",
+                                    &[I(width.ceil() as i32), I(height.ceil() as i32)],
+                                )?
+                                .l()?;
+                            let mut block_brush = Brush {
+                                p: b.e.new_local_ref(&b.p)?,
+                                resources: b.e.new_local_ref(&b.resources)?,
+                                e: &mut *b.e,
+                                canvas: &plane,
+                                opacity: 1.,
+                                labels: std::mem::take(&mut b.labels),
+                                icons: std::mem::take(&mut b.icons),
+                            };
+                            let first_hit = self.hits.len();
+                            for (frame, node) in &block.nodes {
+                                if !matches!(node, Item::Cover(..)) {
+                                    self.item(&mut block_brush, *frame, node.clone())?;
+                                }
+                            }
+                            b.icons = block_brush.icons;
+                            b.labels = block_brush.labels;
+                            b.e.call_method(&picture, "endRecording", "()V", &[])?;
+                            block.painted = Some((
+                                b.e.new_global_ref(picture)?,
+                                self.hits.split_off(first_hit),
+                            ));
+                        }
+                        if let Some((picture, hits)) = &block.painted {
+                            b.e.call_method(b.canvas, "save", "()I", &[])?;
+                            b.e.call_method(b.canvas, "translate", "(FF)V", &[f(left), f(y)])?;
+                            b.e.call_method(
+                                b.canvas,
+                                "drawPicture",
+                                "(Landroid/graphics/Picture;)V",
+                                &[O(picture)],
+                            )?;
+                            b.restore()?;
+                            for (frame, hit) in hits {
+                                let mut frame = *frame;
+                                frame[0] += left;
+                                frame[1] += y;
+                                if frame[1] < top {
+                                    frame[3] -= top - frame[1];
+                                    frame[1] = top;
+                                }
+                                if frame[3] > 0. {
+                                    self.hits.push((frame, hit.clone()));
+                                }
+                            }
+                        }
+                    }
+                    for (frame, node) in &block.nodes {
+                        if cache && !matches!(node, Item::Cover(..)) {
+                            continue;
+                        }
+                        let mut cell = *frame;
+                        cell[0] += left;
+                        cell[1] += y;
+                        if cell[1] + cell[3] >= top && cell[1] < top + visible {
+                            if let Some(panel) = dock {
+                                b.opacity = crate::dock::opacity(panel, cell);
+                            }
+                            self.item(&mut b, cell, node.clone())?;
+                            b.opacity = 1.;
+                        }
                     }
                 }
             }
@@ -1036,8 +1169,13 @@ impl Native {
                     self.item(&mut b, *a, item.clone())?
                 }
             }
-            if let (Some((picture, _)), Some(dock)) = (&recording, dock.filter(|_| cacheable)) {
-                if home {
+            if let Some((picture, _)) = recording.as_ref().filter(|_| cacheable || player) {
+                let hit_count = if home || player {
+                    self.hits.len()
+                } else {
+                    content_hits
+                };
+                if home || player {
                     b.e.call_method(picture, "endRecording", "()V", &[])?;
                     b.canvas = &canvas;
                     b.e.call_method(
@@ -1046,23 +1184,25 @@ impl Native {
                         "(Landroid/graphics/Picture;)V",
                         &[O(picture)],
                     )?;
-                    for (a, node) in &overlays {
-                        self.item(&mut b, *a, node.clone())?;
-                    }
                 } else {
                     overlays = scene.fixed.clone();
                 }
-                self.layer = Some(Layer {
+                let layer = Layer {
                     picture: b.e.new_global_ref(picture)?,
                     size: (w, h),
-                    home,
+                    page: self.app.page.clone(),
+                    inline,
                     dock,
                     palette,
                     overlays,
-                    hit_count: if home { self.hits.len() } else { content_hits },
+                    hit_count,
                     generation: self.app.gen,
                     playing: self.app.playing,
-                });
+                };
+                if home || player {
+                    self.draw_overlays(&mut b, &layer)?;
+                }
+                self.layer = Some(layer);
             }
             if reuse {
                 self.layout = Some(ScrollLayout {
@@ -1201,7 +1341,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (69)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (70)")
                 } else {
                     &s
                 },

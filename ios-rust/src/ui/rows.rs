@@ -98,7 +98,13 @@ impl Draw<'_> {
         }
     }
     pub(super) fn tracks(&mut self, first: usize, end: usize, cards: bool) {
-        if end.saturating_sub(first) <= 48 {
+        // Android can replay small blocks of recorded rows while scrolling.
+        let inline_limit = if cfg!(target_os = "android") && !cards {
+            9
+        } else {
+            48
+        };
+        if end.saturating_sub(first) <= inline_limit {
             if cards {
                 self.cards(first, end)
             } else {

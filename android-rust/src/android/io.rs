@@ -617,7 +617,12 @@ fn resolved<'a>(
         let conn = open(e, auth, &url, if probe { 7500 } else { 14000 })?;
         let result = (|| -> Result<Option<String>> {
             property(e, &conn, "Accept-Encoding", "identity")?;
-            property(e, &conn, "User-Agent", "NightwellMusic/1.1.36 (Android)")?;
+            property(
+                e,
+                &conn,
+                "User-Agent",
+                concat!("NightwellMusic/", env!("CARGO_PKG_VERSION"), " (Android)"),
+            )?;
             if probe {
                 property(e, &conn, "Range", "bytes=0-4095")?;
             }
@@ -820,7 +825,10 @@ fn prepare(
                     .filter(|(_, v)| own && !v.is_empty())
                     .chain([
                         ("android-allow-cross-domain-redirect", "0"),
-                        ("User-Agent", "NightwellMusic/1.1.36 (Android)"),
+                        (
+                            "User-Agent",
+                            concat!("NightwellMusic/", env!("CARGO_PKG_VERSION"), " (Android)"),
+                        ),
                         ("Accept-Encoding", "identity"),
                     ])
                 {

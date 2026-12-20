@@ -60,9 +60,12 @@ class Fixture(BaseHTTPRequestHandler):
             return self.send(200, IDENTITY)
         if path == "/api/stream/" + TRACK:
             if not self.check(self.headers.get("X-NW-Device-ID") == Fixture.device and
-                              self.headers.get("X-NW-Device-Token") == "test-token" and
+                              self.headers.get("X-NW-Device-Token") == f"test-token-{Fixture.registrations}" and
                               self.headers.get("X-NW-Device-Platform") == "android", "stream identity"):
                 return
+            if not Fixture.streams:
+                Fixture.streams.append("expired")
+                return self.send(401, {})
             if "nas=2" in self.path:
                 Fixture.streams.append("nas")
                 return self.send(503, {})
@@ -97,7 +100,7 @@ class Fixture(BaseHTTPRequestHandler):
                 return
             Fixture.device = device
             Fixture.registrations += 1
-            return self.send(200, {"ok": True, "device_token": "test-token"})
+            return self.send(200, {"ok": True, "device_token": f"test-token-{Fixture.registrations}"})
         self.send(200, {"ok": True})
 
 
@@ -139,8 +142,8 @@ def test_playback():
         return "description=Network test, Nightwell" in state and "state=PLAYING(3)" in state
     wait_for(playing, "Network playback started")
     time.sleep(3)
-    assert playing() and Fixture.streams[:2] == ["nas","file"] and not Fixture.errors, (Fixture.errors, Fixture.streams)
-    print("Network playback after NAS failure verified", flush=True)
+    assert playing() and Fixture.registrations == 3 and Fixture.streams[:3] == ["expired","nas","file"] and not Fixture.errors, (Fixture.errors, Fixture.streams)
+    print("Network playback after 401 revalidation and NAS failure verified", flush=True)
     shot("network-player")
 
 

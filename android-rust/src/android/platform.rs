@@ -71,38 +71,76 @@ impl Native {
         self.app.pending.push(Effect::Sound);
         Ok(())
     }
+    // Android vendors may provide only one of the two auxiliary reverb engines.
+    // Configure and attach before retaining the effect, so failed attempts do
+    // not leak an audio engine or prevent a second attempt.
+    fn attach_reverb(e: &mut JNIEnv, player: &GlobalRef, preset: bool) -> Result<GlobalRef> {
+        use jni::objects::JValueGen::Short;
+        let class = if preset {
+            "android/media/audiofx/PresetReverb"
+        } else {
+            "android/media/audiofx/EnvironmentalReverb"
+        };
+        let fx = e.new_object(class, "(II)V", &[I(0), I(0)])?;
+        let result = (|| -> Result<GlobalRef> {
+            if preset {
+                e.call_method(&fx, "setPreset", "(S)V", &[Short(5)])?;
+            } else {
+                // Millibels and milliseconds per EnvironmentalReverb.
+                for (method, level) in [
+                    ("setRoomLevel", -400),
+                    ("setRoomHFLevel", -700),
+                    ("setReverbLevel", -250),
+                    ("setDiffusion", 900),
+                    ("setDensity", 950),
+                ] {
+                    e.call_method(&fx, method, "(S)V", &[Short(level)])?;
+                }
+                e.call_method(&fx, "setDecayTime", "(I)V", &[I(1700)])?;
+            }
+            if e.call_method(&fx, "setEnabled", "(Z)I", &[Z(1)])?.i()? != 0 {
+                return Err(jni::errors::Error::NullPtr("reverb unavailable"));
+            }
+            let id = e.call_method(&fx, "getId", "()I", &[])?.i()?;
+            let active = e.new_global_ref(&fx)?;
+            e.call_method(player, "attachAuxEffect", "(I)V", &[I(id)])?;
+            Ok(active)
+        })();
+        if result.is_err() {
+            clear(e);
+            let _ = e.call_method(&fx, "release", "()V", &[]);
+            clear(e);
+        }
+        result
+    }
     pub(super) fn apply_acoustic(&mut self, e: &mut JNIEnv, amount: f64) -> Result<()> {
         let Some(p) = &self.player else { return Ok(()) };
+        let previous = self.room_depth;
         self.room_depth = amount;
-        let configured = (|| -> Result<()> {
-            if amount > 0. && self.reverb.is_none() {
-                let fx =
-                    e.new_object("android/media/audiofx/PresetReverb", "(II)V", &[I(0), I(0)])?;
-                e.call_method(
-                    &fx,
-                    "setPreset",
-                    "(S)V",
-                    &[jni::objects::JValueGen::Short(5)],
-                )?;
-                if e.call_method(&fx, "setEnabled", "(Z)I", &[Z(1)])?.i()? != 0 {
-                    return Err(jni::errors::Error::NullPtr("reverb unavailable"));
-                }
-                let id = e.call_method(&fx, "getId", "()I", &[])?.i()?;
-                e.call_method(p, "attachAuxEffect", "(I)V", &[I(id)])?;
-                self.reverb = Some(e.new_global_ref(fx)?);
+        if self.reverb.is_none() {
+            if amount <= 0. || previous > 0. {
+                return Ok(());
             }
-            if self.reverb.is_some() {
-                e.call_method(
-                    p,
-                    "setAuxEffectSendLevel",
-                    "(F)V",
-                    &[F(amount as f32 / 100.)],
-                )?;
-            }
-            Ok(())
-        })();
-        if configured.is_err() {
+            self.reverb = Self::attach_reverb(e, p, true)
+                .or_else(|_| {
+                    clear(e);
+                    Self::attach_reverb(e, p, false)
+                })
+                .ok();
+        }
+        if self.reverb.is_none()
+            || e.call_method(
+                p,
+                "setAuxEffectSendLevel",
+                "(F)V",
+                &[F(amount as f32 / 100.)],
+            )
+            .is_err()
+        {
             clear(e);
+            if let Some(fx) = self.reverb.take() {
+                mix::release(e, fx);
+            }
             self.toast(e, "На устройстве недоступен эффект Acoustic")?;
         }
         Ok(())

@@ -48,6 +48,7 @@ struct Native {
     media: media::Media,
     frost: paint::Frost,
     layer: Option<paint::Layer>,
+    cover_motion: performance::CoverMotion,
     labels: paint::Labels,
     picker: Option<files::Pending>,
     reverb: Option<GlobalRef>,
@@ -89,6 +90,7 @@ struct Native {
     events: u64,
     rx: mpsc::Receiver<(u64, Reply)>,
     http: mpsc::Sender<Task>,
+    auth: mpsc::Sender<Task>,
     audio: mpsc::Sender<Task>,
     stream: mpsc::Sender<Task>,
     output: live::PlaybackDevice,
@@ -104,6 +106,11 @@ impl Native {
             Work::Audio(..) => &self.audio,
             Work::Art(..) => &self.artwork,
             Work::Events => &self.stream,
+            // A queue of downloads must never block session validation.
+            Work::Fetch(Request {
+                job: Job::Me | Job::Auth(_) | Job::Register,
+                ..
+            }) => &self.auth,
             _ => &self.http,
         };
         let mut auth = self.app.session.clone();
@@ -552,11 +559,14 @@ impl Native {
         }
         let visible = self.active && self.surface.is_some();
         let loading = self.app.loading || self.mix.waiting && self.app.playing;
-        clock_frame |= visible && loading;
+        // Avoid drawing extra frames for unrelated worker wakeups.
+        let animating = self.app.page == Page::Full && self.cover_motion.moving();
+        clock_frame |= visible
+            && (animating || (loading && self.last_playback_draw.elapsed().as_millis() >= 48));
         let touch = moving || self.activity_at.elapsed().as_millis() < 140;
         self.set_interval(performance::interval_ms(
             visible,
-            touch,
+            touch || animating,
             self.mix.transitioning(),
             loading || self.edit.is_some(),
             self.app.playing,
@@ -565,6 +575,9 @@ impl Native {
             let clock_only = !self.dirty && !moving;
             self.dirty = false;
             self.draw(e, clock_only)?;
+            if self.cover_motion.moving() {
+                self.set_interval(16);
+            }
             self.last_playback_draw = Instant::now();
         }
         Ok(())
@@ -766,6 +779,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         media: Default::default(),
         frost: Default::default(),
         layer: None,
+        cover_motion: Default::default(),
         labels: Default::default(),
         picker: None,
         reverb: None,
@@ -810,7 +824,8 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         save_at: 0,
         heard: 0.,
         session_start: 0,
-        http: io::pool(vm.clone(), tx.clone(), 4),
+        auth: io::pool(vm.clone(), tx.clone(), 1),
+        http: io::pool(vm.clone(), tx.clone(), 3),
         audio: io::pool(vm.clone(), tx.clone(), 2),
         stream: io::pool(vm, tx, 1),
     });

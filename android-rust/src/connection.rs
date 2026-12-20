@@ -7,6 +7,8 @@ pub(super) struct Connection {
     pub(super) retry_at: Option<u64>,
     failures: u8,
     awaiting_track: Option<u64>,
+    // Only one session renewal per selection, including across decoder failover.
+    renewed_stream: bool,
 }
 
 impl Session {
@@ -79,17 +81,41 @@ impl App {
             }
         }
     }
-    pub(super) fn connected(&mut self) {
+    pub(super) fn renew_stream(&mut self, status: i32) -> bool {
+        if status != 401
+            || self.connection.renewed_stream
+            || !self.loading
+            || self.preview
+            || !self.signed()
+            || self.session.cookie.is_empty()
+            || self.busy
+            || self.challenge.is_some()
+            || self.db.session.access.limited
+        {
+            return false;
+        }
+        self.connection.renewed_stream = true;
+        self.connection.awaiting_track = Some(self.gen);
+        self.online = false;
+        self.check_connection();
+        true
+    }
+
+    pub(super) fn connected(&mut self) -> bool {
         let old = std::mem::take(&mut self.connection);
         self.online = true;
         self.notice.clear();
         self.db.session.access.limited = false;
         self.db.session.api_offline = false;
+        self.connection.renewed_stream = old.renewed_stream;
         if old.awaiting_track == Some(self.gen) && self.loading {
             self.pending.push(Effect::Play(self.gen));
         }
+        // A token refresh needs no second copy of the user's entire catalog.
+        old.renewed_stream && old.awaiting_track.is_some() && old.failures == 0
     }
     pub(super) fn request_track(&mut self, id: &str) {
+        self.connection.renewed_stream = false;
         if self.online
             || !self.signed()
             || self.session.cookie.is_empty()
@@ -184,6 +210,37 @@ mod tests {
             .iter()
             .any(|e| matches!(e,Effect::Play(g) if *g==a.gen)));
         assert!(a.notice.is_empty() && a.online);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn stream_revalidation_is_bounded_and_respects_cancellation() {
+        let dir = root();
+        let mut a = App::new(dir.clone(), false);
+        a.session.account = "user".into();
+        a.session.cookie = "nw_session=test".into();
+        a.receive(Job::Me, 200, json!({"user":{"id":"user"}}));
+        a.receive(Job::Register, 200, json!({"ok":true,"device_token":"old"}));
+        a.db.queue.start(&["catalog".into()], 0, false);
+        a.start();
+        a.pending.clear();
+        assert!(!a.renew_stream(403));
+        assert!(a.renew_stream(401));
+        assert_eq!(a.pending.len(), 1);
+        assert!(matches!(a.pending.pop(),Some(Effect::Http(r)) if r.job==Job::Me));
+        a.receive(Job::Me, 200, json!({"user":{"id":"user"}}));
+        a.pending.clear();
+        a.receive(Job::Register, 200, json!({"ok":true,"device_token":"new"}));
+        assert_eq!(a.session.token, "new");
+        assert!(matches!(a.pending.as_slice(), [Effect::Play(g)] if *g == a.gen));
+        assert!(!a.renew_stream(401));
+        a.start();
+        assert!(a.renew_stream(401));
+        a.receive(Job::Me, 200, json!({"user":{"id":"user"}}));
+        a.act(Action::Toggle);
+        a.pending.clear();
+        a.receive(Job::Register, 200, json!({"ok":true}));
+        assert_eq!(a.session.token, "new");
+        assert!(a.pending.is_empty() && !a.loading);
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

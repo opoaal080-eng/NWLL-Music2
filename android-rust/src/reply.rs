@@ -214,6 +214,7 @@ impl App {
                 if let Some(id) = v["user"]["id"].as_str().filter(|s| !s.is_empty()) {
                     if self.session.account != id {
                         self.epoch += 1;
+                        self.connection = Default::default();
                         self.session.token.clear();
                         self.session.account = id.into();
                         self.dir = library::scoped(&self.root, ORIGIN, id);
@@ -239,9 +240,13 @@ impl App {
             }
             Register => {
                 let limited = self.db.session.access.limited;
-                self.session.token = v["device_token"].as_str().unwrap_or_default().into();
+                if let Some(token) = v["device_token"].as_str() {
+                    self.session.token = token.into();
+                }
                 self.session.save(&self.root);
-                self.connected();
+                if self.connected() {
+                    return;
+                }
                 self.db.session.home.awaiting_catalog = true;
                 if limited && self.page == Page::Devices {
                     self.db.session.access.message = "Устройство подключено".into();

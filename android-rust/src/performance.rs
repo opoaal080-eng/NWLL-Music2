@@ -71,6 +71,64 @@ use std::{
     time::Instant,
 };
 
+/// Only the art and lyric move. Changing direction mid-animation starts at
+/// the current visual size, and a new song gets its own initial layout.
+#[derive(Default)]
+pub struct CoverMotion {
+    generation: Option<u64>,
+    transition: Option<(Instant, f64)>,
+    target: f64,
+}
+impl CoverMotion {
+    pub fn moving(&self) -> bool {
+        self.transition.is_some()
+    }
+    pub fn update(&mut self, generation: u64, show: bool, at: Instant) -> f64 {
+        let target = if show { 1. } else { 0. };
+        if self.generation != Some(generation) {
+            self.generation = Some(generation);
+            self.transition = None;
+            self.target = target;
+        }
+        let mut current = self.target;
+        if let Some((start, from)) = self.transition {
+            let t = at.saturating_duration_since(start).as_secs_f64() / 0.26;
+            if t >= 1. {
+                self.transition = None;
+            } else {
+                current = from + (self.target - from) * t * t * (3. - 2. * t);
+            }
+        }
+        if target != self.target {
+            self.transition = Some((at, current));
+            self.target = target;
+        }
+        current
+    }
+}
+pub fn cover_frame(art: music::ui::PlayerArt, progress: f64) -> [f64; 4] {
+    std::array::from_fn(|i| art.large[i] + (art.small[i] - art.large[i]) * progress)
+}
+#[test]
+fn lyric_cover_reverses_without_jumping_or_touching_controls() {
+    use std::time::Duration;
+    let art = music::ui::PlayerArt::new([12., 0., 330., 400.]);
+    let mut motion = CoverMotion::default();
+    let t = Instant::now();
+    assert_eq!(cover_frame(art, motion.update(3, false, t)), art.large);
+    assert_eq!(motion.update(3, true, t), 0.);
+    let mid = t + Duration::from_millis(130);
+    assert_eq!(motion.update(3, true, mid), 0.5);
+    assert_eq!(motion.update(3, false, mid), 0.5);
+    assert_eq!(
+        motion.update(3, false, mid + Duration::from_millis(300)),
+        0.
+    );
+    assert!(!motion.moving());
+    assert_eq!(motion.update(4, true, mid), 1.);
+    assert!(art.small[1] + art.small[3] < art.line[1]);
+}
+
 struct Entry<T> {
     image: Option<T>,
     palette: Option<Palette>,

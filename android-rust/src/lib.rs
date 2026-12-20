@@ -321,6 +321,7 @@ impl App {
         self.pending.clear();
         let mut app = Self::new(self.root.clone(), false);
         app.pending.clear();
+        app.connection = Default::default();
         app.epoch = self.epoch + 1;
         app.session = Session {
             device: self.session.device.clone(),
