@@ -283,7 +283,14 @@ impl Native {
         let submit = finish || action != 0;
         if editor
             .changed
-            .is_some_and(|t| submit || value.is_empty() || t.elapsed().as_millis() >= 250)
+            // Global search debounces network calls in Ranking. Update its
+            // local results immediately and retire the previous query now.
+            .is_some_and(|t| {
+                self.app.page == Page::Search
+                    || submit
+                    || value.is_empty()
+                    || t.elapsed().as_millis() >= 250
+            })
         {
             editor.changed = None;
             if self.app.page == Page::Search {

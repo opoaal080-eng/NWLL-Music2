@@ -36,6 +36,7 @@ EXPORT, EXPORT_TYPE = exported_audio()
 
 class Fixture(BaseHTTPRequestHandler):
     guest = 0
+    lookups = set()
     retry_routes = []
     recovery = []
     exports = 0
@@ -78,6 +79,16 @@ class Fixture(BaseHTTPRequestHandler):
             return
         if path == "/api/me":
             return self.send(200, IDENTITY)
+        if path in ("/api/search/fast","/api/tracks") and "q=Nightwell" in self.path:
+            if not self.check("X-NW-Playback-Mode" not in self.headers and
+                              self.headers.get("X-NW-Device-Platform") == "android","search headers"):
+                return
+            if path == "/api/search/fast":
+                Fixture.lookups.add("fast")
+                return self.send(200, {"tracks":[]})
+            if "provider=soundcloud" in self.path:
+                Fixture.lookups.add("soundcloud")
+                return self.send(200, {"tracks":[{"id":"result","artist":"Nightwell","title":"Provider result"}]})
         if path in ("/api/stream/retry","/api/offline-export/retry"):
             Fixture.retry_routes.append(self.path)
             if len(Fixture.retry_routes)<=5:
@@ -224,6 +235,16 @@ def test_playback():
         else:
             assert Fixture.recovery.count("single") == 1
             print("Playback from a single response verified", flush=True)
+
+    shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.search")
+    time.sleep(1)
+    shell("input", "tap", "427", "480")
+    time.sleep(1)
+    shell("input", "text", "Nightwell")
+    wait_for(lambda: Fixture.lookups == {"fast","soundcloud"}, "Fast and provider search verified")
+    time.sleep(1)
+    assert not Fixture.errors, Fixture.errors
+    shot("network-search")
 
 
 if __name__ == "__main__":
