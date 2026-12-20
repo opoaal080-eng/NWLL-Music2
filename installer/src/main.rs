@@ -85,7 +85,6 @@ impl Installer {
     }
     fn source_card(&mut self,ui:&mut egui::Ui){
         theme::card(ui,|ui|{
-            theme::heading(ui,"Приложение");
             ui.horizontal(|ui|{
                 let (r,_)=ui.allocate_exact_size(Vec2::splat(42.0),egui::Sense::hover());
                 let p=ui.painter();let c=r.center();
@@ -115,13 +114,15 @@ impl Installer {
     fn account_card(&mut self,ui:&mut egui::Ui){
         theme::card(ui,|ui|{
             theme::heading(ui,"Apple Account");
-            theme::muted(ui,"Ваш аккаунт используется только для личной подписи.");
-            ui.add_space(3.0);
             theme::field_label(ui,"Email Apple Account");
             theme::field(ui,egui::TextEdit::singleline(&mut self.email).hint_text("name@example.com"));
-            theme::field_label(ui,"Пароль");
+            ui.horizontal(|ui|{
+                theme::field_label(ui,"Пароль");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                    if ui.small_button(if self.show_password{"Скрыть"}else{"Показать"}).clicked(){self.show_password=!self.show_password;}
+                });
+            });
             theme::field(ui,egui::TextEdit::singleline(&mut self.password).hint_text("Введите пароль").password(!self.show_password));
-            ui.checkbox(&mut self.show_password,"Показать пароль");
             theme::muted(ui,"Пароль и код подтверждения не передаются на сервер Nightwell. Ключи хранятся в системном хранилище; Anisette получает служебные данные.");
         });
     }
@@ -150,19 +151,26 @@ impl Installer {
     }
     fn setup(&mut self,ui:&mut egui::Ui){
         ui.label(RichText::new("Музыка на iPhone").size(28.0).strong());
-        theme::body(ui,"Подключите iPhone кабелем, разблокируйте его и подтвердите доверие компьютеру.");
-        if cfg!(windows){theme::muted(ui,"Для USB-подключения понадобятся компоненты Apple Mobile Device (iTunes).");}
+        theme::body(ui,"Подключите разблокированный iPhone кабелем и подтвердите доверие.");
+        if cfg!(windows){theme::muted(ui,"Windows: необходимы драйверы Apple Mobile Device (iTunes).");}
         ui.add_space(9.0);
         self.source_card(ui);ui.add_space(3.0);
         self.account_card(ui);ui.add_space(3.0);
         self.advanced_card(ui);
-        ui.add_space(3.0);
+    }
+    fn setup_actions(&mut self,ui:&mut egui::Ui){
         ui.checkbox(&mut self.consent,"Понимаю, что подпись бесплатного аккаунта действует до 7 дней.");
         if !self.ready {
             theme::message(ui,theme::ERROR,|ui|theme::body(ui,"Не удалось инициализировать ядро подписи."));
         }
         let enabled=self.ready && self.consent && !self.email.trim().is_empty() && !self.password.is_empty();
         if theme::primary(ui,"Установить Nightwell Music",enabled){self.begin();}
+        self.version_label(ui);
+    }
+    fn version_label(&self,ui:&mut egui::Ui){
+        ui.vertical_centered(|ui|{
+            ui.label(RichText::new(format!("Nightwell Studio  ·  {}  ·  USB-установка",env!("CARGO_PKG_VERSION"))).size(11.5).color(theme::DIM));
+        });
     }
     fn progress_panel(&self,ui:&mut egui::Ui){
         theme::card(ui,|ui|{
@@ -249,9 +257,9 @@ impl Installer {
         if !finished{self.prompt=Some(prompt);}
     }
     fn installing(&mut self,ui:&mut egui::Ui){
-        self.progress_panel(ui);ui.add_space(4.0);
-        if self.prompt.is_some(){self.prompts(ui);}
+        if self.prompt.is_some(){self.prompts(ui);ui.add_space(8.0);self.progress_panel(ui);}
         else{
+            self.progress_panel(ui);ui.add_space(4.0);
             ui.horizontal(|ui|{ui.spinner();theme::muted(ui,"Не отключайте iPhone до завершения установки.");});
         }
     }
@@ -270,7 +278,7 @@ impl Installer {
             match result{
                 Ok(_)=>{
                     theme::heading(ui,"Откройте приложение на iPhone");
-                    theme::body(ui,"Если iOS запрашивает доверие, откройте Настройки → Основные → VPN и управление устройством и подтвердите профиль. При необходимости включите режим разработчика.");
+                    theme::body(ui,"Если iOS запрашивает доверие, в «Настройки» откройте «Основные», затем «VPN и управление устройством» и подтвердите профиль. При необходимости включите режим разработчика.");
                     theme::message(ui,theme::ACCENT,|ui|{
                         theme::heading(ui,"Обновление подписи");
                         theme::muted(ui,"Бесплатная подпись действует до 7 дней. Повторите установку с тем же Apple Account до её истечения.");
@@ -294,17 +302,20 @@ impl Installer {
         if theme::primary(ui,if result.is_ok(){"Обновить подпись"}else{"Попробовать снова"},true){self.result=None;self.copied=false;}
     }
     fn render(&mut self,ctx:&egui::Context){
+        let setup=!self.busy && self.result.is_none();
+        if setup {
+            egui::TopBottomPanel::bottom("setup-actions").resizable(false).default_height(120.0)
+                .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(0,11)))
+                .show(ctx,|ui|theme::adaptive_column(ui,|ui|self.setup_actions(ui)));
+        }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ctx,|ui|{
             theme::backdrop(ui);
             egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
                 theme::adaptive_column(ui,|ui|{
                     self.header(ui);
                     if self.busy{self.installing(ui);}else if self.result.is_some(){self.outcome(ui);}else{self.setup(ui);}
-                    ui.add_space(10.0);
-                    ui.vertical_centered(|ui|{
-                        ui.label(RichText::new(format!("Nightwell Studio  ·  {}  ·  USB-установка",env!("CARGO_PKG_VERSION"))).size(11.5).color(theme::DIM));
-                    });
-                    ui.add_space(18.0);
+                    if !setup {ui.add_space(10.0);self.version_label(ui);}
+                    ui.add_space(12.0);
                 });
             });
         });
@@ -341,7 +352,9 @@ mod ui_tests {
                 "advanced-small"=>{app.advanced=true;},
                 _=>{},
             }
-            let out=ctx.run(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(w,h))),..Default::default()},|ctx|app.render(ctx));
+            let input=||egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(w,h))),..Default::default()};
+            let mut out=ctx.run(input(),|ctx|app.render(ctx));
+            out.append(ctx.run(input(),|ctx|app.render(ctx)));
             let textures=out.textures_delta.set.iter().map(|(id,delta)|{
                 let pixels: Vec<u8>=match &delta.image {
                     egui::epaint::ImageData::Color(im)=>im.pixels.iter().flat_map(|c|c.to_array()).collect(),

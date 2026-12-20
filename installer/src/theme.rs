@@ -90,8 +90,8 @@ pub fn backdrop(ui: &egui::Ui) {
 pub fn card<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)->R) -> R {
     let width=ui.available_width();
     egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0,EDGE)).corner_radius(18)
-        .inner_margin(Margin::same(17)).show(ui, |ui| {
-            ui.set_min_width((width-36.0).max(0.0));
+        .inner_margin(Margin::same(15)).show(ui, |ui| {
+            ui.set_min_width((width-32.0).max(0.0));
             content(ui)
         }).inner
 }
@@ -119,13 +119,15 @@ pub fn field(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
 pub fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
     let fill = if enabled { ACCENT } else { Color32::from_rgb(44,43,53) };
     let color = if enabled { INK } else { DIM };
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(15.5).strong().color(color))
-        .fill(fill).stroke(Stroke::NONE).corner_radius(13).min_size(Vec2::new(ui.available_width(),48.0))).clicked()
+    let width=ui.available_width();
+    ui.vertical_centered(|ui|ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(15.5).strong().color(color))
+        .fill(fill).stroke(Stroke::NONE).corner_radius(13).min_size(Vec2::new(width,48.0))).clicked()).inner
 }
 
 pub fn secondary(ui: &mut egui::Ui, text: &str) -> bool {
-    ui.add(egui::Button::new(RichText::new(text).size(13.5)).corner_radius(11)
-        .min_size(Vec2::new(ui.available_width(),38.0))).clicked()
+    let width=ui.available_width();
+    ui.vertical_centered(|ui|ui.add(egui::Button::new(RichText::new(text).size(13.5)).corner_radius(11)
+        .min_size(Vec2::new(width,38.0))).clicked()).inner
 }
 
 pub fn danger(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
