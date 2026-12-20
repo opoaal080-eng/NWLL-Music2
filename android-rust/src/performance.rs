@@ -71,6 +71,23 @@ use std::{
     time::Instant,
 };
 
+/// Ease to the chosen home boundary without rounding to a display frame.
+pub fn home_snap(from: f64, target: f64, seconds: f64) -> f64 {
+    let t = (seconds / 0.26).clamp(0., 1.);
+    target + (from - target) * (1. - t).powi(3)
+}
+
+#[test]
+fn home_snap_arrives_without_overshooting() {
+    for (from, target) in [(380., 0.), (132., 720.)] {
+        assert_eq!(home_snap(from, target, 0.), from);
+        let half = home_snap(from, target, 0.13);
+        assert!(half > from.min(target) && half < from.max(target));
+        assert_eq!(home_snap(from, target, 0.26), target);
+        assert_eq!(home_snap(from, target, 1.), target);
+    }
+}
+
 /// Only the art and lyric move. Changing direction mid-animation starts at
 /// the current visual size, and a new song gets its own initial layout.
 #[derive(Default)]

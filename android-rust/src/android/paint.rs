@@ -1,5 +1,6 @@
 use super::*;
 use music::ui::{HomeFilter, Page};
+mod words;
 const WHITE: u32 = 0xffffffff;
 const SOFT: u32 = 0xffffffaa;
 const DIM: u32 = 0xffffff45;
@@ -31,6 +32,7 @@ pub(super) struct Layer {
     dock: Option<crate::dock::Dock>,
     page: Page,
     inline: Option<(ui::PlayerArt, f64, f64)>,
+    artwork: Option<(Frame, f64)>,
     palette: music::palette::Palette,
     overlays: ui::Nodes,
     hit_count: usize,
@@ -40,10 +42,16 @@ pub(super) struct Layer {
 
 #[derive(Default)]
 pub(super) struct Labels {
+    pub(super) words: Option<words::Words>,
     // Strings include artist and track names. Limit retained JNI references
     // and drop them on account switch.
     current: HashMap<String, Label>,
     old: HashMap<String, Label>,
+}
+impl Layer {
+    pub(super) fn artwork_width(&self) -> Option<f64> {
+        self.artwork.map(|(frame, _)| frame[2])
+    }
 }
 struct Label {
     shape: (u64, u64, bool, bool),
@@ -663,18 +671,35 @@ impl Native {
     fn draw_overlays(&mut self, b: &mut Brush, layer: &Layer) -> Result<()> {
         self.hits.truncate(layer.hit_count);
         let mut opacity = 1.;
-        if let Some((art, offset_x, offset_y)) = layer.inline {
+        if let Some((mut frame, mut radius)) = layer.artwork {
+            if let Some((art, offset_x, offset_y)) = layer.inline {
+                if let Some(id) = self.app.db.queue.current().map(str::to_owned) {
+                    let show = self.app.db.lyrics.get(&id).is_some_and(|l| {
+                        l.inline_visible(self.app.db.queue.position, self.app.playing)
+                    });
+                    let progress = self.cover_motion.update(self.app.gen, show, Instant::now());
+                    frame = performance::cover_frame(art, progress);
+                    frame[0] += offset_x;
+                    frame[1] += offset_y;
+                    radius = radius.min(frame[2] * 0.12);
+                    // Only reveal text once the bottom edge has cleared the lyric slot.
+                    opacity = ((progress - 0.80) * 5.).clamp(0., 1.);
+                }
+            }
             if let Some(id) = self.app.db.queue.current().map(str::to_owned) {
-                let show = self.app.db.lyrics.get(&id).is_some_and(|l| {
-                    l.inline_visible(self.app.db.queue.position, self.app.playing)
-                });
-                let progress = self.cover_motion.update(self.app.gen, show, Instant::now());
-                let mut frame = performance::cover_frame(art, progress);
-                frame[0] += offset_x;
-                frame[1] += offset_y;
-                self.cover(b, frame, &id, 24f64.min(frame[2] * 0.12))?;
-                // Only reveal text once the bottom edge has cleared the lyric slot.
-                opacity = ((progress - 0.80) * 5.).clamp(0., 1.);
+                let other = self
+                    .pager
+                    .as_ref()
+                    .and_then(|p| Some((p.neighbour()?.to_owned(), p.offset)));
+                if let Some((song, offset)) = other {
+                    b.clip(frame)?;
+                    let (left, right) = pager::artwork_pages(frame, offset);
+                    self.cover(b, left, &id, radius)?;
+                    self.cover(b, right, &song, radius)?;
+                    b.restore()?;
+                } else {
+                    self.cover(b, frame, &id, radius)?;
+                }
             }
         }
         for (area, node) in &layer.overlays {
@@ -793,7 +818,9 @@ impl Native {
                 self.layer = Some(layer);
                 return Ok(());
             }
-            let moving = (self.drag.is_some() && self.pager.is_none()) || self.fling.is_some();
+            let moving = (self.drag.is_some() && self.pager.is_none())
+                || self.fling.is_some()
+                || self.snap.is_some();
             let reuse = moving
                 && self.edit.is_none()
                 && (self.app.page.collection()
@@ -859,6 +886,7 @@ impl Native {
             if inline.is_none() {
                 self.cover_motion = Default::default();
             }
+            let mut artwork = None;
             let mut overlays = vec![];
             let recording = if player || dock.is_some() && (!home || cacheable) {
                 let e = &mut *b.e;
@@ -1001,7 +1029,10 @@ impl Native {
                         self.shelf(&mut b, a, row)?;
                         continue;
                     }
-                    Item::Cover(_, _) if inline.is_some() => continue,
+                    Item::Cover(_, radius) if player && self.app.page == Page::Full => {
+                        artwork = Some((a, *radius));
+                        continue;
+                    }
                     Item::Timeline
                     | Item::Time(_)
                     | Item::InlineLyric(_)
@@ -1196,6 +1227,7 @@ impl Native {
                     size: (w, h),
                     page: self.app.page.clone(),
                     inline,
+                    artwork,
                     dock,
                     palette,
                     overlays,
@@ -1345,7 +1377,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (71)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (72)")
                 } else {
                     &s
                 },
@@ -1686,23 +1718,31 @@ impl Native {
                         return Ok(());
                     }
                     let n = if let LyricLine(i) = item { i } else { 0 };
-                    if let Some(line) = l
+                    if n == 0 {
+                        if let Some(index) = l.active(pos) {
+                            let size = match self.app.page {
+                                Page::Home => ui::LyricStyle::HOME.0,
+                                Page::Karaoke => (w / 12.).clamp(20., 28.),
+                                _ => ui::LyricStyle::INLINE.0,
+                            };
+                            b.words(a, &self.app, &id, index, size)?;
+                            if matches!(item, InlineLyric(_)) && b.opacity > 0.5 {
+                                self.hits.push((a, Target::Cmd(Action::ToggleLyrics)));
+                            }
+                        }
+                    } else if let Some(line) = l
                         .active(pos)
-                        .and_then(|i| i.checked_add_signed(n))
+                        .map_or_else(|| usize::try_from(n - 1).ok(), |i| i.checked_add_signed(n))
                         .and_then(|i| l.timed().get(i))
                     {
                         b.text(
                             a,
                             &line.text,
-                            if self.app.page == Page::Karaoke {
-                                23.
-                            } else {
-                                16.
-                            },
+                            (w / 16.).clamp(16., 22.),
                             true,
-                            if n == 0 { WHITE } else { SOFT },
+                            0xffffff66,
                             true,
-                        )?
+                        )?;
                     }
                 }
             }

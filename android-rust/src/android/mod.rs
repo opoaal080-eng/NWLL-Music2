@@ -75,6 +75,7 @@ struct Native {
     max_scroll: f64,
     queue_index: Option<usize>,
     fling: Option<(Instant, f64)>,
+    snap: Option<(Instant, f64, f64)>,
     layout: Option<paint::ScrollLayout>,
     field_index: usize,
     hits: Vec<(Frame, Target)>,
@@ -135,6 +136,7 @@ impl Native {
     }
     fn act(&mut self, a: Action) {
         self.fling = None;
+        self.snap = None;
         self.pager = None;
         self.layout = None;
         self.menu.clear();
@@ -161,6 +163,7 @@ impl Native {
         if kind == 0 {
             self.dirty |= self.pager.take().is_some();
             self.fling = None;
+            self.snap = None;
             self.layout = None;
             if let Some(editor) = &self.edit {
                 if self.hits.iter().any(|(f, t)| {
@@ -217,6 +220,16 @@ impl Native {
                 self.pager = pager::Pager::new(&self.app, frame[2]);
                 // Replace the static home capsule with the live pager once per gesture.
                 self.dirty |= self.app.page == Page::Home;
+            } else if self.app.page == Page::Full
+                && self.menu.is_empty()
+                && !self.hits.iter().any(|(f, t)| {
+                    inside(*f, sx, sy)
+                        && matches!(t, Target::Seek | Target::Slider(_) | Target::Param(_))
+                })
+            {
+                if let Some(width) = self.layer.as_ref().and_then(paint::Layer::artwork_width) {
+                    self.pager = pager::Pager::new(&self.app, ui::page_stride(width, false));
+                }
             }
         }
         if let Some(pager) = &mut self.pager {
@@ -294,7 +307,14 @@ impl Native {
                         scroll,
                     ) {
                         Settings => self.act(Action::Go(Page::Wave)),
-                        Snap(y) => self.app.scroll = y.min(self.max_scroll),
+                        Snap(y) => {
+                            let to = y.min(self.max_scroll);
+                            if (to - self.app.scroll).abs() > 1. {
+                                self.snap = Some((Instant::now(), self.app.scroll, to));
+                            } else {
+                                self.app.scroll = to;
+                            }
+                        }
                         Free => {
                             let speed = (-dy / start.elapsed().as_secs_f64().max(0.06))
                                 .clamp(-3600., 3600.);
@@ -368,6 +388,16 @@ impl Native {
             self.layout = None;
             self.dirty = true
         }
+        if let Some((at, from, to)) = self.snap.take().filter(|_| self.app.page == Page::Home) {
+            let target = to.min(self.max_scroll);
+            self.app.scroll = performance::home_snap(from, target, at.elapsed().as_secs_f64());
+            if (self.app.scroll - target).abs() > 0.25 {
+                self.snap = Some((at, from, to));
+            } else {
+                self.app.scroll = target;
+            }
+            self.dirty = true;
+        }
         if let Some((time, v)) = self.fling.take() {
             let dt = time.elapsed().as_secs_f64().min(0.05);
             let decay = (-6.8 * dt).exp();
@@ -396,6 +426,11 @@ impl Native {
                     mix::release(e, old.player);
                 }
                 continue;
+            }
+            if matches!(&response, Reply::Http(Job::Lyrics(id), ..)
+                if self.app.db.queue.current() == Some(id.as_str()))
+            {
+                self.labels.words = None;
             }
             // Neither a stream reconnect nor an acknowledgement changes the scene.
             let hidden_widget = matches!(
@@ -587,7 +622,7 @@ impl Native {
         let sliding = self.pager.is_some() && self.drag.is_none();
         clock_frame |= self.pager_frame || sliding;
         self.pager_frame = false;
-        let moving = self.drag.is_some() || self.fling.is_some();
+        let moving = self.drag.is_some() || self.fling.is_some() || self.snap.is_some();
         if !moving
             && !sliding
             && self.edit.is_none()
@@ -764,6 +799,9 @@ unsafe extern "C" fn pause(a: Activity) {
     s.pager = None;
     s.drag = None;
     s.fling = None;
+    if let Some((_, _, to)) = s.snap.take() {
+        s.app.scroll = to;
+    }
     s.active = false;
     s.persist();
 }
@@ -865,6 +903,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         max_scroll: 0.,
         queue_index: None,
         fling: None,
+        snap: None,
         layout: None,
         field_index: 0,
         edit: None,

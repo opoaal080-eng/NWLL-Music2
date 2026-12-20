@@ -860,12 +860,22 @@ impl App {
                     HelpCmd::Download(id, file) => self.support(Task::Download(id, file)),
                 }
             }
-            _ => self.unavailable(),
+            // Keep this match exhaustive when new actions land in the shared UI.
+            SaveNickname if name == self.db.nickname => return,
+            SaveNickname => self.notice = "Имя должно содержать от 2 до 32 символов".into(),
+            NewList => self.notice = "Название должно содержать от 1 до 80 символов".into(),
+            Duplicate(_) => {
+                self.notice = if self.copy.is_some() {
+                    "Копирование уже идёт"
+                } else {
+                    "Для копирования нужен доступ к серверу"
+                }
+                .into()
+            }
+            AddSelected(_) => self.notice = "Плейлист больше недоступен".into(),
+            // Ignore stale confirmations and commands while another import is active.
+            ImportList | TransferCommand(_) | ConfirmDelete(_) | ConfirmImportRemoval(_) => return,
         }
         self.save |= persist
-    }
-    fn unavailable(&mut self) {
-        self.pending
-            .push(Effect::Alert("Функция пока недоступна на Android".into()))
     }
 }

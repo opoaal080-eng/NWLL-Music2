@@ -1,6 +1,16 @@
 use super::*;
 use std::time::Instant;
 
+/// As on iOS, the cover viewport excludes the gutter between pages.
+pub(crate) fn artwork_pages(frame: [f64; 4], offset: f64) -> ([f64; 4], [f64; 4]) {
+    let stride = ui::page_stride(frame[2], false);
+    let mut current = frame;
+    current[0] -= offset * stride;
+    let mut incoming = current;
+    incoming[0] += offset.signum() * stride;
+    (current, incoming)
+}
+
 /// Resolve shuffle once, then commit exactly the song shown under the finger.
 pub(crate) struct Pager {
     origin: String,
@@ -102,6 +112,15 @@ impl Pager {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn both_directions_keep_the_gutter_and_land_on_the_same_square() {
+        let start = [20., 60., 280., 280.];
+        for sign in [1., -1.] {
+            let (a, b) = artwork_pages(start, sign * 0.5);
+            assert_eq!(b[0] - a[0], sign * 292.);
+            assert_eq!(artwork_pages(start, sign).1, start);
+        }
+    }
     #[test]
     fn preview_matches_shuffle_and_cancel_never_plays() {
         let mut a = App::new(std::env::temp_dir(), true);

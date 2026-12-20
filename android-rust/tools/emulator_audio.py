@@ -87,7 +87,11 @@ def check_transition(fade, manual=False):
         put(folder + "/" + digest(key) + ".art", swatch([(237,158,54), (32,196,139), (118,90,234)][i]))
     db = dict(tracks=tracks, queue={"ids": list(tracks), "wave": fade == 3, "recent": ["local_tone0"]}, downloads=list(tracks),
               likes=list(tracks), history=list(tracks),
-              lyrics={"local_tone0": {"synced": True, "lines": [{"time": 0, "text": "Текст под обложкой"}]}},
+              lyrics={"local_tone0": {"synced": True, "lines": [
+                  {"time": 0, "text": "Текст под обложкой", "words": [
+                      {"text": "Текст", "start": 0}, {"text": "под", "start": 2.5},
+                      {"text": "обложкой", "start": 4}]},
+                  {"time": 5, "text": "В ритме музыки"}]}},
               swipe_up="ShowQueue", settings={"seamless": True, "fade": fade})
     put(folder + "/library.json", json.dumps(db).encode())
     if fade == 0:
@@ -152,6 +156,25 @@ def check_transition(fade, manual=False):
         time.sleep(2)
         sample_cpu("background playing")
         assert "state=PLAYING(3)" in shell("dumpsys", "media_session"), "Background playback stopped"
+        # Previous must page back even after three seconds of playback.
+        shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
+        time.sleep(1)
+        with subprocess.Popen(["adb", "shell", "input", "swipe", "110", "815", "975", "815", "1400"]) as swipe:
+            time.sleep(0.75)
+            shot("player-swipe")
+            assert swipe.wait(timeout=10) == 0
+        time.sleep(1.2)
+        assert "description=Tone 1, Nightwell" in shell("dumpsys", "media_session"), "Previous swipe failed"
+        shot("player-previous")
+        shell("input", "tap", "540", "1344")
+        time.sleep(0.6)
+        shot("karaoke-words")
+        shell("input", "tap", "226", "2240")
+        time.sleep(0.6)
+        shell("input", "swipe", "860", "815", "120", "815", "320")
+        time.sleep(1.2)
+        assert "description=Tone 2, Nightwell" in shell("dumpsys", "media_session"), "Next swipe failed"
+        shot("player-next")
     elif fade:
         shell("input", "swipe", "500", "1360", "500", "540", "420")
         time.sleep(1)
