@@ -49,6 +49,8 @@ struct Native {
     frost: paint::Frost,
     layer: Option<paint::Layer>,
     cover_motion: performance::CoverMotion,
+    pager: Option<pager::Pager>,
+    pager_frame: bool,
     labels: paint::Labels,
     picker: Option<files::Pending>,
     reverb: Option<GlobalRef>,
@@ -133,6 +135,7 @@ impl Native {
     }
     fn act(&mut self, a: Action) {
         self.fling = None;
+        self.pager = None;
         self.layout = None;
         self.menu.clear();
         self.app.act(a);
@@ -156,6 +159,7 @@ impl Native {
     }
     fn touch(&mut self, e: &mut JNIEnv, kind: i32, x: f64, y: f64) -> Result<()> {
         if kind == 0 {
+            self.dirty |= self.pager.take().is_some();
             self.fling = None;
             self.layout = None;
             if let Some(editor) = &self.edit {
@@ -196,11 +200,29 @@ impl Native {
         };
         let (dx, dy) = (x - sx, y - sy);
         if kind == 3 {
+            self.dirty |= self.pager.take().is_some();
             self.drag = None;
             return Ok(());
         }
         if kind == 1 {
             self.drag = None
+        }
+        if self.pager.is_none() && dx.abs() > dy.abs() && dx.abs() > 10. {
+            if let Some((frame, Target::Cmd(Action::Go(Page::Full)))) = self
+                .hits
+                .iter()
+                .rev()
+                .find(|(f, t)| inside(*f, sx, sy) && !matches!(t, Target::Shelf(..)))
+            {
+                self.pager = pager::Pager::new(&self.app, frame[2]);
+                // Replace the static home capsule with the live pager once per gesture.
+                self.dirty |= self.app.page == Page::Home;
+            }
+        }
+        if let Some(pager) = &mut self.pager {
+            pager.drag(dx, kind == 1, Instant::now());
+            self.pager_frame = true;
+            return Ok(());
         }
         self.dirty = true;
         let hit = self
@@ -250,11 +272,7 @@ impl Native {
                 }
             }
             if kind == 1 && dx.abs() > 54. {
-                if self.app.page.is_player()
-                    || self.hits.iter().any(|(f, t)| {
-                        matches!(t, Target::Cmd(Action::Go(Page::Full))) && inside(*f, sx, sy)
-                    })
-                {
+                if self.app.page.is_player() {
                     self.act(if dx < 0. { Action::Next } else { Action::Prev })
                 } else if dx > 0. {
                     self.back();
@@ -380,18 +398,26 @@ impl Native {
                 continue;
             }
             // Neither a stream reconnect nor an acknowledgement changes the scene.
-            if !matches!(
+            let hidden_widget = matches!(
                 &response,
-                Reply::Closed
-                    | Reply::Http(Job::PublishPlayback(_), ..)
-                    | Reply::Audio(mix::Ticket::Next(_), ..)
-            ) {
+                Reply::Http(Job::WidgetState | Job::Widget(_), ..)
+            ) && !matches!(self.app.page, Page::Widgets | Page::RevokeWidgets);
+            if !hidden_widget
+                && !matches!(
+                    &response,
+                    Reply::Closed
+                        | Reply::Http(Job::PublishPlayback(_), ..)
+                        | Reply::Audio(mix::Ticket::Next(_), ..)
+                )
+            {
                 self.dirty = true;
             }
-            if !matches!(
-                response,
-                Reply::Art(..) | Reply::Closed | Reply::Http(Job::PublishPlayback(_), ..)
-            ) {
+            if !hidden_widget
+                && !matches!(
+                    response,
+                    Reply::Art(..) | Reply::Closed | Reply::Http(Job::PublishPlayback(_), ..)
+                )
+            {
                 self.layout = None;
             }
             match response {
@@ -443,7 +469,9 @@ impl Native {
                     self.app.receive_rows(job, status, v, rows);
                     if self.app.epoch != epoch {
                         self.stop(e);
+                        self.pager = None;
                         self.profile_dirty = false;
+                        self.app.position_dirty = false;
                         self.events = 0;
                         self.media.close(e, &self.activity);
                         self.picker = None;
@@ -528,6 +556,7 @@ impl Native {
         let mut clock_frame = false;
         if self.updated.elapsed().as_millis() >= 250 {
             self.updated = Instant::now();
+            self.app.sync_widgets(now());
             self.sample_buffer(e)?;
             self.poll_player(e)?;
             if self.sync_media(e).is_err() {
@@ -548,11 +577,22 @@ impl Native {
                         && (player || self.last_playback_draw.elapsed().as_millis() >= 900))
                     || self.app.wave_loading);
         }
+        if let Some(pager) = &mut self.pager {
+            if !pager.advance(&mut self.app, Instant::now()) {
+                self.pager = None;
+                self.layout = None;
+                self.dirty = true;
+            }
+        }
+        let sliding = self.pager.is_some() && self.drag.is_none();
+        clock_frame |= self.pager_frame || sliding;
+        self.pager_frame = false;
         let moving = self.drag.is_some() || self.fling.is_some();
         if !moving
+            && !sliding
             && self.edit.is_none()
             && self.activity_at.elapsed().as_millis() > 500
-            && ((self.app.save && now() >= self.save_at)
+            && (((self.app.save || self.app.position_dirty) && now() >= self.save_at)
                 || (self.profile_dirty && self.saved_profile_at.elapsed().as_secs() >= 90))
         {
             self.persist()
@@ -566,13 +606,13 @@ impl Native {
         let touch = moving || self.activity_at.elapsed().as_millis() < 140;
         self.set_interval(performance::interval_ms(
             visible,
-            touch || animating,
+            touch || animating || sliding,
             self.mix.transitioning(),
             loading || self.edit.is_some(),
             self.app.playing,
         ));
         if visible && (self.dirty || clock_frame) {
-            let clock_only = !self.dirty && !moving;
+            let clock_only = !self.dirty && (!moving || self.pager.is_some());
             self.dirty = false;
             self.draw(e, clock_only)?;
             if self.cover_motion.moving() {
@@ -583,16 +623,29 @@ impl Native {
         Ok(())
     }
     fn persist(&mut self) {
-        if !self.app.preview && self.app.signed() && (self.app.save || self.profile_dirty) {
-            if self.app.db.save(&self.app.dir).is_err() {
+        if !self.app.preview && self.app.signed() {
+            let full = self.app.save
+                || self.profile_dirty
+                    && (!self.active || self.saved_profile_at.elapsed().as_secs() >= 90);
+            let result = if full {
+                self.app.db.save(&self.app.dir)
+            } else if self.app.position_dirty {
+                self.app.db.checkpoint(&self.app.dir)
+            } else {
+                return;
+            };
+            if result.is_err() {
                 self.save_at = now() + 15;
                 self.saved_profile_at = Instant::now();
                 return;
             }
+            if full {
+                self.profile_dirty = false;
+                self.saved_profile_at = Instant::now();
+            }
         }
         self.app.save = false;
-        self.profile_dirty = false;
-        self.saved_profile_at = Instant::now();
+        self.app.position_dirty = false;
         self.save_at = now() + 3
     }
 }
@@ -708,6 +761,9 @@ unsafe extern "C" fn resume(a: Activity) {
 unsafe extern "C" fn pause(a: Activity) {
     let s = state(a);
     s.orbit.pause(Instant::now());
+    s.pager = None;
+    s.drag = None;
+    s.fling = None;
     s.active = false;
     s.persist();
 }
@@ -802,6 +858,8 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         active: true,
         dirty: true,
         drag: None,
+        pager: None,
+        pager_frame: false,
         hits: vec![],
         viewport: 0.,
         max_scroll: 0.,

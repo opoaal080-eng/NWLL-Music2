@@ -206,6 +206,8 @@ impl App {
     }
     pub fn act(&mut self, action: Action) {
         self.notice.clear();
+        // The playing flag is transient. A pause or seek only needs position.json.
+        self.position_dirty |= matches!(action, Toggle | SeekTo(_));
         let persist = !matches!(
             &action,
             Go(_)
@@ -240,7 +242,13 @@ impl App {
                 | TrackOptions
                 | QueueMenu
                 | CollectionMenu(_)
+                | Toggle
+                | SeekTo(_)
                 | ToggleLyrics
+                | PinWidget(_)
+                | WidgetClaim
+                | WidgetRefresh
+                | WidgetRevoke
                 | LocalSearch
         );
         if self.page == TransferList
@@ -473,8 +481,8 @@ impl App {
             Room(_) | LeaveRoom | InviteRoom | RoomCommand(_) | SendToRoom => {
                 self.service_action(action)
             }
-            WidgetClaim => self.pending.push(Effect::Widget(false)),
-            WidgetRefresh => self.pending.push(Effect::Widget(true)),
+            PinWidget(quick) => self.pending.push(Effect::Widget(quick)),
+            WidgetClaim | WidgetRefresh | WidgetRevoke => self.widget_action(action),
             ManagePremium => self.pending.push(Effect::Url(ORIGIN.into())),
             FindReplacement(id) => self.find_replacement(id),
             Audition(id) => self.audition(id),

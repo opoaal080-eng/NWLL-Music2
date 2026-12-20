@@ -793,7 +793,7 @@ impl Native {
                 self.layer = Some(layer);
                 return Ok(());
             }
-            let moving = self.drag.is_some() || self.fling.is_some();
+            let moving = (self.drag.is_some() && self.pager.is_none()) || self.fling.is_some();
             let reuse = moving
                 && self.edit.is_none()
                 && (self.app.page.collection()
@@ -1163,7 +1163,11 @@ impl Native {
             }
             let content_hits = self.hits.len();
             for (a, item) in &scene.fixed {
-                if home && recording.is_some() && matches!(item, Item::Ring | Item::Spinner) {
+                if home
+                    && recording.is_some()
+                    && (matches!(item, Item::Ring | Item::Spinner)
+                        || self.pager.is_some() && matches!(item, Item::MiniPlayerOutline))
+                {
                     overlays.push((*a, item.clone()));
                 } else {
                     self.item(&mut b, *a, item.clone())?
@@ -1341,7 +1345,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (70)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (71)")
                 } else {
                     &s
                 },
@@ -1360,30 +1364,53 @@ impl Native {
                 }
                 b.outline(a, h / 2., 0xffffff50, 0.9)?;
                 if !id.is_empty() {
-                    let side = if h < 60. { 34. } else { 42. };
-                    self.cover(
-                        b,
-                        [x + 14., y + (h - side) / 2., side, side],
-                        &id,
-                        side * 0.28,
-                    )?;
-                    let (title, artist) = ui::track_names(&self.app.db, &id);
-                    b.text(
-                        [x + side + 22., y + h / 2. - 20., w - side - 138., 20.],
-                        &title,
-                        14.,
-                        true,
-                        WHITE,
-                        false,
-                    )?;
-                    b.text(
-                        [x + side + 22., y + h / 2. + 2., w - side - 138., 18.],
-                        &artist,
-                        12.,
-                        false,
-                        SOFT,
-                        false,
-                    )?;
+                    let offset = self.pager.as_ref().map_or(0., |p| p.offset);
+                    let neighbour = self
+                        .pager
+                        .as_ref()
+                        .and_then(|p| p.neighbour())
+                        .map(str::to_owned);
+                    let width = w - if w < 350. || h < 60. { 90. } else { 95. };
+                    // Move text inside its own window. Both full thumbnails
+                    // cross-fade within the capsule, away from the buttons.
+                    for (song, distance) in
+                        [(Some(id), -offset), (neighbour, offset.signum() - offset)]
+                    {
+                        let Some(song) = song else { continue };
+                        let page = ui::mini_page(width, h, distance, false);
+                        if page.opacity <= 0.001 {
+                            continue;
+                        }
+                        let [ax, ay, side, _] = page.artwork;
+                        b.opacity = page.opacity;
+                        self.cover(b, [x + ax, y + ay, side, side], &song, side * 0.28)?;
+                        let [left, _, tw, _] = page.text_window;
+                        let tx = x + left + page.text_x;
+                        let (title, artist) = ui::track_names(&self.app.db, &song);
+                        if offset != 0. {
+                            b.clip([x + left, y, tw, h])?;
+                        }
+                        b.text(
+                            [tx, y + h / 2. - 20., tw, 20.],
+                            &title,
+                            14.,
+                            true,
+                            WHITE,
+                            false,
+                        )?;
+                        b.text(
+                            [tx, y + h / 2. + 2., tw, 18.],
+                            &artist,
+                            12.,
+                            false,
+                            SOFT,
+                            false,
+                        )?;
+                        if offset != 0. {
+                            b.restore()?;
+                        }
+                        b.opacity = 1.;
+                    }
                 }
             }
             Ring | Spinner => {

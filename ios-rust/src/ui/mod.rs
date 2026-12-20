@@ -236,6 +236,7 @@ pub enum Action {
     RefreshDaily,
     SaveSelection(String),
     Preference(Setting),
+    PinWidget(bool),
     WidgetClaim,
     WidgetRevoke,
     WidgetRefresh,

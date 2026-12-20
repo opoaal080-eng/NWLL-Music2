@@ -53,6 +53,8 @@ pub struct Library {
     pub clips: HashMap<String, Vec<crate::personal::Clip>>,
     pub moments: HashMap<String, Vec<u64>>,
     pub settings: crate::collections::Preferences,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub widget_sync: bool,
     pub nickname: String,
     pub avatar: Option<String>,
     #[serde(skip)]

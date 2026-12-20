@@ -17,6 +17,7 @@ mod actions;
 mod collections;
 mod connection;
 mod dock;
+mod pager;
 mod performance;
 mod ranking;
 mod replacement;
@@ -24,6 +25,7 @@ mod rooms;
 mod streaming;
 mod transfer;
 mod transition;
+mod widgets;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pick {
     List,
@@ -131,12 +133,14 @@ struct App {
     wave_loading: bool,
     refill: music::wave::Refill,
     live: live::Replica,
+    widgets: widgets::Sync,
     downloading: HashSet<String>,
     pending: Vec<Effect>,
     preview: bool,
     epoch: u64,
     sleep: u64,
     save: bool,
+    position_dirty: bool,
     gen: u64,
     import: transfer::Import,
     autoplay: bool,
@@ -220,9 +224,11 @@ impl App {
             downloading: Default::default(),
             pending: vec![],
             preview,
+            widgets: Default::default(),
             epoch: 0,
             sleep: 0,
             save: false,
+            position_dirty: false,
             gen: 0,
             import: Default::default(),
             autoplay: true,
@@ -628,6 +634,16 @@ mod tests {
         a.begin_track(true, true);
         assert_eq!(a.db.history[0], a.db.queue.current().unwrap());
         assert!(!a.loading && a.pending.is_empty());
+    }
+    #[test]
+    fn transport_only_changes_the_checkpoint() {
+        let mut a = app();
+        a.act(Toggle);
+        a.act(SeekTo(35.));
+        a.act(Toggle);
+        assert!(a.position_dirty && !a.save);
+        a.act(Next);
+        assert!(a.save);
     }
     #[test]
     fn source_caption_follows_play_and_pause() {

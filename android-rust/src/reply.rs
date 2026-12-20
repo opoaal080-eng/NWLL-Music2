@@ -41,6 +41,10 @@ impl App {
             self.db.session.home.awaiting_catalog = false;
         }
         match job {
+            Widget(_) | WidgetState => {
+                self.widget_reply(job, status, &v);
+                return;
+            }
             Import(g, t) => {
                 self.import_reply(g, t, status, v);
                 return;
@@ -214,6 +218,7 @@ impl App {
                 if let Some(id) = v["user"]["id"].as_str().filter(|s| !s.is_empty()) {
                     if self.session.account != id {
                         self.epoch += 1;
+                        self.widgets = Default::default();
                         self.connection = Default::default();
                         self.session.token.clear();
                         self.session.account = id.into();

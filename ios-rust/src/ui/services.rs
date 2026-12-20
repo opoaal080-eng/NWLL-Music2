@@ -108,7 +108,6 @@ impl Draw<'_> {
             )
         }
     }
-    #[cfg(not(target_os = "android"))]
     fn widget_group(&mut self, title: &str, body: impl FnOnce(&mut Self)) {
         let i = self.n.len();
         let y = self.y;
@@ -164,11 +163,24 @@ impl Draw<'_> {
             }
             #[cfg(target_os="android")]
             Widgets => {
-                self.y+=18.;
-                self.heading("Виджеты Nightwell Music");
-                self.note("Добавь виджет на главный экран. Данные берутся из приложения на этом устройстве.",15.,3);
-                self.entry("music.note","Сейчас играет","Текущий трек и обложка",WidgetClaim);
-                self.entry("square.grid.2x2","Быстрый доступ","Поиск, избранное и офлайн",WidgetRefresh);
+                self.y += 14.;
+                self.heading("На этом устройстве");
+                self.entry("music.note","Сейчас играет","",PinWidget(false));
+                self.entry("square.grid.2x2","Быстрый доступ","",PinWidget(true));
+                self.y += 10.;
+                self.widget_group("На другом устройстве", |d| {
+                    d.note("Введи код из виджета. После подключения он будет показывать музыку с этого телефона. Личные записи останутся на устройстве.",14.,5);
+                    let width = d.w - 40.;
+                    d.panel([20.,d.y,width,48.],14.,0xffffff12,0);
+                    d.node([33.,d.y,width-26.,48.],Item::Input("XXXX-XXXX-XXXX-XXXX",s.widget_draft.clone(),false));
+                    d.y += 58.;
+                    d.primary(if s.widget_busy {"Подождите…"} else {"Подключить"},WidgetClaim);
+                    if !s.widget_message.is_empty() {
+                        d.note(&s.widget_message,14.,3);
+                    }
+                });
+                self.entry("arrow.clockwise","Отправить текущий трек","",WidgetRefresh);
+                self.entry("xmark","Отозвать доступ","",Go(RevokeWidgets));
             }
             #[cfg(not(target_os="android"))]
             Widgets => {
