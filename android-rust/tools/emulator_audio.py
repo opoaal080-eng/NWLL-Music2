@@ -195,3 +195,25 @@ if __name__ == "__main__":
     shell("input", "text", "Nightwell")
     time.sleep(2)
     shot("inline-search")
+
+    # Stress the virtual list with a real local queue, without network traffic.
+    shell("am", "force-stop", APP)
+    account = "emulator-scroll"
+    folder = digest("https://music.nightwell.fun|" + account)
+    shell("run-as", APP, "mkdir", "-p", "files/native/" + folder)
+    put("session.json", json.dumps({"account": account}).encode())
+    tracks = {f"local_scroll_{i}": dict(id=f"local_scroll_{i}", title=f"Track {i+1}",
+                                      artist="Nightwell", duration=24) for i in range(2500)}
+    put(folder + "/library.json", json.dumps(dict(tracks=tracks, queue={"ids": list(tracks)},
+                                                  swipe_up="ShowQueue")).encode())
+    shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
+    time.sleep(2)
+    shell("input", "swipe", "500", "1360", "500", "540", "420")
+    time.sleep(1)
+    shot("long-queue")
+    for _ in range(4):
+        shell("input", "swipe", "500", "1760", "500", "420", "400")
+    time.sleep(1)
+    shot("long-queue-scrolled")
+    assert shell("pidof", APP), "App exited during queue scrolling"
+    sample_cpu("queue at rest")

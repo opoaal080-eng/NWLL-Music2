@@ -1,6 +1,6 @@
 [package]
 name = "nightwell-android"
-version = "1.1.35"
+version = "1.1.36"
 edition = "2021"
 publish = false
 [lib]

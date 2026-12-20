@@ -2,6 +2,20 @@ use super::*;
 use music::ui::{Action, Page};
 impl App {
     pub fn receive(&mut self, job: Job, status: isize, mut v: Value) {
+        let rows = if (200..300).contains(&status) {
+            job.take_tracks(&mut v)
+        } else {
+            None
+        };
+        self.receive_rows(job, status, v, rows);
+    }
+    pub(super) fn receive_rows(
+        &mut self,
+        job: Job,
+        status: isize,
+        mut v: Value,
+        tracks: Option<Vec<library::Track>>,
+    ) {
         use Job::*;
         if matches!(&job,Search(q) if *q!=self.query) {
             return;
@@ -174,7 +188,7 @@ impl App {
             }
             return;
         }
-        let tracks = job.take_tracks(&mut v);
+
         if matches!(job, Tracks) && tracks.is_none() {
             // Keep the last working catalog on a malformed response.
             return;
@@ -331,7 +345,10 @@ impl App {
             Profile | Nickname => {
                 if v["user_id"] == self.session.account {
                     if let Some(n) = v["nickname"].as_str() {
-                        self.db.nickname = n.into();
+                        if self.db.nickname != n {
+                            self.db.nickname = n.into();
+                            self.save = true;
+                        }
                         let draft = &mut self.db.session.services.nickname_draft;
                         if job == Nickname && draft.as_deref().is_some_and(|s| s.trim() == n) {
                             *draft = None;
@@ -340,7 +357,6 @@ impl App {
                         if self.page == Page::Account && draft.is_none() {
                             self.fields = vec![n.into()]
                         }
-                        self.save = true;
                     }
                 }
             }

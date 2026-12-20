@@ -9,6 +9,40 @@ fn color(c: u32) -> i32 {
 fn f(n: f64) -> jni::objects::JValue<'static, 'static> {
     F(n as f32)
 }
+// A drag may translate the same batch of rows for many frames. Store row
+// geometry relative to the list origin, never old screen-space hit rectangles.
+pub(super) struct ScrollLayout {
+    scene: ui::Scene,
+    ids: Vec<String>,
+    windows: HashMap<usize, (std::ops::Range<usize>, ui::Nodes)>,
+}
+
+// Only timer-only frames may replay a picture. Input, navigation, artwork,
+// session and layout changes all take the normal rendering path.
+pub(super) struct Layer {
+    picture: GlobalRef,
+    size: (f64, f64),
+    dock: crate::dock::Dock,
+    home: bool,
+    palette: music::palette::Palette,
+    overlays: ui::Nodes,
+    hit_count: usize,
+    generation: u64,
+    playing: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Labels {
+    // Strings include artist and track names. Limit retained JNI references
+    // and drop them on account switch.
+    current: HashMap<String, Label>,
+    old: HashMap<String, Label>,
+}
+struct Label {
+    shape: (u64, u64, bool, bool),
+    text: GlobalRef,
+    width: f64,
+}
 struct Brush<'a, 'b> {
     e: &'a mut JNIEnv<'b>,
     canvas: &'a JObject<'b>,
@@ -16,6 +50,7 @@ struct Brush<'a, 'b> {
     resources: JObject<'b>,
     icons: HashMap<&'static str, GlobalRef>,
     opacity: f64,
+    labels: Labels,
 }
 impl Brush<'_, '_> {
     fn faded(&self, c: u32) -> u32 {
@@ -93,9 +128,40 @@ impl Brush<'_, '_> {
         self.tint(c)?;
         self.e
             .call_method(&self.p, "setTextSize", "(F)V", &[f(size)])?;
-        self.e
-            .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(bold as u8)])?;
+        if bold {
+            self.e
+                .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(1)])?;
+        }
         let max_lines = ((h / (size * 1.23)).floor() as usize).clamp(1, 8);
+        let shape = (size.to_bits(), w.to_bits(), bold, center);
+        let cache = max_lines == 1 && value.len() <= 384;
+        if cache {
+            if let Some(label) = self
+                .labels
+                .current
+                .get(value)
+                .or_else(|| self.labels.old.get(value))
+                .filter(|l| l.shape == shape)
+            {
+                let dx = if center { (w - label.width) * 0.5 } else { 0. };
+                self.e.call_method(
+                    self.canvas,
+                    "drawText",
+                    "(Ljava/lang/String;FFLandroid/graphics/Paint;)V",
+                    &[
+                        O(&label.text),
+                        f(x + dx),
+                        f(y + h * 0.5 + size * 0.35),
+                        O(&self.p),
+                    ],
+                )?;
+                if bold {
+                    self.e
+                        .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(0)])?;
+                }
+                return Ok(());
+            }
+        }
         let mut lines = vec![];
         let mut rest = value;
         while !rest.is_empty() && lines.len() < max_lines {
@@ -144,20 +210,42 @@ impl Brush<'_, '_> {
             } else {
                 rest = rest[line.len()..].trim_start()
             }
-            lines.push(line)
+            let (s, width) = if width > w {
+                let clipped = self.e.new_string(&line)?;
+                let width = if center {
+                    self.e
+                        .call_method(
+                            &self.p,
+                            "measureText",
+                            "(Ljava/lang/String;)F",
+                            &[O(&clipped)],
+                        )?
+                        .f()? as f64
+                } else {
+                    0.
+                };
+                (clipped, width)
+            } else {
+                (s, width)
+            };
+            lines.push((s, width))
         }
         let top = y + (h - lines.len() as f64 * size * 1.2) / 2.;
-        for (i, line) in lines.iter().enumerate() {
-            let s = self.e.new_string(line)?;
-            let dx = if center {
-                (w - self
-                    .e
-                    .call_method(&self.p, "measureText", "(Ljava/lang/String;)F", &[O(&s)])?
-                    .f()? as f64)
-                    / 2.
-            } else {
-                0.
-            };
+        for (i, (s, width)) in lines.into_iter().enumerate() {
+            if cache {
+                if self.labels.current.len() >= 128 {
+                    self.labels.old = std::mem::take(&mut self.labels.current);
+                }
+                self.labels.current.insert(
+                    value.to_owned(),
+                    Label {
+                        shape,
+                        width,
+                        text: self.e.new_global_ref(&s)?,
+                    },
+                );
+            }
+            let dx = if center { (w - width) * 0.5 } else { 0. };
             self.e.call_method(
                 self.canvas,
                 "drawText",
@@ -170,8 +258,10 @@ impl Brush<'_, '_> {
                 ],
             )?;
         }
-        self.e
-            .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(0)])?;
+        if bold {
+            self.e
+                .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(0)])?;
+        }
         Ok(())
     }
     // Resources are resolved once per activity, never per row on scroll.
@@ -323,6 +413,7 @@ pub(super) struct Lighting {
     )>,
     bitmap: Option<GlobalRef>,
     pixels: Vec<i32>,
+    array: Option<GlobalRef>,
 }
 impl Lighting {
     fn draw(
@@ -334,8 +425,9 @@ impl Lighting {
         colors: music::palette::Palette,
         phase: f64,
     ) -> Result<()> {
-        let width = (w / 5.).ceil().clamp(1., 256.) as i32;
-        let height = (h / 5.).ceil().clamp(1., 320.) as i32;
+        let cell = if placement.animated(false) { 7. } else { 5. };
+        let width = (w / cell).ceil().clamp(1., 256.) as i32;
+        let height = (h / cell).ceil().clamp(1., 320.) as i32;
         let frame = if placement.animated(false) {
             (phase * 48.).floor() as u32
         } else {
@@ -362,6 +454,7 @@ impl Lighting {
                     .l()?;
                 self.bitmap = Some(e.new_global_ref(bitmap)?);
                 self.pixels.resize((width * height) as usize, 0);
+                self.array = Some(e.new_global_ref(e.new_int_array(width * height)?)?);
             }
             performance::glow(
                 &mut self.pixels,
@@ -370,13 +463,13 @@ impl Lighting {
                 placement,
                 frame as f64 / 48.,
             );
-            let data = e.new_int_array(width * height)?;
-            e.set_int_array_region(&data, 0, &self.pixels)?;
+            let data: &jni::objects::JIntArray = self.array.as_ref().unwrap().as_obj().into();
+            e.set_int_array_region(data, 0, &self.pixels)?;
             e.call_method(
                 self.bitmap.as_ref().unwrap(),
                 "setPixels",
                 "([IIIIIII)V",
-                &[O(&data), I(0), I(width), I(0), I(0), I(width), I(height)],
+                &[O(data), I(0), I(width), I(0), I(0), I(width), I(height)],
             )?;
             self.key = Some(key);
         }
@@ -389,6 +482,8 @@ pub(super) struct Frost {
     size: (i32, i32),
     pixels: Vec<i32>,
     scratch: Vec<i32>,
+    array: Option<GlobalRef>,
+    target: Option<GlobalRef>,
 }
 
 impl Frost {
@@ -426,35 +521,40 @@ impl Frost {
                     &[I(width), I(height), O(&config)],
                 )?
                 .l()?;
+            let target = e.new_object(
+                "android/graphics/Canvas",
+                "(Landroid/graphics/Bitmap;)V",
+                &[O(&value)],
+            )?;
+            self.target = Some(e.new_global_ref(target)?);
+            self.array = Some(e.new_global_ref(e.new_int_array(width * height)?)?);
             self.bitmap = Some(e.new_global_ref(value)?);
             self.size = (width, height);
             self.pixels.resize((width * height) as usize, 0);
             self.scratch.resize(self.pixels.len(), 0);
         }
         let bitmap = self.bitmap.as_ref().unwrap();
-        let target = e.new_object(
-            "android/graphics/Canvas",
-            "(Landroid/graphics/Bitmap;)V",
-            &[O(bitmap)],
-        )?;
-        e.call_method(&target, "drawColor", "(I)V", &[I(0xff08080cu32 as i32)])?;
+        let target = self.target.as_ref().unwrap().as_obj();
+        e.call_method(target, "save", "()I", &[])?;
+        e.call_method(target, "drawColor", "(I)V", &[I(0xff08080cu32 as i32)])?;
         e.call_method(
-            &target,
+            target,
             "scale",
             "(FF)V",
             &[f(width as f64 / w), f(height as f64 / span)],
         )?;
-        e.call_method(&target, "translate", "(FF)V", &[f(0.), f(-dock.middle)])?;
+        e.call_method(target, "translate", "(FF)V", &[f(0.), f(-dock.middle)])?;
         e.call_method(
-            &target,
+            target,
             "drawPicture",
             "(Landroid/graphics/Picture;)V",
             &[O(scene)],
         )?;
-        let data = e.new_int_array(width * height)?;
-        let region = [O(&*data), I(0), I(width), I(0), I(0), I(width), I(height)];
+        e.call_method(target, "restore", "()V", &[])?;
+        let data: &jni::objects::JIntArray = self.array.as_ref().unwrap().as_obj().into();
+        let region = [O(&**data), I(0), I(width), I(0), I(0), I(width), I(height)];
         e.call_method(bitmap, "getPixels", "([IIIIIII)V", &region)?;
-        e.get_int_array_region(&data, 0, &mut self.pixels)?;
+        e.get_int_array_region(data, 0, &mut self.pixels)?;
         crate::dock::frost(
             &mut self.pixels,
             &mut self.scratch,
@@ -462,7 +562,7 @@ impl Frost {
             dock.fade * height as f64 / span,
             home,
         );
-        e.set_int_array_region(&data, 0, &self.pixels)?;
+        e.set_int_array_region(data, 0, &self.pixels)?;
         e.call_method(bitmap, "setPixels", "([IIIIIII)V", &region)?;
         b.image([0., dock.middle, w, span], 0., bitmap)
     }
@@ -538,6 +638,7 @@ impl Native {
                 track.cloned().map(Box::new),
                 size,
                 ticket,
+                self.art.lease(id),
             ));
         }
     }
@@ -552,7 +653,7 @@ impl Native {
         b.rect(a, r, 0x353544ff)?;
         b.icon(a, "brand", a[2] * 0.33, 0xffffff60)
     }
-    pub(super) fn draw(&mut self, e: &mut JNIEnv) -> Result<()> {
+    pub(super) fn draw(&mut self, e: &mut JNIEnv, clock_only: bool) -> Result<()> {
         let surface = self.surface.as_ref().unwrap().clone();
         let canvas = if self.hardware {
             match e.call_method(
@@ -611,31 +712,111 @@ impl Native {
             e.call_method(&canvas, "scale", "(FF)V", &[f(self.scale), f(self.scale)])?;
             e.call_method(&canvas, "drawColor", "(I)V", &[I(0xff08080cu32 as i32)])?;
             let p = e.new_object("android/graphics/Paint", "(I)V", &[I(7)])?;
-            let reuse = (self.drag.is_some() || self.fling.is_some())
+            let mut b = Brush {
+                e,
+                canvas: &canvas,
+                resources: res,
+                opacity: 1.,
+                labels: std::mem::take(&mut self.labels),
+                icons: std::mem::take(&mut self.icons),
+                p,
+            };
+            let home = self.app.page == Page::Home;
+            let phase = self.orbit.phase(Instant::now());
+            if let Some(layer) = self.layer.take().filter(|l| {
+                clock_only
+                    && l.size == (w, h)
+                    && l.home == home
+                    && l.generation == self.app.gen
+                    && l.playing == self.app.playing
+                    && self.menu.is_empty()
+                    && self.edit.is_none()
+            }) {
+                if home {
+                    self.lights.draw(
+                        &mut b,
+                        w,
+                        h,
+                        music::palette::Placement::Perimeter,
+                        layer.palette,
+                        phase,
+                    )?;
+                }
+                b.e.call_method(
+                    &canvas,
+                    "drawPicture",
+                    "(Landroid/graphics/Picture;)V",
+                    &[O(&layer.picture)],
+                )?;
+                if !home {
+                    if let Some(bitmap) = self.frost.bitmap.as_ref() {
+                        b.image(
+                            [0., layer.dock.middle, w, h - layer.dock.middle],
+                            0.,
+                            bitmap,
+                        )?;
+                    }
+                }
+                self.hits.truncate(layer.hit_count);
+                for (area, node) in &layer.overlays {
+                    self.item(&mut b, *area, node.clone())?;
+                }
+                self.icons = b.icons;
+                self.labels = b.labels;
+                self.layer = Some(layer);
+                return Ok(());
+            }
+            let moving = self.drag.is_some() || self.fling.is_some();
+            let reuse = moving
                 && self.edit.is_none()
                 && (self.app.page.collection()
+                    || home && self.app.scroll > 0.
                     || matches!(
                         self.app.page,
                         Page::Queue | Page::Search | Page::Catalog | Page::Track(_)
                     ));
-            let (scene, ids) = self.layout.take().filter(|_| reuse).unwrap_or_else(|| {
+            let ScrollLayout {
+                scene,
+                ids,
+                mut windows,
+            } = self.layout.take().filter(|_| reuse).unwrap_or_else(|| {
                 self.app.db.session.services.now = now();
                 let ids = self.app.ids();
                 self.app.db.session.home.defer_shelves =
                     self.app.page == Page::Home && self.app.scroll <= 0.;
                 let scene = ui::scene(&self.app.model(&ids), w, h, 35., 32.);
                 self.app.db.session.home.defer_shelves = false;
-                (scene, ids)
+                ScrollLayout {
+                    scene,
+                    ids,
+                    windows: HashMap::new(),
+                }
             });
+            self.art.begin_frame();
             if let Some(key) = scene.background.as_deref() {
                 self.request_cover(key, performance::LARGE);
             }
             let dock = crate::dock::Dock::from_nodes(&scene.fixed);
-            let home = self.app.page == Page::Home;
-            // Nothing scrolls behind the home dock. Its background is already
-            // a soft gradient. Fade the stars at the glass instead of replaying
-            // and blurring the entire scene on every orbit frame.
-            let recording = if dock.is_some() && !home {
+            let cacheable = !moving
+                && self.edit.is_none()
+                && self.menu.is_empty()
+                && (if home {
+                    self.app.scroll == 0.
+                } else {
+                    self.app.page.collection()
+                        || matches!(
+                            self.app.page,
+                            Page::Library
+                                | Page::Search
+                                | Page::Queue
+                                | Page::Catalog
+                                | Page::Lists
+                                | Page::Track(_)
+                        )
+                });
+            let mut overlays = vec![];
+            let recording = if dock.is_some() && (!home || cacheable) {
+                let e = &mut *b.e;
                 let picture = e.new_object("android/graphics/Picture", "()V", &[])?;
                 let plane = e
                     .call_method(
@@ -648,14 +829,6 @@ impl Native {
                 Some((picture, plane))
             } else {
                 None
-            };
-            let mut b = Brush {
-                e,
-                canvas: recording.as_ref().map_or(&canvas, |(_, c)| c),
-                resources: res,
-                opacity: 1.,
-                icons: std::mem::take(&mut self.icons),
-                p,
             };
             self.hits.clear();
             self.viewport = scene.viewport[3];
@@ -691,9 +864,16 @@ impl Native {
                 } else {
                     music::palette::FALLBACK
                 });
-            let phase = self.orbit.phase(Instant::now());
+            if !home {
+                if let Some((_, plane)) = &recording {
+                    b.canvas = plane;
+                }
+            }
             self.lights.draw(&mut b, w, h, position, palette, phase)?;
             if home {
+                if let Some((_, plane)) = &recording {
+                    b.canvas = plane;
+                }
                 let mut stars = [0f32; 116];
                 let mut n = 0;
                 for i in 0..58 {
@@ -753,7 +933,7 @@ impl Native {
             let top = viewport[1];
             b.clip(viewport)?;
             self.field_index = 0;
-            for (frame, item) in &scene.content {
+            for (section, (frame, item)) in scene.content.iter().enumerate() {
                 let mut a = *frame;
                 if let Item::Input(_, value, _) | Item::TextArea(value, true) = item {
                     if self.app.fields.len() == self.field_index {
@@ -772,6 +952,14 @@ impl Native {
                 let (rows, positions) = match item {
                     Item::Rows(rows) => (rows, None),
                     Item::PlayedRows(rows, map) => (rows, Some(map)),
+                    Item::HomeShelf(row) => {
+                        self.shelf(&mut b, a, row)?;
+                        continue;
+                    }
+                    Item::LiveLine | Item::Spinner if home && recording.is_some() => {
+                        overlays.push((a, item.clone()));
+                        continue;
+                    }
                     other => {
                         if let Some(panel) = dock.filter(|_| !home && self.max_scroll > 0.) {
                             b.opacity = crate::dock::opacity(panel, a);
@@ -782,19 +970,26 @@ impl Native {
                     }
                 };
                 let indices = rows.window(vy - a[1], visible);
-                for (mut cell, i) in rows.paint_mapped(
-                    &self.app.model(&ids),
-                    a,
-                    indices,
-                    positions.map(Vec::as_slice),
-                ) {
+                let (window, nodes) = windows.entry(section).or_default();
+                if *window != indices {
+                    *nodes = rows.paint_mapped(
+                        &self.app.model(&ids),
+                        [0., 0., a[2], a[3]],
+                        indices.clone(),
+                        positions.map(Vec::as_slice),
+                    );
+                    *window = indices;
+                }
+                for (frame, i) in nodes.iter() {
+                    let mut cell = *frame;
                     cell[0] += a[0];
+                    cell[1] += a[1];
                     if cell[1] + cell[3] >= vy && cell[1] < vy + visible {
                         // Fade list labels as they pass behind the capsule.
                         if let Some(panel) = dock {
                             b.opacity = crate::dock::opacity(panel, cell);
                         }
-                        self.item(&mut b, cell, i)?;
+                        self.item(&mut b, cell, i.clone())?;
                         b.opacity = 1.;
                     }
                 }
@@ -814,7 +1009,7 @@ impl Native {
                     Item::HomeFilters(filter),
                 )?;
             }
-            if let (Some((picture, _)), Some(dock)) = (&recording, dock) {
+            if let (Some((picture, _)), Some(dock)) = (&recording, dock.filter(|_| !home)) {
                 b.e.call_method(picture, "endRecording", "()V", &[])?;
                 b.canvas = &canvas;
                 b.e.call_method(
@@ -833,11 +1028,48 @@ impl Native {
                     f[3] = f[3].min(top - f[1]);
                 }
             }
+            let content_hits = self.hits.len();
             for (a, item) in &scene.fixed {
-                self.item(&mut b, *a, item.clone())?
+                if home && recording.is_some() && matches!(item, Item::Ring | Item::Spinner) {
+                    overlays.push((*a, item.clone()));
+                } else {
+                    self.item(&mut b, *a, item.clone())?
+                }
+            }
+            if let (Some((picture, _)), Some(dock)) = (&recording, dock.filter(|_| cacheable)) {
+                if home {
+                    b.e.call_method(picture, "endRecording", "()V", &[])?;
+                    b.canvas = &canvas;
+                    b.e.call_method(
+                        &canvas,
+                        "drawPicture",
+                        "(Landroid/graphics/Picture;)V",
+                        &[O(picture)],
+                    )?;
+                    for (a, node) in &overlays {
+                        self.item(&mut b, *a, node.clone())?;
+                    }
+                } else {
+                    overlays = scene.fixed.clone();
+                }
+                self.layer = Some(Layer {
+                    picture: b.e.new_global_ref(picture)?,
+                    size: (w, h),
+                    home,
+                    dock,
+                    palette,
+                    overlays,
+                    hit_count: if home { self.hits.len() } else { content_hits },
+                    generation: self.app.gen,
+                    playing: self.app.playing,
+                });
             }
             if reuse {
-                self.layout = Some((scene, ids));
+                self.layout = Some(ScrollLayout {
+                    scene,
+                    ids,
+                    windows,
+                });
             }
             if !self.menu.is_empty() {
                 self.hits.clear();
@@ -850,7 +1082,9 @@ impl Native {
                     self.hits.push((frame, Target::Cmd(a.clone())))
                 }
             }
+            self.dirty |= self.art.end_frame(self.app.db.queue.current());
             self.icons = b.icons;
+            self.labels = b.labels;
             Ok(())
         })();
         if result.is_err() {
@@ -865,11 +1099,64 @@ impl Native {
         )?;
         result
     }
+    fn shelf(&mut self, b: &mut Brush, a: Frame, row: &ui::HomeShelf) -> Result<()> {
+        let [x, y, w, h] = a;
+
+        let side = h - 52.;
+        let max = (row.cards.len() as f64 * (side + 14.) + 24. - w).max(0.);
+        let offset = self
+            .app
+            .db
+            .session
+            .home_offsets
+            .get(&row.section)
+            .copied()
+            .unwrap_or_default()
+            .min(max);
+        self.hits.push((a, Target::Shelf(row.section, max)));
+        for (i, card) in row.cards.iter().enumerate() {
+            let left = x + 18. + i as f64 * (side + 14.) - offset;
+            if left + side < x || left > x + w {
+                continue;
+            }
+            self.cover(
+                b,
+                [left, y, side, side],
+                card.cover.as_deref().unwrap_or(""),
+                17.,
+            )?;
+            let (tx, ty, tw) = if row.featured() {
+                (left + side + 12., y + 14., w - side - 54.)
+            } else {
+                (left, y + side + 3., side)
+            };
+            b.text([tx, ty, tw, 23.], &card.title, 15., true, WHITE, false)?;
+            b.text(
+                [tx, ty + 24., tw, 19.],
+                &card.subtitle,
+                13.,
+                false,
+                SOFT,
+                false,
+            )?;
+            self.hits.push((
+                [left, y, if row.featured() { w - 34. } else { side }, h],
+                Target::Cmd(card.action.clone()),
+            ))
+        }
+        Ok(())
+    }
     fn item(&mut self, b: &mut Brush, a: Frame, item: Item) -> Result<()> {
         let [x, y, w, h] = a;
         let pos = self.app.db.queue.position;
-        let duration = self.app.observed_duration();
-        let ratio = music::playback::fraction(pos, duration);
+        let duration = if matches!(
+            item,
+            Item::Ring | Item::Spinner | Item::Time(_) | Item::Timeline
+        ) {
+            self.app.observed_duration()
+        } else {
+            0.
+        };
         let id = if matches!(
             item,
             MiniPlayerOutline | Deck | InlineLyric(_) | LiveLine | LyricLine(_)
@@ -896,6 +1183,7 @@ impl Native {
                             None,
                             performance::SMALL,
                             ticket,
+                            self.art.lease("@avatar"),
                         ));
                     }
                     if let Some(bitmap) = self.art.get("@avatar") {
@@ -913,7 +1201,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    "Nightwell Music 1.1.34 (67)"
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (69)")
                 } else {
                     &s
                 },
@@ -1027,6 +1315,7 @@ impl Native {
                             None,
                             size,
                             ticket,
+                            self.art.lease(&key),
                         ));
                     }
                 }
@@ -1151,7 +1440,7 @@ impl Native {
                 );
                 b.timeline(
                     a,
-                    ratio,
+                    music::playback::fraction(pos, duration),
                     buffer,
                     self.animation_start.elapsed().as_secs_f64(),
                 )?;
@@ -1274,50 +1563,7 @@ impl Native {
                         .push((hit, Target::Cmd(Action::HomeFilterChoice(key))));
                 }
             }
-            HomeShelf(row) => {
-                let side = h - 52.;
-                let max = (row.cards.len() as f64 * (side + 14.) + 24. - w).max(0.);
-                let offset = self
-                    .app
-                    .db
-                    .session
-                    .home_offsets
-                    .get(&row.section)
-                    .copied()
-                    .unwrap_or_default()
-                    .min(max);
-                self.hits.push((a, Target::Shelf(row.section, max)));
-                for (i, card) in row.cards.iter().enumerate() {
-                    let left = x + 18. + i as f64 * (side + 14.) - offset;
-                    if left + side < x || left > x + w {
-                        continue;
-                    }
-                    self.cover(
-                        b,
-                        [left, y, side, side],
-                        card.cover.as_deref().unwrap_or(""),
-                        17.,
-                    )?;
-                    let (tx, ty, tw) = if row.featured() {
-                        (left + side + 12., y + 14., w - side - 54.)
-                    } else {
-                        (left, y + side + 3., side)
-                    };
-                    b.text([tx, ty, tw, 23.], &card.title, 15., true, WHITE, false)?;
-                    b.text(
-                        [tx, ty + 24., tw, 19.],
-                        &card.subtitle,
-                        13.,
-                        false,
-                        SOFT,
-                        false,
-                    )?;
-                    self.hits.push((
-                        [left, y, if row.featured() { w - 34. } else { side }, h],
-                        Target::Cmd(card.action.clone()),
-                    ))
-                }
-            }
+            HomeShelf(row) => self.shelf(b, a, &row)?,
             Story(card) => {
                 b.rect(a, 24., 0x212232ff)?;
                 b.text(
@@ -1405,6 +1651,7 @@ pub(super) fn cards(
         p,
         resources,
         opacity: 1.,
+        labels: Default::default(),
         icons: HashMap::new(),
     };
     b.rect([0., 0., 1080., height as f64], 0., 0x0d0c14ff)?;

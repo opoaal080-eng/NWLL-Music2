@@ -5,7 +5,7 @@ pub enum Reply {
     Document(Page, Option<files::Document>),
     Attachment(Job, isize, Vec<u8>),
 
-    Http(Job, isize, Value, String),
+    Http(Job, isize, Value, String, Option<Vec<library::Track>>),
     Audio(mix::Ticket, Option<mix::Prepared>, i32),
     Art(
         String,
@@ -16,7 +16,37 @@ pub enum Reply {
     Event(live::Snapshot),
     Closed,
 }
-pub type Sender = std::sync::mpsc::Sender<(u64, Reply)>;
+// Wake the looper for time-sensitive results only. Covers and bulk metadata
+// remain batched on the frame timer. A nonblocking eventfd coalesces signals.
+#[derive(Clone)]
+pub(super) struct Sender {
+    pub channel: mpsc::Sender<(u64, Reply)>,
+    pub wake: Option<Arc<std::os::fd::OwnedFd>>,
+}
+impl Sender {
+    fn send(&self, pair: (u64, Reply)) -> std::result::Result<(), ()> {
+        use std::os::fd::AsRawFd;
+        let urgent = matches!(
+            &pair.1,
+            Reply::Audio(..)
+                | Reply::Event(_)
+                | Reply::Http(
+                    Job::Auth(_) | Job::Register | Job::Me | Job::Search(_) | Job::Wave(_),
+                    ..
+                )
+        );
+        self.channel.send(pair).map_err(|_| ())?;
+        if urgent {
+            if let Some(fd) = &self.wake {
+                // The worker retains the descriptor until after this write.
+                unsafe {
+                    libc::write(fd.as_raw_fd(), 1u64.to_ne_bytes().as_ptr().cast(), 8);
+                }
+            }
+        }
+        Ok(())
+    }
+}
 pub enum Work {
     File(GlobalRef, GlobalRef, files::Operation, Page),
     Upload(Request, String, Vec<u8>),
@@ -31,7 +61,14 @@ pub enum Work {
         usize,
     ),
     Events,
-    Art(String, String, Option<Box<library::Track>>, i32, u64),
+    Art(
+        String,
+        String,
+        Option<Box<library::Track>>,
+        i32,
+        u64,
+        std::sync::Weak<()>,
+    ),
 }
 pub struct Task {
     pub auth: Session,
@@ -51,6 +88,14 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
             loop {
                 let task = queue.lock().unwrap().recv();
                 let Ok(t) = task else { break };
+                let _lease = if let Work::Art(.., lease) = &t.work {
+                    let Some(active) = lease.upgrade() else {
+                        continue;
+                    };
+                    Some(active)
+                } else {
+                    None
+                };
                 let epoch = t.epoch;
                 let response = e.with_local_frame(80, |e| -> Result<Reply> {
                     Ok(match t.work {
@@ -61,7 +106,7 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                             let (code, v, cookie) =
                                 fetch(e, &t.auth, &t.dir, &r, None, Some((&boundary, &data)), None)
                                     .unwrap_or_default();
-                            Reply::Http(r.job, code, v, cookie)
+                            Reply::Http(r.job, code, v, cookie, None)
                         }
                         Work::Fetch(r)
                             if matches!(
@@ -77,16 +122,22 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                         }
                         Work::Fetch(r) => {
                             let result = fetch(e, &t.auth, &t.dir, &r, None, None, None);
-                            let (code, v, cookie) =
+                            let (code, mut v, cookie) =
                                 result.unwrap_or((-1, Value::Null, String::new()));
-                            Reply::Http(r.job, code, v, cookie)
+                            // Deserialize the catalog and normalize credits before returning to the looper.
+                            let rows = if (200..300).contains(&code) {
+                                r.job.take_tracks(&mut v)
+                            } else {
+                                None
+                            };
+                            Reply::Http(r.job, code, v, cookie, rows)
                         }
                         Work::Audio(gen, id, route, observer, stop, skip) => {
                             let (audio, status) =
                                 prepare(e, &t.auth, &t.dir, &id, route, &observer, &stop, skip);
                             Reply::Audio(gen, audio, status)
                         }
-                        Work::Art(id, url, track, size, ticket) => {
+                        Work::Art(id, url, track, size, ticket, _) => {
                             let image =
                                 art(e, &t.auth, &t.dir, &id, &url, track.as_deref(), size).ok();
                             let colors = image
@@ -566,7 +617,7 @@ fn resolved<'a>(
         let conn = open(e, auth, &url, if probe { 7500 } else { 14000 })?;
         let result = (|| -> Result<Option<String>> {
             property(e, &conn, "Accept-Encoding", "identity")?;
-            property(e, &conn, "User-Agent", "NightwellMusic/1.1.35 (Android)")?;
+            property(e, &conn, "User-Agent", "NightwellMusic/1.1.36 (Android)")?;
             if probe {
                 property(e, &conn, "Range", "bytes=0-4095")?;
             }
@@ -769,7 +820,7 @@ fn prepare(
                     .filter(|(_, v)| own && !v.is_empty())
                     .chain([
                         ("android-allow-cross-domain-redirect", "0"),
-                        ("User-Agent", "NightwellMusic/1.1.35 (Android)"),
+                        ("User-Agent", "NightwellMusic/1.1.36 (Android)"),
                         ("Accept-Encoding", "identity"),
                     ])
                 {

@@ -65,7 +65,11 @@ mod tests {
 }
 
 use music::palette::Palette;
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+    time::Instant,
+};
 
 struct Entry<T> {
     image: Option<T>,
@@ -75,9 +79,16 @@ struct Entry<T> {
     failed: Option<Instant>,
     metadata: bool,
 }
+struct Pending {
+    serial: u64,
+    size: i32,
+    metadata: bool,
+    visible: bool,
+    lease: Arc<()>,
+}
 pub struct Artwork<T> {
     cache: HashMap<String, Entry<T>>,
-    requests: HashMap<String, (u64, i32, bool)>,
+    requests: HashMap<String, Pending>,
     serial: u64,
 }
 impl<T> Default for Artwork<T> {
@@ -101,7 +112,11 @@ impl<T> Artwork<T> {
         self.requests.remove(id);
     }
     pub fn request(&mut self, id: &str, size: i32, metadata: bool) -> Option<u64> {
-        if id.is_empty() || self.requests.contains_key(id) {
+        if id.is_empty() {
+            return None;
+        }
+        if let Some(req) = self.requests.get_mut(id) {
+            req.visible = true;
             return None;
         }
         if let Some(entry) = self.cache.get_mut(id) {
@@ -120,9 +135,34 @@ impl<T> Artwork<T> {
             return None;
         }
         self.serial = self.serial.wrapping_add(1);
-        self.requests
-            .insert(id.into(), (self.serial, size, metadata));
+        self.requests.insert(
+            id.into(),
+            Pending {
+                serial: self.serial,
+                size,
+                metadata,
+                visible: true,
+                lease: Arc::new(()),
+            },
+        );
         Some(self.serial)
+    }
+    pub fn lease(&self, id: &str) -> Weak<()> {
+        Arc::downgrade(&self.requests[id].lease)
+    }
+    // A worker upgrades its weak lease before opening the file or URL. Once a
+    // fetch has started let it finish, so scrolling back cannot race its write.
+    pub fn begin_frame(&mut self) {
+        for req in self.requests.values_mut() {
+            req.visible = false;
+        }
+    }
+    pub fn end_frame(&mut self, current: Option<&str>) -> bool {
+        let saturated = self.requests.len() >= 12;
+        self.requests.retain(|id, r| {
+            r.visible || Some(id.as_str()) == current || Arc::strong_count(&r.lease) > 1
+        });
+        saturated && self.requests.len() < 12
     }
     pub fn finish(
         &mut self,
@@ -132,13 +172,10 @@ impl<T> Artwork<T> {
         palette: Option<Palette>,
         current: Option<&str>,
     ) {
-        let Some(&(ticket, size, metadata)) = self.requests.get(&id) else {
-            return;
-        };
-        if ticket != serial {
+        if !self.requests.get(&id).is_some_and(|r| r.serial == serial) {
             return;
         }
-        self.requests.remove(&id);
+        let Pending { size, metadata, .. } = self.requests.remove(&id).unwrap();
         let now = Instant::now();
         if image.is_none() {
             if let Some(old) = self.cache.get_mut(&id) {
@@ -187,6 +224,25 @@ impl<T> Artwork<T> {
 mod art_tests {
     use super::*;
     #[test]
+    fn scrolling_cancels_only_queued_offscreen_images() {
+        let mut a = Artwork::<usize>::default();
+        for n in 0..12 {
+            assert!(a.request(&n.to_string(), SMALL, true).is_some());
+        }
+        let obsolete = a.lease("0");
+        let running = a.lease("1").upgrade().unwrap();
+        let retained = a.lease("2");
+        let current = a.lease("3");
+        a.begin_frame();
+        assert!(a.request("2", SMALL, true).is_none());
+        assert!(a.end_frame(Some("3")));
+        assert!(obsolete.upgrade().is_none());
+        assert!(current.upgrade().is_some() && retained.upgrade().is_some());
+        assert!(a.request("0", SMALL, true).is_some());
+        assert!(a.request("1", SMALL, true).is_none());
+        drop(running);
+    }
+    #[test]
     fn current_art_survives_eviction_upgrades_and_late_replies() {
         let mut a = Artwork::default();
         let ticket = a.request("current", SMALL, false).unwrap();
@@ -234,6 +290,14 @@ pub fn glow(
     position: music::palette::Placement,
     phase: f64,
 ) {
+    // Index by squared radius to avoid a square root and four gradient
+    // segment checks per light per pixel. The table occupies 16 KiB.
+    static FALL_OFF: std::sync::OnceLock<Box<[f32]>> = std::sync::OnceLock::new();
+    let falloff = FALL_OFF.get_or_init(|| {
+        (0..=4096)
+            .map(|i| intensity((i as f32 / 4096.).sqrt()))
+            .collect()
+    });
     let h = pixels.len() / width;
     let lights: Vec<_> = (0..position.count())
         .map(|i| {
@@ -257,7 +321,7 @@ pub fn glow(
                 if d >= 1. {
                     continue;
                 }
-                let alpha = opacity * intensity(d.sqrt());
+                let alpha = opacity * falloff[(d * 4096. + 0.5) as usize];
                 for i in 0..3 {
                     out[i] += (rgb[i] - out[i]) * alpha;
                 }

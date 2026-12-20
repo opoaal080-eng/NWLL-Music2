@@ -1,11 +1,17 @@
 //! Keep Unicode folding and fuzzy ranking off the native input loop.
 //! At most one scan can run per account. Replace stale work with the latest query.
 use super::*;
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
+
+struct Catalog {
+    rows: Vec<(String, String, String, bool)>,
+    // Sort once on the worker, preserving deterministic tie-breaking.
+    order: OnceLock<Vec<usize>>,
+}
 
 #[derive(Default)]
 pub(super) struct Ranking {
-    snapshot: Option<Arc<Vec<(String, String, String, bool)>>>,
+    snapshot: Option<Arc<Catalog>>,
     revision: u64,
     running: Option<mpsc::Receiver<(u64, Vec<String>)>>,
 }
@@ -40,8 +46,9 @@ impl App {
             .ranking
             .snapshot
             .get_or_insert_with(|| {
-                Arc::new(
-                    self.db
+                Arc::new(Catalog {
+                    rows: self
+                        .db
                         .tracks
                         .values()
                         .map(|t| {
@@ -53,17 +60,25 @@ impl App {
                             )
                         })
                         .collect(),
-                )
+                    order: OnceLock::new(),
+                })
             })
             .clone();
         let owned = self.db.likes.iter().cloned().collect();
         let clean = self.db.settings.clean;
         let query = music::search::Query::new(&self.query);
         let work = move || {
-            let mut ids: Vec<_> = snapshot.iter().filter(|t| !clean || !t.3).collect();
-            ids.sort_unstable_by_key(|t| &t.0);
+            let order = snapshot.order.get_or_init(|| {
+                let mut ids: Vec<_> = (0..snapshot.rows.len()).collect();
+                ids.sort_unstable_by_key(|i| &snapshot.rows[*i].0);
+                ids
+            });
+            let ids = order
+                .iter()
+                .map(|&i| &snapshot.rows[i])
+                .filter(|t| !clean || !t.3);
             query.ordered_fields(
-                ids.into_iter().map(|t| (&t.0, t.1.as_str(), t.2.as_str())),
+                ids.map(|t| (&t.0, t.1.as_str(), t.2.as_str())),
                 &owned,
                 &HashMap::new(),
                 200,

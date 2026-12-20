@@ -10,6 +10,7 @@ use jni::{
 use ndk_sys::*;
 use std::{
     ffi::{c_void, CStr},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     ptr::null_mut,
     sync::{mpsc, Arc},
     time::Instant,
@@ -46,6 +47,8 @@ struct Native {
     app: App,
     media: media::Media,
     frost: paint::Frost,
+    layer: Option<paint::Layer>,
+    labels: paint::Labels,
     picker: Option<files::Pending>,
     reverb: Option<GlobalRef>,
     room_depth: f64,
@@ -55,6 +58,7 @@ struct Native {
     hardware: bool,
     queue: *mut AInputQueue,
     fd: i32,
+    wake: Option<Arc<OwnedFd>>,
     interval: i64,
     activity_at: Instant,
     last_playback_draw: Instant,
@@ -68,7 +72,7 @@ struct Native {
     max_scroll: f64,
     queue_index: Option<usize>,
     fling: Option<(Instant, f64)>,
-    layout: Option<(ui::Scene, Vec<String>)>,
+    layout: Option<paint::ScrollLayout>,
     field_index: usize,
     hits: Vec<(Frame, Target)>,
     drag: Option<(f64, f64, f64, Instant, f64)>,
@@ -266,7 +270,13 @@ impl Native {
                     ) {
                         Settings => self.act(Action::Go(Page::Wave)),
                         Snap(y) => self.app.scroll = y.min(self.max_scroll),
-                        Free => (),
+                        Free => {
+                            let speed = (-dy / start.elapsed().as_secs_f64().max(0.06))
+                                .clamp(-3600., 3600.);
+                            if speed.abs() > 160. {
+                                self.fling = Some((Instant::now(), speed));
+                            }
+                        }
                     }
                 } else if offset < 2.
                     && dy > 78.
@@ -336,10 +346,16 @@ impl Native {
         if let Some((time, v)) = self.fling.take() {
             let dt = time.elapsed().as_secs_f64().min(0.05);
             let decay = (-6.8 * dt).exp();
-            self.app.scroll = (self.app.scroll + v * (1. - decay) / 6.8).clamp(0., self.max_scroll);
+            let floor = if self.app.page == Page::Home {
+                self.viewport.min(self.max_scroll)
+            } else {
+                0.
+            };
+            self.app.scroll =
+                (self.app.scroll + v * (1. - decay) / 6.8).clamp(floor, self.max_scroll);
             if self.active
                 && v.abs() * decay > 24.
-                && self.app.scroll > 0.
+                && self.app.scroll > floor
                 && self.app.scroll < self.max_scroll
             {
                 self.fling = Some((Instant::now(), v * decay));
@@ -356,8 +372,19 @@ impl Native {
                 }
                 continue;
             }
-            self.dirty = true;
-            if !matches!(response, Reply::Art(..)) {
+            // Neither a stream reconnect nor an acknowledgement changes the scene.
+            if !matches!(
+                &response,
+                Reply::Closed
+                    | Reply::Http(Job::PublishPlayback(_), ..)
+                    | Reply::Audio(mix::Ticket::Next(_), ..)
+            ) {
+                self.dirty = true;
+            }
+            if !matches!(
+                response,
+                Reply::Art(..) | Reply::Closed | Reply::Http(Job::PublishPlayback(_), ..)
+            ) {
                 self.layout = None;
             }
             match response {
@@ -392,7 +419,7 @@ impl Native {
                         }
                     }
                 }
-                Reply::Http(job, status, v, cookie) => {
+                Reply::Http(job, status, v, cookie, rows) => {
                     if job == Job::UploadAvatar && (200..300).contains(&status) && v["ok"] != false
                     {
                         self.art.invalidate("@avatar");
@@ -406,7 +433,7 @@ impl Native {
                     if !cookie.is_empty() && (200..300).contains(&status) {
                         self.app.session.cookie = cookie
                     }
-                    self.app.receive(job, status, v);
+                    self.app.receive_rows(job, status, v, rows);
                     if self.app.epoch != epoch {
                         self.stop(e);
                         self.profile_dirty = false;
@@ -416,6 +443,8 @@ impl Native {
                         self.close_editor(e, true);
                         self.menu.clear();
                         self.art = Default::default();
+                        self.labels = Default::default();
+                        self.layer = None;
                     }
                 }
                 Reply::Art(id, ticket, art, colors) => {
@@ -489,6 +518,7 @@ impl Native {
                 self.act(Action::Toggle)
             }
         }
+        let mut clock_frame = false;
         if self.updated.elapsed().as_millis() >= 250 {
             self.updated = Instant::now();
             self.sample_buffer(e)?;
@@ -501,9 +531,12 @@ impl Native {
             let home = self.app.page == Page::Home;
             let player = self.app.page.is_player();
             let playing = self.app.playing;
-            self.dirty |= self.active
-                && ((settled && home && self.app.scroll > 0.)
-                    || (home && self.app.scroll < 1.)
+            if settled && home && self.app.scroll > 0. {
+                self.layout = None;
+                self.dirty = true;
+            }
+            clock_frame = self.active
+                && ((home && self.app.scroll < 1.)
                     || (playing
                         && (player || self.last_playback_draw.elapsed().as_millis() >= 900))
                     || self.app.wave_loading);
@@ -519,7 +552,7 @@ impl Native {
         }
         let visible = self.active && self.surface.is_some();
         let loading = self.app.loading || self.mix.waiting && self.app.playing;
-        self.dirty |= visible && loading;
+        clock_frame |= visible && loading;
         let touch = moving || self.activity_at.elapsed().as_millis() < 140;
         self.set_interval(performance::interval_ms(
             visible,
@@ -528,10 +561,11 @@ impl Native {
             loading || self.edit.is_some(),
             self.app.playing,
         ));
-        if visible && self.dirty {
-            self.draw(e)?;
+        if visible && (self.dirty || clock_frame) {
+            let clock_only = !self.dirty && !moving;
+            self.dirty = false;
+            self.draw(e, clock_only)?;
             self.last_playback_draw = Instant::now();
-            self.dirty = false
         }
         Ok(())
     }
@@ -639,15 +673,16 @@ unsafe extern "C" fn redraw(a: Activity, _: *mut ANativeWindow) {
         s.dirty = true;
         if s.active && s.surface.is_some() {
             s.system_events(e)?;
-            s.draw(e)?;
-            s.last_playback_draw = Instant::now();
             s.dirty = false;
+            s.draw(e, false)?;
+            s.last_playback_draw = Instant::now();
         }
         Ok(())
     });
 }
 unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
     state(a).surface = None;
+    state(a).layer = None;
 }
 unsafe extern "C" fn resume(a: Activity) {
     let s = state(a);
@@ -672,6 +707,9 @@ unsafe extern "C" fn destroy(a: Activity) {
         Ok(())
     });
     let s = Box::from_raw((*a).instance as *mut Native);
+    if let Some(wake) = &s.wake {
+        ALooper_removeFd(ALooper_forThread(), wake.as_raw_fd());
+    }
     ALooper_removeFd(ALooper_forThread(), s.fd);
     libc::close(s.fd);
     (*a).instance = null_mut();
@@ -705,7 +743,13 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
             .as_ref(),
     )
     .join("native");
-    let (tx, rx) = mpsc::channel();
+    let (channel, rx) = mpsc::channel();
+    let raw = libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK);
+    let wake = (raw >= 0).then(|| Arc::new(OwnedFd::from_raw_fd(raw)));
+    let tx = io::Sender {
+        channel,
+        wake: wake.clone(),
+    };
     let fd = libc::timerfd_create(
         libc::CLOCK_MONOTONIC,
         libc::TFD_CLOEXEC | libc::TFD_NONBLOCK,
@@ -721,12 +765,15 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         app: App::new(root, preview),
         media: Default::default(),
         frost: Default::default(),
+        layer: None,
+        labels: Default::default(),
         picker: None,
         reverb: None,
         room_depth: 0.,
         activity,
         fd,
         interval: 0,
+        wake,
         activity_at: Instant::now(),
         last_playback_draw: Instant::now(),
         profile_dirty: false,
@@ -780,4 +827,8 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
     c.onPause = Some(pause);
     c.onDestroy = Some(destroy);
     ALooper_addFd(ALooper_forThread(), fd, -1, 1, Some(timer), a.cast());
+    if raw >= 0 {
+        // timerfd and eventfd both drain with a single 64-bit read.
+        ALooper_addFd(ALooper_forThread(), raw, -1, 1, Some(timer), a.cast());
+    }
 }

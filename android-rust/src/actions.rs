@@ -214,6 +214,29 @@ impl App {
                 | HomeFilterChoice(_)
                 | OpenArtist(_)
                 | SortMenu
+                | SelectedMenu
+                | SelectTracks
+                | ToggleTrack(_)
+                | ToggleVisible
+                | Share(_)
+                | ShareCollection
+                | ShareInvitation
+                | RefreshAccess
+                | Refresh
+                | SmartKind
+                | Period(_)
+                | IdentityPeriod(_)
+                | StoryPeriod(_)
+                | StoryPage(_)
+                | SelectCards(_)
+                | ApplySearch
+                | Help(_)
+                | Minutes(_)
+                | PremiumRefresh
+                | PickFiles
+                | PickAvatar
+                | ManagePremium
+                | ExportCards
                 | TrackOptions
                 | QueueMenu
                 | CollectionMenu(_)
