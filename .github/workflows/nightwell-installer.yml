@@ -28,7 +28,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --release
+      - name: Test Windows and export synthetic UI frames
+        if: runner.os == 'Windows'
+        env:
+          NWLL_UI_SNAPSHOT_DIR: ui-snapshots
+        run: cargo test --release
+      - name: Test macOS
+        if: runner.os == 'macOS'
+        run: cargo test --release
+      - name: Upload UI QA frames
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nightwell-Installer-UI-QA
+          path: installer/ui-snapshots/
+          if-no-files-found: error
       - run: cargo build --release
       - name: Package Windows
         if: runner.os == 'Windows'
