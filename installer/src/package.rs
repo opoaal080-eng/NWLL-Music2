@@ -117,11 +117,45 @@ pub fn fetch(source: Source, progress: impl Fn(f32)) -> Result<Package,String> {
     if let Some(m) = manifest {
         if m.version != version || m.build != build { return Err("Версия из манифеста не совпала с IPA.".into()); }
     }
-    Ok(Package{_dir: dir, path, version: format!("{version} ({build})")})
+    // Extract into an installation-specific private temp directory. Pass the .app directly
+    // to the signer instead of having the dependency use a globally named extraction folder.
+    let app_dir = dir.path().join("extracted");
+    let mut archive=zip::ZipArchive::new(File::open(&path).map_err(|_|"Не удалось открыть IPA для извлечения.")?)
+        .map_err(|_|"Не удалось открыть IPA для извлечения.")?;
+    archive.extract(&app_dir).map_err(|_|"Не удалось распаковать IPA.")?;
+    let payload=app_dir.join("Payload");
+    let apps=std::fs::read_dir(payload).map_err(|_|"Не найден Payload в IPA.")?
+        .filter_map(Result::ok).map(|e|e.path()).filter(|p|p.is_dir() && p.extension().is_some_and(|s|s == "app")).collect::<Vec<_>>();
+    if apps.len()!=1 {return Err("В распакованной IPA должна быть одна основная программа.".into());}
+    Ok(Package{_dir: dir, path: apps[0].clone(), version: format!("{version} ({build})")})
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn extraction_is_local_and_preserves_extension() {
+        let t=tempfile::tempdir().unwrap();
+        let source=t.path().join("test.ipa");
+        let mut writer=zip::ZipWriter::new(File::create(&source).unwrap());
+        let opts=zip::write::SimpleFileOptions::default();
+        writer.start_file("Payload/Music.app/Info.plist",opts).unwrap();
+        let mut info=plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(),BUNDLE_ID.into());
+        info.insert("CFBundleShortVersionString".into(),"1.3.12".into());
+        info.insert("CFBundleVersion".into(),"158".into());
+        plist::to_writer_xml(&mut writer,&info).unwrap();
+        writer.start_file("Payload/Music.app/PlugIns/Widget.appex/Info.plist",opts).unwrap();
+        writer.write_all(b"widget").unwrap();
+        writer.finish().unwrap();
+        let a=fetch(Source::Local(source.clone()), |_|{}).unwrap();
+        let b=fetch(Source::Local(source), |_|{}).unwrap();
+        assert_ne!(a.path,b.path);
+        assert_eq!(a.version,"1.3.12 (158)");
+        assert!(a.path.join("PlugIns/Widget.appex/Info.plist").is_file());
+        let extracted=a.path.clone();
+        drop(a);
+        assert!(!extracted.exists());
+        assert!(b.path.exists());
+    }
     #[test] fn hosts() {
         assert!(url_allowed("https://nightwell.fun/a.ipa").is_ok());
         assert!(url_allowed("https://music.nightwell.fun/a.ipa").is_ok());

@@ -13,8 +13,8 @@ cat >dist/Nightwell-Installer.app/Contents/Info.plist <<'PLIST'
 <key>CFBundleIdentifier</key><string>fun.nightwell.installer</string>
 <key>CFBundleName</key><string>Nightwell Installer</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.1.2</string>
 </dict></plist>
 PLIST
 if [ -f Nightwell-Music.ipa ]; then cp Nightwell-Music.ipa dist/Nightwell-Installer.app/Contents/MacOS/; fi

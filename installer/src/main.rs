@@ -2,7 +2,7 @@
 mod package;
 mod engine;
 use eframe::egui::{self,Color32,CornerRadius,RichText,Stroke,Vec2};
-use engine::{Event,AnisetteChoice};
+use engine::{Event,AnisetteChoice,CertificateOption};
 use isideload::auth::apple_account::{TwoFactorCallbackParams,TwoFactorCallbackResponse};
 use package::Source;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,Sender},time::Duration};
@@ -23,11 +23,12 @@ fn main() -> eframe::Result<()> {
 enum Prompt {
     TwoFactor(TwoFactorCallbackParams,Sender<TwoFactorCallbackResponse>),
     Team(Vec<(String,String)>,Sender<Option<String>>),
+    Certificates(Vec<CertificateOption>,Sender<Option<String>>),
 }
 struct Installer {
     source:Source,email:String,password:String,consent:bool,choice:AnisetteChoice,reset_anisette:bool,
     rx:Option<Receiver<Event>>,prompt:Option<Prompt>,code:String,status:String,progress:f32,
-    result:Option<Result<String,String>>,ready:bool,busy:bool,
+    result:Option<Result<String,String>>,ready:bool,busy:bool,confirm_revocation:bool,
 }
 impl Installer {
     fn new(cc:&eframe::CreationContext<'_>,ready:bool)->Self {
@@ -48,7 +49,7 @@ impl Installer {
         let source=std::env::current_exe().ok().and_then(|p|p.parent().map(|p|p.join("Nightwell-Music.ipa")))
             .filter(|p|p.is_file()).map(Source::Local).unwrap_or(Source::Online);
         Self{source,email:String::new(),password:String::new(),consent:false,choice:AnisetteChoice::Iloader,reset_anisette:false,rx:None,prompt:None,code:String::new(),
-            status:"Готов к установке".into(),progress:0.0,result:None,ready,busy:false}
+            status:"Готов к установке".into(),progress:0.0,result:None,ready,busy:false,confirm_revocation:false}
     }
     fn receive(&mut self){
         let Some(rx)=&self.rx else{return;};
@@ -58,6 +59,7 @@ impl Installer {
                 Event::Status(s,p)=>{self.status=s;self.progress=p;}
                 Event::TwoFactor(p,tx)=>{self.prompt=Some(Prompt::TwoFactor(p,tx));self.code.zeroize();}
                 Event::Team(t,tx)=>{self.prompt=Some(Prompt::Team(t,tx));}
+                Event::Certificates(c,tx)=>{self.prompt=Some(Prompt::Certificates(c,tx));self.confirm_revocation=false;}
                 Event::Complete(r)=>{self.busy=false;self.prompt=None;self.code.zeroize();self.result=Some(r);self.rx=None;}
             }
         }
@@ -106,6 +108,19 @@ impl Installer {
                     if ui.button(format!("{name} · {id}")).clicked(){let _=tx.send(Some(id.clone()));return;}
                 }
                 if ui.button("Отмена").clicked(){let _=tx.send(None);return;}
+            }
+            Prompt::Certificates(certs,tx)=>{
+                ui.heading("Лимит сертификатов Apple");
+                ui.label("Для выпуска нового сертификата Apple просит освободить место. Без вашего подтверждения ничего не отзывается.");
+                ui.colored_label(Color32::from_rgb(251,170,152), "Приложения, подписанные отозванным сертификатом, могут перестать запускаться. Это может затронуть AltStore и другие приложения.");
+                ui.checkbox(&mut self.confirm_revocation,"Я понимаю последствия отзыва сертификата");
+                for cert in certs {
+                    let suffix=cert.serial.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+                    if ui.add_enabled(self.confirm_revocation,egui::Button::new(format!("Отозвать: {} · ••••{}",cert.name,suffix))).clicked(){
+                        let _=tx.send(Some(cert.serial.clone()));self.confirm_revocation=false;return;
+                    }
+                }
+                if ui.button("Не отзывать / отменить установку").clicked(){let _=tx.send(None);self.confirm_revocation=false;return;}
             }
         }
         self.prompt=Some(prompt);
@@ -187,7 +202,7 @@ impl eframe::App for Installer {
                 }
                 ui.add_space(10.0);
                 ui.separator();
-                ui.small("Nightwell Studio · v0.1.1 · USB-установка");
+                ui.small("Nightwell Studio · v0.1.2 · USB-установка");
                 ui.add_space(8.0);
             });
         });
