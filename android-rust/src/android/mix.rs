@@ -87,6 +87,9 @@ struct Tail {
 #[derive(Default)]
 pub(super) struct Mixer {
     observer: Option<GlobalRef>,
+    pub(super) watch: music::stream::Monitor,
+    recovery: music::playback::Recovery,
+    retry_generation: Option<u64>,
     current_cancel: Option<Arc<AtomicBool>>,
     preload_cancel: Option<Arc<AtomicBool>>,
     serial: u64,
@@ -184,6 +187,7 @@ impl Native {
         if let Some(old) = slot.replace(cancel.clone()) {
             old.store(true, Ordering::Relaxed)
         }
+        let retry = matches!(ticket,Ticket::Current(g) if Some(g)==self.mix.retry_generation);
         self.task(Work::Audio(
             ticket,
             id,
@@ -191,6 +195,7 @@ impl Native {
             self.mix.observer.as_ref().unwrap().clone(),
             cancel,
             skip,
+            retry,
         ));
         Ok(())
     }
@@ -242,6 +247,7 @@ impl Native {
             flag.store(true, Ordering::Relaxed)
         }
         self.room_depth = 0.;
+        self.mix.watch = Default::default();
         self.mix.updates = None;
         self.mix.buffered = 0.;
         self.mix.waiting = false;
@@ -288,6 +294,8 @@ impl Native {
             self.app.loading = false;
             return Ok(());
         };
+        self.mix.retry_generation = None;
+        self.mix.recovery = Default::default();
         let duration = self.app.db.settings.fade.min(10) as f64;
         let keep = self.app.autoplay
             && self.app.clip.is_none()
@@ -320,6 +328,24 @@ impl Native {
         Ok(())
     }
 
+    pub(super) fn poll_recovery(&mut self, e: &mut JNIEnv) -> Result<()> {
+        let Some(g) = self.mix.retry_generation else {
+            return Ok(());
+        };
+        if !self.app.loading || self.app.gen != g {
+            self.mix.retry_generation = None;
+        } else if self.mix.recovery.ready(now()) {
+            if let Some(id) = self.app.db.queue.current().map(str::to_owned) {
+                if let Err(err) = self.request_audio(e, Ticket::Current(g), id, 0) {
+                    self.app.loading = false;
+                    self.dirty = true;
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn audio_reply(
         &mut self,
         e: &mut JNIEnv,
@@ -334,6 +360,18 @@ impl Native {
                     self.stop(e);
                     return Ok(());
                 }
+                // Retry only the canonical file, without repeating the full
+                // route chain or another offline export. Never retry auth errors.
+                if audio.is_none()
+                    && self.app.online
+                    && matches!(status, 0 | 408 | 500 | 502 | 503 | 504)
+                    && self.mix.recovery.schedule(now())
+                {
+                    self.stop(e);
+                    self.mix.retry_generation = Some(g);
+                    return Ok(());
+                }
+                self.mix.retry_generation = None;
                 self.app.loading = false;
                 if let Some(audio) = audio {
                     self.activate(e, audio)?;
@@ -371,6 +409,7 @@ impl Native {
     }
 
     fn activate(&mut self, e: &mut JNIEnv, audio: Prepared) -> Result<()> {
+        self.mix.watch = Default::default();
         self.app.db.session.transport = Some(audio.updates.route.into());
         self.mix.updates = Some(audio.updates);
         self.player = Some(audio.player);
@@ -408,6 +447,28 @@ impl Native {
             .copied()
             .unwrap_or_default();
         music::preferences::combined(profile, &db.settings).volume as f32
+    }
+
+    pub(super) fn watch_stream(&mut self, e: &mut JNIEnv, delta: f64, pos: f64) -> Result<bool> {
+        if self.mix.updates.as_ref().is_none_or(|u| u.local) {
+            return Ok(false);
+        }
+        let ahead = (self.mix.buffered * self.app.duration - pos).max(0.);
+        match self.mix.watch.poll(Instant::now(), delta > 0., ahead) {
+            music::stream::State::Timeout => {
+                if let Some(u) = &self.mix.updates {
+                    e.set_field(&u.state, "failed", "I", I(1))?;
+                }
+                self.sample_buffer(e)?;
+                return Ok(true);
+            }
+            music::stream::State::Buffering => {
+                self.discard_next(e);
+                return Ok(true);
+            }
+            _ => (),
+        }
+        Ok(false)
     }
 
     pub(super) fn sample_buffer(&mut self, e: &mut JNIEnv) -> Result<()> {
@@ -494,12 +555,23 @@ impl Native {
                 .as_ref()
                 .map_or_else(crate::random, |n| n.seed);
             let id = transition::upcoming(&self.app.db.queue, seed);
+            // Let the active track fill its buffer first. Some Android sources
+            // never report a percentage, so allow those unless actively stalled.
+            let ready = !self.mix.waiting
+                && (self.mix.buffered <= 0.
+                    || music::stream::can_prepare(
+                        self.mix.buffered * duration - pos,
+                        remain,
+                        settings.buffer,
+                    ));
+            let ready =
+                ready || id.is_some_and(|s| self.app.db.downloads.iter().any(|key| key == s));
             if self.mix.next.as_ref().is_some_and(|n| {
                 Some(n.id.as_str()) != id || n.overlap != fade || self.route(&n.id) != n.route
             }) {
                 self.discard_next(e);
             }
-            if self.mix.next.is_none() {
+            if self.mix.next.is_none() && ready {
                 if let Some(id) = transition::upcoming(&self.app.db.queue, seed).map(str::to_owned)
                 {
                     self.mix.serial = self.mix.serial.wrapping_add(1);
@@ -575,6 +647,7 @@ impl Native {
     }
 
     pub(super) fn reset_buffer_on_seek(&mut self, e: &mut JNIEnv) -> Result<()> {
+        self.mix.watch.reset_wait();
         self.clear_completion(e)?;
         if let Some(u) = &self.mix.updates {
             if !u.local {

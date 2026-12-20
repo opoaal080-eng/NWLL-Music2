@@ -94,6 +94,8 @@ struct Native {
     events: u64,
     rx: mpsc::Receiver<(u64, Reply)>,
     http: mpsc::Sender<Task>,
+    transfers: mpsc::Sender<Task>,
+    delayed: Vec<(Instant, Request, u8)>,
     auth: mpsc::Sender<Task>,
     audio: mpsc::Sender<Task>,
     stream: mpsc::Sender<Task>,
@@ -106,6 +108,17 @@ struct Native {
 }
 impl Native {
     fn task(&self, w: Work) {
+        self.submit(w, 0)
+    }
+    fn submit(&self, w: Work, attempt: u8) {
+        let search = matches!(
+            &w,
+            Work::Fetch(Request {
+                job: Job::Search(_) | Job::Provider { .. },
+                ..
+            })
+        )
+        .then(|| Arc::downgrade(&self.app.ranking.token));
         let pool = match w {
             Work::Audio(..) => &self.audio,
             Work::Art(..) => &self.artwork,
@@ -115,6 +128,15 @@ impl Native {
                 job: Job::Me | Job::Auth(_) | Job::Register,
                 ..
             }) => &self.auth,
+            Work::File(..)
+            | Work::Upload(..)
+            | Work::Fetch(Request {
+                job:
+                    Job::Download(_)
+                    | Job::Effects(..)
+                    | Job::Support(_, music::support::Task::Download(..)),
+                ..
+            }) => &self.transfers,
             _ => &self.http,
         };
         let mut auth = self.app.session.clone();
@@ -129,6 +151,8 @@ impl Native {
             auth.source = live::source_header(&self.app.db.queue);
         }
         let _ = pool.send(Task {
+            attempt,
+            search,
             auth,
             dir: self.app.dir.clone(),
             epoch: self.app.epoch,
@@ -389,7 +413,31 @@ impl Native {
             self.app.reconnect(false);
             self.poll_editor(e, false)?;
         }
-        if self.app.poll_rank() {
+        if self.active && self.app.page == Page::Search {
+            self.app.poll_search(Instant::now());
+        }
+        let mut i = 0;
+        while i < self.delayed.len() {
+            if self.delayed[i].0 > Instant::now() {
+                i += 1;
+                continue;
+            }
+            let (_, request, attempt) = self.delayed.swap_remove(i);
+            let needed = match &request.job {
+                Job::Me => !self.app.busy && self.app.connection.checking,
+                Job::Lyrics(id) => {
+                    self.app.db.queue.current() == Some(id.as_str())
+                        || matches!(&self.app.page,Page::Lyrics(s) if s==id)
+                        || self.app.db.downloads.contains(id)
+                }
+                Job::Download(id) => self.app.downloading.contains(id),
+                _ => self.app.current_search(&request.job),
+            };
+            if needed {
+                self.submit(Work::Fetch(request), attempt);
+            }
+        }
+        if self.app.poll_rank() && self.app.page == Page::Search {
             self.layout = None;
             self.dirty = true
         }
@@ -425,11 +473,19 @@ impl Native {
         self.dirty |= self.app.poll_import();
         self.dirty |= self.app.poll_replacements();
         self.app.poll_room();
-        while let Ok((epoch, response)) = self.rx.try_recv() {
+        // Yield to the next frame when several catalog replies arrive together.
+        let draining = Instant::now();
+        while !self.active || draining.elapsed().as_millis() < 4 {
+            let Ok((epoch, response)) = self.rx.try_recv() else {
+                break;
+            };
             if epoch != self.app.epoch {
                 if let Reply::Audio(_, Some(old), _) = response {
                     self.retire(e, old.player);
                 }
+                continue;
+            }
+            if matches!(&response, Reply::Http(job, ..) if !self.app.current_search(job)) {
                 continue;
             }
             if matches!(&response, Reply::Http(Job::Lyrics(id), ..)
@@ -442,26 +498,24 @@ impl Native {
                 &response,
                 Reply::Http(Job::WidgetState | Job::Widget(_), ..)
             ) && !matches!(self.app.page, Page::Widgets | Page::RevokeWidgets);
-            if !hidden_widget
-                && !matches!(
-                    &response,
-                    Reply::Closed
-                        | Reply::Http(Job::PublishPlayback(_), ..)
-                        | Reply::Art(..)
-                        | Reply::Audio(mix::Ticket::Next(_), ..)
-                )
-            {
+            // Search results are painted once ranking completes. Observing our
+            // own playback echo or queueing a retry does not change any pixels.
+            let redraw = match &response {
+                Reply::Closed
+                | Reply::Event(_)
+                | Reply::Retry(..)
+                | Reply::Art(..)
+                | Reply::Audio(mix::Ticket::Next(_), ..) => false,
+                Reply::Http(Job::PublishPlayback(_), ..) => false,
+                Reply::Http(Job::Provider { .. } | Job::Search(_), status, ..) => *status != 200,
+                _ => !hidden_widget,
+            };
+            if redraw {
                 self.dirty = true;
-            }
-            if !hidden_widget
-                && !matches!(
-                    response,
-                    Reply::Art(..) | Reply::Closed | Reply::Http(Job::PublishPlayback(_), ..)
-                )
-            {
                 self.layout = None;
             }
             match response {
+                Reply::Retry(at, request, attempt) => self.delayed.push((at, request, attempt)),
                 Reply::Document(page, file) => self.document(e, page, file)?,
                 Reply::Attachment(job, status, bytes) => {
                     if let Job::Support(serial, music::support::Task::Download(id, file)) = &job {
@@ -509,6 +563,7 @@ impl Native {
                     }
                     self.app.receive_rows(job, status, v, rows);
                     if self.app.epoch != epoch {
+                        self.delayed.clear();
                         self.stop(e);
                         self.pager = None;
                         self.profile_dirty = false;
@@ -532,7 +587,13 @@ impl Native {
                     self.audio_reply(e, ticket, audio, status)?
                 }
                 Reply::Event(s) => {
-                    if self.app.live.observe(&s, &self.app.session.device) {
+                    let old = self.app.live.remote().cloned();
+                    let changed = self.app.live.observe(&s, &self.app.session.device);
+                    if changed || old.as_ref() != self.app.live.remote() {
+                        self.dirty = true;
+                        self.layout = None;
+                    }
+                    if changed {
                         self.stop(e);
                         self.app.gen += 1;
                         self.app.loading = false;
@@ -579,6 +640,7 @@ impl Native {
                 self.toast(e, "Действие недоступно на этом устройстве")?;
             }
         }
+        self.poll_recovery(e)?;
         if self.blend(e).is_err() {
             clear(e);
             self.finish_tail(e);
@@ -931,6 +993,8 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         session_start: 0,
         auth: io::pool(vm.clone(), tx.clone(), 1),
         http: io::pool(vm.clone(), tx.clone(), 3),
+        transfers: io::pool(vm.clone(), tx.clone(), 1),
+        delayed: Vec::new(),
         audio: io::pool(vm.clone(), tx.clone(), 2),
         stream: io::pool(vm, tx, 1),
     });

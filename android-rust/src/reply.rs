@@ -17,8 +17,14 @@ impl App {
         tracks: Option<Vec<library::Track>>,
     ) {
         use Job::*;
-        if matches!(&job,Search(q) if *q!=self.query) {
+        if !self.current_search(&job) {
             return;
+        }
+        if let Provider { priority, .. } = &job {
+            if status != 401 {
+                self.provider_reply(*priority, tracks, &v);
+                return;
+            }
         }
         let persistent = !matches!(
             job,
@@ -218,6 +224,9 @@ impl App {
                 if let Some(id) = v["user"]["id"].as_str().filter(|s| !s.is_empty()) {
                     if self.session.account != id {
                         self.epoch += 1;
+                        self.ranking = Default::default();
+                        self.query.clear();
+                        self.results.clear();
                         self.widgets = Default::default();
                         self.connection = Default::default();
                         self.session.token.clear();

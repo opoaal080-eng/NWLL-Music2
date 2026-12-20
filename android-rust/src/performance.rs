@@ -147,6 +147,7 @@ fn lyric_cover_reverses_without_jumping_or_touching_controls() {
 }
 
 struct Entry<T> {
+    serial: u64,
     image: Option<T>,
     palette: Option<Palette>,
     size: i32,
@@ -176,6 +177,12 @@ impl<T> Default for Artwork<T> {
     }
 }
 impl<T> Artwork<T> {
+    pub fn image_version(&self, id: &str) -> Option<u64> {
+        self.cache
+            .get(id)
+            .filter(|entry| entry.image.is_some())
+            .map(|entry| entry.serial)
+    }
     pub fn get(&self, id: &str) -> Option<&T> {
         self.cache.get(id)?.image.as_ref()
     }
@@ -272,6 +279,7 @@ impl<T> Artwork<T> {
         self.cache.insert(
             id,
             Entry {
+                serial,
                 image,
                 palette,
                 size,
@@ -340,6 +348,19 @@ mod art_tests {
         assert!(a.request("0", SMALL, true).is_some());
         assert!(a.request("1", SMALL, true).is_none());
         drop(running);
+    }
+    #[test]
+    fn recorded_rows_repaint_only_on_an_actual_image_change() {
+        let mut art = Artwork::default();
+        let first = art.request("a", SMALL, true).unwrap();
+        assert_eq!(art.image_version("a"), None);
+        art.finish("a".into(), first, Some(1), None, None);
+        assert_eq!(art.image_version("a"), Some(first));
+        let upgrade = art.request("a", LARGE, true).unwrap();
+        art.finish("a".into(), upgrade, None, None, None);
+        assert_eq!(art.image_version("a"), Some(first));
+        art.invalidate("a");
+        assert_eq!(art.image_version("a"), None);
     }
     #[test]
     fn current_art_survives_eviction_upgrades_and_late_replies() {

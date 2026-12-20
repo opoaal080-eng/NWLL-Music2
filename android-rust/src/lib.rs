@@ -21,6 +21,7 @@ mod pager;
 mod performance;
 mod ranking;
 mod replacement;
+mod requests;
 mod rooms;
 mod streaming;
 mod transfer;

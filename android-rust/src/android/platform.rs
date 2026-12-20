@@ -288,6 +288,7 @@ impl Native {
             Effect::Play(g) => self.play_request(e, g)?,
             Effect::Stop => self.stop(e),
             Effect::Pause => {
+                self.mix.watch.reset_wait();
                 self.interrupt_transition(e);
                 if let Some(p) = &self.player {
                     e.call_method(p, "pause", "()V", &[])?;
@@ -408,9 +409,11 @@ impl Native {
             // A position checkpoint is a few bytes. Avoid serializing the
             // entire catalog on the playback thread every five seconds.
             self.profile_dirty = true;
-            if !self.app.preview && self.app.signed() {
-                let _ = self.app.db.checkpoint(&self.app.dir);
-            }
+            // The looper coalesces checkpoints and defers writes during gestures.
+            self.app.position_dirty = true;
+        }
+        if self.watch_stream(e, delta, pos)? {
+            return Ok(());
         }
         self.check_successor(e, pos)
     }

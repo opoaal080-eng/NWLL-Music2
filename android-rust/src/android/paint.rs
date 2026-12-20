@@ -20,7 +20,8 @@ pub(super) struct ScrollLayout {
 
 struct RowBlock {
     nodes: ui::Nodes,
-    // Art can arrive between any two display frames. Keep it out of the picture.
+    // Invalidate only the recorded block whose artwork changed.
+    covers: Vec<(String, Option<u64>, i32)>,
     painted: Option<(GlobalRef, Vec<(Frame, Target)>)>,
 }
 
@@ -1107,8 +1108,23 @@ impl Native {
                         for (f, _) in &mut nodes {
                             f[1] -= y - a[1];
                         }
+                        let covers = nodes
+                            .iter()
+                            .filter_map(|(frame, node)| match node {
+                                Item::Cover(id, _) => Some((
+                                    id.clone(),
+                                    None,
+                                    performance::cover_size(
+                                        frame[2],
+                                        self.app.db.queue.current() == Some(id),
+                                    ),
+                                )),
+                                _ => None,
+                            })
+                            .collect();
                         RowBlock {
                             nodes,
+                            covers,
                             painted: None,
                         }
                     });
@@ -1118,6 +1134,14 @@ impl Native {
                         && rows.columns == 1
                         && dock.is_none_or(|d| y + height <= d.middle - d.fade - 12.);
                     if cache {
+                        for (id, version, size) in &mut block.covers {
+                            self.request_cover(id, *size);
+                            let current = self.art.image_version(id);
+                            if current != *version {
+                                *version = current;
+                                block.painted = None;
+                            }
+                        }
                         if block.painted.is_none() {
                             let picture = b.e.new_object("android/graphics/Picture", "()V", &[])?;
                             let plane =
@@ -1139,9 +1163,7 @@ impl Native {
                             };
                             let first_hit = self.hits.len();
                             for (frame, node) in &block.nodes {
-                                if !matches!(node, Item::Cover(..)) {
-                                    self.item(&mut block_brush, *frame, node.clone())?;
-                                }
+                                self.item(&mut block_brush, *frame, node.clone())?;
                             }
                             b.icons = block_brush.icons;
                             b.labels = block_brush.labels;
@@ -1174,11 +1196,9 @@ impl Native {
                                 }
                             }
                         }
+                        continue;
                     }
                     for (frame, node) in &block.nodes {
-                        if cache && !matches!(node, Item::Cover(..)) {
-                            continue;
-                        }
                         let mut cell = *frame;
                         cell[0] += left;
                         cell[1] += y;
@@ -1415,7 +1435,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (73)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (74)")
                 } else {
                     &s
                 },

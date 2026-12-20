@@ -36,6 +36,7 @@ EXPORT, EXPORT_TYPE = exported_audio()
 
 class Fixture(BaseHTTPRequestHandler):
     guest = 0
+    retry_routes = []
     recovery = []
     exports = 0
     device = None
@@ -77,6 +78,11 @@ class Fixture(BaseHTTPRequestHandler):
             return
         if path == "/api/me":
             return self.send(200, IDENTITY)
+        if path in ("/api/stream/retry","/api/offline-export/retry"):
+            Fixture.retry_routes.append(self.path)
+            if len(Fixture.retry_routes)<=5:
+                return self.send(502, {})
+            return self.send(200, AUDIO, **{"Content-Type": "audio/wav"})
         if path.endswith("/gateway") or path.endswith("/single"):
             if not self.check(self.headers.get("X-NW-Device-Token") == f"test-token-{Fixture.registrations}",
                               "missing device credentials on fallback"):
@@ -111,9 +117,9 @@ class Fixture(BaseHTTPRequestHandler):
             if not Fixture.streams:
                 Fixture.streams.append("expired")
                 return self.send(401, {})
-            if "nas=2" in self.path:
-                Fixture.streams.append("nas")
-                return self.send(503, {})
+            if not self.check(self.path.endswith("?cache=1&format=file") and
+                              "X-NW-Playback-Mode" not in self.headers, "file route or headers"):
+                return
             Fixture.streams.append("file")
             headers = {"Content-Type": "audio/wav", "Accept-Ranges": "bytes"}
             span = self.headers.get("Range")
@@ -178,7 +184,8 @@ def test_playback():
     folder = digest(ORIGIN + "|" + ACCOUNT)
     row = dict(id=TRACK, title="Network test", artist="Nightwell", duration=24)
     tracks = {TRACK: row, "gateway": dict(row, id="gateway", title="Gateway test"),
-              "single": dict(row, id="single", title="Single response")}
+              "single": dict(row, id="single", title="Single response"),
+              "retry": dict(row, id="retry", title="Retry test")}
     put(folder + "/library.json", json.dumps({"tracks": tracks, "queue": {"ids": list(tracks)}}).encode())
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
     wait_for(lambda: Fixture.registrations == 2, "Restored migrated session")
@@ -189,11 +196,11 @@ def test_playback():
         return "description=Network test, Nightwell" in state and "state=PLAYING(3)" in state
     wait_for(playing, "Network playback started")
     time.sleep(3)
-    assert playing() and Fixture.registrations == 3 and Fixture.streams[:3] == ["expired","nas","file"] and not Fixture.errors, (Fixture.errors, Fixture.streams)
-    print("Network playback after 401 revalidation and NAS failure verified", flush=True)
+    assert playing() and Fixture.registrations == 3 and Fixture.streams[:2] == ["expired","file"] and not Fixture.errors, (Fixture.errors, Fixture.streams)
+    print("Network playback after 401 revalidation via primary file verified", flush=True)
     shot("network-player")
 
-    for title in ("Gateway test", "Single response"):
+    for title in ("Gateway test", "Single response", "Retry test"):
         shell("input", "tap", "727", "2048")
         def switched():
             state = shell("dumpsys", "media_session")
@@ -206,8 +213,14 @@ def test_playback():
         assert not Fixture.errors, Fixture.errors
         assert "listen-" not in shell("run-as", APP, "ls", "files/native/" + folder)
         if title == "Gateway test":
-            assert Fixture.exports == 2 and any("quality=auto" in u for u in Fixture.recovery)
+            base = "/api/stream/gateway?cache=1"
+            assert Fixture.exports == 2 and Fixture.recovery == [
+                base + "&format=file", base + "&format=hls", base, base + "&format=file"
+            ], Fixture.recovery
             print("Playback after HTTP 502 on all streams verified", EXPORT_TYPE, flush=True)
+        elif title == "Retry test":
+            assert len(Fixture.retry_routes) == 6 and Fixture.retry_routes[-1].endswith("?cache=1&format=file"), Fixture.retry_routes
+            print("Recovery after HTTP 502 on streams and export verified",flush=True)
         else:
             assert Fixture.recovery.count("single") == 1
             print("Playback from a single response verified", flush=True)

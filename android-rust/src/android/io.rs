@@ -3,6 +3,7 @@ use super::*;
 use std::io::Write;
 use streaming::{Failure, Mode};
 pub enum Reply {
+    Retry(Instant, Request, u8),
     Document(Page, Option<files::Document>),
     Attachment(Job, isize, Vec<u8>),
 
@@ -32,7 +33,12 @@ impl Sender {
             Reply::Audio(..)
                 | Reply::Event(_)
                 | Reply::Http(
-                    Job::Auth(_) | Job::Register | Job::Me | Job::Search(_) | Job::Wave(_),
+                    Job::Auth(_)
+                        | Job::Register
+                        | Job::Me
+                        | Job::Search(_)
+                        | Job::Provider { .. }
+                        | Job::Wave(_),
                     ..
                 )
         );
@@ -60,6 +66,7 @@ pub enum Work {
         GlobalRef,
         Arc<std::sync::atomic::AtomicBool>,
         usize,
+        bool,
     ),
     Events,
     Art(
@@ -72,6 +79,8 @@ pub enum Work {
     ),
 }
 pub struct Task {
+    pub attempt: u8,
+    pub search: Option<std::sync::Weak<()>>,
     pub auth: Session,
     pub epoch: u64,
     pub dir: PathBuf,
@@ -89,6 +98,9 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
             loop {
                 let task = queue.lock().unwrap().recv();
                 let Ok(t) = task else { break };
+                if t.search.as_ref().is_some_and(|s| s.strong_count() == 0) {
+                    continue;
+                }
                 let _lease = if let Work::Art(.., lease) = &t.work {
                     let Some(active) = lease.upgrade() else {
                         continue;
@@ -123,8 +135,18 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                         }
                         Work::Fetch(r) => {
                             let result = fetch(e, &t.auth, &t.dir, &r, None, None, None);
-                            let (code, mut v, cookie) =
-                                result.unwrap_or((-1, Value::Null, String::new()));
+                            let (mut code, mut v, cookie) =
+                                result.unwrap_or((-1005, Value::Null, String::new()));
+                            if let Some(wait) = requests::delay(&r, code, &v, t.attempt) {
+                                return Ok(Reply::Retry(Instant::now() + wait, r, t.attempt + 1));
+                            }
+                            if matches!(r.job, Job::Download(_))
+                                && (200..300).contains(&code)
+                                && !v["bytes"].is_u64()
+                            {
+                                code = -1016;
+                                v = json!({"error":"Не удалось получить аудиофайл целиком"});
+                            }
                             // Deserialize the catalog and normalize credits before returning to the looper.
                             let rows = if (200..300).contains(&code) {
                                 r.job.take_tracks(&mut v)
@@ -133,7 +155,7 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                             };
                             Reply::Http(r.job, code, v, cookie, rows)
                         }
-                        Work::Audio(gen, id, route, observer, stop, skip) => {
+                        Work::Audio(gen, id, route, observer, stop, skip, retry) => {
                             let (audio, status) = prepare(
                                 e,
                                 &t.auth,
@@ -144,6 +166,7 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                                 &stop,
                                 skip,
                                 matches!(gen, mix::Ticket::Current(_)),
+                                retry,
                             );
                             Reply::Audio(gen, audio, status)
                         }
@@ -175,13 +198,12 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
     }
     send
 }
-fn headers(auth: &Session) -> [(&'static str, &str); 5] {
+fn headers(auth: &Session) -> [(&'static str, &str); 4] {
     [
         ("Cookie", &auth.cookie),
         ("X-NW-Device-ID", &auth.device),
         ("X-NW-Device-Platform", "android"),
         ("X-NW-Device-Token", &auth.token),
-        ("X-NW-Playback-Mode", "compact"),
     ]
 }
 fn property(e: &mut JNIEnv, conn: &JObject, k: &str, v: &str) -> Result<()> {
@@ -204,10 +226,11 @@ fn open<'a>(e: &mut JNIEnv<'a>, auth: &Session, url: &str, timeout: i32) -> Resu
     let c = e
         .call_method(u, "openConnection", "()Ljava/net/URLConnection;", &[])?
         .l()?;
-    e.call_method(&c, "setConnectTimeout", "(I)V", &[I(9000)])?;
+    e.call_method(&c, "setConnectTimeout", "(I)V", &[I(timeout.min(9000))])?;
     e.call_method(&c, "setReadTimeout", "(I)V", &[I(timeout)])?;
     e.call_method(&c, "setInstanceFollowRedirects", "(Z)V", &[Z(0)])?;
-    if url.starts_with(&format!("{ORIGIN}/")) {
+    e.call_method(&c, "setUseCaches", "(Z)V", &[Z(0)])?;
+    if streaming::own(url) {
         for (k, v) in headers(auth) {
             property(e, &c, k, v)?
         }
@@ -228,14 +251,20 @@ fn fetch(
         e,
         auth,
         &r.path,
-        if downloading || events.is_some() {
+        if events.is_some() {
             90000
         } else {
-            20000
+            requests::timeout_ms(&r.job)
         },
     )?;
     let result = (|| -> Result<_> {
+        if streaming::own(&r.path) && requests::compact(r) {
+            property(e, &c, "X-NW-Playback-Mode", "compact")?;
+        }
         if r.method != "GET" {
+            if !streaming::own(&r.path) {
+                return Ok((-1, Value::Null, String::new()));
+            }
             let method = e.new_string(r.method)?;
             e.call_method(
                 &c,
@@ -322,9 +351,10 @@ fn fetch(
         }
         let mut bytes = Vec::new();
         let mut parser = live::Events::default();
-        let tmp = dir.join(format!("tmp-{}-{}.audio", now(), crate::random()));
+        let tmp =
+            downloading.then(|| Temp(dir.join(format!("tmp-{}-{}.audio", now(), crate::random()))));
         let mut file = if downloading && status == 200 {
-            fs::File::create(&tmp).ok()
+            fs::File::create(&tmp.as_ref().unwrap().0).ok()
         } else {
             None
         };
@@ -354,9 +384,12 @@ fn fetch(
                 }
             } else if let Some(f) = &mut file {
                 total += block.len();
-                if total > 512 * 1024 * 1024 || f.write_all(block).is_err() {
-                    let _ = fs::remove_file(&tmp);
-                    return Ok((-1, Value::Null, cookie));
+                if total > 128 * 1024 * 1024 {
+                    return Ok((-1103, json!({"error":"Аудиофайл больше 128 МБ"}), cookie));
+                }
+                if let Err(err) = f.write_all(block) {
+                    let (code, msg, _) = music::offline::ExportError::from(err).response();
+                    return Ok((code, json!({"error":msg}), cookie));
                 }
             } else {
                 if bytes.len() + block.len()
@@ -377,19 +410,17 @@ fn fetch(
                 drop(file);
                 let len = e.call_method(&c, "getContentLengthLong", "()J", &[])?.j()?;
                 let saved = music::offline::save_export(
-                    &tmp,
+                    &tmp.as_ref().unwrap().0,
                     &library::audio(dir, id),
                     (len > 0).then_some(len as u64),
                     &crate::random().to_string(),
                 );
-                let _ = fs::remove_file(&tmp);
                 return Ok(match saved {
                     Ok(len) => (200, json!({"bytes":len}), cookie),
-                    Err(_) => (
-                        -1,
-                        json!({"error":"Файл повреждён или загружен не полностью"}),
-                        cookie,
-                    ),
+                    Err(err) => {
+                        let (code, msg, wait) = err.response();
+                        (code, json!({"error":msg,"retry_after":wait}), cookie)
+                    }
                 });
             }
         }
@@ -404,11 +435,28 @@ fn fetch(
         ))
     })();
     clear(e);
+    let mut result = result;
+    if downloading {
+        if let Ok((_, body, _)) = &mut result {
+            if let Some(wait) = response_header(e, &c, "Retry-After")
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+            {
+                let wait =
+                    (wait.min(300) as f64).max(body["retry_after"].as_f64().unwrap_or_default());
+                if !body.is_object() {
+                    *body = json!({});
+                }
+                body["retry_after"] = json!(wait);
+            }
+        }
+        clear(e);
+    }
     let _ = e.call_method(&c, "disconnect", "()V", &[]);
     result
 }
 fn image_bytes(e: &mut JNIEnv, auth: &Session, url: &str) -> Result<(isize, Vec<u8>)> {
-    let c = open(e, auth, url, 10000)?;
+    let c = open(e, auth, url, if streaming::own(url) { 15000 } else { 6000 })?;
     let result = (|| -> Result<_> {
         let status = e.call_method(&c, "getResponseCode", "()I", &[])?.i()? as isize;
         if status != 200 {
@@ -792,22 +840,29 @@ fn prepare(
     stop: &std::sync::atomic::AtomicBool,
     skip: usize,
     current: bool,
+    retry: bool,
 ) -> (Option<mix::Prepared>, Failure) {
     use std::sync::atomic::Ordering;
     let path = library::audio(dir, id);
-    let urls = streaming::candidates(id, first);
+    let mut urls = streaming::candidates(id, first);
+    if retry {
+        urls.retain(|route| route.mode == Mode::Range);
+    }
     let mut failure = Failure::default();
     let mut offline = 0;
-    let start = skip.max(usize::from(!path.is_file()));
-    for index in start..=urls.len() {
+    let local = (skip == 0 && path.is_file()).then_some(None);
+    for candidate in local
+        .into_iter()
+        .chain(urls.iter().filter(|r| r.slot >= skip).map(Some))
+    {
+        let index = candidate.map_or(0, |r| r.slot);
         if stop.load(Ordering::Relaxed) || failure.terminal() {
             break;
         }
         let mut temp = None;
         let mut stream = None;
         let mut label = "Локально";
-        if index > 0 {
-            let route = &urls[index - 1];
+        if let Some(route) = candidate {
             label = route.name;
             // Do not request large temporary files for speculative preloads.
             if !current && matches!(route.mode, Mode::File | Mode::Export) {

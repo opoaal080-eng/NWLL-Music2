@@ -1,8 +1,5 @@
 //! Policy for both the current stream and the preloaded next track.
-use music::{
-    api::{encode, ORIGIN},
-    stream::Route,
-};
+use music::{api::ORIGIN, stream::Route};
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Mode {
     Range,
@@ -12,6 +9,7 @@ pub enum Mode {
 }
 
 pub struct Attempt {
+    pub slot: usize,
     pub name: &'static str,
     pub url: String,
     pub mode: Mode,
@@ -21,54 +19,42 @@ pub fn candidates(id: &str, quality: Route) -> Vec<Attempt> {
     let Some(file) = Route::File.url(id) else {
         return vec![];
     };
-    let encoded = encode(id);
-    let quality_url = match quality {
-        Route::Economy | Route::High => quality.url(id).unwrap(),
-        _ => format!("{ORIGIN}/api/audio-quality/stream/{encoded}?quality=auto&format=hls"),
-    };
-    // Stable positions: the observer can resume at the next route even
-    // after a prepared player has failed or quality settings have changed.
-    vec![
-        Attempt {
-            name: "NAS",
-            url: format!("{ORIGIN}/api/stream/{encoded}?cache=1&nas=2&format=file"),
-            mode: Mode::Range,
-        },
-        Attempt {
-            name: "Range",
-            url: file.clone(),
-            mode: Mode::Range,
-        },
-        Attempt {
-            name: "AAC",
-            url: quality_url,
-            mode: Mode::Stream,
-        },
-        Attempt {
-            name: "HLS",
-            url: Route::Hls.url(id).unwrap(),
-            mode: Mode::Stream,
-        },
-        Attempt {
-            name: "Авто",
-            url: Route::Legacy.url(id).unwrap(),
-            mode: Mode::Stream,
-        },
-        Attempt {
-            name: "Файл",
-            url: file,
-            mode: Mode::File,
-        },
-        Attempt {
-            name: "Экспорт",
-            url: music::api::Request::new(
-                music::api::Job::Download(id.into()),
-                serde_json::Value::Null,
-            )
-            .path,
-            mode: Mode::Export,
-        },
-    ]
+    // Use the shared iOS ordering. Slot 1 is reserved for an explicit quality
+    // so decoder recovery still works if settings change during playback.
+    let mut attempts = Vec::with_capacity(6);
+    let mut next = Some(quality);
+    while let Some(route) = next {
+        let (slot, mode) = match route {
+            Route::High | Route::Economy => (1, Mode::Stream),
+            Route::File => (2, Mode::Range),
+            Route::Hls => (3, Mode::Stream),
+            Route::Legacy => (4, Mode::Stream),
+        };
+        attempts.push(Attempt {
+            slot,
+            name: route.name(),
+            url: route.url(id).unwrap(),
+            mode,
+        });
+        next = route.fallback();
+    }
+    attempts.push(Attempt {
+        slot: 5,
+        name: "Файл",
+        url: file,
+        mode: Mode::File,
+    });
+    attempts.push(Attempt {
+        slot: 6,
+        name: "Экспорт",
+        url: music::api::Request::new(
+            music::api::Job::Download(id.into()),
+            serde_json::Value::Null,
+        )
+        .path,
+        mode: Mode::Export,
+    });
+    attempts
 }
 
 // Diagnostics contain only fixed route names and status codes, never URLs,
@@ -160,22 +146,24 @@ mod tests {
     fn routes_apply_to_all_catalog_sources() {
         for id in ["9841", "a/b", "sc_тест"] {
             let urls = candidates(id, Route::File);
-            assert_eq!(urls.len(), 7);
-            assert!(urls[0].url.ends_with("?cache=1&nas=2&format=file"));
+            assert_eq!(urls.len(), 5);
             assert!(urls.iter().all(|u| own(&u.url)));
-            assert_eq!(urls[1].url, Route::File.url(id).unwrap());
-            assert_eq!(urls[3].url, Route::Hls.url(id).unwrap());
-            assert_eq!(urls[2].mode, Mode::Stream);
-            assert!(urls[2].url.contains("quality=auto"));
-            assert_eq!(urls[4].url, Route::Legacy.url(id).unwrap());
-            assert_eq!(urls[5].mode, Mode::File);
-            assert_eq!(urls[6].mode, Mode::Export);
-            assert!(urls[6].url.contains("/api/offline-export/"));
+            assert_eq!(urls[0].url, Route::File.url(id).unwrap());
+            assert_eq!(urls[1].url, Route::Hls.url(id).unwrap());
+            assert_eq!(urls[2].url, Route::Legacy.url(id).unwrap());
+            assert_eq!(urls[3].mode, Mode::File);
+            assert_eq!(urls[4].mode, Mode::Export);
+            assert!(urls[4].url.contains("/api/offline-export/"));
+            for quality in [Route::High, Route::Economy] {
+                let explicit = candidates(id, quality);
+                assert_eq!(explicit[0].url, quality.url(id).unwrap());
+                assert_eq!(explicit[0].slot, 1);
+                assert_eq!(explicit.len(), 6);
+                for (a, b) in explicit[1..].iter().zip(&urls) {
+                    assert_eq!((a.slot, &a.url), (b.slot, &b.url));
+                }
+            }
         }
-        assert_eq!(
-            candidates("sc", Route::High)[2].url,
-            Route::High.url("sc").unwrap()
-        );
         assert!(candidates("local_song", Route::File).is_empty());
     }
     #[test]
