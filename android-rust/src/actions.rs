@@ -171,6 +171,7 @@ impl App {
         self.clear_clip();
         self.autoplay = autoplay;
         if let Some(id) = self.db.queue.current().map(String::from) {
+            self.next_seed = random();
             if self.preview {
                 self.playing = autoplay;
                 return;
@@ -196,7 +197,7 @@ impl App {
         }
     }
     pub fn step(&mut self, auto: bool) {
-        if self.db.queue.advance(auto, random()) {
+        if self.db.queue.advance(auto, self.next_seed) {
             self.start()
         } else {
             self.playing = false;

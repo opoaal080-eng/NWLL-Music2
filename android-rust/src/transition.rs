@@ -1,14 +1,37 @@
 //! Apply the same queue rules for preloading and for the final switch.
 use music::playback::Queue;
 
-pub fn upcoming(q: &Queue, seed: usize) -> Option<&str> {
-    if q.remaining > 1 || (q.repeat == 2 && !q.wave) {
+// Early preparation follows Next, including during repeat-one. Only the
+// automatic transition window may arm a repeat of the current song.
+pub fn target(q: &Queue, seed: usize, automatic: bool) -> Option<&str> {
+    if automatic && (q.remaining > 1 || (q.repeat == 2 && !q.wave)) {
         q.current()
     } else {
         q.next_index(seed)
             .and_then(|i| q.ids.get(i))
             .map(String::as_str)
     }
+}
+
+pub fn ready_for_skip(
+    position: f64,
+    duration: f64,
+    fraction: f64,
+    waiting: bool,
+    buffer: u8,
+) -> bool {
+    if waiting || position <= 0. || !position.is_finite() {
+        return false;
+    }
+    if fraction >= 1. {
+        return true;
+    }
+    // MediaPlayer may omit buffering callbacks. Wait for steady progress
+    // instead of competing with the very first packets of the current song.
+    if fraction <= 0. || duration <= 0. {
+        return position >= 1.;
+    }
+    music::stream::can_prepare(fraction * duration - position, duration - position, buffer)
 }
 
 pub fn gains(seconds: f64, duration: f64) -> (f32, f32) {
@@ -55,9 +78,22 @@ mod tests {
                 let next = actual
                     .advance(true, seed)
                     .then(|| actual.current().unwrap());
-                assert_eq!(upcoming(&queue, seed), next);
+                assert_eq!(target(&queue, seed, true), next);
+                let mut manual = queue.clone();
+                let skip = manual
+                    .advance(false, seed)
+                    .then(|| manual.current().unwrap());
+                assert_eq!(target(&queue, seed, false), skip);
             }
         }
+    }
+    #[test]
+    fn prepare_early_but_never_compete_with_an_empty_or_stalled_buffer() {
+        assert!(ready_for_skip(0.25, 300., 0.12, false, 0));
+        assert!(ready_for_skip(1., 300., 0., false, 0));
+        assert!(!ready_for_skip(0.25, 300., 0., false, 0));
+        assert!(!ready_for_skip(1., 300., 0.01, false, 0));
+        assert!(!ready_for_skip(1., 300., 1., true, 0));
     }
     #[test]
     fn fade_has_stable_endpoints_and_no_volume_jump() {

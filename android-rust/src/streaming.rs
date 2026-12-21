@@ -62,6 +62,7 @@ pub fn candidates(id: &str, quality: Route) -> Vec<Attempt> {
 #[derive(Default)]
 pub struct Failure {
     pub status: i32,
+    pub resume_slot: usize,
     pub attempts: Vec<String>,
 }
 impl Failure {

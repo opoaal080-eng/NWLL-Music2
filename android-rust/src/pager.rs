@@ -35,7 +35,7 @@ impl Pager {
             width: width.max(1.),
             prev: q.index.checked_sub(1).and_then(song),
             next: q
-                .next_index(random())
+                .next_index(app.next_seed)
                 .filter(|&i| i != q.index)
                 .and_then(song),
             offset: 0.,
@@ -93,7 +93,7 @@ impl Pager {
         let Some((start, from, to)) = self.settling else {
             return true;
         };
-        let t = (at.saturating_duration_since(start).as_secs_f64() / 0.18).min(1.);
+        let t = (at.saturating_duration_since(start).as_secs_f64() / 0.12).min(1.);
         if t < 1. {
             self.offset = to + (from - to) * (1. - t).powi(3);
             return true;
@@ -135,6 +135,13 @@ mod tests {
         let mut p = Pager::new(&a, 240.).unwrap();
         p.drag(-90., true, at);
         let shown = p.neighbour().unwrap().to_owned();
+        assert_eq!(
+            transition::target(&a.db.queue, a.next_seed, false),
+            Some(shown.as_str())
+        );
+        let mut button = a.db.queue.clone();
+        assert!(button.advance(false, a.next_seed));
+        assert_eq!(button.current(), Some(shown.as_str()));
         assert!(p.advance(&mut a, at + Duration::from_millis(90)));
         assert!(!p.advance(&mut a, end));
         assert_eq!(a.db.queue.current(), Some(shown.as_str()));

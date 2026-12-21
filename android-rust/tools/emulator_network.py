@@ -38,6 +38,7 @@ class Fixture(BaseHTTPRequestHandler):
     guest = 0
     lookups = set()
     retry_routes = []
+    preload_requests = []
     recovery = []
     exports = 0
     device = None
@@ -89,6 +90,12 @@ class Fixture(BaseHTTPRequestHandler):
             if "provider=soundcloud" in self.path:
                 Fixture.lookups.add("soundcloud")
                 return self.send(200, {"tracks":[{"id":"result","artist":"Nightwell","title":"Provider result"}]})
+        if path in ("/api/stream/slow", "/api/stream/warm"):
+            Fixture.preload_requests.append(path)
+            if path.endswith("/slow"):
+                # The swipe must promote this exact in-flight GET.
+                time.sleep(4)
+            return self.send(200, AUDIO, **{"Content-Type": "audio/wav"})
         if path in ("/api/stream/retry","/api/offline-export/retry"):
             Fixture.retry_routes.append(self.path)
             if len(Fixture.retry_routes)<=5:
@@ -196,7 +203,9 @@ def test_playback():
     row = dict(id=TRACK, title="Network test", artist="Nightwell", duration=24)
     tracks = {TRACK: row, "gateway": dict(row, id="gateway", title="Gateway test"),
               "single": dict(row, id="single", title="Single response"),
-              "retry": dict(row, id="retry", title="Retry test")}
+              "retry": dict(row, id="retry", title="Retry test"),
+              "slow": dict(row, id="slow", title="Slow test"),
+              "warm": dict(row, id="warm", title="Warm test")}
     put(folder + "/library.json", json.dumps({"tracks": tracks, "queue": {"ids": list(tracks)}}).encode())
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
     wait_for(lambda: Fixture.registrations == 2, "Restored migrated session")
@@ -211,8 +220,16 @@ def test_playback():
     print("Network playback after 401 revalidation via primary file verified", flush=True)
     shot("network-player")
 
-    for title in ("Gateway test", "Single response", "Retry test"):
-        shell("input", "tap", "727", "2048")
+    for title in ("Gateway test", "Single response", "Retry test", "Slow test", "Warm test"):
+        if title=="Slow test":
+            assert Fixture.preload_requests==["/api/stream/slow"], Fixture.preload_requests
+            shell("input", "swipe", "860", "815", "120", "815", "260")
+        else:
+            if title=="Single response":
+                assert Fixture.recovery.count("single")==1, "Early preparation missing"
+            if title=="Warm test":
+                assert Fixture.preload_requests==["/api/stream/slow","/api/stream/warm"], Fixture.preload_requests
+            shell("input", "tap", "727", "2048")
         def switched():
             state = shell("dumpsys", "media_session")
             return (f"description={title}, Nightwell" in state and "state=PLAYING(3)" in state
@@ -225,13 +242,16 @@ def test_playback():
         assert "listen-" not in shell("run-as", APP, "ls", "files/native/" + folder)
         if title == "Gateway test":
             base = "/api/stream/gateway?cache=1"
-            assert Fixture.exports == 2 and Fixture.recovery == [
+            assert Fixture.exports == 2 and [u for u in Fixture.recovery if u!="single"] == [
                 base + "&format=file", base + "&format=hls", base, base + "&format=file"
             ], Fixture.recovery
             print("Playback after HTTP 502 on all streams verified", EXPORT_TYPE, flush=True)
         elif title == "Retry test":
             assert len(Fixture.retry_routes) == 6 and Fixture.retry_routes[-1].endswith("?cache=1&format=file"), Fixture.retry_routes
             print("Recovery after HTTP 502 on streams and export verified",flush=True)
+        elif title in ("Slow test", "Warm test"):
+            assert Fixture.preload_requests==["/api/stream/slow","/api/stream/warm"], Fixture.preload_requests
+            print("Manual skip reused one request:", title, flush=True)
         else:
             assert Fixture.recovery.count("single") == 1
             print("Playback from a single response verified", flush=True)

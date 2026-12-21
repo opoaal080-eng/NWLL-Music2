@@ -69,7 +69,8 @@ pub struct Prepared {
 }
 struct Next {
     serial: u64,
-    seed: usize,
+    // None while preparing, otherwise the first untried full-playback route.
+    failed: Option<(usize, Instant)>,
     id: String,
     route: music::stream::Route,
     ready: Option<Prepared>,
@@ -92,6 +93,7 @@ pub(super) struct Mixer {
     retry_generation: Option<u64>,
     current_cancel: Option<Arc<AtomicBool>>,
     preload_cancel: Option<Arc<AtomicBool>>,
+    promoted: Option<(u64, u64)>,
     serial: u64,
     next: Option<Next>,
     tail: Option<Tail>,
@@ -243,6 +245,7 @@ impl Native {
     }
 
     fn release_current(&mut self, e: &mut JNIEnv) {
+        self.mix.promoted = None;
         if let Some(flag) = self.mix.current_cancel.take() {
             flag.store(true, Ordering::Relaxed)
         }
@@ -300,27 +303,45 @@ impl Native {
         let keep = self.app.autoplay
             && self.app.clip.is_none()
             && (self.app.db.settings.seamless || duration > 0.);
-        // A skip near the end can reuse the same decoder as an automatic switch.
-        // Unlink first so Android cannot start it while we take ownership.
-        let prepared = if keep
+        // A manual skip can use the prepared decoder even with crossfade off.
+        // Transfer an in-flight job rather than cancelling and opening it twice.
+        let matching = self.app.autoplay
+            && self.app.clip.is_none()
             && self.app.db.queue.position == 0.
             && self
                 .mix
                 .next
                 .as_ref()
-                .is_some_and(|n| n.id == id && n.route == self.route(&id))
-        {
-            self.mix.next.as_mut().and_then(|n| n.ready.take())
-        } else {
-            None
-        };
+                .is_some_and(|n| n.id == id && n.route == self.route(&id));
+        let mut prepared = None;
+        let mut pending = None;
+        let mut skip = 0;
+        if let Some(next) = self.mix.next.as_mut().filter(|_| matching) {
+            prepared = next.ready.take();
+            if let Some((resume, at)) = next.failed {
+                if at.elapsed().as_secs() < 15 {
+                    skip = resume;
+                }
+            } else if prepared.is_none() {
+                pending = self
+                    .mix
+                    .preload_cancel
+                    .take()
+                    .map(|cancel| (next.serial, cancel));
+            }
+        }
         self.discard_next(e);
         self.hold_current(e, duration, keep);
         if let Some(audio) = prepared {
             self.app.loading = false;
             return self.activate(e, audio);
         }
-        if let Err(err) = self.request_audio(e, Ticket::Current(g), id, 0) {
+        if let Some((serial, cancel)) = pending {
+            self.mix.current_cancel = Some(cancel);
+            self.mix.promoted = Some((serial, g));
+            return Ok(());
+        }
+        if let Err(err) = self.request_audio(e, Ticket::Current(g), id, skip) {
             self.app.loading = false;
             self.stop(e);
             return Err(err);
@@ -354,6 +375,27 @@ impl Native {
         failure: streaming::Failure,
     ) -> Result<()> {
         let status = failure.status;
+        if let Ticket::Next(serial) = ticket {
+            if self.mix.promoted == Some((serial, self.app.gen)) && self.app.loading {
+                self.mix.promoted = None;
+                let g = self.app.gen;
+                if audio.is_none() && !failure.terminal() {
+                    if let Some(id) = self.app.db.queue.current().map(str::to_owned) {
+                        if let Err(err) =
+                            self.request_audio(e, Ticket::Current(g), id, failure.resume_slot)
+                        {
+                            self.app.loading = false;
+                            self.dirty = true;
+                            return Err(err);
+                        }
+                        return Ok(());
+                    }
+                }
+                self.dirty = true;
+                self.layout = None;
+                return self.audio_reply(e, Ticket::Current(g), audio, failure);
+            }
+        }
         match ticket {
             Ticket::Current(g) if g == self.app.gen && self.app.loading => {
                 if audio.is_none() && self.app.renew_stream(status) {
@@ -397,7 +439,11 @@ impl Native {
                 }
             }
             Ticket::Next(serial) if self.mix.next.as_ref().is_some_and(|n| n.serial == serial) => {
-                self.mix.next.as_mut().unwrap().ready = audio;
+                let next = self.mix.next.as_mut().unwrap();
+                if audio.is_none() {
+                    next.failed = Some((failure.resume_slot, Instant::now()));
+                }
+                next.ready = audio;
             }
             _ => {
                 if let Some(old) = audio {
@@ -544,54 +590,52 @@ impl Native {
         let remain = duration - pos;
         let settings = &self.app.db.settings;
         let fade = (settings.fade.min(10) as f64).min(duration * 0.5);
-        let prepare = (settings.seamless || fade > 0.)
-            && self.app.clip.is_none()
-            && duration > 0.
-            && remain <= fade + 8.;
-        if prepare {
-            let seed = self
-                .mix
-                .next
-                .as_ref()
-                .map_or_else(crate::random, |n| n.seed);
-            let id = transition::upcoming(&self.app.db.queue, seed);
-            // Let the active track fill its buffer first. Some Android sources
-            // never report a percentage, so allow those unless actively stalled.
-            let ready = !self.mix.waiting
-                && (self.mix.buffered <= 0.
-                    || music::stream::can_prepare(
-                        self.mix.buffered * duration - pos,
-                        remain,
-                        settings.buffer,
-                    ));
-            let ready =
-                ready || id.is_some_and(|s| self.app.db.downloads.iter().any(|key| key == s));
-            if self.mix.next.as_ref().is_some_and(|n| {
-                Some(n.id.as_str()) != id || n.overlap != fade || self.route(&n.id) != n.route
-            }) {
-                self.discard_next(e);
-            }
-            if self.mix.next.is_none() && ready {
-                if let Some(id) = transition::upcoming(&self.app.db.queue, seed).map(str::to_owned)
-                {
-                    self.mix.serial = self.mix.serial.wrapping_add(1);
-                    let serial = self.mix.serial;
-                    self.mix.next = Some(Next {
-                        serial,
-                        seed,
-                        route: self.route(&id),
-                        id: id.clone(),
-                        ready: None,
-                        linked: false,
-                        overlap: fade,
-                    });
-                    self.request_audio(e, Ticket::Next(serial), id, 0)?;
-                }
-            }
-        } else {
+        let automatic = (settings.seamless || fade > 0.) && duration > 0. && remain <= fade + 8.;
+        let seed = self.app.next_seed;
+        let id = transition::target(&self.app.db.queue, seed, automatic)
+            .filter(|_| self.app.clip.is_none());
+        let ready = transition::ready_for_skip(
+            pos,
+            duration,
+            self.mix.buffered,
+            self.mix.waiting,
+            settings.buffer,
+        );
+        if self.mix.next.as_ref().is_some_and(|n| {
+            Some(n.id.as_str()) != id
+                || n.overlap != fade
+                || n.route != self.route(&n.id)
+                || n.linked && !automatic
+        }) {
             self.discard_next(e);
         }
-
+        if self.mix.next.is_none() && ready {
+            if let Some(id) = transition::target(&self.app.db.queue, seed, automatic)
+                .filter(|_| self.app.clip.is_none())
+                .filter(|id| {
+                    self.app.online
+                        || music::offline::local(id)
+                        || self.app.db.downloads.iter().any(|d| d == id)
+                })
+                .map(str::to_owned)
+            {
+                self.mix.serial = self.mix.serial.wrapping_add(1);
+                let serial = self.mix.serial;
+                self.mix.next = Some(Next {
+                    serial,
+                    failed: None,
+                    route: self.route(&id),
+                    id: id.clone(),
+                    ready: None,
+                    linked: false,
+                    overlap: fade,
+                });
+                if let Err(err) = self.request_audio(e, Ticket::Next(serial), id, 0) {
+                    self.discard_next(e);
+                    return Err(err);
+                }
+            }
+        }
         let Some(p) = &self.player else { return Ok(()) };
         let ended = if let Some(u) = &self.mix.updates {
             e.get_field(&u.state, "finished", "I")?.i()? != 0
@@ -601,7 +645,7 @@ impl Native {
             && remain <= 0.6
             && !self.mix.waiting
             && !e.call_method(p, "isPlaying", "()Z", &[])?.z()?);
-        if let Some(next) = &mut self.mix.next {
+        if let Some(next) = self.mix.next.as_mut().filter(|_| automatic) {
             if let Some(audio) = &next.ready {
                 if !ended && fade == 0. && !next.linked {
                     // Delegate the boundary to the audio service, independent of UI frame rate.
@@ -618,7 +662,7 @@ impl Native {
                 if ended || (fade > 0. && remain <= fade && !self.mix.waiting) {
                     let next = self.mix.next.take().unwrap();
                     let audio = next.ready.unwrap();
-                    if self.app.db.queue.advance(true, next.seed) {
+                    if self.app.db.queue.advance(true, seed) {
                         self.hold_current(e, remain.max(0.).min(fade), !ended);
                         self.app.begin_track(true, true);
                         return self.activate(e, audio);
@@ -628,7 +672,7 @@ impl Native {
             }
         }
         if ended {
-            self.discard_next(e);
+            // play_request will validate and adopt the destination, if ready.
             self.app.step(true);
             self.dirty = true;
         }

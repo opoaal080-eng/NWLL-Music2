@@ -1435,7 +1435,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (74)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (75)")
                 } else {
                     &s
                 },

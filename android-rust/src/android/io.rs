@@ -866,6 +866,7 @@ fn prepare(
             label = route.name;
             // Do not request large temporary files for speculative preloads.
             if !current && matches!(route.mode, Mode::File | Mode::Export) {
+                failure.resume_slot = route.slot;
                 break;
             }
             let mut code = 0;
@@ -911,7 +912,21 @@ fn prepare(
                 && (mime.starts_with("audio/") || mime.contains("octet-stream"))
                 && !mime.contains("mpegurl")
                 && !address.contains(".m3u8");
-            if matches!(route.mode, Mode::File | Mode::Export) || (current && whole_file) {
+            if whole_file && !current {
+                // Bound speculative traffic when the server ignores Range.
+                let length = e
+                    .call_method(&conn, "getContentLengthLong", "()J", &[])
+                    .and_then(|v| v.j())
+                    .unwrap_or(-1);
+                clear(e);
+                if !(1..=12 * 1024 * 1024).contains(&length) {
+                    let _ = e.call_method(&conn, "disconnect", "()V", &[]);
+                    clear(e);
+                    failure.resume_slot = index;
+                    break;
+                }
+            }
+            if matches!(route.mode, Mode::File | Mode::Export) || whole_file {
                 match stage(e, conn, dir, stop, code) {
                     Ok(t) => temp = Some(t),
                     Err(_) => {
