@@ -195,7 +195,7 @@ impl App {
             })
             .and_then(|id| {
                 if (local(id) || self.db.downloads.iter().any(|d| d == id))
-                    && !self.db.damaged.contains(id)
+                    && !self.db.damaged.iter().any(|d| d == id)
                 {
                     Some(self.file_key(&audio(&self.dir, id)))
                 } else if self.connected {
