@@ -35,7 +35,12 @@ impl Drop for Prepared {
     }
 }
 
-unsafe fn network_player(key: &Preparation) -> Owned {
+unsafe fn make_player(key: &Preparation) -> Owned {
+    if let Some(path) = key.url.strip_prefix("file:") {
+        let url: Obj = msg_send![class!(NSURL),fileURLWithPath:&*ns(path)];
+        let item: Obj = msg_send![class!(AVPlayerItem),playerItemWithURL:url];
+        return msg_send![class!(AVPlayer),playerWithPlayerItem:item];
+    }
     let url: Obj = msg_send![class!(NSURL),URLWithString:&*ns(&key.url)];
     let jar: Obj = msg_send![class!(NSHTTPCookieStorage), sharedHTTPCookieStorage];
     let cookies: Obj = msg_send![jar,cookiesForURL:url];
@@ -120,6 +125,47 @@ impl App {
             buffer: self.db.settings.buffer,
         })
     }
+    fn file_key(&self, path: &std::path::Path) -> Preparation {
+        Preparation {
+            epoch: self.epoch,
+            url: format!("file:{}", path.to_string_lossy()),
+            buffer: 0,
+        }
+    }
+    pub(super) unsafe fn open_local(&mut self, path: &std::path::Path) -> Owned {
+        let key = self.file_key(path);
+        let av = self.take_prepared(&key);
+        self.player.stream = Transport::default();
+        av.unwrap_or_else(|| make_player(&key))
+    }
+    // A skip may race preroll. Adopt the opening player instead of sending
+    // a duplicate GET. Only bypass AVFoundation's startup wait for warm audio.
+    unsafe fn take_prepared(&mut self, key: &Preparation) -> Option<Owned> {
+        let p = self.player.stream.next.take().filter(|n| n.key == *key)?;
+        let av = p.av.clone();
+        let item: Obj = msg_send![&*av, currentItem];
+        if item.is_null() {
+            return None;
+        }
+        let status: isize = msg_send![&*av, status];
+        let item_status: isize = msg_send![item, status];
+        if status == 2 || item_status == 2 {
+            return None;
+        }
+        let warm = status == 1
+            && item_status == 1
+            && (key.url.starts_with("file:") || buffered(item, 0.) > 0.1);
+        if !warm && !p.key.reusable(key, p.began.elapsed()) {
+            return None;
+        }
+        drop(p);
+        let _: () = msg_send![&*av,setMuted:false];
+        let _: () = msg_send![item,setPreferredForwardBufferDuration:key.buffer as f64];
+        self.player.warm_start =
+            warm && self.db.queue.position == 0. && self.player.active.is_none();
+        Some(av)
+    }
+
     pub(super) unsafe fn open_stream(&mut self, id: &str) -> Option<Owned> {
         let route = self
             .player
@@ -134,42 +180,36 @@ impl App {
         s.watch = Monitor::default();
         s.loading = true;
         s.buffered_until = 0.;
-        if let Some(prepared) = s
-            .next
-            .take()
-            .filter(|n| n.key.reusable(&key, n.began.elapsed()))
-        {
-            let av = prepared.av.clone();
-            drop(prepared);
-            let status: isize = msg_send![&*av, status];
-            let item: Obj = msg_send![&*av, currentItem];
-            let item_status: isize = msg_send![item, status];
-            if status == 1 && item_status == 1 {
-                let _: () = msg_send![&*av,setMuted:false];
-                let _: () = msg_send![item,setPreferredForwardBufferDuration:key.buffer as f64];
-                return Some(av);
-            }
-        }
-        Some(network_player(&key))
+        Some(
+            self.take_prepared(&key)
+                .unwrap_or_else(|| make_player(&key)),
+        )
     }
 
     // One muted, paused player for the exact swipe destination. Preroll is
     // AVFoundation's native asynchronous warm-up. It must run at rate zero.
     pub(super) unsafe fn prepare_next(&mut self, ahead: f64) {
         let wanted = stream::upcoming(&self.db.queue, self.player.seed, self.duration())
-            .filter(|id| {
-                self.connected
-                    && self.player.playing
-                    && self.player.active.is_none()
-                    && self.player.pending.is_none()
-                    && !self.db.downloads.iter().any(|d| d == id)
+            .filter(|_| {
+                self.player.playing && self.player.active.is_none() && self.player.pending.is_none()
             })
-            .and_then(|id| self.key_for(self.primary_route(id), id));
+            .and_then(|id| {
+                if (local(id) || self.db.downloads.iter().any(|d| d == id))
+                    && !self.db.damaged.contains(id)
+                {
+                    Some(self.file_key(&audio(&self.dir, id)))
+                } else if self.connected {
+                    self.key_for(self.primary_route(id), id)
+                } else {
+                    None
+                }
+            });
         let ready_to_prepare = stream::can_prepare(
             ahead,
             self.duration() - self.db.queue.position,
             self.player.stream.buffer,
         );
+        let near_end = self.duration() - self.db.queue.position <= 30.;
         let next = &mut self.player.stream.next;
         let Some(key) = wanted else {
             *next = None;
@@ -177,12 +217,17 @@ impl App {
         };
         if next
             .as_ref()
-            .is_some_and(|p| !p.key.reusable(&key, p.began.elapsed()))
+            // Don't re-download the same item every 45s during a long song.
+            // A stalled opening may be refreshed once near the boundary.
+            .is_some_and(|p| {
+                p.key != key
+                    || (!p.requested && p.began.elapsed() >= Duration::from_secs(45) && near_end)
+            })
         {
             *next = None;
         }
         if next.is_none() && ready_to_prepare {
-            let av = network_player(&key);
+            let av = make_player(&key);
             let _: () = msg_send![&*av,setMuted:true];
             let item: Obj = msg_send![&*av, currentItem];
             let _: () = msg_send![item,setPreferredForwardBufferDuration:4f64];

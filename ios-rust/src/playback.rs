@@ -116,10 +116,12 @@ impl Queue {
     /// Preview and swipe commit must choose the same track, including shuffle.
     pub fn next_index(&self, random: usize) -> Option<usize> {
         self.current()?;
-        if let Some(i) =
-            (self.index + 1..self.ids.len()).find(|&i| self.manual.contains(&self.ids[i]))
-        {
-            return Some(i);
+        if !self.manual.is_empty() {
+            if let Some(i) =
+                (self.index + 1..self.ids.len()).find(|&i| self.manual.contains(&self.ids[i]))
+            {
+                return Some(i);
+            }
         }
         if self.shuffle && self.ids.len() > 1 && !self.wave {
             let first = (self.index + 1 + random % (self.ids.len() - 1)) % self.ids.len();

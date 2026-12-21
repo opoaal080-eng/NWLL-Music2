@@ -36,6 +36,7 @@ pub(super) struct Player {
     pub(super) pending: Option<String>,
     temporary: Option<crate::offline::Staging>,
     pub(super) seed: usize,
+    warm_start: bool,
     pub playing: bool,
     pub(super) interrupted: bool,
     recovery: Recovery,
@@ -86,7 +87,7 @@ impl App {
         p.volume *= self.player.gain.unwrap_or(1.);
         p
     }
-    unsafe fn apply_sound(&self) {
+    unsafe fn apply_sound(&mut self) {
         if self.player.engine.is_some() {
             return;
         }
@@ -95,7 +96,11 @@ impl App {
             let _: () =
                 msg_send![av,setVolume:if self.player.tail.is_some(){0f32}else{s.volume as f32}];
             if self.player.playing {
-                let _: () = msg_send![av,setRate:s.speed as f32];
+                if std::mem::take(&mut self.player.warm_start) {
+                    let _: () = msg_send![av,playImmediatelyAtRate:s.speed as f32];
+                } else {
+                    let _: () = msg_send![av,setRate:s.speed as f32];
+                }
             }
         }
     }
@@ -176,14 +181,12 @@ impl App {
         let file = audio(&self.dir, id);
         let id = id.to_owned();
         self.player.stream.retrying = false;
+        self.player.warm_start = false;
         self.player.stream.resume_at = None;
         let av: Owned = if file.is_file() && !self.db.damaged.contains(&id) {
             self.analyze_local(file.clone());
-            self.player.stream = streaming::Transport::default();
             self.db.session.transport = Some("На устройстве".into());
-            let url: Obj = msg_send![class!(NSURL),fileURLWithPath:&*ns(&file.to_string_lossy())];
-            let item: Obj = msg_send![class!(AVPlayerItem),playerItemWithURL:url];
-            msg_send![class!(AVPlayer),playerWithPlayerItem:item]
+            self.open_local(&file)
         } else {
             if local(&id) {
                 self.db.mark_damaged(&id);

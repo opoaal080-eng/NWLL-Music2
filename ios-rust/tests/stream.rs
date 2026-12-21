@@ -140,20 +140,26 @@ fn preparation_follows_same_destination_as_cover_swipe_and_auto_advance() {
     assert_ne!(upcoming(&q, 77, 100.), Some("added"));
 }
 #[test]
-fn skip_preparation_for_repeats_local_items_and_unrelated_tracks() {
+fn manual_next_can_be_prepared_early_during_repeats_and_offline() {
     let mut q = queue();
-    for duration in [0., f64::NAN, f64::INFINITY, 126., 80.] {
+    for duration in [0., f64::NAN, f64::INFINITY, 80.] {
         assert!(upcoming(&q, 0, duration).is_none())
     }
-    assert_eq!(upcoming(&q, 0, 125.), Some("b"));
+    q.position = 0.;
+    assert!(upcoming(&q, 0, 600.).is_none());
+    q.position = 0.25;
+    assert_eq!(upcoming(&q, 0, 600.), Some("b"));
     q.repeat = 2;
-    assert!(upcoming(&q, 0, 100.).is_none());
+    assert_eq!(upcoming(&q, 0, 100.), Some("b"));
     q.repeat = 0;
     q.remaining = 2;
-    assert!(upcoming(&q, 0, 100.).is_none());
+    assert_eq!(upcoming(&q, 0, 100.), Some("b"));
+    let mut automatic = q.clone();
+    assert!(automatic.advance(true, 0));
+    assert_eq!(automatic.current(), Some("a"));
     q.remaining = 1;
     q.insert("local_secret", true);
-    assert!(upcoming(&q, 0, 100.).is_none());
+    assert_eq!(upcoming(&q, 0, 100.), Some("local_secret"));
     q.index = q.ids.len() - 1;
     q.repeat = 1;
     assert_eq!(upcoming(&q, 0, 100.), Some("a"));

@@ -183,17 +183,13 @@ impl Preparation {
 }
 pub fn upcoming(queue: &Queue, seed: usize, duration: f64) -> Option<&str> {
     let left = duration - queue.position;
-    if queue.remaining > 1
-        || (queue.repeat == 2 && !queue.wave)
-        || !left.is_finite()
-        || !(0.0..=30.).contains(&left)
-        || queue.position < 1.
-        || duration <= 0.
-    {
+    // Manual Next skips repeats. Start as soon as the current item is
+    // advancing, even at the beginning of a long track.
+    if !left.is_finite() || left < 0. || queue.position <= 0. || duration <= 0. {
         return None;
     }
     let id = queue.ids.get(queue.next_index(seed)?)?;
-    (!id.is_empty() && !local(id) && Some(id.as_str()) != queue.current()).then_some(id)
+    (!id.is_empty() && Some(id.as_str()) != queue.current()).then_some(id)
 }
 
 /// Prefer the current track. Short user buffers and a fully buffered ending
