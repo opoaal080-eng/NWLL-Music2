@@ -293,12 +293,6 @@ def test_playback():
     wait_for(lambda: len(Fixture.listening) >= 2, "Retried listening snapshot after 502")
     original, retry = Fixture.listening[:2]
     assert original == retry and original["track_id"] == TRACK and 5 <= original["seconds"] < 8
-    shell("input", "tap", "540", "2048")
-    wait_for(lambda: len(Fixture.listening) >= 3, "Flushed listening total on pause")
-    paused = Fixture.listening[2]
-    assert paused["session_id"] == retry["session_id"] and paused["seconds"] > retry["seconds"]
-    shell("input", "tap", "540", "2048")
-    wait_for(playing, "Cumulative listening session verified")
 
     for title in ("Gateway test", "Single response", "Retry test", "Slow test", "Warm test"):
         if title=="Slow test":
@@ -384,7 +378,17 @@ def test_playback():
     shot("timeline-after")
     wait_for(lambda: any(r["track_id"] == "fragment" for r in Fixture.listening),
              "Received listening report after seek")
-    assert next(r["seconds"] for r in Fixture.listening if r["track_id"] == "fragment") < 10
+    # Pause the last track so Android's normal cancellation of speculative
+    # downloads does not invalidate the earlier uninterrupted preload test.
+    first_report = next(r for r in Fixture.listening if r["track_id"] == "fragment")
+    assert first_report["seconds"] < 10
+    time.sleep(0.7)
+    shell("input", "tap", "540", "2048")
+    wait_for(lambda: any(r["session_id"] == first_report["session_id"] and
+                         r["seconds"] > first_report["seconds"] for r in Fixture.listening),
+             "Flushed cumulative listening total on pause")
+    shell("input", "tap", "540", "2048")
+    expect_track("Full length")
     print("Rejected 17-second fragment, verified full 50-second track and seek", flush=True)
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.search")
     time.sleep(1)
