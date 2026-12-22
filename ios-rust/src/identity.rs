@@ -10,6 +10,7 @@ pub struct Identity {
     pub selected: u8,
     pub clock: Calendar,
     pub remote: Remote,
+    pub refresh_due: bool,
 }
 #[derive(Default)]
 pub enum Remote {
@@ -130,18 +131,23 @@ impl Library {
             stats.seconds += secs;
             stats.plays += 1;
             *tracks.entry(id).or_default() += secs;
-            if let Some(t) = self
-                .tracks
-                .get(id)
-                .filter(|t| !t.artist.trim().is_empty() && t.artist != "На этом устройстве")
-            {
-                *artists.entry(t.artist.trim()).or_default() += secs;
-            }
             if let Some(day) = clock.days.iter().rposition(|d| *d <= at) {
                 stats.week[day] += secs
             }
         }
-        stats.artists = sorted(artists);
+        // Resolve once per recording, not once for every play.
+        for (id, seconds) in &tracks {
+            if let Some(t) = self.tracks.get(*id) {
+                for name in crate::credits::identity_names(t) {
+                    let k = crate::collections::key(&name);
+                    artists.entry(k).or_insert((name, 0.)).1 += *seconds;
+                }
+            }
+        }
+        stats.artists = artists.into_values().collect();
+        stats
+            .artists
+            .sort_by(|(a, x), (b, y)| y.total_cmp(x).then(a.cmp(b)));
         stats.tracks = sorted(tracks);
         stats
     }
@@ -192,5 +198,98 @@ impl Library {
                 period,
             },
         ]
+    }
+}
+
+impl Library {
+    /// An aggregate artist label alone may be an uploader. Trust catalogue
+    /// credits, not arbitrary channel names from the statistics endpoint.
+    pub fn account_statistics(&self, value: serde_json::Value) -> Remote {
+        use crate::collections::{key, performers};
+        use crate::credits::identity_names;
+        let mut verified = HashMap::new();
+        for t in self
+            .tracks
+            .values()
+            .filter(|t| !crate::offline::local(&t.id))
+        {
+            for name in identity_names(t) {
+                verified.entry(key(&name)).or_insert(name);
+            }
+        }
+        let mut identified = HashMap::<String, (String, f64)>::new();
+        for row in value["tracks"].as_array().into_iter().flatten() {
+            let id = row["track_id"]
+                .as_str()
+                .or_else(|| row["id"].as_str())
+                .unwrap_or_default();
+            let names = if let Some(t) = self.tracks.get(id) {
+                identity_names(t)
+            } else {
+                // A statistics row with only artist/title has no provenance.
+                // Use explicit credits or extract a performer from the upload title.
+                let mut t = crate::library::Track {
+                    id: id.to_owned(),
+                    source: Some("cloud".into()),
+                    title: row["title"].as_str().unwrap_or_default().into(),
+                    artist: row["artist"].as_str().unwrap_or_default().into(),
+                    metadata: row.as_object().cloned().unwrap_or_default(),
+                    ..Default::default()
+                };
+                t.resolve_credit();
+                identity_names(&t)
+            };
+            for name in names {
+                verified.entry(key(&name)).or_insert_with(|| name.clone());
+                let seconds = row["seconds"].as_f64().unwrap_or(0.);
+                if seconds > 0. {
+                    identified.entry(key(&name)).or_insert((name, 0.)).1 += seconds;
+                }
+            }
+        }
+        let Ok(mut stats) = serde_json::from_value::<Statistics>(value) else {
+            return Remote::Failed;
+        };
+        let mut totals = HashMap::<String, (String, f64)>::new();
+        for row in stats.artists {
+            if row.seconds <= 0. {
+                continue;
+            }
+            for artist in performers(&row.name) {
+                let k = key(&artist);
+                if let Some(name) = verified.get(&k) {
+                    totals.entry(k).or_insert_with(|| (name.clone(), 0.)).1 += row.seconds;
+                }
+            }
+        }
+        // Top tracks overlap with the aggregate. Never add the same seconds twice.
+        for (k, (name, seconds)) in identified {
+            let entry = totals.entry(k).or_insert((name, 0.));
+            entry.1 = entry.1.max(seconds);
+        }
+        stats.artists = totals
+            .into_values()
+            .map(|(name, seconds)| Row { name, seconds })
+            .collect();
+        stats
+            .artists
+            .sort_by(|a, b| b.seconds.total_cmp(&a.seconds).then(a.name.cmp(&b.name)));
+        Remote::Ready(stats)
+    }
+}
+
+impl Identity {
+    /// If a snapshot completes while the account view is fetching, refresh
+    /// after the older GET so its response cannot overwrite newer totals.
+    pub fn refresh_after_sync(&mut self, synced: bool) -> bool {
+        if !self.account {
+            return false;
+        }
+        self.refresh_due |= synced;
+        if self.refresh_due && matches!(self.remote, Remote::Ready(_)) {
+            self.refresh_due = false;
+            return true;
+        }
+        false
     }
 }

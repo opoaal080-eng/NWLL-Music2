@@ -238,6 +238,10 @@ impl App {
             ShareInvitation => self.share_invite(),
             IdentitySource(account) => {
                 use crate::identity::Remote;
+                if account {
+                    self.checkpoint_listen(false);
+                    self.sync_listening();
+                }
                 let state = &mut self.db.session.identity;
                 state.account = account;
                 if account && !state.remote.pending() {

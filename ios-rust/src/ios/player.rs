@@ -43,6 +43,7 @@ pub(super) struct Player {
     stream: streaming::Transport,
     pub(super) duration: f64,
     listened: f64,
+    submitted: f64,
     pub(super) session: String,
 }
 impl Player {
@@ -224,6 +225,7 @@ impl App {
             return;
         }
         if self.player.playing {
+            self.checkpoint_listen(false);
             self.live.changed()
         } else if self.player.av.is_some() || self.player.stream.retrying {
             self.live.play()
@@ -289,28 +291,47 @@ impl App {
         }
         self.reposition(position);
     }
-    pub(super) unsafe fn report(&mut self, skipped: bool) {
-        let seconds = std::mem::take(&mut self.player.listened);
+    pub(super) fn checkpoint_listen(&mut self, skipped: bool) {
+        let total = self.player.listened;
+        if total <= 0. || (!skipped && total <= self.player.submitted) {
+            return;
+        }
         if let Some(id) = self.db.queue.current() {
             self.db
                 .browse
-                .listen(id, &self.player.session, now(), seconds);
-            self.dirty = true
+                .record_play(id, &self.player.session, now(), total, skipped);
+            self.player.submitted = total;
+            self.dirty = true;
         }
-        if seconds <= 0. {
-            return;
-        }
-        if let Some(track) = self
-            .db
-            .queue
-            .current()
-            .and_then(|id| self.db.tracks.get(id))
+    }
+
+    pub(super) unsafe fn sync_listening(&mut self) {
+        if self.connected
+            && !self.account.is_empty()
+            && !self.db.session.access.limited
+            && !self.csrf.is_empty()
         {
-            self.db
-                .profile
-                .learn(track, seconds, skipped, self.db.queue.wave, now());
-            if self.connected && !local(&track.id) {
-                self.send(Job::Report,json!({"track_id":track.id,"session_id":self.player.session,"seconds":seconds,"skipped":skipped}))
+            if let Some(body) = self.db.browse.next_report(now()) {
+                self.send(Job::Report, body);
+            }
+        }
+    }
+
+    pub(super) unsafe fn report(&mut self, skipped: bool) {
+        self.checkpoint_listen(skipped);
+        self.sync_listening();
+        let seconds = std::mem::take(&mut self.player.listened);
+        self.player.submitted = 0.;
+        if seconds > 0. {
+            if let Some(track) = self
+                .db
+                .queue
+                .current()
+                .and_then(|id| self.db.tracks.get(id))
+            {
+                self.db
+                    .profile
+                    .learn(track, seconds, skipped, self.db.queue.wave, now());
             }
         }
     }
@@ -431,6 +452,10 @@ impl App {
         let delta = t - self.db.queue.position;
         if self.player.playing && delta > 0. && delta < 2. {
             self.player.listened += delta;
+            let interval = if self.player.submitted == 0. { 5. } else { 20. };
+            if self.player.listened - self.player.submitted >= interval {
+                self.checkpoint_listen(false);
+            }
             if let Some(id) = self.db.queue.current() {
                 self.db
                     .browse

@@ -314,6 +314,8 @@ extern "C" fn become_active(_: &AnyObject, _: Sel, _: Obj) {
 extern "C" fn background(_: &AnyObject, _: Sel, _: Obj) {
     with_app(|a| unsafe {
         a.live.background = true;
+        a.checkpoint_listen(false);
+        a.sync_listening();
         a.sync_playback();
         a.save()
     })
@@ -463,6 +465,9 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
             }
             a.poll_room();
             redraw |= a.update_player();
+            if a.db.browse.reports_pending() {
+                a.sync_listening();
+            }
             redraw |= a.sync_playback();
             a.update_widgets();
             if a.connected
@@ -1091,7 +1096,18 @@ impl App {
             return false;
         }
         if job == Job::Report {
-            return false;
+            let synced = self.db.browse.report_done(status, &v, now());
+            self.dirty |= synced;
+            if self.page == Page::Identity
+                && self
+                    .db
+                    .session
+                    .identity
+                    .refresh_after_sync(synced && !self.db.browse.reports_pending())
+            {
+                self.get(Job::Statistics);
+            }
+            return self.page == Page::Identity;
         }
         if job == Job::Logout {
             self.clear();
@@ -1175,14 +1191,16 @@ impl App {
                     if rights.premium_until.max(rights.family_until) <= now() {
                         Remote::Locked
                     } else if status == 200 {
-                        serde_json::from_value(v)
-                            .map(Remote::Ready)
-                            .unwrap_or(Remote::Failed)
+                        self.db.account_statistics(v)
                     } else if status == 403 {
                         Remote::Locked
                     } else {
                         Remote::Failed
                     };
+                if self.page == Page::Identity && self.db.session.identity.refresh_after_sync(false)
+                {
+                    self.get(Job::Statistics);
+                }
                 return self.page == Page::Identity;
             }
             Job::Daily => self.db.session.loading_daily = false,
