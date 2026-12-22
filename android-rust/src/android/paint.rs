@@ -1,6 +1,9 @@
 use super::*;
 use music::ui::{HomeFilter, Page};
+mod reveal;
+mod services;
 mod words;
+pub(super) use services::Panel;
 const WHITE: u32 = 0xffffffff;
 const SOFT: u32 = 0xffffffaa;
 const DIM: u32 = 0xffffff45;
@@ -29,6 +32,7 @@ struct RowBlock {
 // session and layout changes all take the normal rendering path.
 pub(super) struct Layer {
     picture: GlobalRef,
+    heart: Option<Frame>,
     size: (f64, f64),
     dock: Option<crate::dock::Dock>,
     page: Page,
@@ -442,6 +446,7 @@ impl Brush<'_, '_> {
 // downsampled bitmap and rebuild it only when its palette or orbit changes.
 #[derive(Default)]
 pub(super) struct Lighting {
+    blend: performance::PaletteBlend,
     key: Option<(
         i32,
         i32,
@@ -466,10 +471,13 @@ impl Lighting {
         let cell = if placement.animated(false) { 7. } else { 5. };
         let width = (w / cell).ceil().clamp(1., 256.) as i32;
         let height = (h / cell).ceil().clamp(1., 320.) as i32;
-        let frame = if placement.animated(false) {
-            (phase * 48.).floor() as u32
+        let (colors, frame) = if placement.animated(false) {
+            (
+                self.blend.sample(colors, Instant::now()),
+                (phase * 1024.).floor() as u32,
+            )
         } else {
-            0
+            (colors, 0)
         };
         let key = (width, height, placement, colors, frame);
         if self.key != Some(key) {
@@ -499,7 +507,7 @@ impl Lighting {
                 width as usize,
                 colors,
                 placement,
-                frame as f64 / 48.,
+                frame as f64 / 1024.,
             );
             let data: &jni::objects::JIntArray = self.array.as_ref().unwrap().as_obj().into();
             e.set_int_array_region(data, 0, &self.pixels)?;
@@ -838,6 +846,8 @@ impl Native {
                     }
                 }
                 self.draw_overlays(&mut b, &layer)?;
+                self.draw_reveal(&mut b, w, h)?;
+                self.draw_services(&mut b, w, h)?;
                 self.icons = b.icons;
                 self.labels = b.labels;
                 self.layer = Some(layer);
@@ -1282,6 +1292,18 @@ impl Native {
                 }
                 let layer = Layer {
                     picture: b.e.new_global_ref(picture)?,
+                    heart: if self.app.page == Page::Library {
+                        scene.content.iter().find_map(|([x, y, w, h], item)| {
+                            matches!(item, Item::FavoriteHeart).then_some([
+                                x + vx,
+                                y + vy - self.app.scroll,
+                                *w,
+                                *h,
+                            ])
+                        })
+                    } else {
+                        None
+                    },
                     size: (w, h),
                     page: self.app.page.clone(),
                     inline,
@@ -1316,6 +1338,8 @@ impl Native {
                     self.hits.push((frame, Target::Cmd(a.clone())))
                 }
             }
+            self.draw_reveal(&mut b, w, h)?;
+            self.draw_services(&mut b, w, h)?;
             self.dirty |= self.art.end_frame(self.app.db.queue.current());
             self.icons = b.icons;
             self.labels = b.labels;
@@ -1435,7 +1459,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (75)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (76)")
                 } else {
                     &s
                 },

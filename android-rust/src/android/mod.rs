@@ -48,9 +48,11 @@ struct Native {
     media: media::Media,
     frost: paint::Frost,
     layer: Option<paint::Layer>,
+    panel: Option<paint::Panel>,
+    reveal: Option<(paint::Layer, Instant)>,
     cover_motion: performance::CoverMotion,
     pager: Option<pager::Pager>,
-    pager_frame: bool,
+    overlay_frame: bool,
     labels: paint::Labels,
     picker: Option<files::Pending>,
     reverb: Option<GlobalRef>,
@@ -165,6 +167,9 @@ impl Native {
         self.pager = None;
         self.layout = None;
         self.menu.clear();
+        if matches!(a, Action::Go(Page::Likes)) && self.app.page == Page::Library {
+            self.reveal = self.layer.take().map(|old| (old, Instant::now()));
+        }
         self.app.act(a);
         self.dirty = true;
     }
@@ -172,6 +177,10 @@ impl Native {
         if !self.menu.is_empty() {
             self.menu.clear();
             self.dirty = true;
+            return true;
+        }
+        if self.app.services.is_some() {
+            self.act(Action::Back);
             return true;
         }
         if self.app.history.is_empty() {
@@ -185,7 +194,17 @@ impl Native {
         true
     }
     fn touch(&mut self, e: &mut JNIEnv, kind: i32, x: f64, y: f64) -> Result<()> {
+        if let Some(sheet) = self.app.services.as_mut() {
+            let action = sheet.input(kind, x, y, Instant::now());
+            self.drag = None;
+            self.overlay_frame = true;
+            if let Some(action) = action {
+                self.act(action);
+            }
+            return Ok(());
+        }
         if kind == 0 {
+            self.dirty |= self.reveal.take().is_some();
             self.dirty |= self.pager.take().is_some();
             self.fling = None;
             self.snap = None;
@@ -260,7 +279,7 @@ impl Native {
         }
         if let Some(pager) = &mut self.pager {
             pager.drag(dx, kind == 1, Instant::now());
-            self.pager_frame = true;
+            self.overlay_frame = true;
             return Ok(());
         }
         // Tiny finger movements and drags against a boundary change no pixels.
@@ -676,9 +695,7 @@ impl Native {
                 self.dirty = true;
             }
             clock_frame = self.active
-                && ((home && self.app.scroll < 1.)
-                    || (playing
-                        && (player || self.last_playback_draw.elapsed().as_millis() >= 900))
+                && ((playing && (player || self.last_playback_draw.elapsed().as_millis() >= 900))
                     || self.app.wave_loading);
         }
         if let Some(pager) = &mut self.pager {
@@ -689,8 +706,8 @@ impl Native {
             }
         }
         let sliding = self.pager.is_some() && self.drag.is_none();
-        clock_frame |= self.pager_frame || sliding;
-        self.pager_frame = false;
+        clock_frame |= self.overlay_frame || sliding;
+        self.overlay_frame = false;
         let moving = self.drag.is_some() || self.fling.is_some() || self.snap.is_some();
         if !moving
             && !sliding
@@ -703,15 +720,34 @@ impl Native {
         }
         let visible = self.active && self.surface.is_some();
         let loading = self.app.loading || self.mix.waiting && self.app.playing;
+        // The orbit is independent of the 250 ms transport poll. Only the
+        // visible, cached Home scene needs an idle animation timer.
+        let orbit = visible
+            && self.app.page == Page::Home
+            && self.app.scroll == 0.
+            && self.edit.is_none()
+            && self.menu.is_empty()
+            && self.app.services.is_none();
+        clock_frame |= orbit && !moving && self.last_playback_draw.elapsed().as_millis() >= 30;
         // Avoid drawing extra frames for unrelated worker wakeups.
-        let animating = self.app.page == Page::Full && self.cover_motion.moving();
+        let mut sheet_frame = false;
+        if let Some(sheet) = self.app.services.as_mut() {
+            sheet_frame = sheet.moving();
+            if sheet.owner != self.app.page || sheet.step(Instant::now()) {
+                self.app.services = None;
+                sheet_frame = true;
+            }
+        }
+        let animating = self.reveal.is_some()
+            || sheet_frame
+            || self.app.page == Page::Full && self.cover_motion.moving();
         clock_frame |= visible
             && (animating || (loading && self.last_playback_draw.elapsed().as_millis() >= 48));
         let touch = moving || self.activity_at.elapsed().as_millis() < 140;
         self.set_interval(performance::interval_ms(
             visible,
             touch || animating || sliding,
-            self.mix.transitioning(),
+            self.mix.transitioning() || orbit,
             loading || self.edit.is_some(),
             self.app.playing,
         ));
@@ -942,6 +978,8 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         media: Default::default(),
         frost: Default::default(),
         layer: None,
+        panel: None,
+        reveal: None,
         cover_motion: Default::default(),
         labels: Default::default(),
         picker: None,
@@ -966,7 +1004,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         dirty: true,
         drag: None,
         pager: None,
-        pager_frame: false,
+        overlay_frame: false,
         hits: vec![],
         viewport: 0.,
         max_scroll: 0.,

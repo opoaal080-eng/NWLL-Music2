@@ -12,6 +12,14 @@ impl App {
         self.fields.get(n).cloned().unwrap_or_default()
     }
     fn navigate(&mut self, mut to: Page) {
+        if to == Services {
+            self.services = Some(services::Sheet::new(
+                self.page.clone(),
+                std::time::Instant::now(),
+            ));
+            return;
+        }
+        self.services = None;
         if matches!(to, Search | Home)
             && (self.page == Library || self.history.first().is_some_and(|p| p.0 == Library))
         {
@@ -27,7 +35,7 @@ impl App {
                     self.history = h
                 }
             }
-        } else if self.page != to && self.page != Services {
+        } else if self.page != to {
             if self.history.len() > 32 {
                 self.history.remove(0);
             }
@@ -206,6 +214,12 @@ impl App {
         }
     }
     pub fn act(&mut self, action: Action) {
+        if matches!(action, Back) {
+            if let Some(sheet) = self.services.as_mut() {
+                sheet.close(std::time::Instant::now());
+                return;
+            }
+        }
         self.notice.clear();
         // The playing flag is transient. A pause or seek only needs position.json.
         self.position_dirty |= matches!(action, Toggle | SeekTo(_));

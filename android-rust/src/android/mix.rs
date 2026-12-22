@@ -190,9 +190,11 @@ impl Native {
             old.store(true, Ordering::Relaxed)
         }
         let retry = matches!(ticket,Ticket::Current(g) if Some(g)==self.mix.retry_generation);
+        let cloud = streaming::soundcloud(&id, self.app.db.tracks.get(&id));
         self.task(Work::Audio(
             ticket,
             id,
+            cloud,
             route,
             self.mix.observer.as_ref().unwrap().clone(),
             cancel,
@@ -406,7 +408,12 @@ impl Native {
                 // route chain or another offline export. Never retry auth errors.
                 if audio.is_none()
                     && self.app.online
-                    && matches!(status, 0 | 408 | 500 | 502 | 503 | 504)
+                    && (matches!(status, 0 | 408 | 500 | 502 | 503 | 504)
+                        || (matches!(status, -1 | 200 | 206)
+                            && self.mix.retry_generation.is_none()
+                            && self.app.db.queue.current().is_some_and(|id| {
+                                streaming::soundcloud(id, self.app.db.tracks.get(id))
+                            })))
                     && self.mix.recovery.schedule(now())
                 {
                     self.stop(e);
@@ -477,6 +484,22 @@ impl Native {
         })();
         if started.is_err() {
             clear(e);
+            // Some devices do not report the decoder failure until start().
+            // Continue with the next source just as for onError.
+            if let Some(u) = &self.mix.updates {
+                if self
+                    .app
+                    .db
+                    .queue
+                    .current()
+                    .is_some_and(|id| streaming::soundcloud(id, self.app.db.tracks.get(id)))
+                    && u.next_route <= 6
+                {
+                    e.set_field(&u.state, "failed", "I", I(1))?;
+                    self.app.playing = self.app.autoplay;
+                    return self.sample_buffer(e);
+                }
+            }
             self.stop(e);
             self.app.playing = false;
             self.toast(e, "Не удалось запустить трек")?;

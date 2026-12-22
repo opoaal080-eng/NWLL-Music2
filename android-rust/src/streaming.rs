@@ -3,6 +3,7 @@ use music::{api::ORIGIN, stream::Route};
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Mode {
     Range,
+    Cloud,
     Stream,
     File,
     Export,
@@ -13,6 +14,36 @@ pub struct Attempt {
     pub name: &'static str,
     pub url: String,
     pub mode: Mode,
+}
+
+pub fn soundcloud(id: &str, track: Option<&music::library::Track>) -> bool {
+    id.starts_with("sc_")
+        || id.starts_with("soundcloud:")
+        || Route::first(track, 1, true) == Route::Economy
+}
+
+pub fn reusable_response(
+    mode: Mode,
+    code: i32,
+    length: i64,
+    range: &str,
+    mime: &str,
+    url: &str,
+) -> bool {
+    if mime.contains("mpegurl") || url.contains(".m3u8") {
+        return false;
+    }
+    match mode {
+        Mode::Cloud => {
+            code == 200
+                || (code == 206
+                    && complete_range(range).is_some_and(|size| {
+                        size <= 12 * 1024 * 1024 && (length < 0 || size == length)
+                    }))
+        }
+        Mode::Range => code == 200 && (mime.starts_with("audio/") || mime.contains("octet-stream")),
+        _ => false,
+    }
 }
 
 pub fn candidates(id: &str, quality: Route) -> Vec<Attempt> {
@@ -166,6 +197,30 @@ mod tests {
             }
         }
         assert!(candidates("local_song", Route::File).is_empty());
+    }
+    #[test]
+    fn cloud_can_reuse_a_full_range_but_not_a_playlist_or_prefix() {
+        let t: music::library::Track = serde_json::from_value(serde_json::json!({
+            "id":"205", "title":"Test", "artist":"A", "source":"SoundCloud"
+        }))
+        .unwrap();
+        assert!(soundcloud("205", Some(&t)));
+        assert!(soundcloud("sc_5", None));
+        assert!(!soundcloud("205", None));
+        let check =
+            |len, range| reusable_response(Mode::Cloud, 206, len, range, "audio/mp4", "track");
+        assert!(check(8000, "bytes 0-7999/8000"));
+        assert!(!check(4000, "bytes 0-3999/8000"));
+        assert!(!check(4010, "bytes 0-7999/8000"));
+        assert!(!check(-1, "bytes 0-99999999/100000000"));
+        assert!(!reusable_response(
+            Mode::Cloud,
+            200,
+            600,
+            "",
+            "application/vnd.apple.mpegurl",
+            "track"
+        ));
     }
     #[test]
     fn only_a_complete_response_can_be_played_as_a_file() {

@@ -40,6 +40,7 @@ class Fixture(BaseHTTPRequestHandler):
     retry_routes = []
     preload_requests = []
     recovery = []
+    cloud = []
     exports = 0
     device = None
     registrations = 0
@@ -90,6 +91,20 @@ class Fixture(BaseHTTPRequestHandler):
             if "provider=soundcloud" in self.path:
                 Fixture.lookups.add("soundcloud")
                 return self.send(200, {"tracks":[{"id":"result","artist":"Nightwell","title":"Provider result"}]})
+        if path == "/api/stream/bridge":
+            return self.send(200, tone(235, 7), **{"Content-Type": "audio/wav"})
+        if path in ("/api/stream/cloud", "/api/stream/repair"):
+            if "format=file" not in self.path:
+                return self.send(502, {})
+            requested = self.headers.get("Range")
+            Fixture.cloud.append((path, requested))
+            if requested is None and path.endswith("repair"):
+                return self.send(200, EXPORT, **{"Content-Type": EXPORT_TYPE})
+            if not self.check(requested == "bytes=0-", "SoundCloud GET opened twice or truncated"):
+                return
+            body = EXPORT if path.endswith("cloud") else b"not audio" * 512
+            return self.send(206, body, **{"Content-Type": EXPORT_TYPE,
+                                         "Content-Range": f"bytes 0-{len(body)-1}/{len(body)}"})
         if path in ("/api/stream/slow", "/api/stream/warm"):
             Fixture.preload_requests.append(path)
             if path.endswith("/slow"):
@@ -205,7 +220,10 @@ def test_playback():
               "single": dict(row, id="single", title="Single response"),
               "retry": dict(row, id="retry", title="Retry test"),
               "slow": dict(row, id="slow", title="Slow test"),
-              "warm": dict(row, id="warm", title="Warm test")}
+              "warm": dict(row, id="warm", title="Warm test"),
+              "bridge": dict(row, id="bridge", title="Short track", duration=7),
+              "cloud": dict(row, id="cloud", title="Cloud test", source="soundcloud"),
+              "repair": dict(row, id="repair", title="Repair test", source="SoundCloud")}
     put(folder + "/library.json", json.dumps({"tracks": tracks, "queue": {"ids": list(tracks)}}).encode())
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
     wait_for(lambda: Fixture.registrations == 2, "Restored migrated session")
@@ -256,6 +274,29 @@ def test_playback():
             assert Fixture.recovery.count("single") == 1
             print("Playback from a single response verified", flush=True)
 
+    def expect_track(title):
+        def started():
+            state = shell("dumpsys", "media_session")
+            return f"description={title}, Nightwell" in state and "state=PLAYING(3)" in state
+        wait_for(started, title + " started")
+        time.sleep(1.5)
+        assert started(), "Lost playback after prepare"
+
+    shell("input", "swipe", "860", "815", "120", "815", "260")
+    expect_track("Short track")
+    expect_track("Cloud test")
+    assert Fixture.cloud.count(("/api/stream/cloud", "bytes=0-")) == 1, Fixture.cloud
+    print("SoundCloud auto transition with single 206 response verified", flush=True)
+    time.sleep(1.5)
+    shell("input", "tap", "727", "2048")
+    expect_track("Repair test")
+    assert ("/api/stream/repair", None) in Fixture.cloud, Fixture.cloud
+    print("SoundCloud recovery after invalid audio verified", Fixture.cloud, flush=True)
+    assert "listen-" not in shell("run-as", APP, "ls", "files/native/" + folder)
+    shot("network-repaired")
+    shell("input", "swipe", "110", "815", "975", "815", "330")
+    expect_track("Cloud test")
+    print("SoundCloud manual swipe verified", flush=True)
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.search")
     time.sleep(1)
     shell("input", "tap", "427", "480")

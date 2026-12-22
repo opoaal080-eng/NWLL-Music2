@@ -65,6 +65,42 @@ mod tests {
 }
 
 use music::palette::Palette;
+
+/// Start a new fade at the visible colour, even when skipping rapidly.
+#[derive(Default)]
+pub struct PaletteBlend(Option<(Palette, Palette, std::time::Instant)>);
+impl PaletteBlend {
+    pub fn sample(&mut self, next: Palette, now: std::time::Instant) -> Palette {
+        let (from, to, start) = *self.0.get_or_insert((next, next, now));
+        let t = (now.saturating_duration_since(start).as_secs_f64() / 0.55).min(1.);
+        let t = t * t * (3. - 2. * t);
+        let visible = std::array::from_fn(|i| {
+            std::array::from_fn(|j| from[i][j] + (to[i][j] - from[i][j]) * t)
+        });
+        if next != to {
+            self.0 = Some((visible, next, now));
+        }
+        visible
+    }
+}
+#[test]
+fn rapid_skips_do_not_jump_to_a_new_palette() {
+    let now = std::time::Instant::now();
+    let mut blend = PaletteBlend::default();
+    let dark = [[0.; 3]; 2];
+    let white = [[1.; 3]; 2];
+    assert_eq!(blend.sample(dark, now), dark);
+    assert_eq!(blend.sample(white, now), dark);
+    assert_eq!(
+        blend.sample(dark, now + std::time::Duration::from_millis(275)),
+        [[0.5; 3]; 2]
+    );
+    assert_eq!(
+        blend.sample(dark, now + std::time::Duration::from_secs(1)),
+        dark
+    );
+}
+
 use std::{
     collections::HashMap,
     sync::{Arc, Weak},

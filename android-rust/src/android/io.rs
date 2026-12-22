@@ -62,6 +62,7 @@ pub enum Work {
     Audio(
         mix::Ticket,
         String,
+        bool,
         music::stream::Route,
         GlobalRef,
         Arc<std::sync::atomic::AtomicBool>,
@@ -155,12 +156,13 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                             };
                             Reply::Http(r.job, code, v, cookie, rows)
                         }
-                        Work::Audio(gen, id, route, observer, stop, skip, retry) => {
+                        Work::Audio(gen, id, cloud, route, observer, stop, skip, retry) => {
                             let (audio, status) = prepare(
                                 e,
                                 &t.auth,
                                 &t.dir,
                                 &id,
+                                cloud,
                                 route,
                                 &observer,
                                 &stop,
@@ -691,8 +693,10 @@ fn resolved<'a>(
                 "User-Agent",
                 concat!("NightwellMusic/", env!("CARGO_PKG_VERSION"), " (Android)"),
             )?;
-            if mode == Mode::Range {
-                property(e, &conn, "Range", "bytes=0-4095")?;
+            match mode {
+                Mode::Range => property(e, &conn, "Range", "bytes=0-4095")?,
+                Mode::Cloud => property(e, &conn, "Range", "bytes=0-")?,
+                _ => (),
             }
             *status = e.call_method(&conn, "getResponseCode", "()I", &[])?.i()?;
             if matches!(*status, 301 | 302 | 303 | 307 | 308) {
@@ -835,6 +839,7 @@ fn prepare(
     auth: &Session,
     dir: &std::path::Path,
     id: &str,
+    cloud: bool,
     first: music::stream::Route,
     observer: &GlobalRef,
     stop: &std::sync::atomic::AtomicBool,
@@ -847,6 +852,15 @@ fn prepare(
     let mut urls = streaming::candidates(id, first);
     if retry {
         urls.retain(|route| route.mode == Mode::Range);
+    }
+    if cloud {
+        // A SoundCloud redirect can be single-use. Avoid probing 4 KiB
+        // and asking the device HTTP stack to fetch the same URL again.
+        for r in &mut urls {
+            if r.mode == Mode::Range {
+                r.mode = Mode::Cloud;
+            }
+        }
     }
     let mut failure = Failure::default();
     let mut offline = 0;
@@ -907,18 +921,21 @@ fn prepare(
             clear(e);
             // Reuse a complete response if the gateway ignored Range. Closing it
             // and handing Android the URL causes a second, sometimes invalid GET.
-            let whole_file = route.mode == Mode::Range
-                && code == 200
-                && (mime.starts_with("audio/") || mime.contains("octet-stream"))
-                && !mime.contains("mpegurl")
-                && !address.contains(".m3u8");
+            let length = e
+                .call_method(&conn, "getContentLengthLong", "()J", &[])
+                .and_then(|v| v.j())
+                .unwrap_or(-1);
+            clear(e);
+            let range = if code == 206 {
+                response_header(e, &conn, "Content-Range").unwrap_or_default()
+            } else {
+                String::new()
+            };
+            clear(e);
+            let whole_file =
+                streaming::reusable_response(route.mode, code, length, &range, &mime, &address);
             if whole_file && !current {
                 // Bound speculative traffic when the server ignores Range.
-                let length = e
-                    .call_method(&conn, "getContentLengthLong", "()J", &[])
-                    .and_then(|v| v.j())
-                    .unwrap_or(-1);
-                clear(e);
                 if !(1..=12 * 1024 * 1024).contains(&length) {
                     let _ = e.call_method(&conn, "disconnect", "()V", &[]);
                     clear(e);
@@ -944,95 +961,147 @@ fn prepare(
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let Ok(player) = e.new_object("android/media/MediaPlayer", "()V", &[]) else {
+        let source = temp.as_ref().map_or(path.as_path(), |t| t.0.as_path());
+        let mut result = native_player(e, observer, auth, stream.as_deref(), source, index, label);
+        // Never transcode a speculative preload, another provider or a playlist URL.
+        // On devices that fail after prepare(), retry the full file through
+        // the independent decoder as well, retaining the native result on failure.
+        if current
+            && cloud
+            && stream.is_none()
+            && (result.is_err() || (skip > 0 && index == 5))
+            && !stop.load(Ordering::Relaxed)
+        {
             clear(e);
-            break;
-        };
-        let result = (|| -> Result<mix::Prepared> {
-            let state = e.new_object(observer, "()V", &[])?;
-            for (method, sig) in [
-                (
-                    "setOnBufferingUpdateListener",
-                    "(Landroid/media/MediaPlayer$OnBufferingUpdateListener;)V",
-                ),
-                (
-                    "setOnInfoListener",
-                    "(Landroid/media/MediaPlayer$OnInfoListener;)V",
-                ),
-                (
-                    "setOnCompletionListener",
-                    "(Landroid/media/MediaPlayer$OnCompletionListener;)V",
-                ),
-                (
-                    "setOnErrorListener",
-                    "(Landroid/media/MediaPlayer$OnErrorListener;)V",
-                ),
-            ] {
-                e.call_method(&player, method, sig, &[O(&state)])?;
-            }
-            if let Some(address) = stream.as_deref() {
-                let url = e.new_string(address)?;
-                let map = e.new_object("java/util/HashMap", "()V", &[])?;
-                let own = streaming::own(address);
-                for (k, v) in headers(auth)
-                    .into_iter()
-                    .filter(|(_, v)| own && !v.is_empty())
-                    .chain([
-                        ("android-allow-cross-domain-redirect", "0"),
-                        (
-                            "User-Agent",
-                            concat!("NightwellMusic/", env!("CARGO_PKG_VERSION"), " (Android)"),
-                        ),
-                        ("Accept-Encoding", "identity"),
-                    ])
+            if let Ok(wav) = pcm_file(source, dir, stop) {
+                if let Ok(audio) =
+                    native_player(e, observer, auth, None, &wav.0, index, "SoundCloud · PCM")
                 {
-                    let (k, v) = (e.new_string(k)?, e.new_string(v)?);
-                    e.call_method(
-                        &map,
-                        "put",
-                        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
-                        &[O(&k), O(&v)],
-                    )?;
+                    if let Ok(old) = result {
+                        mix::release(e, old.player);
+                    }
+                    result = Ok(audio);
                 }
-                e.call_method(
-                    &player,
-                    "setDataSource",
-                    "(Ljava/lang/String;Ljava/util/Map;)V",
-                    &[O(&url), O(&map)],
-                )?;
-            } else {
-                let p = temp.as_ref().map_or(&path, |f| &f.0);
-                let name = e.new_string(p.to_string_lossy())?;
-                e.call_method(
-                    &player,
-                    "setDataSource",
-                    "(Ljava/lang/String;)V",
-                    &[O(&name)],
-                )?;
-            }
-            e.call_method(&player, "prepare", "()V", &[])?;
-            Ok(mix::Prepared {
-                player: e.new_global_ref(&player)?,
-                updates: mix::Updates {
-                    state: e.new_global_ref(state)?,
-                    local: stream.is_none(),
-                    next_route: index + 1,
-                    route: label,
-                },
-            })
-        })();
-        if let Ok(audio) = result {
-            if !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                return (Some(audio), failure);
             }
         }
+        if let Ok(audio) = result {
+            if !stop.load(Ordering::Relaxed) {
+                return (Some(audio), failure);
+            }
+            mix::release(e, audio.player);
+            break;
+        }
         failure.record(label, -1);
-        clear(e);
-        let _ = e.call_method(player, "release", "()V", &[]);
         clear(e);
     }
     if failure.attempts.is_empty() {
         failure.record("Плеер", -1);
     }
     (None, failure)
+}
+
+fn pcm_file(
+    source: &std::path::Path,
+    dir: &std::path::Path,
+    stop: &std::sync::atomic::AtomicBool,
+) -> std::io::Result<Temp> {
+    let name = dir.join(format!("listen-{}-{}.wav", now(), crate::random()));
+    let output = fs::File::create_new(&name)?;
+    let temp = Temp(name);
+    crate::decode::pcm(fs::File::open(source)?, output, stop)?;
+    Ok(temp)
+}
+
+fn native_player(
+    e: &mut JNIEnv,
+    observer: &GlobalRef,
+    auth: &Session,
+    stream: Option<&str>,
+    path: &std::path::Path,
+    index: usize,
+    label: &'static str,
+) -> Result<mix::Prepared> {
+    let Ok(player) = e.new_object("android/media/MediaPlayer", "()V", &[]) else {
+        clear(e);
+        return Err(jni::errors::Error::NullPtr("player"));
+    };
+    let result = (|| -> Result<mix::Prepared> {
+        let state = e.new_object(observer, "()V", &[])?;
+        for (method, sig) in [
+            (
+                "setOnBufferingUpdateListener",
+                "(Landroid/media/MediaPlayer$OnBufferingUpdateListener;)V",
+            ),
+            (
+                "setOnInfoListener",
+                "(Landroid/media/MediaPlayer$OnInfoListener;)V",
+            ),
+            (
+                "setOnCompletionListener",
+                "(Landroid/media/MediaPlayer$OnCompletionListener;)V",
+            ),
+            (
+                "setOnErrorListener",
+                "(Landroid/media/MediaPlayer$OnErrorListener;)V",
+            ),
+        ] {
+            e.call_method(&player, method, sig, &[O(&state)])?;
+        }
+        if let Some(address) = stream {
+            let url = e.new_string(address)?;
+            let map = e.new_object("java/util/HashMap", "()V", &[])?;
+            let own = streaming::own(address);
+            for (k, v) in headers(auth)
+                .into_iter()
+                .filter(|(_, v)| own && !v.is_empty())
+                .chain([
+                    ("android-allow-cross-domain-redirect", "0"),
+                    (
+                        "User-Agent",
+                        concat!("NightwellMusic/", env!("CARGO_PKG_VERSION"), " (Android)"),
+                    ),
+                    ("Accept-Encoding", "identity"),
+                ])
+            {
+                let (k, v) = (e.new_string(k)?, e.new_string(v)?);
+                e.call_method(
+                    &map,
+                    "put",
+                    "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                    &[O(&k), O(&v)],
+                )?;
+            }
+            e.call_method(
+                &player,
+                "setDataSource",
+                "(Ljava/lang/String;Ljava/util/Map;)V",
+                &[O(&url), O(&map)],
+            )?;
+        } else {
+            let p = path;
+            let name = e.new_string(p.to_string_lossy())?;
+            e.call_method(
+                &player,
+                "setDataSource",
+                "(Ljava/lang/String;)V",
+                &[O(&name)],
+            )?;
+        }
+        e.call_method(&player, "prepare", "()V", &[])?;
+        Ok(mix::Prepared {
+            player: e.new_global_ref(&player)?,
+            updates: mix::Updates {
+                state: e.new_global_ref(state)?,
+                local: stream.is_none(),
+                next_route: index + 1,
+                route: label,
+            },
+        })
+    })();
+    if result.is_err() {
+        clear(e);
+        let _ = e.call_method(player, "release", "()V", &[]);
+        clear(e);
+    }
+    result
 }

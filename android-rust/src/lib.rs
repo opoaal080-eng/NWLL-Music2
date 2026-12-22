@@ -16,6 +16,7 @@ use std::{
 mod actions;
 mod collections;
 mod connection;
+mod decode;
 mod dock;
 mod pager;
 mod performance;
@@ -23,6 +24,7 @@ mod ranking;
 mod replacement;
 mod requests;
 mod rooms;
+mod services;
 mod streaming;
 mod transfer;
 mod transition;
@@ -116,6 +118,7 @@ struct App {
     session: Session,
     page: Page,
     history: Vec<(Page, f64)>,
+    services: Option<services::Sheet>,
     scroll: f64,
     library_tab: Option<(Page, f64, Vec<(Page, f64)>)>,
     query: String,
@@ -205,6 +208,7 @@ impl App {
             session,
             page: if signed { Page::Home } else { Page::Account },
             history: vec![],
+            services: None,
             scroll: 0.,
             library_tab: None,
             query: String::new(),
