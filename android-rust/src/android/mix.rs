@@ -64,6 +64,7 @@ pub struct Updates {
     pub route: &'static str,
 }
 pub struct Prepared {
+    pub duration: f64,
     pub player: GlobalRef,
     pub updates: Updates,
 }
@@ -88,6 +89,7 @@ struct Tail {
 #[derive(Default)]
 pub(super) struct Mixer {
     observer: Option<GlobalRef>,
+    checked_duration: Option<Instant>,
     pub(super) watch: music::stream::Monitor,
     recovery: music::playback::Recovery,
     retry_generation: Option<u64>,
@@ -108,6 +110,19 @@ pub(super) struct Mixer {
 impl Mixer {
     pub(super) fn transitioning(&self) -> bool {
         self.tail.as_ref().is_some_and(|t| t.blending.is_some())
+    }
+}
+
+pub(super) fn media_duration(e: &mut JNIEnv, player: &JObject) -> f64 {
+    match e
+        .call_method(player, "getDuration", "()I", &[])
+        .and_then(|v| v.i())
+    {
+        Ok(ms) => ms.max(0) as f64 / 1000.,
+        Err(_) => {
+            clear(e);
+            0.
+        }
     }
 }
 
@@ -191,11 +206,14 @@ impl Native {
             old.store(true, Ordering::Relaxed)
         }
         let retry = matches!(ticket,Ticket::Current(g) if Some(g)==self.mix.retry_generation);
-        let cloud = streaming::soundcloud(&id, self.app.db.tracks.get(&id));
+        let track = self.app.db.tracks.get(&id);
+        let cloud = streaming::soundcloud(&id, track);
+        let expected = timeline::catalog(track);
         self.task(Work::Audio(
             ticket,
             id,
             cloud,
+            expected,
             route,
             self.mix.observer.as_ref().unwrap().clone(),
             cancel,
@@ -442,6 +460,7 @@ impl Native {
                     self.app.notice = match status {
                         409 => "Проверь доступ устройства в профиле".into(),
                         202 => "Аудио ещё готовится. Повтори через несколько секунд".into(),
+                        -2 => "Вместо полного трека пришёл фрагмент".into(),
                         -1 => "Android не смог декодировать аудио".into(),
                         0 => "Не удалось связаться с сервером аудио".into(),
                         401 => "Сессия истекла. Войди снова".into(),
@@ -473,6 +492,8 @@ impl Native {
 
     fn activate(&mut self, e: &mut JNIEnv, audio: Prepared) -> Result<()> {
         self.mix.watch = Default::default();
+        self.app.duration = audio.duration;
+        self.mix.checked_duration = Some(Instant::now());
         self.app.db.session.transport = Some(audio.updates.route.into());
         self.mix.updates = Some(audio.updates);
         self.player = Some(audio.player);
@@ -528,11 +549,33 @@ impl Native {
         music::preferences::combined(profile, &db.settings).volume as f32
     }
 
+    // Streaming extractors can revise their estimate after prepare(). Recheck
+    // sparsely on playback ticks, never on a frame or for a known local file.
+    pub(super) fn refresh_duration(&mut self, e: &mut JNIEnv) {
+        let Some(p) = self.player.as_ref() else {
+            return;
+        };
+        if (self.mix.updates.as_ref().is_some_and(|u| u.local) && self.app.duration > 0.)
+            || self
+                .mix
+                .checked_duration
+                .is_some_and(|at| at.elapsed().as_secs() < 1)
+        {
+            return;
+        }
+        self.mix.checked_duration = Some(Instant::now());
+        let d = media_duration(e, p);
+        if d > 0. && (self.app.duration - d).abs() >= 0.001 {
+            self.app.duration = d;
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn watch_stream(&mut self, e: &mut JNIEnv, delta: f64, pos: f64) -> Result<bool> {
         if self.mix.updates.as_ref().is_none_or(|u| u.local) {
             return Ok(false);
         }
-        let ahead = (self.mix.buffered * self.app.duration - pos).max(0.);
+        let ahead = (self.mix.buffered * self.app.observed_duration() - pos).max(0.);
         match self.mix.watch.poll(Instant::now(), delta > 0., ahead) {
             music::stream::State::Timeout => {
                 if let Some(u) = &self.mix.updates {
@@ -618,9 +661,41 @@ impl Native {
 
     // Keep at most one prepared successor. Revalidate it against live queue edits,
     // manual requests, repeat mode and quality before allowing Android to start it.
-    pub(super) fn check_successor(&mut self, e: &mut JNIEnv, pos: f64) -> Result<()> {
-        let duration = self.app.duration;
+    pub(super) fn check_successor(&mut self, e: &mut JNIEnv, pos: f64, delta: f64) -> Result<()> {
+        let duration = self.app.observed_duration();
         let remain = duration - pos;
+        let Some(p) = &self.player else { return Ok(()) };
+        let finished = if let Some(u) = &self.mix.updates {
+            e.get_field(&u.state, "finished", "I")?.i()? != 0
+        } else {
+            false
+        };
+        let near_end = duration > 0. && remain <= 0.6;
+        let near_reported = self.app.duration > 0. && (pos - self.app.duration).abs() <= 0.6;
+        let ended = finished
+            || ((near_end || near_reported)
+                && !self.mix.waiting
+                && !e.call_method(p, "isPlaying", "()Z", &[])?.z()?);
+        if ended {
+            // Recover an interrupted stream before the ordinary completion
+            // logic can advance the queue. A new source seeks to this position.
+            if let Some(u) = self.mix.updates.as_ref().filter(|u| !u.local) {
+                // Some MediaPlayer implementations reset the position to
+                // zero on completion. Resume from the last playback tick.
+                let at = if finished && pos == 0. {
+                    (-delta).max(0.)
+                } else {
+                    pos
+                };
+                if timeline::fragment(at, duration) {
+                    self.app.db.queue.position = at;
+                    e.set_field(&u.state, "failed", "I", I(1))?;
+                    return self.sample_buffer(e);
+                }
+            }
+        } else if self.watch_stream(e, delta, pos)? {
+            return Ok(());
+        }
         let settings = &self.app.db.settings;
         let fade = (settings.fade.min(10) as f64).min(duration * 0.5);
         let automatic = (settings.seamless || fade > 0.) && duration > 0. && remain <= fade + 8.;
@@ -670,14 +745,6 @@ impl Native {
             }
         }
         let Some(p) = &self.player else { return Ok(()) };
-        let ended = if let Some(u) = &self.mix.updates {
-            e.get_field(&u.state, "finished", "I")?.i()? != 0
-        } else {
-            false
-        } || (duration > 0.
-            && remain <= 0.6
-            && !self.mix.waiting
-            && !e.call_method(p, "isPlaying", "()Z", &[])?.z()?);
         if let Some(next) = self.mix.next.as_mut().filter(|_| automatic) {
             if let Some(audio) = &next.ready {
                 if !ended && fade == 0. && !next.linked {

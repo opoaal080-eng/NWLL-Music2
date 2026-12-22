@@ -1459,7 +1459,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (77)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (78)")
                 } else {
                     &s
                 },
@@ -1703,7 +1703,7 @@ impl Native {
             Time(end) => b.text(
                 a,
                 &if end {
-                    format!("−{}", music::playback::clock((duration - pos).max(0.)))
+                    timeline::remaining(duration, pos)
                 } else {
                     music::playback::clock(pos)
                 },

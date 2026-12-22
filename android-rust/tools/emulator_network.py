@@ -42,6 +42,7 @@ class Fixture(BaseHTTPRequestHandler):
     recovery = []
     cloud = []
     parts = []
+    fragment_requests = []
     exports = 0
     device = None
     registrations = 0
@@ -92,6 +93,14 @@ class Fixture(BaseHTTPRequestHandler):
             if "provider=soundcloud" in self.path:
                 Fixture.lookups.add("soundcloud")
                 return self.send(200, {"tracks":[{"id":"result","artist":"Nightwell","title":"Provider result"}]})
+        if path == "/api/stream/fragment":
+            if "format=file" not in self.path:
+                return self.send(502, {})
+            # Both responses are decodable, with correct Content-Length.
+            # Only the second response matches the 50-second queue item.
+            seconds = 17 if self.headers.get("Range") else 50
+            Fixture.fragment_requests.append(seconds)
+            return self.send(200, tone(523, seconds), **{"Content-Type": "audio/wav"})
         if path == "/api/stream/segments":
             if "format=hls" in self.path and "application/vnd.apple.mpegurl" in self.headers.get("Accept", ""):
                 master = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=64000\n/media/index.m3u8\n"
@@ -249,7 +258,8 @@ def test_playback():
               "bridge": dict(row, id="bridge", title="Short track", duration=7),
               "cloud": dict(row, id="cloud", title="Cloud test", source="soundcloud"),
               "repair": dict(row, id="repair", title="Repair test", source="SoundCloud"),
-              "segments": dict(row, id="segments", title="Segment test", source="soundcloud", duration=12.8)}
+              "segments": dict(row, id="segments", title="Segment test", source="soundcloud", duration=12.8),
+              "fragment": dict(row, id="fragment", title="Full length", source="soundcloud", duration=50)}
     put(folder + "/library.json", json.dumps({"tracks": tracks, "queue": {"ids": list(tracks)}}).encode())
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
     wait_for(lambda: Fixture.registrations == 2, "Restored migrated session")
@@ -331,6 +341,18 @@ def test_playback():
     assert "listen-" not in shell("run-as", APP, "ls", "files/native/" + folder)
     print("HLS fallback verified with master, relative URIs and two AAC byte ranges", flush=True)
     shot("network-segments")
+    shell("input", "tap", "727", "2048")
+    expect_track("Full length")
+    assert Fixture.fragment_requests == [17, 50], Fixture.fragment_requests
+    assert "buffered position=50000" in shell("dumpsys", "media_session")
+    # Seek the actual player to about 16 seconds and play past the bad boundary.
+    shell("input", "tap", "375", "1838")
+    time.sleep(1.25)
+    shot("timeline-17")
+    time.sleep(2)
+    expect_track("Full length")
+    shot("timeline-after")
+    print("Rejected 17-second fragment, verified full 50-second track and seek", flush=True)
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.search")
     time.sleep(1)
     shell("input", "tap", "427", "480")

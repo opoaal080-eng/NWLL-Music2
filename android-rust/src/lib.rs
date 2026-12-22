@@ -27,6 +27,7 @@ mod requests;
 mod rooms;
 mod services;
 mod streaming;
+mod timeline;
 mod transfer;
 mod transition;
 mod widgets;
@@ -320,16 +321,14 @@ impl App {
         }
     }
     fn observed_duration(&self) -> f64 {
-        if self.duration > 0. {
-            self.duration
+        let id = self.db.queue.current();
+        let catalog = timeline::catalog(id.and_then(|id| self.db.tracks.get(id)));
+        let expected = if self.duration > 0. && id.is_some_and(music::offline::local) {
+            0.
         } else {
-            self.db
-                .queue
-                .current()
-                .and_then(|id| self.db.tracks.get(id))
-                .and_then(|t| t.duration)
-                .unwrap_or_default()
-        }
+            catalog
+        };
+        timeline::duration(self.duration, expected, self.db.queue.position)
     }
     fn reset_account(&mut self) {
         self.pending.clear();

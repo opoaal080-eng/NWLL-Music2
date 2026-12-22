@@ -63,6 +63,7 @@ pub enum Work {
         mix::Ticket,
         String,
         bool,
+        f64,
         music::stream::Route,
         GlobalRef,
         Arc<std::sync::atomic::AtomicBool>,
@@ -156,13 +157,24 @@ pub fn pool(vm: Arc<JavaVM>, tx: Sender, n: usize) -> std::sync::mpsc::Sender<Ta
                             };
                             Reply::Http(r.job, code, v, cookie, rows)
                         }
-                        Work::Audio(gen, id, cloud, route, observer, stop, skip, retry) => {
+                        Work::Audio(
+                            gen,
+                            id,
+                            cloud,
+                            expected,
+                            route,
+                            observer,
+                            stop,
+                            skip,
+                            retry,
+                        ) => {
                             let (audio, status) = prepare(
                                 e,
                                 &t.auth,
                                 &t.dir,
                                 &id,
                                 cloud,
+                                expected,
                                 route,
                                 &observer,
                                 &stop,
@@ -775,6 +787,7 @@ fn prepare(
     dir: &std::path::Path,
     id: &str,
     cloud: bool,
+    expected: f64,
     first: music::stream::Route,
     observer: &GlobalRef,
     stop: &std::sync::atomic::AtomicBool,
@@ -920,6 +933,11 @@ fn prepare(
         }
         let source = temp.as_ref().map_or(path.as_path(), |t| t.0.as_path());
         let mut result = native_player(e, observer, auth, stream.as_deref(), source, index, label);
+        // A valid but incomplete file can successfully prepare. Check both
+        // preloads and foreground downloads before linking a successor.
+        let partial =
+            |audio: &mix::Prepared| temp.is_some() && timeline::fragment(audio.duration, expected);
+        let suspect = result.as_ref().is_ok_and(partial);
         let container = if stream.is_none() && result.is_err() {
             Some(streaming::container(source))
         } else {
@@ -931,9 +949,9 @@ fn prepare(
         // On devices that fail after prepare(), retry the full file through
         // the independent decoder as well, retaining the native result on failure.
         if current
-            && (cloud || container == Some("Opus"))
+            && (cloud || suspect || container == Some("Opus"))
             && stream.is_none()
-            && (result.is_err() || (skip > 0 && index == 5))
+            && (result.is_err() || suspect || (skip > 0 && index == 5))
             && !stop.load(Ordering::Relaxed)
         {
             clear(e);
@@ -941,14 +959,26 @@ fn prepare(
                 if let Ok(audio) =
                     native_player(e, observer, auth, None, &wav.0, index, "Rust · PCM")
                 {
-                    if let Ok(old) = result {
-                        mix::release(e, old.player);
+                    if partial(&audio) {
+                        mix::release(e, audio.player);
+                    } else {
+                        if let Ok(old) = result {
+                            mix::release(e, old.player);
+                        }
+                        result = Ok(audio);
                     }
-                    result = Ok(audio);
                 }
             }
         }
         if let Ok(audio) = result {
+            if partial(&audio) {
+                failure.record(
+                    &format!("{label} {:.0}/{:.0}с", audio.duration, expected),
+                    -2,
+                );
+                mix::release(e, audio.player);
+                continue;
+            }
             if !stop.load(Ordering::Relaxed) {
                 return (Some(audio), failure);
             }
@@ -1057,6 +1087,7 @@ fn native_player(
         }
         e.call_method(&player, "prepare", "()V", &[])?;
         Ok(mix::Prepared {
+            duration: mix::media_duration(e, &player),
             player: e.new_global_ref(&player)?,
             updates: mix::Updates {
                 state: e.new_global_ref(state)?,

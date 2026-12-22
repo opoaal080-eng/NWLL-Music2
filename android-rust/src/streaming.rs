@@ -143,6 +143,7 @@ impl Failure {
     pub fn record(&mut self, route: &str, code: i32) {
         let detail = match code {
             0 => "сеть".into(),
+            -2 => "фрагмент".into(),
             -1 => "декодер".into(),
             200 | 206 => "нет аудио".into(),
             _ => code.to_string(),

@@ -54,7 +54,6 @@ impl Native {
     }
     pub(super) fn ready(&mut self, e: &mut JNIEnv) -> Result<()> {
         let Some(p) = &self.player else { return Ok(()) };
-        self.app.duration = e.call_method(p, "getDuration", "()I", &[])?.i()?.max(0) as f64 / 1000.;
         let ms = (self.app.db.queue.position * 1000.) as i32;
         if ms > 0 {
             e.call_method(p, "seekTo", "(I)V", &[I(ms)])?;
@@ -386,8 +385,13 @@ impl Native {
         if !self.app.playing {
             return Ok(());
         }
+        self.refresh_duration(e);
         let Some(p) = &self.player else { return Ok(()) };
-        let pos = e.call_method(p, "getCurrentPosition", "()I", &[])?.i()? as f64 / 1000.;
+        let pos = e
+            .call_method(p, "getCurrentPosition", "()I", &[])?
+            .i()?
+            .max(0) as f64
+            / 1000.;
         if self.app.clip_boundary(pos) {
             return Ok(());
         }
@@ -412,9 +416,6 @@ impl Native {
             // The looper coalesces checkpoints and defers writes during gestures.
             self.app.position_dirty = true;
         }
-        if self.watch_stream(e, delta, pos)? {
-            return Ok(());
-        }
-        self.check_successor(e, pos)
+        self.check_successor(e, pos, delta)
     }
 }

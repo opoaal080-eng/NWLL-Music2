@@ -294,8 +294,9 @@ impl Native {
             let p = ((x - left) / w).clamp(0., 1.);
             match target {
                 Target::Seek => {
-                    if kind == 1 {
-                        self.act(Action::SeekTo(p * self.app.observed_duration()))
+                    let duration = self.app.observed_duration();
+                    if kind == 1 && duration > 0. {
+                        self.act(Action::SeekTo(p * duration))
                     }
                     return Ok(());
                 }

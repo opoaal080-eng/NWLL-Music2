@@ -272,6 +272,7 @@ fn widgets(e: &mut JNIEnv, c: &JObject) -> Result<()> {
 pub(super) struct Media {
     session: Option<GlobalRef>,
     last: Option<(String, bool, bool, bool)>,
+    duration_ms: i64,
     position: f64,
     buffered: f64,
     foreground: bool,
@@ -508,13 +509,20 @@ impl Native {
         };
         let playing = app.playing;
         let loading = app.loading || playing && self.mix.waiting;
-        let buffered = self.mix.buffered * app.observed_duration();
+        let duration = app.observed_duration();
+        let duration_ms = if duration > 0. {
+            (duration * 1000.).round() as i64
+        } else {
+            -1
+        };
+        let buffered = self.mix.buffered * duration;
         let bitmap = self.art.get(id);
         let pos = app.db.queue.position;
         let m = &mut self.media;
-        let changed = m.last.as_ref().is_none_or(|(old, p, l, art)| {
-            old != id || playing != *p || loading != *l || bitmap.is_some() != *art
-        });
+        let changed = m.duration_ms != duration_ms
+            || m.last.as_ref().is_none_or(|(old, p, l, art)| {
+                old != id || playing != *p || loading != *l || bitmap.is_some() != *art
+            });
         let predicted = m.position
             + if playing {
                 m.last_time.map_or(0., |t| t.elapsed().as_secs_f64())
@@ -527,6 +535,7 @@ impl Native {
         let (title, artist) = ui::track_names(&app.db, id);
         let mut cover = None;
         if changed {
+            m.duration_ms = duration_ms;
             m.last = Some((id.to_string(), playing, loading, bitmap.is_some()));
             if let Some(b) = bitmap {
                 let thumb = e
@@ -621,7 +630,7 @@ impl Native {
                 &b,
                 "putLong",
                 "(Ljava/lang/String;J)Landroid/media/MediaMetadata$Builder;",
-                &[O(&k), L((app.observed_duration() * 1000.) as i64)],
+                &[O(&k), L(duration_ms)],
             )?;
             let data = e
                 .call_method(b, "build", "()Landroid/media/MediaMetadata;", &[])?
