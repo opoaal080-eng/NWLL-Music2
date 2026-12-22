@@ -66,8 +66,6 @@ impl Native {
         e.call_method(p, "start", "()V", &[])?;
         self.app.playing = true;
         self.app.live.play();
-        self.session_start = now();
-        self.heard = 0.;
         self.app.pending.push(Effect::Sound);
         Ok(())
     }
@@ -400,18 +398,7 @@ impl Native {
         let db = &mut self.app.db;
         let delta = pos - db.queue.position;
         db.queue.position = pos;
-        if (0.0..1.5).contains(&delta) {
-            self.heard += delta;
-        }
-        if self.heard >= 5. {
-            if let Some(id) = db.queue.current() {
-                db.browse
-                    .listen(id, &self.session_start.to_string(), now(), self.heard);
-                if let Some(t) = db.tracks.get(id) {
-                    db.profile.learn(t, self.heard, false, db.queue.wave, now())
-                }
-            }
-            self.heard = 0.;
+        if self.app.heard(delta) {
             // A position checkpoint is a few bytes. Avoid serializing the
             // entire catalog on the playback thread every five seconds.
             self.profile_dirty = true;

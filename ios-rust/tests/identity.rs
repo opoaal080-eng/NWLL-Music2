@@ -75,3 +75,68 @@ fn premium_statistics_require_both_checks_and_stay_out_of_library_snapshot() {
         .unwrap()
         .contains("PRIVATE_ACCOUNT_TRACK"));
 }
+
+#[test]
+fn ranking_uses_song_credits_for_both_sources_and_ignores_unattributed_uploads() {
+    let mut db = Library::default();
+    db.session.identity.clock.now = 100;
+    for row in [
+        json!({"id":"sc_1","source":"soundcloud","artist":"Channel A","title":"Song","metadata_artist":"Аня, Борис"}),
+        json!({"id":"sc_2","source":"soundcloud","artist":"Channel B","title":"Song"}),
+        json!({"id":"sc_3","source":"soundcloud","artist":"Channel C","title":"Аня - Заглавие"}),
+        json!({"id":"file","artist":"Кино","title":"Группа крови"}),
+    ] {
+        let mut t: Track = serde_json::from_value(row).unwrap();
+        t.resolve_credit();
+        db.browse.listen(&t.id, &t.id, 90, 60.);
+        db.tracks.insert(t.id.clone(), t);
+    }
+    let summary = db.summary(0);
+    assert_eq!(summary.seconds, 240.);
+    assert_eq!(
+        summary.artists,
+        vec![
+            ("Аня".into(), 120.),
+            ("Борис".into(), 60.),
+            ("Кино".into(), 60.)
+        ]
+    );
+    let Remote::Ready(stats)=db.account_statistics(json!({"seconds":240,"sessions":4,"months":[],
+      "artists":[{"artist":"Channel B","seconds":60},{"artist":"Кино","seconds":60},{"artist":"АНЯ, Борис","seconds":60},{"artist":"Аня","seconds":60}],
+      "tracks":[{"track_id":"sc_1","title":"Song","artist":"Channel A","seconds":60}]})) else {panic!()};
+    assert_eq!(
+        stats
+            .artists
+            .into_iter()
+            .map(|r| (r.name, r.seconds))
+            .collect::<Vec<_>>(),
+        summary.artists
+    );
+}
+
+#[test]
+fn listening_reports_are_cumulative_account_scoped_and_retryable() {
+    let mut db = Library::default();
+    db.browse
+        .record_play("local_file", "offline", 1, 14., false);
+    assert!(db.browse.next_report(1).is_none());
+    db.browse.record_play("song", "first", 5, 5., false);
+    let first = db.browse.next_report(5).unwrap();
+    assert_eq!(first["seconds"], 5.);
+    db.browse.record_play("song", "first", 20, 20., true);
+    assert!(db.browse.next_report(20).is_none());
+    assert!(db.browse.report_done(200, &json!({"ok":true}), 20));
+    let end = db.browse.next_report(21).unwrap();
+    assert_eq!(
+        end,
+        json!({"track_id":"song","session_id":"first","seconds":20.,"skipped":true})
+    );
+    assert!(!db.browse.report_done(502, &json!({}), 22));
+    assert!(db.browse.next_report(23).is_none());
+    assert_eq!(db.browse.next_report(28).unwrap(), end);
+    let mut restored: Library = serde_json::from_slice(&serde_json::to_vec(&db).unwrap()).unwrap();
+    assert_eq!(restored.browse.next_report(30).unwrap(), end);
+    assert!(restored.browse.report_done(200, &json!({"ok":true}), 30));
+    assert!(!restored.browse.reports_pending());
+    assert!(!Library::default().browse.reports_pending());
+}

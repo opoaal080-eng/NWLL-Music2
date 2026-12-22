@@ -19,6 +19,7 @@ mod connection;
 mod decode;
 mod dock;
 mod hls;
+mod listening;
 mod pager;
 mod performance;
 mod ranking;
@@ -48,6 +49,31 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+fn uuid() -> String {
+    use std::io::Read;
+    let mut b = [0u8; 16];
+    if fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .is_err()
+    {
+        b = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+            .to_be_bytes();
+    }
+    b[6] = (b[6] & 15) | 64;
+    b[8] = (b[8] & 63) | 128;
+    let h = format!("{:032x}", u128::from_be_bytes(b));
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    )
 }
 fn random() -> usize {
     SystemTime::now()
@@ -137,6 +163,7 @@ struct App {
     loading: bool,
     duration: f64,
     clock: timeline::Clock,
+    listening: listening::SessionTime,
     wave_loading: bool,
     refill: music::wave::Refill,
     live: live::Replica,
@@ -228,6 +255,7 @@ impl App {
             loading: false,
             duration: 0.,
             clock: Default::default(),
+            listening: Default::default(),
             wave_loading: false,
             refill: Default::default(),
             live: Default::default(),

@@ -91,6 +91,8 @@ impl App {
                 )
             }
             Identity => {
+                self.checkpoint_listen(false);
+                self.db.session.identity.account = false;
                 let t = now();
                 let c = &mut self.db.session.identity.clock;
                 c.now = t;
@@ -184,6 +186,7 @@ impl App {
                 self.playing = autoplay;
                 return;
             }
+            self.begin_listen(&id);
             self.gen = self.gen.wrapping_add(1);
             self.duration = 0.;
             self.playing = false;
@@ -205,6 +208,7 @@ impl App {
         }
     }
     pub fn step(&mut self, auto: bool) {
+        self.checkpoint_listen(!auto);
         if self.db.queue.advance(auto, self.next_seed) {
             self.start()
         } else {
@@ -392,6 +396,7 @@ impl App {
                 self.pending.push(Effect::Stop)
             }
             Toggle if self.playing => {
+                self.checkpoint_listen(false);
                 self.playing = false;
                 self.live.changed();
                 self.pending.push(Effect::Pause)
@@ -758,8 +763,17 @@ impl App {
             }
             IdentitySource(account) => {
                 self.db.session.identity.account = account;
-                if account {
-                    self.get(Job::Statistics)
+                if account && !self.db.session.identity.remote.pending() {
+                    self.checkpoint_listen(false);
+                    self.sync_listening();
+                    self.db.session.identity.clock.now = now();
+                    if self.online {
+                        self.db.session.identity.remote = music::identity::Remote::Checking(0);
+                        self.get(Job::Premium);
+                        self.get(Job::Access);
+                    } else {
+                        self.db.session.identity.remote = music::identity::Remote::Failed;
+                    }
                 }
             }
             IdentityPeriod(n) => self.db.session.identity.window = n,

@@ -1,36 +1,11 @@
 //! Playlist matching runs on the shared Rust worker. Only requests use Android I/O.
-use std::sync::mpsc::Sender;
-fn uuid() -> String {
-    use std::io::Read;
-    let mut b = [0u8; 16];
-    if fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .is_err()
-    {
-        b = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-            .to_be_bytes();
-    }
-    b[6] = (b[6] & 15) | 64;
-    b[8] = (b[8] & 63) | 128;
-    let h = format!("{:032x}", u128::from_be_bytes(b));
-    format!(
-        "{}-{}-{}-{}-{}",
-        &h[..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..]
-    )
-}
 use super::*;
 use music::transfer::{
     self as engine,
     worker::{Event, Work, Worker},
     Command, Draft, Task,
 };
+use std::sync::mpsc::Sender;
 #[derive(Default)]
 pub(super) struct Import {
     serial: u64,

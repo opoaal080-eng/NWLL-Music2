@@ -66,6 +66,9 @@ impl Draw<'_> {
             match &s.remote{
                 Remote::Ready(data) if rights.family_until.max(rights.premium_until)>s.clock.now=>{
                     self.section("Последние 90 дней · аккаунт");
+                    if db.browse.reports_pending() {
+                        self.caption("Есть прослушивания, которые ещё не учтены на сервере.")
+                    }
                     self.stat("Время",hours(data.seconds));
                     self.stat("Сессии",data.sessions.to_string());
                     for (title,rows) in [("По месяцам",&data.months),("Любимые исполнители",&data.artists),("Любимые треки",&data.tracks)]{

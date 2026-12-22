@@ -105,8 +105,6 @@ struct Native {
     next_route: u64,
     updated: Instant,
     save_at: u64,
-    session_start: u64,
-    heard: f64,
 }
 impl Native {
     fn task(&self, w: Work) {
@@ -537,6 +535,7 @@ impl Native {
                 | Reply::Art(..)
                 | Reply::Audio(mix::Ticket::Next(_), ..) => false,
                 Reply::Http(Job::PublishPlayback(_), ..) => false,
+                Reply::Http(Job::Report, ..) => self.app.page == Page::Identity,
                 Reply::Http(Job::Provider { .. } | Job::Search(_), status, ..) => *status != 200,
                 _ => !hidden_widget,
             };
@@ -663,6 +662,9 @@ impl Native {
             ) {
                 self.app.send(Job::PublishPlayback(0), body)
             }
+        }
+        if self.app.db.browse.reports_pending() {
+            self.app.sync_listening();
         }
         for effect in std::mem::take(&mut self.app.pending) {
             if self.effect(e, effect).is_err() {
@@ -919,6 +921,8 @@ unsafe extern "C" fn pause(a: Activity) {
         s.app.scroll = to;
     }
     s.active = false;
+    s.app.checkpoint_listen(false);
+    s.profile_dirty |= s.app.db.browse.reports_pending();
     s.persist();
 }
 unsafe extern "C" fn destroy(a: Activity) {
@@ -1038,8 +1042,6 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         events: 0,
         updated: Instant::now(),
         save_at: 0,
-        heard: 0.,
-        session_start: 0,
         auth: io::pool(vm.clone(), tx.clone(), 1),
         http: io::pool(vm.clone(), tx.clone(), 3),
         transfers: io::pool(vm.clone(), tx.clone(), 1),

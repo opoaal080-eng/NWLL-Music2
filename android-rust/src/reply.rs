@@ -125,6 +125,35 @@ impl App {
                 .read_family(g, status, v, &self.session.account);
             return;
         }
+        if job == Report {
+            let synced = self.db.browse.report_done(status, &v, now());
+            if self.page == Page::Identity
+                && self
+                    .db
+                    .session
+                    .identity
+                    .refresh_after_sync(synced && !self.db.browse.reports_pending())
+            {
+                self.get(Statistics);
+            }
+            return;
+        }
+        if job == Statistics {
+            use music::identity::Remote;
+            let rights = &self.db.session.browse;
+            self.db.session.identity.remote =
+                if status == 403 || rights.premium_until.max(rights.family_until) <= now() {
+                    Remote::Locked
+                } else if status == 200 {
+                    self.db.account_statistics(v)
+                } else {
+                    Remote::Failed
+                };
+            if self.page == Page::Identity && self.db.session.identity.refresh_after_sync(false) {
+                self.get(Statistics);
+            }
+            return;
+        }
         if let PublishPlayback(_) = job {
             self.live.complete(status, v["revision"].as_u64());
             return;
@@ -137,6 +166,30 @@ impl App {
             self.connection_failed(status);
             if self.page != Page::Devices || job == Register {
                 self.act(Action::Go(Page::Devices));
+            }
+            return;
+        }
+        if matches!(job, Premium | Access) && status != 401 {
+            let family = job == Access;
+            let end = if status == 200 && v["premium"] == true {
+                v["expires_at"]
+                    .as_f64()
+                    .map(|x| x as u64)
+                    .unwrap_or_else(|| if family { now() + 300 } else { 0 })
+            } else {
+                0
+            };
+            let rights = &mut self.db.session.browse;
+            if family {
+                rights.family_until = end;
+            } else {
+                rights.premium_until = end;
+            }
+            if self.db.session.identity.remote.checked(
+                family,
+                rights.premium_until.max(rights.family_until) > now(),
+            ) {
+                self.get(Statistics)
             }
             return;
         }
@@ -341,22 +394,6 @@ impl App {
                 self.db.session.smart_tracks.insert(id, ids);
             }
             CreateSmart => self.get(Smart),
-            Premium | Access => {
-                let family = job == Access;
-                let end = if v["premium"] == true {
-                    v["expires_at"]
-                        .as_f64()
-                        .map(|x| x as u64)
-                        .unwrap_or_else(|| if family { now() + 300 } else { 0 })
-                } else {
-                    0
-                };
-                if family {
-                    self.db.session.browse.family_until = end
-                } else {
-                    self.db.session.browse.premium_until = end
-                }
-            }
             Renewal => {
                 self.db.session.services.renewal =
                     Some(v["has_lava_subscription"] == true && v["auto_renewal"] == "active")
@@ -469,11 +506,6 @@ impl App {
                 if let Some(len) = v["bytes"].as_u64() {
                     self.db.downloaded(id, len)
                 }
-            }
-            Statistics => {
-                self.db.session.identity.remote = serde_json::from_value(v)
-                    .map(music::identity::Remote::Ready)
-                    .unwrap_or(music::identity::Remote::Failed)
             }
             Quality => {
                 self.db.session.quality_available =

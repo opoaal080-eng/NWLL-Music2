@@ -43,6 +43,7 @@ class Fixture(BaseHTTPRequestHandler):
     cloud = []
     parts = []
     fragment_requests = []
+    listening = []
     exports = 0
     device = None
     registrations = 0
@@ -204,6 +205,17 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/listening":
+            if not self.check(self.headers.get("Cookie") == COOKIE and
+                              self.headers.get("X-CSRF-Token") == "fixture-csrf" and
+                              data.get("session_id") and data.get("track_id") and
+                              data["seconds"] > 0 and isinstance(data.get("skipped"), bool),
+                              "invalid listening report"):
+                return
+            Fixture.listening.append(data)
+            if len(Fixture.listening) == 1:
+                return self.send(502, {})
+            return self.send(200, {"ok": True})
         if self.path == "/api/login":
             return self.send(200, IDENTITY, **{"Set-Cookie": COOKIE + "; Path=/; HttpOnly"})
         if self.path == "/api/devices/register":
@@ -278,6 +290,15 @@ def test_playback():
     assert playing() and Fixture.registrations == 3 and Fixture.streams[:2] == ["expired","file"] and not Fixture.errors, (Fixture.errors, Fixture.streams)
     print("Network playback after 401 revalidation via primary file verified", flush=True)
     shot("network-player")
+    wait_for(lambda: len(Fixture.listening) >= 2, "Retried listening snapshot after 502")
+    original, retry = Fixture.listening[:2]
+    assert original == retry and original["track_id"] == TRACK and 5 <= original["seconds"] < 8
+    shell("input", "tap", "540", "2048")
+    wait_for(lambda: len(Fixture.listening) >= 3, "Flushed listening total on pause")
+    paused = Fixture.listening[2]
+    assert paused["session_id"] == retry["session_id"] and paused["seconds"] > retry["seconds"]
+    shell("input", "tap", "540", "2048")
+    wait_for(playing, "Cumulative listening session verified")
 
     for title in ("Gateway test", "Single response", "Retry test", "Slow test", "Warm test"):
         if title=="Slow test":
@@ -361,6 +382,9 @@ def test_playback():
     time.sleep(2)
     expect_track("Full length")
     shot("timeline-after")
+    wait_for(lambda: any(r["track_id"] == "fragment" for r in Fixture.listening),
+             "Received listening report after seek")
+    assert next(r["seconds"] for r in Fixture.listening if r["track_id"] == "fragment") < 10
     print("Rejected 17-second fragment, verified full 50-second track and seek", flush=True)
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.search")
     time.sleep(1)

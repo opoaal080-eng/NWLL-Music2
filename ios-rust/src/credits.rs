@@ -588,3 +588,42 @@ impl Index {
         }
     }
 }
+
+/// Remote feeds can put the posting account in artist. For rankings, require
+/// an actual performer credit or independent attribution in the original title.
+pub(crate) fn identity_names(track: &Track) -> Vec<String> {
+    let explicit = track.direct();
+    let upload = track.tag("uploader");
+    let raw = track.tag("_raw_artist");
+    let source = track.tag("_raw_title");
+    let external = track.remote()
+        || track.id.starts_with("sc_")
+        || track.id.starts_with("sc:")
+        || ["provider", "source_provider"]
+            .iter()
+            .any(|k| track.tag(k).eq_ignore_ascii_case("soundcloud"));
+    let artist = if !explicit.is_empty() {
+        merge(explicit, featured(source).1)
+    } else {
+        if external
+            && upload.is_empty()
+            && (raw.is_empty() || same(raw, &track.artist))
+            && tagged(source, &track.artist).is_none()
+        {
+            return vec![];
+        }
+        track.artist.clone()
+    };
+    parts(&artist)
+        .into_iter()
+        .filter(|a| {
+            known(a)
+                && a != "На этом устройстве"
+                && !matches!(
+                    a.to_lowercase().as_str(),
+                    "unknown artist" | "unknown" | "неизвестный исполнитель"
+                )
+                && (!explicit.is_empty() || !same(a, upload))
+        })
+        .collect()
+}

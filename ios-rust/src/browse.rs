@@ -1,3 +1,4 @@
+mod listening;
 use crate::{
     collections::key,
     library::{Library, Playlist},
@@ -24,6 +25,7 @@ pub struct Preferences {
     pub offline_order: Order,
     pub recent: Vec<String>,
     listens: VecDeque<Listen>,
+    outbox: listening::Outbox,
 }
 #[derive(Serialize, Deserialize)]
 struct Listen {
@@ -168,7 +170,8 @@ impl Preferences {
             .map(|s| (s.id.as_str(), s.at, s.seconds))
     }
     pub fn forget(&mut self, id: &str) {
-        self.listens.retain(|v| v.id != id)
+        self.listens.retain(|v| v.id != id);
+        self.outbox.forget(id)
     }
     pub fn remember(&mut self, s: &str) {
         let s = s.trim();
