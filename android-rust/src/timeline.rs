@@ -2,6 +2,60 @@
 //! seconds throughout, including the value used by the lock-screen player.
 use music::library::Track;
 
+use std::time::Instant;
+
+/// A stream can start with a non-zero presentation timestamp. Learn an
+/// origin only at a fresh start, never from time spent loading or seeking.
+#[derive(Default)]
+pub struct Clock {
+    started: Option<Instant>,
+    origin: f64,
+}
+
+impl Clock {
+    pub fn start(position: f64, now: Instant) -> Self {
+        Self {
+            started: (position == 0.).then_some(now),
+            origin: 0.,
+        }
+    }
+
+    pub fn sample(&mut self, raw: f64, now: Instant) -> f64 {
+        if let Some(started) = self.started {
+            let elapsed = now.saturating_duration_since(started).as_secs_f64();
+            // The first polls can be zero while the decoder is buffering.
+            // A timestamp well ahead of all possible audible time is not
+            // progress. Use that first frame as the stream's zero.
+            if raw > elapsed + 2. {
+                self.origin = raw;
+                self.started = None;
+            } else if raw >= 1. {
+                self.started = None;
+            }
+        }
+        // Some devices report one stale timestamp before settling at zero.
+        if raw < self.origin - 0.5 {
+            self.origin = 0.;
+        }
+        (raw - self.origin).max(0.)
+    }
+
+    pub fn seek(&mut self, seconds: f64) -> i32 {
+        self.started = None;
+        ((seconds + self.origin) * 1000.).round() as i32
+    }
+
+    pub fn length(&self, measured: f64, catalog: f64) -> f64 {
+        // Only subtract a PTS offset from an absolute end timestamp when
+        // the catalogue independently confirms the resulting length.
+        if self.origin > 0. && catalog > 0. && (measured - self.origin - catalog).abs() < 1. {
+            catalog
+        } else {
+            measured
+        }
+    }
+}
+
 pub fn catalog(track: Option<&Track>) -> f64 {
     let Some(t) = track else { return 0. };
     let seconds = ["duration_ms", "durationMs"]
@@ -56,6 +110,39 @@ pub fn remaining(duration: f64, position: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn decoder_start_timestamp_is_not_played_time() {
+        let start = Instant::now();
+        let mut clock = Clock::start(0., start);
+        assert_eq!(clock.sample(0., start), 0.);
+        assert_eq!(clock.sample(10., start + Duration::from_millis(250)), 0.);
+        assert_eq!(clock.sample(17., start + Duration::from_secs(7)), 7.);
+        assert_eq!(clock.length(190., 180.), 180.);
+        assert_eq!(clock.length(180., 180.), 180.);
+        assert_eq!(clock.seek(35.), 45000);
+        assert_eq!(clock.sample(45.25, start + Duration::from_secs(8)), 35.25);
+        assert_eq!(clock.seek(0.), 10000);
+    }
+
+    #[test]
+    fn real_seeks_late_polls_and_transient_offsets_are_not_rebased() {
+        let t = Instant::now();
+        let mut clock = Clock::start(0., t);
+        assert_eq!(clock.seek(10.), 10000);
+        assert_eq!(clock.sample(10., t), 10.);
+        assert_eq!(Clock::start(10., t).sample(10., t), 10.);
+        assert_eq!(
+            Clock::start(0., t).sample(10., t + Duration::from_secs(10)),
+            10.
+        );
+        let mut clock = Clock::start(0., t);
+        assert_eq!(clock.sample(10., t), 0.);
+        assert_eq!(clock.sample(0.25, t + Duration::from_millis(250)), 0.25);
+        assert_eq!(clock.seek(12.), 12000);
+    }
+
     #[test]
     fn fragment_does_not_finish_the_clock_or_trigger_a_fade() {
         for t in [0., 16., 17., 18., 88.] {

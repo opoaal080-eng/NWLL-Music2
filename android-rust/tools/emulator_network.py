@@ -236,11 +236,16 @@ def test_playback():
     shell("am", "start", "-W", "-n", APP + "/.Host")
     wait_for(lambda: Fixture.guest >= 2, "Recovered from initial HTTP 503")
     time.sleep(1)
-    for y, value in [(720, "demo@example.org"), (875, "demo")]:
+    for y, value in [(720, "demo@example.org"), (875, "demopassword")]:
         shell("input", "tap", "350", str(y))
         time.sleep(0.6)
         shell("input", "text", value)
         time.sleep(0.6)
+        name = "email" if y == 720 else "masked"
+        shot("caret-" + name)
+        shell("input", "keyevent", "KEYCODE_DPAD_LEFT", "KEYCODE_DPAD_LEFT")
+        time.sleep(0.45)
+        shot("caret-" + name + "-inside")
     shell("input", "tap", "520", "1060")
     wait_for(lambda: Fixture.registrations == 1, "Login, cookie, CSRF and Android ID accepted")
     time.sleep(1)
@@ -343,6 +348,10 @@ def test_playback():
     shot("network-segments")
     shell("input", "tap", "727", "2048")
     expect_track("Full length")
+    state = shell("dumpsys", "media_session")
+    first = re.search(r"state=PLAYING\(3\)[^\n]*?\bposition=(\d+)", state)
+    assert first and int(first[1]) < 5000, "Incorrect initial playback position"
+    shot("timeline-start")
     assert Fixture.fragment_requests == [17, 50], Fixture.fragment_requests
     assert "buffered position=50000" in shell("dumpsys", "media_session")
     # Seek the actual player to about 16 seconds and play past the bad boundary.

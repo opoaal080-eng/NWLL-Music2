@@ -136,6 +136,7 @@ struct App {
     playing: bool,
     loading: bool,
     duration: f64,
+    clock: timeline::Clock,
     wave_loading: bool,
     refill: music::wave::Refill,
     live: live::Replica,
@@ -226,6 +227,7 @@ impl App {
             playing: false,
             loading: false,
             duration: 0.,
+            clock: Default::default(),
             wave_loading: false,
             refill: Default::default(),
             live: Default::default(),
@@ -328,7 +330,11 @@ impl App {
         } else {
             catalog
         };
-        timeline::duration(self.duration, expected, self.db.queue.position)
+        timeline::duration(
+            self.clock.length(self.duration, expected),
+            expected,
+            self.db.queue.position,
+        )
     }
     fn reset_account(&mut self) {
         self.pending.clear();

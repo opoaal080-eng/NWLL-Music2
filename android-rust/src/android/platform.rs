@@ -54,6 +54,7 @@ impl Native {
     }
     pub(super) fn ready(&mut self, e: &mut JNIEnv) -> Result<()> {
         let Some(p) = &self.player else { return Ok(()) };
+        self.app.clock = timeline::Clock::start(self.app.db.queue.position, Instant::now());
         let ms = (self.app.db.queue.position * 1000.) as i32;
         if ms > 0 {
             e.call_method(p, "seekTo", "(I)V", &[I(ms)])?;
@@ -308,7 +309,7 @@ impl Native {
                 self.interrupt_transition(e);
                 self.reset_buffer_on_seek(e)?;
                 if let Some(p) = &self.player {
-                    e.call_method(p, "seekTo", "(I)V", &[I((t * 1000.) as i32)])?;
+                    e.call_method(p, "seekTo", "(I)V", &[I(self.app.clock.seek(t))])?;
                 }
             }
             Effect::Alert(s) => self.toast(e, &s)?,
@@ -392,6 +393,7 @@ impl Native {
             .i()?
             .max(0) as f64
             / 1000.;
+        let pos = self.app.clock.sample(pos, Instant::now());
         if self.app.clip_boundary(pos) {
             return Ok(());
         }

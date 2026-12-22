@@ -1,5 +1,7 @@
 use super::*;
 use music::ui::{HomeFilter, Page};
+mod input;
+pub(super) use input::InputLayout;
 mod reveal;
 mod services;
 mod words;
@@ -1633,61 +1635,32 @@ impl Native {
             Tap(action, _) => self.hits.push((a, Target::Cmd(action))),
             TextArea(value, false) => b.text(a, &value, 16., false, WHITE, false)?,
             Input(_, _, _) | TextArea(..) => {
-                let (label, _value, secret) = match item {
-                    Input(l, s, b) => (l, s, b),
-                    TextArea(s, _) => ("Сообщение", s, false),
+                let (label, secret, multiline) = match item {
+                    Input(l, _, b) => (l, b, false),
+                    TextArea(..) => ("Сообщение", false, true),
                     _ => unreachable!(),
                 };
                 let i = self.field_index.saturating_sub(1);
                 let s = self.app.input(i);
-                let mut shown = if secret {
+                let shown = if secret {
                     "•".repeat(s.chars().count())
+                } else if multiline {
+                    s.replace('\r', "\n")
                 } else {
-                    s.clone()
+                    s.replace(['\r', '\n'], " ")
                 };
-                if let Some(editor) = self.edit.as_ref().filter(|v| v.index == i) {
-                    let mut len = 0;
-                    let prefix = s
-                        .chars()
-                        .take_while(|c| {
-                            len += c.len_utf16();
-                            len <= editor.cursor
-                        })
-                        .count();
-                    let at = shown
-                        .char_indices()
-                        .nth(prefix)
-                        .map_or(shown.len(), |(i, _)| i);
-                    shown.insert(at, '│');
-                    if h < 70. {
-                        let text = b.e.new_string(&shown)?;
-                        b.e.call_method(&b.p, "setTextSize", "(F)V", &[f(16.)])?;
-                        let before = b.e.new_string(&shown[..at])?;
-                        let width =
-                            b.e.call_method(
-                                &b.p,
-                                "measureText",
-                                "(Ljava/lang/String;)F",
-                                &[O(&before)],
-                            )?
-                            .f()? as f64;
-                        b.tint(WHITE)?;
-                        b.clip(a)?;
-                        b.e.call_method(
-                            b.canvas,
-                            "drawText",
-                            "(Ljava/lang/String;FFLandroid/graphics/Paint;)V",
-                            &[
-                                O(&text),
-                                f(x - (width - w + 12.).max(0.)),
-                                f(y + h / 2. + 5.6),
-                                O(&b.p),
-                            ],
-                        )?;
-                        b.restore()?;
+                if let Some(editor) = self.edit.as_mut().filter(|v| v.index == i) {
+                    let offset = if secret {
+                        // Each mask glyph represents one Unicode scalar, even
+                        // when Android counted two UTF-16 units for that scalar.
+                        s.encode_utf16()
+                            .take(editor.cursor)
+                            .filter(|v| !(0xdc00..=0xdfff).contains(v))
+                            .count()
                     } else {
-                        b.text(a, &shown, 16., false, WHITE, false)?;
-                    }
+                        editor.cursor
+                    };
+                    editor.layout = b.input(a, &shown, offset, multiline, &mut editor.scroll)?;
                 } else {
                     b.text(
                         a,

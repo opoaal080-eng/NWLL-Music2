@@ -9,6 +9,8 @@ pub(super) struct Editor {
     pub index: usize,
     changed: Option<Instant>,
     pub cursor: usize,
+    pub scroll: f64,
+    pub layout: Option<paint::InputLayout>,
     pub has_focus: bool,
     started: Instant,
 }
@@ -172,6 +174,8 @@ impl Native {
             index: n,
             changed: None,
             cursor,
+            scroll: 0.,
+            layout: None,
             started: Instant::now(),
             has_focus: false,
         });

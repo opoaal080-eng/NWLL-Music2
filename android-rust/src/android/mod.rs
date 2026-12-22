@@ -210,9 +210,19 @@ impl Native {
             self.snap = None;
             self.layout = None;
             if let Some(editor) = &self.edit {
-                if self.hits.iter().any(|(f, t)| {
+                if let Some((_, Target::Edit(_, _, secret))) = self.hits.iter().find(|(f, t)| {
                     matches!(t,Target::Edit(i,..) if *i==editor.index) && inside(*f, x, y)
                 }) {
+                    if let Some(layout) = &editor.layout {
+                        let at = layout.offset(e, x, y)?;
+                        let value = self.app.input(editor.index);
+                        let offset = if *secret {
+                            value.chars().take(at).map(char::len_utf16).sum()
+                        } else {
+                            at.min(value.encode_utf16().count())
+                        };
+                        e.call_method(&editor.view, "setSelection", "(I)V", &[I(offset as i32)])?;
+                    }
                     let kb = self.keyboard(e)?;
                     e.call_method(
                         kb,
