@@ -694,6 +694,13 @@ fn resolved<'a>(
                 concat!("NightwellMusic/", env!("CARGO_PKG_VERSION"), " (Android)"),
             )?;
             match mode {
+                Mode::Part(from, to) => property(e, &conn, "Range", &format!("bytes={from}-{to}"))?,
+                Mode::Playlist => property(
+                    e,
+                    &conn,
+                    "Accept",
+                    "application/vnd.apple.mpegurl, application/x-mpegURL, */*",
+                )?,
                 Mode::Range => property(e, &conn, "Range", "bytes=0-4095")?,
                 Mode::Cloud => property(e, &conn, "Range", "bytes=0-")?,
                 _ => (),
@@ -759,80 +766,8 @@ impl Drop for Temp {
         let _ = fs::remove_file(&self.0);
     }
 }
-// Some servers don't honor Android's Range requests, or return unknown
-// length M4A. Let the decoder seek in a private file as a last resort.
-fn stage(
-    e: &mut JNIEnv,
-    conn: JObject,
-    dir: &std::path::Path,
-    stop: &std::sync::atomic::AtomicBool,
-    status: i32,
-) -> Result<Temp> {
-    let result = (|| -> Result<Temp> {
-        let len = e
-            .call_method(&conn, "getContentLengthLong", "()J", &[])?
-            .j()?;
-        let limit = 128 * 1024 * 1024;
-        let len = if status == 206 {
-            let size = streaming::complete_range(&response_header(e, &conn, "Content-Range")?)
-                .ok_or(jni::errors::Error::NullPtr("partial audio"))?;
-            if len > 0 && len != size {
-                return Err(jni::errors::Error::NullPtr("mismatched range"));
-            }
-            size
-        } else {
-            len
-        };
-        if len > limit {
-            return Err(jni::errors::Error::NullPtr("invalid stream length"));
-        }
-        let input = e
-            .call_method(&conn, "getInputStream", "()Ljava/io/InputStream;", &[])?
-            .l()?;
-        let name = dir.join(format!("listen-{}-{}.tmp", now(), crate::random()));
-        let mut f =
-            fs::File::create_new(&name).map_err(|_| jni::errors::Error::NullPtr("cache file"))?;
-        let tmp = Temp(name);
-        let arr = e.new_byte_array(65536)?;
-        let mut data = vec![0i8; 65536];
-        let mut total = 0i64;
-        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-            let count = e.call_method(&input, "read", "([B)I", &[O(&arr)])?.i()?;
-            if count < 0 {
-                break;
-            }
-            total += count as i64;
-            if total > limit {
-                return Err(jni::errors::Error::NullPtr("stream too large"));
-            }
-            e.get_byte_array_region(&arr, 0, &mut data[..count as usize])?;
-            let bytes =
-                unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), count as usize) };
-            f.write_all(bytes)
-                .map_err(|_| jni::errors::Error::NullPtr("cache write"))?;
-        }
-        e.call_method(input, "close", "()V", &[])?;
-        if total < 256 || len > 0 && len != total || stop.load(std::sync::atomic::Ordering::Relaxed)
-        {
-            return Err(jni::errors::Error::NullPtr("short stream"));
-        }
-        drop(f);
-        // Reject truncated MPEG-4 even if the transfer had no Content-Length.
-        let mut header = [0u8; 8];
-        use std::io::Read;
-        if let Ok(mut file) = fs::File::open(&tmp.0) {
-            if file.read_exact(&mut header).is_ok() && &header[4..] == b"ftyp" {
-                music::offline::inspect(&tmp.0, Some(total as u64))
-                    .map_err(|_| jni::errors::Error::NullPtr("incomplete m4a"))?;
-            }
-        }
-        Ok(tmp)
-    })();
-    clear(e);
-    let _ = e.call_method(conn, "disconnect", "()V", &[]);
-    clear(e);
-    result
-}
+mod staged;
+use staged::{stage, stage_playlist};
 
 fn prepare(
     e: &mut JNIEnv,
@@ -864,6 +799,9 @@ fn prepare(
     }
     let mut failure = Failure::default();
     let mut offline = 0;
+    // A previous job (preload or async MediaPlayer failure) may already
+    // have tried the native HLS route for this track.
+    let mut try_playlist = cloud && skip > 0;
     let local = (skip == 0 && path.is_file()).then_some(None);
     for candidate in local
         .into_iter()
@@ -879,7 +817,10 @@ fn prepare(
         if let Some(route) = candidate {
             label = route.name;
             // Do not request large temporary files for speculative preloads.
-            if !current && matches!(route.mode, Mode::File | Mode::Export) {
+            if route.mode == Mode::Playlist && !try_playlist {
+                continue;
+            }
+            if !current && matches!(route.mode, Mode::File | Mode::Playlist | Mode::Export) {
                 failure.resume_slot = route.slot;
                 break;
             }
@@ -919,6 +860,8 @@ fn prepare(
                 .unwrap_or_default()
                 .to_ascii_lowercase();
             clear(e);
+            let playlist = mime.contains("mpegurl") || address.contains(".m3u8");
+            try_playlist |= playlist || (cloud && route.slot == 3);
             // Reuse a complete response if the gateway ignored Range. Closing it
             // and handing Android the URL causes a second, sometimes invalid GET.
             let length = e
@@ -933,7 +876,13 @@ fn prepare(
             };
             clear(e);
             let whole_file =
-                streaming::reusable_response(route.mode, code, length, &range, &mime, &address);
+                streaming::reusable_response(route.mode, code, length, &range, &mime, &address)
+                    || (cloud
+                        && route.mode == Mode::Stream
+                        && !playlist
+                        && code == 200
+                        && mime.starts_with("audio/")
+                        && (1..=12 * 1024 * 1024).contains(&length));
             if whole_file && !current {
                 // Bound speculative traffic when the server ignores Range.
                 if !(1..=12 * 1024 * 1024).contains(&length) {
@@ -943,8 +892,16 @@ fn prepare(
                     break;
                 }
             }
-            if matches!(route.mode, Mode::File | Mode::Export) || whole_file {
-                match stage(e, conn, dir, stop, code) {
+            if route.mode == Mode::Playlist
+                || matches!(route.mode, Mode::File | Mode::Export)
+                || whole_file
+            {
+                let staged = if route.mode == Mode::Playlist || playlist {
+                    stage_playlist(e, auth, dir, stop, address, conn, &mut code)
+                } else {
+                    stage(e, conn, dir, stop, code)
+                };
+                match staged {
                     Ok(t) => temp = Some(t),
                     Err(_) => {
                         clear(e);
@@ -963,11 +920,18 @@ fn prepare(
         }
         let source = temp.as_ref().map_or(path.as_path(), |t| t.0.as_path());
         let mut result = native_player(e, observer, auth, stream.as_deref(), source, index, label);
-        // Never transcode a speculative preload, another provider or a playlist URL.
+        let container = if stream.is_none() && result.is_err() {
+            Some(streaming::container(source))
+        } else {
+            None
+        };
+        try_playlist |= cloud && result.is_err();
+        // Missing provider metadata must not exclude an identifiable Opus file.
+        // Never transcode a speculative preload or a playlist URL.
         // On devices that fail after prepare(), retry the full file through
         // the independent decoder as well, retaining the native result on failure.
         if current
-            && cloud
+            && (cloud || container == Some("Opus"))
             && stream.is_none()
             && (result.is_err() || (skip > 0 && index == 5))
             && !stop.load(Ordering::Relaxed)
@@ -975,7 +939,7 @@ fn prepare(
             clear(e);
             if let Ok(wav) = pcm_file(source, dir, stop) {
                 if let Ok(audio) =
-                    native_player(e, observer, auth, None, &wav.0, index, "SoundCloud · PCM")
+                    native_player(e, observer, auth, None, &wav.0, index, "Rust · PCM")
                 {
                     if let Ok(old) = result {
                         mix::release(e, old.player);
@@ -991,7 +955,11 @@ fn prepare(
             mix::release(e, audio.player);
             break;
         }
-        failure.record(label, -1);
+        if let Some(format) = container {
+            failure.record(&format!("{label} ({format})"), -1);
+        } else {
+            failure.record(label, -1);
+        }
         clear(e);
     }
     if failure.attempts.is_empty() {

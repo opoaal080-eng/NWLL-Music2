@@ -41,6 +41,7 @@ class Fixture(BaseHTTPRequestHandler):
     preload_requests = []
     recovery = []
     cloud = []
+    parts = []
     exports = 0
     device = None
     registrations = 0
@@ -91,6 +92,30 @@ class Fixture(BaseHTTPRequestHandler):
             if "provider=soundcloud" in self.path:
                 Fixture.lookups.add("soundcloud")
                 return self.send(200, {"tracks":[{"id":"result","artist":"Nightwell","title":"Provider result"}]})
+        if path == "/api/stream/segments":
+            if "format=hls" in self.path and "application/vnd.apple.mpegurl" in self.headers.get("Accept", ""):
+                master = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=64000\n/media/index.m3u8\n"
+                return self.send(200, master, **{"Content-Type": "application/vnd.apple.mpegurl"})
+            # Simulate the primary route returning a non-decodable body.
+            if "format=file" in self.path:
+                return self.send(200, b"bad stream" * 100, **{"Content-Type": "audio/mpeg"})
+            return self.send(502, {})
+        if path == "/media/index.m3u8":
+            playlist = (b"#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:7\n"
+                        b"#EXTINF:6.4,\n#EXT-X-BYTERANGE:3300@0\nsong.aac?sig=ok\n"
+                        b"#EXTINF:6.4,\n#EXT-X-BYTERANGE:3300\nsong.aac?sig=ok\n#EXT-X-ENDLIST\n")
+            return self.send(200, playlist, **{"Content-Type": "application/vnd.apple.mpegurl"})
+        if path == "/media/song.aac":
+            # 300 silent AAC-LC ADTS frames, mono at 48 kHz, per segment.
+            body = bytes.fromhex("ff f1 4c 40 01 7f fc 01 18 20 07") * 300
+            span = self.headers.get("Range", "")
+            if not self.check(span in ("bytes=0-3299", "bytes=3300-6599") and self.path.endswith("?sig=ok")
+                              and self.headers.get("X-NW-Device-Token") == f"test-token-{Fixture.registrations}",
+                              "segment request headers or URL"):
+                return
+            Fixture.parts.append(span)
+            return self.send(206, body, **{"Content-Type": "audio/aac",
+                                          "Content-Range": "bytes " + span[6:] + "/6600"})
         if path == "/api/stream/bridge":
             return self.send(200, tone(235, 7), **{"Content-Type": "audio/wav"})
         if path in ("/api/stream/cloud", "/api/stream/repair"):
@@ -223,7 +248,8 @@ def test_playback():
               "warm": dict(row, id="warm", title="Warm test"),
               "bridge": dict(row, id="bridge", title="Short track", duration=7),
               "cloud": dict(row, id="cloud", title="Cloud test", source="soundcloud"),
-              "repair": dict(row, id="repair", title="Repair test", source="SoundCloud")}
+              "repair": dict(row, id="repair", title="Repair test", source="SoundCloud"),
+              "segments": dict(row, id="segments", title="Segment test", source="soundcloud", duration=12.8)}
     put(folder + "/library.json", json.dumps({"tracks": tracks, "queue": {"ids": list(tracks)}}).encode())
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.panel")
     wait_for(lambda: Fixture.registrations == 2, "Restored migrated session")
@@ -297,6 +323,14 @@ def test_playback():
     shell("input", "swipe", "110", "815", "975", "815", "330")
     expect_track("Cloud test")
     print("SoundCloud manual swipe verified", flush=True)
+    shell("input", "tap", "727", "2048")
+    expect_track("Repair test")
+    shell("input", "tap", "727", "2048")
+    expect_track("Segment test")
+    assert Fixture.parts == ["bytes=0-3299", "bytes=3300-6599"], Fixture.parts
+    assert "listen-" not in shell("run-as", APP, "ls", "files/native/" + folder)
+    print("HLS fallback verified with master, relative URIs and two AAC byte ranges", flush=True)
+    shot("network-segments")
     shell("am", "start", "-W", "-n", APP + "/.Host", "-a", "nw.search")
     time.sleep(1)
     shell("input", "tap", "427", "480")

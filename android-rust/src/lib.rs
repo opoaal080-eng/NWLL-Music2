@@ -18,6 +18,7 @@ mod collections;
 mod connection;
 mod decode;
 mod dock;
+mod hls;
 mod pager;
 mod performance;
 mod ranking;

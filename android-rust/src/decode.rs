@@ -32,9 +32,58 @@ pub fn pcm(input: File, output: impl Write + Seek, stop: &AtomicBool) -> io::Res
         .format;
     let track = file.default_track().ok_or_else(invalid)?;
     let id = track.id;
+    let params = &track.codec_params;
+    // The Ogg demuxer knows Opus, but Symphonia 0.5 has no Opus decoder.
+    // Decode at the granule clock rate, regardless of the original input rate.
+    if params.codec == symphonia::core::codecs::CODEC_TYPE_OPUS {
+        let channels = params.channels.ok_or_else(invalid)?.count();
+        let mut decoder = opus_decoder::OpusDecoder::new(48000, channels).map_err(|_| invalid())?;
+        let mut discard = params.delay.unwrap_or_default() as usize;
+        let mut samples = vec![0i16; decoder.max_frame_size_per_channel() * channels];
+        let mut data = Vec::with_capacity(samples.len() * 2);
+        let mut size = 0u32;
+        out.write_all(&[0; 44])?;
+        while !stop.load(Ordering::Relaxed) {
+            let packet = match file.next_packet() {
+                Ok(p) => p,
+                Err(Error::IoError(err)) if err.kind() == io::ErrorKind::UnexpectedEof => break,
+                _ => return Err(invalid()),
+            };
+            if packet.track_id() != id {
+                continue;
+            }
+            if packet.buf().is_empty() {
+                return Err(invalid());
+            }
+            let frames = decoder
+                .decode(packet.buf(), &mut samples, false)
+                .map_err(|_| invalid())?;
+            let start = discard.min(frames);
+            discard -= start;
+            let end = frames.saturating_sub(packet.trim_end() as usize).max(start);
+            data.clear();
+            data.extend(
+                samples[start * channels..end * channels]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes()),
+            );
+            size += data.len() as u32;
+            if size > 192 * 1024 * 1024 {
+                return Err(invalid());
+            }
+            out.write_all(&data)?;
+        }
+        if stop.load(Ordering::Relaxed) || size == 0 {
+            return Err(invalid());
+        }
+        out.rewind()?;
+        out.write_all(&header(48000, channels as u16, size))?;
+        return out.flush();
+    }
     let mut codec = symphonia::default::get_codecs()
         .make(&track.codec_params, &Default::default())
         .map_err(|_| invalid())?;
+    let mut damaged = 0;
     let mut spec = None;
     let mut samples = None::<SampleBuffer<i16>>;
     let mut data = Vec::new();
@@ -49,7 +98,16 @@ pub fn pcm(input: File, output: impl Write + Seek, stop: &AtomicBool) -> io::Res
         if packet.track_id() != id {
             continue;
         }
-        let audio = codec.decode(&packet).map_err(|_| invalid())?;
+        let audio = match codec.decode(&packet) {
+            Ok(audio) => audio,
+            // A damaged packet in an otherwise valid stream need not abort
+            // the entire track. Bound the total number of skipped packets.
+            Err(Error::DecodeError(_)) if damaged < 3 => {
+                damaged += 1;
+                continue;
+            }
+            Err(_) => return Err(invalid()),
+        };
         let format = *audio.spec();
         let channels = format.channels.count();
         if !(1..=2).contains(&channels)
@@ -109,7 +167,7 @@ mod tests {
             .output()
             .is_ok()
         {
-            for ext in ["mp3", "m4a", "aac"] {
+            for ext in ["mp3", "m4a", "aac", "opus"] {
                 let file = root.join(format!("tone.{ext}"));
                 assert!(std::process::Command::new("ffmpeg")
                     .args(["-y", "-loglevel", "error", "-i"])
@@ -118,8 +176,16 @@ mod tests {
                     .status()
                     .unwrap()
                     .success());
+                if ext == "opus" {
+                    assert_eq!(crate::streaming::container(&file), "Opus");
+                }
                 let pcm = decode(&file, false).unwrap();
-                assert!((85000..96000).contains(&pcm.len()), "{ext} {}", pcm.len());
+                let size = if ext == "opus" {
+                    95500..98500
+                } else {
+                    85000..96000
+                };
+                assert!(size.contains(&pcm.len()), "{ext} {}", pcm.len());
                 assert!(pcm[44..].iter().any(|b| *b != 0));
             }
         }

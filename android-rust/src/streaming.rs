@@ -6,6 +6,8 @@ pub enum Mode {
     Cloud,
     Stream,
     File,
+    Playlist,
+    Part(u64, u64),
     Export,
 }
 
@@ -17,8 +19,17 @@ pub struct Attempt {
 }
 
 pub fn soundcloud(id: &str, track: Option<&music::library::Track>) -> bool {
-    id.starts_with("sc_")
-        || id.starts_with("soundcloud:")
+    ["sc_", "sc:", "soundcloud:", "soundcloud_"]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+        || track.is_some_and(|t| {
+            ["provider", "source_provider"].iter().any(|key| {
+                t.metadata
+                    .get(*key)
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("soundcloud"))
+            })
+        })
         || Route::first(track, 1, true) == Route::Economy
 }
 
@@ -52,7 +63,7 @@ pub fn candidates(id: &str, quality: Route) -> Vec<Attempt> {
     };
     // Use the shared iOS ordering. Slot 1 is reserved for an explicit quality
     // so decoder recovery still works if settings change during playback.
-    let mut attempts = Vec::with_capacity(6);
+    let mut attempts = Vec::with_capacity(7);
     let mut next = Some(quality);
     while let Some(route) = next {
         let (slot, mode) = match route {
@@ -77,6 +88,12 @@ pub fn candidates(id: &str, quality: Route) -> Vec<Attempt> {
     });
     attempts.push(Attempt {
         slot: 6,
+        name: "HLS · части",
+        url: Route::Hls.url(id).unwrap(),
+        mode: Mode::Playlist,
+    });
+    attempts.push(Attempt {
+        slot: 7,
         name: "Экспорт",
         url: music::api::Request::new(
             music::api::Job::Download(id.into()),
@@ -90,6 +107,32 @@ pub fn candidates(id: &str, quality: Route) -> Vec<Attempt> {
 
 // Diagnostics contain only fixed route names and status codes, never URLs,
 // response bodies, account identifiers or session headers.
+pub fn container(path: &std::path::Path) -> &'static str {
+    use std::io::Read;
+    let mut bytes = [0; 48];
+    let n = std::fs::File::open(path)
+        .and_then(|mut f| f.read(&mut bytes))
+        .unwrap_or_default();
+    let data = &bytes[..n];
+    if data.starts_with(b"OggS") && data.windows(8).any(|s| s == b"OpusHead") {
+        "Opus"
+    } else if data.starts_with(b"OggS") {
+        "Ogg"
+    } else if data.get(4..8) == Some(b"ftyp") {
+        "M4A"
+    } else if data.starts_with(b"RIFF") {
+        "WAV"
+    } else if data.starts_with(b"fLaC") {
+        "FLAC"
+    } else if n >= 2 && data[0] == 0xff && data[1] & 0xf6 == 0xf0 {
+        "AAC"
+    } else if data.starts_with(b"ID3") || (n >= 2 && data[0] == 0xff && data[1] & 0xe0 == 0xe0) {
+        "MPEG"
+    } else {
+        "формат неизвестен"
+    }
+}
+
 #[derive(Default)]
 pub struct Failure {
     pub status: i32,
@@ -178,19 +221,20 @@ mod tests {
     fn routes_apply_to_all_catalog_sources() {
         for id in ["9841", "a/b", "sc_тест"] {
             let urls = candidates(id, Route::File);
-            assert_eq!(urls.len(), 5);
+            assert_eq!(urls.len(), 6);
             assert!(urls.iter().all(|u| own(&u.url)));
             assert_eq!(urls[0].url, Route::File.url(id).unwrap());
             assert_eq!(urls[1].url, Route::Hls.url(id).unwrap());
             assert_eq!(urls[2].url, Route::Legacy.url(id).unwrap());
             assert_eq!(urls[3].mode, Mode::File);
-            assert_eq!(urls[4].mode, Mode::Export);
-            assert!(urls[4].url.contains("/api/offline-export/"));
+            assert_eq!(urls[4].mode, Mode::Playlist);
+            assert_eq!(urls[5].mode, Mode::Export);
+            assert!(urls[5].url.contains("/api/offline-export/"));
             for quality in [Route::High, Route::Economy] {
                 let explicit = candidates(id, quality);
                 assert_eq!(explicit[0].url, quality.url(id).unwrap());
                 assert_eq!(explicit[0].slot, 1);
-                assert_eq!(explicit.len(), 6);
+                assert_eq!(explicit.len(), 7);
                 for (a, b) in explicit[1..].iter().zip(&urls) {
                     assert_eq!((a.slot, &a.url), (b.slot, &b.url));
                 }
@@ -206,6 +250,7 @@ mod tests {
         .unwrap();
         assert!(soundcloud("205", Some(&t)));
         assert!(soundcloud("sc_5", None));
+        assert!(soundcloud("sc:5", None));
         assert!(!soundcloud("205", None));
         let check =
             |len, range| reusable_response(Mode::Cloud, 206, len, range, "audio/mp4", "track");

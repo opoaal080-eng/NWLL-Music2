@@ -91,6 +91,7 @@ pub(super) struct Mixer {
     pub(super) watch: music::stream::Monitor,
     recovery: music::playback::Recovery,
     retry_generation: Option<u64>,
+    initial_failure: Option<String>,
     current_cancel: Option<Arc<AtomicBool>>,
     preload_cancel: Option<Arc<AtomicBool>>,
     promoted: Option<(u64, u64)>,
@@ -301,6 +302,7 @@ impl Native {
         };
         self.mix.retry_generation = None;
         self.mix.recovery = Default::default();
+        self.mix.initial_failure = None;
         let duration = self.app.db.settings.fade.min(10) as f64;
         let keep = self.app.autoplay
             && self.app.clip.is_none()
@@ -417,9 +419,13 @@ impl Native {
                     && self.mix.recovery.schedule(now())
                 {
                     self.stop(e);
+                    if self.mix.retry_generation.is_none() {
+                        self.mix.initial_failure = Some(failure.summary());
+                    }
                     self.mix.retry_generation = Some(g);
                     return Ok(());
                 }
+                let initial = self.mix.initial_failure.take();
                 self.mix.retry_generation = None;
                 self.app.loading = false;
                 if let Some(audio) = audio {
@@ -428,7 +434,11 @@ impl Native {
                     self.stop(e);
                     self.app.playing = false;
                     self.app.live.changed();
-                    self.app.db.session.last_stream_failure = Some(failure.summary());
+                    let detail = failure.summary();
+                    self.app.db.session.last_stream_failure = Some(match initial {
+                        Some(first) if first != detail => format!("{first}\nПовтор · {detail}"),
+                        _ => detail,
+                    });
                     self.app.notice = match status {
                         409 => "Проверь доступ устройства в профиле".into(),
                         202 => "Аудио ещё готовится. Повтори через несколько секунд".into(),
@@ -493,7 +503,7 @@ impl Native {
                     .queue
                     .current()
                     .is_some_and(|id| streaming::soundcloud(id, self.app.db.tracks.get(id)))
-                    && u.next_route <= 6
+                    && u.next_route <= 7
                 {
                     e.set_field(&u.state, "failed", "I", I(1))?;
                     self.app.playing = self.app.autoplay;
