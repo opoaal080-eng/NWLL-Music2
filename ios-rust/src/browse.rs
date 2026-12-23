@@ -26,6 +26,16 @@ pub struct Preferences {
     pub recent: Vec<String>,
     listens: VecDeque<Listen>,
     outbox: listening::Outbox,
+    #[serde(skip)]
+    pub(crate) revision: u64,
+    #[serde(skip)]
+    ranking: std::cell::RefCell<Option<Ranking>>,
+}
+struct Ranking {
+    days: u64,
+    from: u64,
+    until: u64,
+    ids: Vec<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct Listen {
@@ -163,13 +173,58 @@ pub fn copy_name(name: &str, lists: &[Playlist]) -> String {
     }
     unreachable!()
 }
+// The two trailing fields are absent on older releases.
+#[derive(Deserialize)]
+struct Position(
+    Option<String>,
+    f64,
+    #[serde(default)] Option<Listen>,
+    #[serde(default)] Option<listening::Outbox>,
+);
+
 impl Preferences {
+    // Track changes still save the entire library. In between, only the
+    // current listen and the bounded queue of pending reports can change.
+    pub(crate) fn checkpoint(
+        &self,
+        current: Option<&str>,
+        pos: f64,
+    ) -> serde_json::Result<Vec<u8>> {
+        let last = self
+            .listens
+            .back()
+            .filter(|l| Some(l.id.as_str()) == current);
+        serde_json::to_vec(&(current, pos, last, &self.outbox))
+    }
+
+    pub(crate) fn restore_checkpoint(
+        &mut self,
+        current: Option<&str>,
+        bytes: &[u8],
+    ) -> Option<f64> {
+        let Position(id, pos, last, outbox) = serde_json::from_slice(bytes).ok()?;
+        if id.as_deref() != current || !pos.is_finite() || pos < 0. {
+            return None;
+        }
+        if let Some(l) = last.filter(|l| Some(l.id.as_str()) == current) {
+            self.listen(&l.id, &l.session, l.at, l.seconds);
+        }
+        if let Some(outbox) = outbox {
+            self.outbox = outbox;
+        }
+        Some(pos)
+    }
     pub(crate) fn sessions(&self) -> impl Iterator<Item = (&str, u64, f64)> {
         self.listens
             .iter()
             .map(|s| (s.id.as_str(), s.at, s.seconds))
     }
+    fn history_changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.ranking.get_mut().take();
+    }
     pub fn forget(&mut self, id: &str) {
+        self.history_changed();
         self.listens.retain(|v| v.id != id);
         self.outbox.forget(id)
     }
@@ -223,10 +278,15 @@ impl Preferences {
             .back_mut()
             .filter(|v| v.session == session && v.id == id)
         {
+            if last.at == at && last.seconds == seconds {
+                return;
+            }
             last.seconds = seconds;
             last.at = at;
+            self.history_changed();
             return;
         }
+        self.history_changed();
         while self.listens.len() >= 16000 {
             self.listens.pop_front();
         }
@@ -238,9 +298,21 @@ impl Preferences {
         })
     }
     pub fn ranked(&self, days: u64, now: u64) -> Vec<String> {
+        let days = days.min(30);
+        let mut slot = self.ranking.borrow_mut();
+        if let Some(r) = slot.as_ref() {
+            if r.days == days && (r.from..r.until).contains(&now) {
+                return r.ids.clone();
+            }
+        }
+        // Also expire when a future-dated listen enters the window.
+        let mut until = u64::MAX;
         let mut totals: HashMap<&String, (f64, usize)> = HashMap::new();
         for l in &self.listens {
-            if l.at <= now && now - l.at < days.min(30) * 86400 {
+            if l.at > now {
+                until = until.min(l.at);
+            } else if now - l.at < days * 86400 {
+                until = until.min(l.at.saturating_add(days * 86400));
                 let v = totals.entry(&l.id).or_default();
                 v.0 += l.seconds;
                 v.1 += 1;
@@ -250,7 +322,14 @@ impl Preferences {
         entries.sort_by(|(a, (ta, na)), (b, (tb, nb))| {
             tb.total_cmp(ta).then(nb.cmp(na)).then(a.cmp(b))
         });
-        entries.into_iter().map(|(id, _)| id.clone()).collect()
+        let ids: Vec<_> = entries.into_iter().map(|(id, _)| id.clone()).collect();
+        *slot = Some(Ranking {
+            days,
+            from: now,
+            until,
+            ids: ids.clone(),
+        });
+        ids
     }
 }
 pub fn project(db: &Library, page: &Page, ids: &[String], online: bool, now: u64) -> Vec<String> {

@@ -127,6 +127,7 @@ impl App {
         }
         if job == Report {
             let synced = self.db.browse.report_done(status, &v, now());
+            self.position_dirty = true;
             if self.page == Page::Identity
                 && self
                     .db

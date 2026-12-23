@@ -1,6 +1,19 @@
 use crate::{library::Library, ui::track_names};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    sync::Arc,
+};
+
+struct CachedSummary {
+    since: u64,
+    now: u64,
+    until: u64,
+    days: [u64; 7],
+    revision: u64,
+    totals: Arc<Summary>,
+}
 
 #[derive(Default)]
 pub struct Identity {
@@ -11,6 +24,8 @@ pub struct Identity {
     pub clock: Calendar,
     pub remote: Remote,
     pub refresh_due: bool,
+    catalogue: OnceCell<HashMap<String, String>>,
+    summary: RefCell<Option<CachedSummary>>,
 }
 #[derive(Default)]
 pub enum Remote {
@@ -120,12 +135,21 @@ pub struct Card {
 }
 impl Library {
     pub fn summary(&self, since: u64) -> Summary {
+        self.summary_window(since).0
+    }
+
+    fn summary_window(&self, since: u64) -> (Summary, u64) {
+        let mut until = u64::MAX;
         let mut stats = Summary::default();
         let clock = &self.session.identity.clock;
         let mut tracks = HashMap::new();
         let mut artists = HashMap::new();
         for (id, at, secs) in self.browse.sessions() {
-            if at < since || at > clock.now || !secs.is_finite() || secs <= 0. {
+            if at > clock.now {
+                until = until.min(at);
+                continue;
+            }
+            if at < since || !secs.is_finite() || secs <= 0. {
                 continue;
             }
             stats.seconds += secs;
@@ -149,8 +173,37 @@ impl Library {
             .artists
             .sort_by(|(a, x), (b, y)| y.total_cmp(x).then(a.cmp(b)));
         stats.tracks = sorted(tracks);
-        stats
+        (stats, until)
     }
+    // Retain just the visible period. Calendar changes and live listening
+    // must be reflected even if the user never leaves this screen.
+    pub(crate) fn ui_summary(&self, since: u64) -> Arc<Summary> {
+        let identity = &self.session.identity;
+        let clock = &identity.clock;
+        let mut slot = identity.summary.borrow_mut();
+        let revision = self.browse.revision;
+        if let Some(c) = slot.as_ref() {
+            if c.since == since
+                && c.days == clock.days
+                && (c.now..c.until).contains(&clock.now)
+                && c.revision == revision
+            {
+                return Arc::clone(&c.totals);
+            }
+        }
+        let (totals, until) = self.summary_window(since);
+        let totals = Arc::new(totals);
+        *slot = Some(CachedSummary {
+            since,
+            days: clock.days,
+            now: clock.now,
+            until,
+            revision,
+            totals: Arc::clone(&totals),
+        });
+        totals
+    }
+
     pub fn stories(&self) -> [Card; 4] {
         let s = &self.session.identity;
         let (period, since) = match s.story_period {
@@ -158,7 +211,7 @@ impl Library {
             2 => ("Год", s.clock.annual),
             _ => ("Неделя", s.clock.days[0]),
         };
-        let totals = self.summary(since);
+        let totals = self.ui_summary(since);
         let empty = "Пока нет данных";
         let artist = totals
             .artists
@@ -207,16 +260,21 @@ impl Library {
     pub fn account_statistics(&self, value: serde_json::Value) -> Remote {
         use crate::collections::{key, performers};
         use crate::credits::identity_names;
-        let mut verified = HashMap::new();
-        for t in self
-            .tracks
-            .values()
-            .filter(|t| !crate::offline::local(&t.id))
-        {
-            for name in identity_names(t) {
-                verified.entry(key(&name)).or_insert(name);
+        let catalogue = self.session.identity.catalogue.get_or_init(|| {
+            let mut verified = HashMap::new();
+            for t in self
+                .tracks
+                .values()
+                .filter(|t| !crate::offline::local(&t.id))
+            {
+                for name in identity_names(t) {
+                    verified.entry(key(&name)).or_insert(name);
+                }
             }
-        }
+            verified
+        });
+        // Credits supplied by this response must never vouch for a later response.
+        let mut verified = HashMap::new();
         let mut identified = HashMap::<String, (String, f64)>::new();
         for row in value["tracks"].as_array().into_iter().flatten() {
             let id = row["track_id"]
@@ -257,7 +315,7 @@ impl Library {
             }
             for artist in performers(&row.name) {
                 let k = key(&artist);
-                if let Some(name) = verified.get(&k) {
+                if let Some(name) = catalogue.get(&k).or_else(|| verified.get(&k)) {
                     totals.entry(k).or_insert_with(|| (name.clone(), 0.)).1 += row.seconds;
                 }
             }
@@ -279,6 +337,11 @@ impl Library {
 }
 
 impl Identity {
+    pub(crate) fn invalidate_tracks(&mut self) {
+        self.catalogue.take();
+        self.summary.get_mut().take();
+    }
+
     /// If a snapshot completes while the account view is fetching, refresh
     /// after the older GET so its response cannot overwrite newer totals.
     pub fn refresh_after_sync(&mut self, synced: bool) -> bool {

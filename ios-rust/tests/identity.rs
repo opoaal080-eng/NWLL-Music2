@@ -140,3 +140,88 @@ fn listening_reports_are_cumulative_account_scoped_and_retryable() {
     assert!(!restored.browse.reports_pending());
     assert!(!Library::default().browse.reports_pending());
 }
+
+#[test]
+fn cached_cards_and_verified_names_follow_edits_and_listening() {
+    let mut db = Library::default();
+    db.session.identity.clock.now = 50;
+    let track = |artist: &str| Track {
+        id: "x".into(),
+        artist: artist.into(),
+        title: "Трек".into(),
+        ..Default::default()
+    };
+    let artist = |db: &Library| {
+        let Remote::Ready(s) = db.account_statistics(json!({
+            "seconds":10,"sessions":1,"months":[],"tracks":[],
+            "artists":[{"artist":"Луна","seconds":5},{"artist":"Кино","seconds":5}]
+        })) else {
+            panic!()
+        };
+        assert_eq!(s.artists.len(), 1);
+        s.artists[0].name.clone()
+    };
+    db.merge(vec![track("Луна")]);
+    db.browse.listen("x", "session", 20, 10.);
+    assert_eq!(artist(&db), "Луна");
+    assert_eq!(db.stories()[1].value, "Луна");
+    db.merge(vec![track("Кино")]);
+    assert_eq!(artist(&db), "Кино");
+    assert_eq!(db.stories()[1].value, "Кино");
+    db.browse.listen("x", "session", 20, 3600.);
+    assert_eq!(db.stories()[0].value, "1,0 ч");
+    db.session.identity.clock.now = 10;
+    assert_eq!(db.stories()[0].value, "0,0 ч");
+    db.session.identity.clock.now = 50;
+    assert_eq!(db.stories()[0].value, "1,0 ч");
+    db.browse.forget("x");
+    assert_eq!(db.stories()[0].value, "0,0 ч");
+}
+
+#[test]
+fn rankings_expire_at_both_ends_of_the_window() {
+    let mut db = Library::default();
+    db.browse.listen("a", "s1", 1, 1.);
+    db.browse.listen("b", "s2", 20, 2.);
+    assert_eq!(db.browse.ranked(1, 10), ["a"]);
+    assert_eq!(db.browse.ranked(1, 20), ["b", "a"]);
+    assert_eq!(db.browse.ranked(1, 86401), ["b"]);
+    assert_eq!(db.browse.ranked(30, 86401), ["b", "a"]);
+    db.browse.listen("a", "s3", 30, 3.);
+    assert_eq!(db.browse.ranked(30, 86401), ["a", "b"]);
+    db.browse.forget("a");
+    assert_eq!(db.browse.ranked(30, 86401), ["b"]);
+}
+
+#[test]
+fn compact_checkpoint_restores_progress_and_acknowledgements() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("nw-listen-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut db = Library::default();
+    db.queue.start(&["a".into(), "b".into()], 0, false);
+    db.browse.record_play("a", "s1", 5, 5., false);
+    db.save(&dir).unwrap();
+    let original = fs::read(dir.join("library.json")).unwrap();
+    db.browse.record_play("a", "s1", 25, 25., false);
+    db.queue.position = 60.;
+    db.checkpoint(&dir).unwrap();
+    let mut restored = Library::load(&dir).unwrap();
+    restored.session.identity.clock.now = 50;
+    assert_eq!(restored.summary(0).seconds, 25.);
+    assert_eq!(restored.summary(0).plays, 1);
+    assert_eq!(restored.queue.position, 60.);
+    assert_eq!(restored.browse.next_report(25).unwrap()["seconds"], 25.);
+    assert!(restored.browse.report_done(200, &json!({}), 26));
+    restored.checkpoint(&dir).unwrap();
+    assert!(!Library::load(&dir).unwrap().browse.reports_pending());
+    assert_eq!(fs::read(dir.join("library.json")).unwrap(), original);
+    restored.queue.select(1);
+    restored.checkpoint(&dir).unwrap();
+    assert!(Library::load(&dir).unwrap().browse.reports_pending());
+    fs::write(dir.join("position.json"), br#"["a",37]"#).unwrap();
+    let legacy = Library::load(&dir).unwrap();
+    assert_eq!(legacy.queue.position, 37.);
+    assert!(legacy.browse.reports_pending());
+    fs::remove_dir_all(dir).unwrap();
+}

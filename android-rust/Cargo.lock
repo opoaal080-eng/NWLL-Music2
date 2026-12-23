@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "nightwell-android"
-version = "1.1.47"
+version = "1.1.48"
 dependencies = [
  "jni",
  "libc",

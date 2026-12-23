@@ -103,6 +103,9 @@ impl Library {
             self.session.credits.add(&t);
             self.tracks.insert(t.id.clone(), t);
         }
+        if !ids.is_empty() {
+            self.session.identity.invalidate_tracks();
+        }
         for id in &ids {
             if let Some(t) = self.tracks.get_mut(id) {
                 self.session.credits.correct(t)
@@ -177,10 +180,8 @@ impl Library {
             db.queue = Queue::default()
         }
         if let Ok(bytes) = fs::read(dir.join("position.json")) {
-            if let Ok((id, pos)) = serde_json::from_slice::<(String, f64)>(&bytes) {
-                if db.queue.current() == Some(&id) && pos.is_finite() && pos >= 0. {
-                    db.queue.position = pos
-                }
+            if let Some(pos) = db.browse.restore_checkpoint(db.queue.current(), &bytes) {
+                db.queue.position = pos;
             }
         }
         Ok(db)
@@ -188,7 +189,9 @@ impl Library {
     pub fn checkpoint(&self, dir: &Path) -> io::Result<()> {
         atomic(
             &dir.join("position.json"),
-            &serde_json::to_vec(&(self.queue.current(), self.queue.position))?,
+            &self
+                .browse
+                .checkpoint(self.queue.current(), self.queue.position)?,
         )
     }
     pub fn save(&self, dir: &Path) -> io::Result<()> {
