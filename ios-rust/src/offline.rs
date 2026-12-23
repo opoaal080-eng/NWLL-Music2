@@ -165,6 +165,7 @@ impl Library {
         item.track
             .metadata
             .insert("offline_bytes".into(), len.into());
+        self.session.identity.invalidate_tracks();
         self.tracks.insert(id.clone(), item.track);
         self.downloaded(id, len);
         Ok(true)
@@ -198,6 +199,7 @@ impl Library {
         if !local(id) {
             return;
         }
+        self.session.identity.invalidate_tracks();
         self.tracks.remove(id);
         self.history.retain(|v| v != id);
         self.browse.forget(id);

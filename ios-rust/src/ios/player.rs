@@ -301,7 +301,7 @@ impl App {
                 .browse
                 .record_play(id, &self.player.session, now(), total, skipped);
             self.player.submitted = total;
-            self.dirty = true;
+            self.checkpoint_dirty = true;
         }
     }
 

@@ -116,6 +116,7 @@ struct App {
     player: player::Player,
     last_size: (i32, i32),
     last_save: u64,
+    checkpoint_dirty: bool,
     dirty: bool,
     pending_draw: bool,
 }
@@ -506,8 +507,8 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
                     a.save()
                 } else {
                     a.last_save = now();
-                    if a.player.playing {
-                        let _ = a.db.checkpoint(&a.dir);
+                    if (a.player.playing || a.checkpoint_dirty) && !a.account.is_empty() {
+                        a.checkpoint_dirty = a.db.checkpoint(&a.dir).is_err();
                     }
                 }
             }
@@ -609,6 +610,7 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             player: Default::default(),
             last_size: (0, 0),
             last_save: 0,
+            checkpoint_dirty: false,
             dirty: false,
             pending_draw: false,
         };
@@ -626,6 +628,7 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
 }
 impl App {
     fn save(&mut self) {
+        self.checkpoint_dirty = false;
         if self.account.is_empty() {
             self.dirty = false;
             self.last_save = now();
@@ -1097,7 +1100,7 @@ impl App {
         }
         if job == Job::Report {
             let synced = self.db.browse.report_done(status, &v, now());
-            self.dirty |= synced;
+            self.checkpoint_dirty = true;
             if self.page == Page::Identity
                 && self
                     .db
@@ -1472,6 +1475,7 @@ impl App {
                 if let Some(rows) = tracks {
                     self.db.catalog = self.db.merge(rows);
                     self.db.session.home = Default::default();
+                    self.db.session.identity.invalidate_tracks();
                     for track in self.db.tracks.values_mut() {
                         self.db.session.credits.correct(track)
                     }

@@ -87,7 +87,7 @@ impl Draw<'_> {
             return;
         }
         self.segments(&["Всё время", "Месяц", "Год"], s.window, IdentityPeriod);
-        let stats = db.summary(match s.window {
+        let stats = db.ui_summary(match s.window {
             1 => s.clock.month,
             2 => s.clock.year,
             _ => 0,
