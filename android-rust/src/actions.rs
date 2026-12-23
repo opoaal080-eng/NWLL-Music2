@@ -233,6 +233,7 @@ impl App {
                 | Back
                 | CloseSettings
                 | HomeFilterChoice(_)
+                | Coach(_)
                 | OpenArtist(_)
                 | SortMenu
                 | SelectedMenu
@@ -290,6 +291,7 @@ impl App {
             return;
         }
         match action {
+            Coach(skip) => ui::coach::advance(&mut self.coach, skip, &self.root),
             Go(p) => self.navigate(p),
             Back | CloseSettings => {
                 if let Some((p, y)) = self.history.pop() {

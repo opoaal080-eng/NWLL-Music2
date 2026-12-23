@@ -116,7 +116,23 @@ def check_transition(fade, manual=False):
     if fade == 0:
         shell("am", "start", "-W", "-n", APP + "/.Host")
         time.sleep(1)
+        # These are the production 1080 x 2400, 420 dpi hit targets. Verify
+        # completion outside the account folder before checking cached audio.
+        for step, y in enumerate((953, 953, 1856), 1):
+            shot(f"guide-{step}")
+            shell("input", "tap", "710", str(y))
+            time.sleep(0.7)
+        assert shell("run-as", APP, "cat", "files/native/home-gestures-v1") == "1"
         shot("cached-home")
+        shell("input", "tap", "438", "2090")
+        time.sleep(1)
+        shot("expanded-player")
+        shell("input", "swipe", "540", "600", "540", "817", "550")
+        time.sleep(0.6)
+        shot("cancelled-fold")
+        shell("input", "swipe", "540", "600", "540", "2140", "800")
+        time.sleep(0.6)
+        shot("collapsed-player")
         sample_cpu("home")
         shot("idle-home")
         shell("input", "swipe", "500", "1650", "500", "520", "420")

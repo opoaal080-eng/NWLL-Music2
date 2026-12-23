@@ -2,7 +2,9 @@ use super::*;
 use music::ui::{HomeFilter, Page};
 mod input;
 pub(super) use input::InputLayout;
+mod fold;
 mod reveal;
+pub(super) use fold::Fold;
 mod services;
 mod words;
 pub(super) use services::Panel;
@@ -748,6 +750,20 @@ impl Native {
     }
 
     pub(super) fn draw(&mut self, e: &mut JNIEnv, clock_only: bool) -> Result<()> {
+        if self.fold.is_none() || self.app.page != Page::Full {
+            return self.draw_scene(e, clock_only);
+        }
+        // Render the actual destination at its saved scroll position. Leave
+        // navigation and playback untouched until the release is committed.
+        let (page, scroll) = self.app.history.last().cloned().unwrap_or((Page::Home, 0.));
+        let current = std::mem::replace(&mut self.app.page, page);
+        let offset = std::mem::replace(&mut self.app.scroll, scroll);
+        let result = self.draw_scene(e, true);
+        self.app.page = current;
+        self.app.scroll = offset;
+        result
+    }
+    fn draw_scene(&mut self, e: &mut JNIEnv, clock_only: bool) -> Result<()> {
         let surface = self.surface.as_ref().unwrap().clone();
         let canvas = if self.hardware {
             match e.call_method(
@@ -850,12 +866,13 @@ impl Native {
                 self.draw_overlays(&mut b, &layer)?;
                 self.draw_reveal(&mut b, w, h)?;
                 self.draw_services(&mut b, w, h)?;
+                self.draw_fold_and_guide(&mut b, w, h)?;
                 self.icons = b.icons;
                 self.labels = b.labels;
                 self.layer = Some(layer);
                 return Ok(());
             }
-            let moving = (self.drag.is_some() && self.pager.is_none())
+            let moving = (self.drag.is_some() && self.pager.is_none() && self.fold.is_none())
                 || self.fling.is_some()
                 || self.snap.is_some();
             let reuse = moving
@@ -888,6 +905,19 @@ impl Native {
                 self.request_cover(key, performance::LARGE);
             }
             let dock = crate::dock::Dock::from_nodes(&scene.fixed);
+            self.guide =
+                if home
+                    && self.app.signed()
+                    && self.app.coach < ui::coach::STEPS
+                    && self.app.scroll <= 1.
+                    && self.fold.is_none()
+                {
+                    ui::coach::play_button(&scene).zip(scene.fixed.iter().find_map(|(f, item)| {
+                        matches!(item, Item::MiniPlayerOutline).then_some(*f)
+                    }))
+                } else {
+                    None
+                };
             let cacheable = !moving
                 && self.edit.is_none()
                 && self.menu.is_empty()
@@ -1342,6 +1372,7 @@ impl Native {
             }
             self.draw_reveal(&mut b, w, h)?;
             self.draw_services(&mut b, w, h)?;
+            self.draw_fold_and_guide(&mut b, w, h)?;
             self.dirty |= self.art.end_frame(self.app.db.queue.current());
             self.icons = b.icons;
             self.labels = b.labels;
@@ -1427,6 +1458,7 @@ impl Native {
         };
         use Item::*;
         match item {
+            CoachSpot(target) => b.spot(a, target)?,
             Panel(c, r, border) => {
                 b.rect(a, r, c)?;
                 if border != 0 {
@@ -1461,7 +1493,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.text(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (78)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (82)")
                 } else {
                     &s
                 },

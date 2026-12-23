@@ -48,6 +48,9 @@ struct Native {
     media: media::Media,
     frost: paint::Frost,
     layer: Option<paint::Layer>,
+    fold: Option<paint::Fold>,
+    guide: Option<(Frame, Frame)>,
+    hold_play: bool,
     panel: Option<paint::Panel>,
     reveal: Option<(paint::Layer, Instant)>,
     cover_motion: performance::CoverMotion,
@@ -160,6 +163,10 @@ impl Native {
         });
     }
     fn act(&mut self, a: Action) {
+        if matches!(a, Action::Back) && self.start_fold() {
+            self.fold.as_mut().unwrap().release(true);
+            return;
+        }
         self.fling = None;
         self.snap = None;
         self.pager = None;
@@ -172,6 +179,14 @@ impl Native {
         self.dirty = true;
     }
     fn back(&mut self) -> bool {
+        if self.fold.is_some() {
+            return true;
+        }
+        if self.guide.is_some() && self.app.page == Page::Home && self.app.coach < ui::coach::STEPS
+        {
+            self.act(Action::Coach(true));
+            return true;
+        }
         if !self.menu.is_empty() {
             self.menu.clear();
             self.dirty = true;
@@ -192,6 +207,27 @@ impl Native {
         true
     }
     fn touch(&mut self, e: &mut JNIEnv, kind: i32, x: f64, y: f64) -> Result<()> {
+        if self.fold.is_some() {
+            self.pull_player(kind, y);
+            return Ok(());
+        }
+        if self.guide.is_some() && self.app.page == Page::Home && self.app.coach < ui::coach::STEPS
+        {
+            if kind == 0 {
+                self.drag = Some((x, y, 0., Instant::now(), 0.));
+            } else if kind == 1 || kind == 3 {
+                if let Some((sx, sy, ..)) = self.drag.take() {
+                    if kind == 1 && (x - sx).hypot(y - sy) < 12. {
+                        if let Some((_, Target::Cmd(Action::Coach(skip)))) =
+                            self.hits.iter().find(|(f, _)| inside(*f, x, y))
+                        {
+                            self.act(Action::Coach(*skip));
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
         if let Some(sheet) = self.app.services.as_mut() {
             let action = sheet.input(kind, x, y, Instant::now());
             self.drag = None;
@@ -247,6 +283,15 @@ impl Native {
                     }
                 })
                 .unwrap_or_default();
+            self.hold_play = self.app.page == Page::Home
+                && self.app.scroll <= 1.
+                && self.menu.is_empty()
+                && self.hits.iter().any(|(f, t)| {
+                    f[2] >= 68.
+                        && f[2] == f[3]
+                        && inside(*f, x, y)
+                        && matches!(t, Target::Cmd(Action::Toggle | Action::StartWave))
+                });
             self.drag = Some((x, y, self.app.scroll, Instant::now(), base));
             return Ok(());
         }
@@ -254,6 +299,13 @@ impl Native {
             return Ok(());
         };
         let (dx, dy) = (x - sx, y - sy);
+        self.hold_play &= dx.hypot(dy) < 10. && kind != 3;
+        if self.hold_play && kind == 1 && start.elapsed().as_millis() >= 380 {
+            self.hold_play = false;
+            self.drag = None;
+            self.act(Action::StartWave);
+            return Ok(());
+        }
         if kind == 3 {
             self.dirty = true;
             self.pager = None;
@@ -327,6 +379,11 @@ impl Native {
                 }
                 _ => (),
             }
+        }
+        if dy > 10. && dy > dx.abs() && self.start_fold() {
+            self.drag = Some((sx, sy, offset, start, base));
+            self.pull_player(kind, y);
+            return Ok(());
         }
         if dx.abs() > dy.abs() && dx.abs() > 10. {
             for (f, t) in &self.hits {
@@ -437,6 +494,18 @@ impl Native {
     }
     fn tick(&mut self, e: &mut JNIEnv) -> Result<()> {
         self.system_events(e)?;
+        self.step_fold();
+        if self.active
+            && self.hold_play
+            && self.app.page == Page::Home
+            && self
+                .drag
+                .is_some_and(|(_, _, _, start, _)| start.elapsed().as_millis() >= 380)
+        {
+            self.hold_play = false;
+            self.drag = None;
+            self.act(Action::StartWave);
+        }
         if self.active {
             self.app.reconnect(false);
             self.poll_editor(e, false)?;
@@ -751,7 +820,8 @@ impl Native {
                 sheet_frame = true;
             }
         }
-        let animating = self.reveal.is_some()
+        let animating = self.fold.as_ref().is_some_and(|fold| fold.settling())
+            || self.reveal.is_some()
             || sheet_frame
             || self.app.page == Page::Full && self.cover_motion.moving();
         clock_frame |= visible
@@ -902,6 +972,9 @@ unsafe extern "C" fn redraw(a: Activity, _: *mut ANativeWindow) {
 unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
     state(a).surface = None;
     state(a).layer = None;
+    state(a).fold = None;
+    state(a).hold_play = false;
+    state(a).drag = None;
 }
 unsafe extern "C" fn resume(a: Activity) {
     let s = state(a);
@@ -993,6 +1066,9 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         media: Default::default(),
         frost: Default::default(),
         layer: None,
+        fold: None,
+        guide: None,
+        hold_play: false,
         panel: None,
         reveal: None,
         cover_motion: Default::default(),

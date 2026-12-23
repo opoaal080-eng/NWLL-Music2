@@ -141,6 +141,7 @@ enum Effect {
 }
 struct App {
     root: PathBuf,
+    coach: usize,
     dir: PathBuf,
     db: Library,
     session: Session,
@@ -232,6 +233,11 @@ impl App {
             db.refresh_home(true, now());
         }
         let mut s = Self {
+            coach: if preview || root.join(ui::coach::MARKER).is_file() {
+                ui::coach::STEPS
+            } else {
+                0
+            },
             root,
             dir,
             db,
