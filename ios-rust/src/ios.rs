@@ -62,6 +62,8 @@ struct App {
     window: Owned,
     root: Owned,
     scroll: Option<Owned>,
+    coach: usize,
+    fold: render::Fold,
     underlay: Option<Owned>,
     visible: Option<(Page, usize, Obj)>,
     positions: std::collections::HashMap<(Page, usize), f64>,
@@ -224,6 +226,14 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
     builder.add_method(
         sel!(seekSlider:),
         render::slider as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
+        sel!(foldPlayer:),
+        render::fold_player as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
+        sel!(gestureRecognizerShouldBegin:),
+        render::should_begin as extern "C" fn(&'static AnyObject, Sel, Obj) -> Bool,
     );
     builder.add_method(
         sel!(swipe:),
@@ -544,6 +554,8 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             window,
             root,
             scroll: None,
+            coach: 0,
+            fold: Default::default(),
             underlay: None,
             visible: None,
             positions: Default::default(),
@@ -698,6 +710,13 @@ impl App {
         );
         if fs::create_dir_all(&self.dir).is_err() {
             self.notice = "Нет доступа к локальной медиатеке".into()
+        }
+        if self
+            .dir
+            .parent()
+            .is_some_and(|root| root.join(crate::ui::coach::MARKER).exists())
+        {
+            self.coach = crate::ui::coach::STEPS;
         }
         self.db = Library::load(&self.dir).unwrap_or_default();
         self.db.session.services.imported = self.db.transfer.ids();

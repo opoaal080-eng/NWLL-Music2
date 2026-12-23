@@ -12,7 +12,9 @@ mod menu;
 mod rows;
 mod surface;
 pub(super) use rows::scrolled;
+mod fold;
 mod motion;
+pub(super) use fold::{pan as fold_player, should_begin, Fold};
 mod stories;
 mod words;
 use crate::ui::Theme;
@@ -702,6 +704,17 @@ impl App {
     unsafe fn paint(&mut self, parent: Obj, nodes: Nodes, scrolling: bool) {
         for (f, item) in nodes {
             match item {
+                Item::CoachSpot(focus) => {
+                    let dim = panel(parent, f, 0., 0x030308b8, 0);
+                    let path: Obj = msg_send![class!(UIBezierPath),bezierPathWithRect:rect(f)];
+                    let cut: Obj = msg_send![class!(UIBezierPath),bezierPathWithRoundedRect:rect(focus),cornerRadius:focus[2].min(focus[3])/2.];
+                    let _: () = msg_send![path,appendPath:cut];
+                    let shape: Obj = msg_send![class!(CAShapeLayer), layer];
+                    let curve: Obj = msg_send![path, CGPath];
+                    let _: () = msg_send![shape,setPath:curve];
+                    let _: () = msg_send![shape,setFillRule:&*ns("even-odd")];
+                    let _: () = msg_send![layer(dim),setMask:shape];
+                }
                 Item::HomeFilters(filter) => self.home_filters(parent, f, filter),
                 Item::HomeShelf(row) => self.controls.home.pending.push((f, row)),
                 Item::Rows(layout) => self.controls.rows.add(f, layout, None),
@@ -1638,6 +1651,36 @@ impl App {
             self.db.session.home_offsets.insert(name, point.x);
         }
         let mut scene = self.scene_at((w, h, top, bottom));
+        let dock = scene
+            .fixed
+            .iter()
+            .find_map(|(f, item)| matches!(item, Item::MiniPlayerOutline).then_some(*f));
+        let guide =
+            if self.page == Page::Home && self.coach < ui::coach::STEPS && !self.account.is_empty()
+            {
+                ui::coach::play_button(&scene)
+                    .zip(dock)
+                    .map(|(play, mini)| ui::coach::overlay(self.coach, w, h, play, mini))
+            } else {
+                None
+            };
+        if changed
+            && self.page == Page::Full
+            && self.fold.mini.is_some()
+            && self.fold.behind.is_none()
+        {
+            if let Some(view) = self.scroll.as_deref() {
+                let snap: Obj = msg_send![view,snapshotViewAfterScreenUpdates:false];
+                self.fold.behind = Retained::retain(snap);
+                if !snap.is_null() {
+                    let _: () = msg_send![snap,setUserInteractionEnabled:false];
+                }
+            }
+        }
+        let closing = previous == Some(Page::Full)
+            && !self.stack.last().is_some_and(|(p, _)| p.is_player())
+            && dock.is_some()
+            && !UIAccessibilityIsReduceMotionEnabled().as_bool();
         let track = self.db.queue.current().map(str::to_string);
         let new_track = !changed && self.controls.track != track;
         self.pending_draw = false;
@@ -1740,18 +1783,24 @@ impl App {
             self.home_scroll(s);
         } else if self.page == Page::Full {
             gesture(s, self.delegate, 4);
-            gesture(s, self.delegate, 8);
+            self.fold
+                .attach(parent, self.delegate, self.controls.carousel.view);
         } else if matches!(self.page, Page::Stories(_)) {
             gesture(s, self.delegate, 2);
             gesture(s, self.delegate, 16);
         } else if !self.stack.is_empty() {
             gesture(parent, self.delegate, 1)
         }
+        if let Some(nodes) = guide {
+            let overlay = add(parent, msg_send![class!(UIView), new], [0., 0., w, h]);
+            let _: () = msg_send![overlay,setAccessibilityViewIsModal:true];
+            self.paint(overlay, nodes, false);
+        }
         use ui::LibraryTransition::*;
         let transition = previous
             .as_ref()
             .map_or(Standard, |p| p.library_transition(&self.page));
-        if changed && scene_sheet_is_none {
+        if changed && scene_sheet_is_none && !closing {
             if transition == Standard {
                 self.transition(previous.as_ref());
             } else {
@@ -1766,7 +1815,9 @@ impl App {
             if let Some((dim, host)) = sheet.filter(|_| animated && transition == DismissSheet) {
                 motion::dismiss_sheet(&self.root, dim, host);
             }
-            if let Some(source) = heart.filter(|_| animated && transition == RevealLikes) {
+            if closing {
+                self.fold.finish(&self.root, old, dock.unwrap());
+            } else if let Some(source) = heart.filter(|_| animated && transition == RevealLikes) {
                 motion::reveal_likes(container, old, source, self.db.theme);
             } else if let Some(icon) = source_icon
                 .filter(|_| animated && matches!(transition, RevealSection | RevealProfile))
@@ -1775,6 +1826,15 @@ impl App {
             } else {
                 let _: () = msg_send![&*old, removeFromSuperview];
             }
+        }
+        if dock.is_some()
+            || !self.page.is_player() && !self.stack.iter().any(|(p, _)| p.is_player())
+        {
+            if let Some(behind) = self.fold.behind.take() {
+                let _: () = msg_send![&*behind, removeFromSuperview];
+            }
+            self.fold = Fold::default();
+            self.fold.mini = dock;
         }
         if new_track {
             if !self.controls.mini_rim.is_null() {

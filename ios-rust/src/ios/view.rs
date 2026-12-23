@@ -223,6 +223,11 @@ impl App {
             self.db.session.browse.rhythm = None;
         }
         match action {
+            Coach(skip) => {
+                if let Some(root) = self.dir.parent() {
+                    crate::ui::coach::advance(&mut self.coach, skip, root);
+                }
+            }
             Help(c) => self.help_action(c),
             RefreshAccess => {
                 if self.page == Page::Devices && !self.db.session.access.busy() && !self.busy {

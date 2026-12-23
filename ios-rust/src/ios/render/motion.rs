@@ -1,7 +1,11 @@
 use super::*;
 use objc2_core_foundation::CGAffineTransform;
 
-unsafe fn animate(duration: f64, change: impl Fn() + 'static, finish: impl Fn() + 'static) {
+pub(super) unsafe fn animate(
+    duration: f64,
+    change: impl Fn() + 'static,
+    finish: impl Fn() + 'static,
+) {
     let changes = block2::RcBlock::new(change);
     let completion = block2::RcBlock::new(move |_: Bool| finish());
     let _: () = msg_send![class!(UIView),animateWithDuration:duration,delay:0f64,options:0usize,animations:&*changes,completion:&*completion];
@@ -248,6 +252,9 @@ impl App {
         true
     }
     pub(crate) unsafe fn moving(&self) -> bool {
+        if self.fold.dragging() {
+            return true;
+        }
         // A data refresh must not replace the masked screen mid-reveal.
         self.scroll.as_deref().is_some_and(|view| {
             let mask: Obj = msg_send![view, maskView];

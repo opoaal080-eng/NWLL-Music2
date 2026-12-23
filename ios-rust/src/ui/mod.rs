@@ -217,6 +217,7 @@ impl Page {
 }
 #[derive(Clone, Debug)]
 pub enum Action {
+    Coach(bool),
     HomeFilterChoice(HomeFilter),
     PlayShelf(std::sync::Arc<HomeMix>, usize),
     Help(crate::support::Command),
@@ -441,6 +442,7 @@ pub enum TrackState {
 }
 #[derive(Debug)]
 pub enum Item {
+    CoachSpot(Frame),
     HomeFilters(HomeFilter),
     HomeShelf(HomeShelf),
     Wordmark(ConnectionDot),
@@ -1445,3 +1447,4 @@ impl SwipeUp {
         })
     }
 }
+pub mod coach;
