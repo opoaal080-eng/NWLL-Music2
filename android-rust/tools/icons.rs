@@ -103,12 +103,8 @@ fn generate(dir: &Path) -> io::Result<()> {
     v.solid("favorite", "")?;
     v.line("play", PLAY)?;
     v.solid("play.fill", PLAY)?;
-    v.draw(
-        "pause.fill pause",
-        5.5,
-        "M7.1 4.8 V19.2 M16.9 4.8 V19.2",
-        "",
-    )?;
+    v.draw("pause", 2.4, "M7 3.5 V20.5 M17 3.5 V20.5", "")?;
+    v.draw("pause.fill", 5.5, "M7.1 4.8 V19.2 M16.9 4.8 V19.2", "")?;
     v.draw(
         "forward.end",
         2.4,

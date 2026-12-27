@@ -18,6 +18,7 @@ mod collections;
 mod connection;
 mod decode;
 mod dock;
+mod feed;
 mod hls;
 mod listening;
 mod pager;

@@ -1,5 +1,7 @@
 use super::*;
-use music::ui::{HomeFilter, Page};
+use music::ui::Page;
+mod style;
+use style::Align;
 mod input;
 pub(super) use input::InputLayout;
 mod fold;
@@ -51,6 +53,7 @@ pub(super) struct Layer {
 
 #[derive(Default)]
 pub(super) struct Labels {
+    styles: style::Styles,
     // All list thumbnails of a given size share one rounded clip.
     masks: HashMap<[u64; 3], (GlobalRef, GlobalRef)>,
     pub(super) words: Option<words::Words>,
@@ -65,7 +68,7 @@ impl Layer {
     }
 }
 struct Label {
-    shape: (u64, u64, bool, bool),
+    shape: (u64, u64, i32, Align),
     text: GlobalRef,
     width: f64,
 }
@@ -141,12 +144,30 @@ impl Brush<'_, '_> {
     }
     fn text(
         &mut self,
-        [x, y, w, h]: Frame,
+        area: Frame,
         value: &str,
         size: f64,
         bold: bool,
         c: u32,
         center: bool,
+    ) -> Result<()> {
+        self.label(
+            area,
+            value,
+            size,
+            if bold { 0.3 } else { 0. },
+            c,
+            if center { Align::Center } else { Align::Left },
+        )
+    }
+    fn label(
+        &mut self,
+        [x, y, w, h]: Frame,
+        value: &str,
+        size: f64,
+        weight: f64,
+        c: u32,
+        align: Align,
     ) -> Result<()> {
         if value.is_empty() || w < 2. || h <= 0. {
             return Ok(());
@@ -154,12 +175,9 @@ impl Brush<'_, '_> {
         self.tint(c)?;
         self.e
             .call_method(&self.p, "setTextSize", "(F)V", &[f(size)])?;
-        if bold {
-            self.e
-                .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(1)])?;
-        }
+        let weight = self.font(weight)?;
         let max_lines = ((h / (size * 1.23)).floor() as usize).clamp(1, 8);
-        let shape = (size.to_bits(), w.to_bits(), bold, center);
+        let shape = (size.to_bits(), w.to_bits(), weight, align);
         let cache = max_lines == 1 && value.len() <= 384;
         if cache {
             if let Some(label) = self
@@ -169,7 +187,7 @@ impl Brush<'_, '_> {
                 .or_else(|| self.labels.old.get(value))
                 .filter(|l| l.shape == shape)
             {
-                let dx = if center { (w - label.width) * 0.5 } else { 0. };
+                let dx = align.offset(w - label.width);
                 self.e.call_method(
                     self.canvas,
                     "drawText",
@@ -181,10 +199,6 @@ impl Brush<'_, '_> {
                         O(&self.p),
                     ],
                 )?;
-                if bold {
-                    self.e
-                        .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(0)])?;
-                }
                 return Ok(());
             }
         }
@@ -238,7 +252,7 @@ impl Brush<'_, '_> {
             }
             let (s, width) = if width > w {
                 let clipped = self.e.new_string(&line)?;
-                let width = if center {
+                let width = if align != Align::Left {
                     self.e
                         .call_method(
                             &self.p,
@@ -271,7 +285,7 @@ impl Brush<'_, '_> {
                     },
                 );
             }
-            let dx = if center { (w - width) * 0.5 } else { 0. };
+            let dx = align.offset(w - width);
             self.e.call_method(
                 self.canvas,
                 "drawText",
@@ -283,10 +297,6 @@ impl Brush<'_, '_> {
                     O(&self.p),
                 ],
             )?;
-        }
-        if bold {
-            self.e
-                .call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(0)])?;
         }
         Ok(())
     }
@@ -630,9 +640,8 @@ impl Brush<'_, '_> {
             theme.accent()
         };
         let size = 25.0_f64.min(w / 4.7);
-        self.text(a, &name, size, true, ink, false)?;
+        self.label(a, &name, size, 0.4, ink, Align::Left)?;
         let e = &mut *self.e;
-        e.call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(1)])?;
         let n = e.new_string(prefix)?;
         let advance = e
             .call_method(&self.p, "measureText", "(Ljava/lang/String;)F", &[O(&n)])?
@@ -654,7 +663,6 @@ impl Brush<'_, '_> {
         };
         let [left, right, stem] = bounds("ı")?;
         let [_, _, top] = bounds("i")?;
-        e.call_method(&self.p, "setFakeBoldText", "(Z)V", &[Z(0)])?;
         let radius = ((right - left) * 0.54).clamp(size * 0.073, size * 0.093);
         let cx = x + advance + (left + right) * 0.5;
         let cy = y + h / 2. + size * 0.35 + top.min(stem - 2. * radius - 1.3) + radius;
@@ -1019,7 +1027,33 @@ impl Native {
                     b.canvas = plane;
                 }
             }
-            self.lights.draw(&mut b, w, h, position, palette, phase)?;
+            if self.app.db.theme == ui::Theme::Standard
+                && matches!(
+                    self.app.page,
+                    Page::Account
+                        | Page::Devices
+                        | Page::Identity
+                        | Page::Widgets
+                        | Page::Features
+                        | Page::Equalizer
+                )
+            {
+                b.gradient(
+                    [0., 0., w, h],
+                    0.,
+                    [0x292929ff, 0x070707ff, 0x000000ff],
+                    true,
+                )?;
+            } else if !home
+                && self.app.db.theme == ui::Theme::Standard
+                && scene.background.is_none()
+                && self.app.page.backdrop_lighting().is_some()
+            {
+                let base = if player { 0x161616ff } else { 0x0e1013ff };
+                b.gradient([0., 0., w, h], 0., [base, 0x060606ff, 0x000000ff], true)?;
+            } else {
+                self.lights.draw(&mut b, w, h, position, palette, phase)?;
+            }
             if home {
                 if let Some((_, plane)) = &recording {
                     b.canvas = plane;
@@ -1055,8 +1089,22 @@ impl Native {
                 )?;
             }
             if let Some(sheet) = scene.sheet {
-                b.rect(sheet, 32., 0x24242bf6)?;
-                b.outline(sheet, 32., DIM, 0.7)?
+                if self.app.page.tall_sheet() {
+                    let [x, y, sw, sh] = sheet;
+                    let top_round = [x, y, sw, sh + 30.];
+                    if matches!(self.app.page, Page::Identity | Page::TransferList) {
+                        b.gradient(top_round, 30., [0x202020ff, 0x101010ff, 0x000000ff], true)?;
+                        b.rect([x + (sw - 60.) * 0.5, y + 6., 60., 4.], 2., 0xffffff55)?;
+                    } else {
+                        b.rect(top_round, 30., 0x0b0b0bff)?;
+                    }
+                } else if self.app.page.settings() || self.app.page.support_panel() {
+                    let r = if self.app.page.settings() { 35. } else { 32. };
+                    b.rect(sheet, r, 0x28282eef)?;
+                    b.outline(sheet, r, 0xffffff55, 0.7)?;
+                } else {
+                    b.gradient(sheet, 42., [0x303030ee, 0x070707f4, 0x101010fa], true)?;
+                }
             }
             let [vx, vy, _, _] = scene.viewport;
             let mut viewport = match dock {
@@ -1391,10 +1439,9 @@ impl Native {
         result
     }
     fn shelf(&mut self, b: &mut Brush, a: Frame, row: &ui::HomeShelf) -> Result<()> {
-        let [x, y, w, h] = a;
-
-        let side = h - 52.;
-        let max = (row.cards.len() as f64 * (side + 14.) + 24. - w).max(0.);
+        let [x, y, w, _] = a;
+        let layout = crate::feed::Shelf::new(a, row.cards.len(), row.featured());
+        let side = layout.side;
         let offset = self
             .app
             .db
@@ -1402,38 +1449,95 @@ impl Native {
             .home_offsets
             .get(&row.section)
             .copied()
-            .unwrap_or_default()
-            .min(max);
-        self.hits.push((a, Target::Shelf(row.section, max)));
+            .unwrap_or_default();
+        self.hits.push((a, Target::Shelf(row.section, layout.max)));
         for (i, card) in row.cards.iter().enumerate() {
-            let left = x + 18. + i as f64 * (side + 14.) - offset;
-            if left + side < x || left > x + w {
+            let frame = layout.card(i, offset);
+            let [left, _, width, h] = frame;
+            if left + width < x || left > x + w {
                 continue;
             }
-            self.cover(
-                b,
-                [left, y, side, side],
-                card.cover.as_deref().unwrap_or(""),
-                17.,
-            )?;
-            let (tx, ty, tw) = if row.featured() {
-                (left + side + 12., y + 14., w - side - 54.)
+            let (ax, ay, tx, ty, tw) = if layout.featured {
+                b.gradient(frame, 26., [0x514b5bde, 0x2a2732df, 0x1e1e27df], true)?;
+                b.outline(frame, 26., 0xffffff25, 0.8)?;
+                b.icon(
+                    [left + width - 40., y, 30., h],
+                    "chevron.right",
+                    15.,
+                    0xffffffbb,
+                )?;
+                (left + 14., y + 14., left + 124., y + 38., width - 161.)
             } else {
-                (left, y + side + 3., side)
+                (left, y, left, y + side + 7., side)
             };
-            b.text([tx, ty, tw, 23.], &card.title, 15., true, WHITE, false)?;
-            b.text(
-                [tx, ty + 24., tw, 19.],
+            let art = [ax, ay, side, side];
+            if matches!(card.action, Action::Go(Page::Likes)) {
+                b.gradient(art, 20., [0x5833baff, 0xb583eaff, 0xf5c4e6ff], true)?;
+                b.icon(art, "heart.fill", side * 0.40, WHITE)?;
+            } else {
+                if let Some(id) = &card.cover {
+                    self.request_cover(
+                        id,
+                        performance::cover_size(side, self.app.db.queue.current() == Some(id)),
+                    );
+                }
+                if let Some(bitmap) = card.cover.as_deref().and_then(|id| self.art.get(id)) {
+                    b.image(art, 20., bitmap)?;
+                } else {
+                    let colors = [
+                        [0x552c69ff, 0x353363ff, 0x16223cff],
+                        [0x335064ff, 0x24465eff, 0x191535ff],
+                        [0x96475aff, 0x673058ff, 0x321f39ff],
+                    ];
+                    b.gradient(art, 20., colors[i % 3], true)?;
+                    b.icon(art, "music.note.list", side * 0.32, 0xffffffab)?;
+                }
+                if let Action::Go(ref page) = card.action {
+                    b.round_clip(art, 20., false)?;
+                    b.gradient(
+                        [ax, ay + side * 0.52, side, side * 0.48],
+                        0.,
+                        [0x07070a00, 0x07070a64, 0x07070ac9],
+                        false,
+                    )?;
+                    b.restore()?;
+                    b.icon(
+                        [ax + 10., ay + side - 36., 26., 26.],
+                        if matches!(page, Page::Mix(_)) {
+                            "waveform"
+                        } else {
+                            "music.note.list"
+                        },
+                        18.,
+                        WHITE,
+                    )?;
+                } else if card.cover.is_some()
+                    && card.cover.as_deref() == self.app.db.queue.current()
+                {
+                    let badge = [ax + 10., ay + side - 42., 32., 32.];
+                    b.rect(badge, 16., 0x121217c0)?;
+                    b.outline(badge, 16., 0xffffff33, 0.8)?;
+                    b.icon(badge, "waveform", 16., WHITE)?;
+                }
+            }
+            b.outline(art, 20., 0xffffff20, 0.7)?;
+            b.label(
+                [tx, ty, tw, 21.],
+                &card.title,
+                if layout.featured { 17. } else { 15. },
+                0.34,
+                WHITE,
+                Align::Left,
+            )?;
+            b.label(
+                [tx, ty + 23., tw, 19.],
                 &card.subtitle,
                 13.,
-                false,
-                SOFT,
-                false,
+                0.06,
+                0xffffff9e,
+                Align::Left,
             )?;
-            self.hits.push((
-                [left, y, if row.featured() { w - 34. } else { side }, h],
-                Target::Cmd(card.action.clone()),
-            ))
+            self.hits.push((frame, Target::Cmd(card.action.clone())));
         }
         Ok(())
     }
@@ -1466,8 +1570,13 @@ impl Native {
                 }
             }
             Wordmark(dot) => b.wordmark(a, dot, self.app.db.theme)?,
-            Avatar | Logo => {
-                if matches!(item, Avatar) && self.app.signed() && !self.app.preview {
+            Logo => {
+                b.rect(a, 12., 0x131313ff)?;
+                b.outline(a, 12., 0xffffff32, 0.8)?;
+                b.label(a, "N", 28., 0.62, WHITE, Align::Center)?
+            }
+            Avatar => {
+                if self.app.signed() && !self.app.preview {
                     if let Some(ticket) = self.art.request("@avatar", performance::SMALL, false) {
                         self.task(Work::Art(
                             "@avatar".into(),
@@ -1482,35 +1591,65 @@ impl Native {
                         return b.image(a, w / 2., bitmap);
                     }
                 }
-                let r = if matches!(item, Logo) { 12. } else { w / 2. };
-                b.rect(a, r, 0x050507ff)?;
-                b.outline(a, r, 0xffffff3b, 0.7)?;
-                b.icon(a, "brand", w * 0.58, WHITE)?
+                b.rect(a, w / 2., 0x000000ff)?;
+                b.outline(a, w / 2., 0xffffff20, 0.8)?;
+                b.label(a, "N", w * 0.48, 0.62, WHITE, Align::Center)?
             }
             FavoriteHeart => b.icon(a, "favorite", w * 1.09, WHITE)?,
-            Symbol(name, sz, c) => b.icon(a, name, sz, c)?,
+            Symbol(name, sz, c) => {
+                let scale = match name {
+                    "house" | "house.fill" => 1.23,
+                    "heart" | "heart.fill" | "play.fill" | "forward.end" | "backward.end"
+                    | "line.3.horizontal" => 1.13,
+                    "magnifyingglass" => 1.07,
+                    _ => 1.,
+                };
+                let glyph = if name == "pause.fill" && sz == 17. {
+                    "pause"
+                } else {
+                    name
+                };
+                b.icon(a, glyph, sz * scale, c)?
+            }
             SectionIcon(_, name, sz) => b.icon(a, name, sz * 1.12, 0xffffffeb)?,
-            Text(s, size, weight, c, center) => b.text(
+            Text(s, size, weight, c, center) => b.label(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (82)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (83)")
                 } else {
                     &s
                 },
                 size,
-                weight >= 0.25,
+                weight,
                 c,
-                center,
+                if center { Align::Center } else { Align::Left },
             )?,
-            Value(s, size, c) => b.text(a, &s, size, false, c, true)?,
+            Value(s, size, c) => b.label(a, &s, size, 0., c, Align::Right)?,
             LibraryIcon(c) => b.icon(a, "library", 24., c)?,
             // The dock is composited before the fixed controls.
             MiniBackdropBlur | DockShade { .. } => (),
             MiniPlayerOutline => {
-                if self.app.page != Page::Home || self.app.scroll > 0. {
-                    b.rect(a, h * 0.5, 0x10101470)?;
+                let theme = self.app.db.theme;
+                let terminal = theme == ui::Theme::Terminal;
+                let radius = if terminal { 3. } else { h * 0.5 };
+                if self.app.page != Page::Home && !terminal {
+                    b.rect(a, radius, 0x1010141f)?;
                 }
-                b.outline(a, h / 2., 0xffffff50, 0.9)?;
+                let rim = match theme {
+                    ui::Theme::Terminal => {
+                        [theme.accent() & 0xffffff33, theme.accent() & 0xffffff18, 0]
+                    }
+                    ui::Theme::Vice => [0xff30a8bf, 0x24f2ff6b, 0xff30a829],
+                    _ => [0xffffff57, 0xffffff57, 0xffffff24],
+                };
+                b.style(true, 1.1)?;
+                b.gradient(
+                    [x + 0.55, y + 0.55, w - 1.1, h - 1.1],
+                    radius - 0.55,
+                    rim,
+                    true,
+                )?;
+                b.style(false, 1.)?;
                 if !id.is_empty() {
                     let offset = self.pager.as_ref().map_or(0., |p| p.offset);
                     let neighbour = self
@@ -1518,7 +1657,14 @@ impl Native {
                         .as_ref()
                         .and_then(|p| p.neighbour())
                         .map(str::to_owned);
-                    let width = w - if w < 350. || h < 60. { 90. } else { 95. };
+                    let compact = w < 350. || h < 60.;
+                    let width = w - if h < 60. {
+                        104.
+                    } else if compact {
+                        106.
+                    } else {
+                        111.
+                    };
                     // Move text inside its own window. Both full thumbnails
                     // cross-fade within the capsule, away from the buttons.
                     for (song, distance) in
@@ -1531,28 +1677,33 @@ impl Native {
                         }
                         let [ax, ay, side, _] = page.artwork;
                         b.opacity = page.opacity;
-                        self.cover(b, [x + ax, y + ay, side, side], &song, side * 0.28)?;
+                        self.cover(
+                            b,
+                            [x + ax, y + ay, side, side],
+                            &song,
+                            if terminal { 3. } else { 14. },
+                        )?;
                         let [left, _, tw, _] = page.text_window;
                         let tx = x + left + page.text_x;
                         let (title, artist) = ui::track_names(&self.app.db, &song);
                         if offset != 0. {
                             b.clip([x + left, y, tw, h])?;
                         }
-                        b.text(
-                            [tx, y + h / 2. - 20., tw, 20.],
+                        b.label(
+                            [tx, y + h / 2. - if compact { 19. } else { 20. }, tw, 20.],
                             &title,
-                            14.,
-                            true,
-                            WHITE,
-                            false,
+                            if compact { 12. } else { 14. },
+                            0.3,
+                            if terminal { theme.accent() } else { WHITE },
+                            Align::Left,
                         )?;
-                        b.text(
-                            [tx, y + h / 2. + 2., tw, 18.],
+                        b.label(
+                            [tx, y + h / 2. + if compact { 0. } else { 1. }, tw, 20.],
                             &artist,
-                            12.,
-                            false,
-                            SOFT,
-                            false,
+                            if compact { 10. } else { 12. },
+                            0.,
+                            0xffffffa6,
+                            Align::Left,
                         )?;
                         if offset != 0. {
                             b.restore()?;
@@ -1562,9 +1713,13 @@ impl Native {
                 }
             }
             Ring | Spinner => {
-                b.outline(a, w / 2., DIM, 2.)?;
-                b.style(true, 2.)?;
-                b.tint(WHITE)?;
+                b.outline(a, w / 2., 0xffffff38, 2.2)?;
+                b.style(true, 2.7)?;
+                b.tint(match self.app.db.theme {
+                    ui::Theme::Vice => 0x24f2ffff,
+                    ui::Theme::Terminal => self.app.db.theme.accent(),
+                    _ => 0xfffffff5,
+                })?;
                 let loading = self.app.loading || self.app.playing && self.mix.waiting;
                 let (progress, pending) = music::playback::mini_progress(
                     pos,
@@ -1596,7 +1751,15 @@ impl Native {
             }
             TrackOutline(state) => {
                 let active = state == ui::TrackState::Playing;
-                b.outline(a, 16., if active { 0xffffff91 } else { 0xffffff43 }, 1.)?;
+                let border = [x + 3., y + 3., w - 6., h - 6.];
+                let tint = self.app.db.theme.accent() & 0xffffff00;
+                if active {
+                    b.style(true, 1.45)?;
+                    b.gradient(border, 15., [tint | 0x24, tint | 0xe0, tint | 0x24], true)?;
+                    b.style(false, 1.)?;
+                } else {
+                    b.outline(border, 15., tint | 0x30, 0.75)?;
+                }
                 if active {
                     for (i, height) in [7., 15., 11.].into_iter().enumerate() {
                         b.rect(
@@ -1705,7 +1868,7 @@ impl Native {
                 }
                 self.hits.push((a, Target::Edit(i, label.into(), secret)))
             }
-            Time(end) => b.text(
+            Time(end) => b.label(
                 a,
                 &if end {
                     timeline::remaining(duration, pos)
@@ -1713,9 +1876,9 @@ impl Native {
                     music::playback::clock(pos)
                 },
                 12.,
-                false,
-                SOFT,
-                end,
+                0.2,
+                0xffffffbe,
+                if end { Align::Right } else { Align::Left },
             )?,
             Timeline => {
                 let buffer = music::stream::BufferDisplay::new(
@@ -1834,27 +1997,24 @@ impl Native {
                 }
             }
             HomeFilters(filter) => {
-                for (key, name, left, width) in [
-                    (HomeFilter::All, "Всё", 16., 54.),
-                    (HomeFilter::Playlists, "Плейлисты", 74., 98.),
-                    (HomeFilter::Tracks, "Треки", 176., 68.),
-                ] {
+                for (key, name, frame) in crate::feed::filters(a) {
                     let active = key == filter;
-                    let frame = [x + left, y + (h - 30.) / 2., width, 30.];
                     if active {
-                        b.rect(frame, 15., 0xffffff19)?;
+                        b.rect(frame, 16., 0xffffff22)?;
+                        b.outline(frame, 16., 0xffffff14, 0.7)?;
                     }
-                    b.text(
+                    b.label(
                         frame,
                         name,
-                        13.5,
-                        active,
-                        if active { 0xfffffff0 } else { SOFT },
-                        true,
+                        14.,
+                        if active { 0.28 } else { 0.14 },
+                        if active { 0xfffffff0 } else { 0xffffffa8 },
+                        Align::Center,
                     )?;
-                    let hit = [x + left, y + (h - 48.) / 2., width, 48.];
-                    self.hits
-                        .push((hit, Target::Cmd(Action::HomeFilterChoice(key))));
+                    self.hits.push((
+                        [frame[0], y + 6., frame[2], 46.],
+                        Target::Cmd(Action::HomeFilterChoice(key)),
+                    ));
                 }
             }
             HomeShelf(row) => self.shelf(b, a, &row)?,

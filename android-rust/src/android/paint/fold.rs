@@ -176,7 +176,7 @@ impl Native {
     }
 }
 impl Brush<'_, '_> {
-    fn round_clip(&mut self, [x, y, w, h]: Frame, r: f64, outside: bool) -> Result<()> {
+    pub(super) fn round_clip(&mut self, [x, y, w, h]: Frame, r: f64, outside: bool) -> Result<()> {
         let path = self.e.new_object("android/graphics/Path", "()V", &[])?;
         let dir = self
             .e
