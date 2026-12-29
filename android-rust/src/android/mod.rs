@@ -812,14 +812,21 @@ impl Native {
         }
         let visible = self.active && self.surface.is_some();
         let loading = self.app.loading || self.mix.waiting && self.app.playing;
-        // The orbit is independent of the 250 ms transport poll. Only the
-        // visible, cached Home scene needs an idle animation timer.
-        let orbit = visible
+        // Freeze the orbit at its current phase on pause. A late cover can
+        // still finish fading without keeping a full-screen timer alive.
+        let show_glow = visible
             && self.app.page == Page::Home
             && self.app.scroll == 0.
             && self.edit.is_none()
             && self.menu.is_empty()
             && self.app.services.is_none();
+        let rotate = show_glow && (self.app.playing || loading || self.app.wave_loading);
+        if rotate {
+            self.orbit.resume(Instant::now());
+        } else {
+            self.orbit.pause(Instant::now());
+        }
+        let orbit = rotate || (show_glow && self.lights.blend.changing());
         clock_frame |= orbit && !moving && self.last_playback_draw.elapsed().as_millis() >= 30;
         // Avoid drawing extra frames for unrelated worker wakeups.
         let mut sheet_frame = false;
@@ -989,7 +996,6 @@ unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
 }
 unsafe extern "C" fn resume(a: Activity) {
     let s = state(a);
-    s.orbit.resume(Instant::now());
     s.app.reconnect(true);
     s.interaction();
     s.active = true;

@@ -460,7 +460,7 @@ impl Brush<'_, '_> {
 // downsampled bitmap and rebuild it only when its palette or orbit changes.
 #[derive(Default)]
 pub(super) struct Lighting {
-    blend: performance::PaletteBlend,
+    pub(super) blend: performance::PaletteBlend,
     key: Option<(
         i32,
         i32,
@@ -1626,7 +1626,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.label(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (84)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (85)")
                 } else {
                     &s
                 },

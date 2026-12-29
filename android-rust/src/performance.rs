@@ -70,9 +70,19 @@ use music::palette::Palette;
 #[derive(Default)]
 pub struct PaletteBlend(Option<(Palette, Palette, std::time::Instant)>);
 impl PaletteBlend {
+    /// Keep requesting frames until the final colour has actually been painted,
+    /// including when artwork arrives after playback was paused.
+    pub fn changing(&self) -> bool {
+        self.0.is_some_and(|(from, to, _)| from != to)
+    }
+
     pub fn sample(&mut self, next: Palette, now: std::time::Instant) -> Palette {
         let (from, to, start) = *self.0.get_or_insert((next, next, now));
         let t = (now.saturating_duration_since(start).as_secs_f64() / 0.55).min(1.);
+        if t >= 1. {
+            self.0 = Some((to, next, now));
+            return to;
+        }
         let t = t * t * (3. - 2. * t);
         let visible = std::array::from_fn(|i| {
             std::array::from_fn(|j| from[i][j] + (to[i][j] - from[i][j]) * t)
@@ -82,6 +92,20 @@ impl PaletteBlend {
         }
         visible
     }
+}
+#[test]
+fn paused_home_only_needs_frames_until_the_cover_fades_in() {
+    let start = std::time::Instant::now();
+    let mut blend = PaletteBlend::default();
+    let cover = [[0.35, 0.1, 0.4]; 2];
+    blend.sample([[1.; 3]; 2], start);
+    assert!(!blend.changing());
+    blend.sample(cover, start);
+    assert!(blend.changing());
+    let end = start + std::time::Duration::from_millis(560);
+    assert_eq!(blend.sample(cover, end), cover);
+    assert!(!blend.changing());
+    assert_eq!(interval_ms(true, false, blend.changing(), false, false), 125);
 }
 #[test]
 fn rapid_skips_do_not_jump_to_a_new_palette() {
