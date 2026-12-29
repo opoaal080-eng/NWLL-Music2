@@ -28,8 +28,8 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         PRODUCT_BUNDLE_IDENTIFIER: fun.nightwell.music
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: 1.3.17
-        CURRENT_PROJECT_VERSION: "163"
+        MARKETING_VERSION: 1.3.18
+        CURRENT_PROJECT_VERSION: "164"
         ASSETCATALOG_COMPILER_APPICON_NAME: NightwellRustIcon
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Info.plist
@@ -51,7 +51,6 @@ targets:
           - -framework SystemConfiguration
           - -lcompression
           - -liconv
-          - -lobjc
   NightwellWidgets:
     type: app-extension
     platform: iOS
@@ -63,8 +62,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: fun.nightwell.music.widgets
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: 1.3.17
-        CURRENT_PROJECT_VERSION: "163"
+        MARKETING_VERSION: 1.3.18
+        CURRENT_PROJECT_VERSION: "164"
         CODE_SIGN_ENTITLEMENTS: ../NightwellWidgets/NightwellWidgets.entitlements
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Widgets-Info.plist
