@@ -1631,6 +1631,7 @@ impl App {
         } else {
             28.
         };
+        let resized = self.last_size != (w as i32, h as i32);
         self.last_size = (w as i32, h as i32);
         let previous = self.visible.as_ref().map(|(p, _, _)| p.clone());
         let changed = self
@@ -1660,7 +1661,16 @@ impl App {
             {
                 ui::coach::play_button(&scene)
                     .zip(dock)
-                    .map(|(play, mini)| ui::coach::overlay(self.coach, w, h, play, mini))
+                    .map(|(play, mini)| {
+                        ui::coach::overlay(
+                            self.coach,
+                            w,
+                            h,
+                            play,
+                            mini,
+                            self.db.queue.current().is_some(),
+                        )
+                    })
             } else {
                 None
             };
@@ -1681,6 +1691,11 @@ impl App {
             && !self.stack.last().is_some_and(|(p, _)| p.is_player())
             && dock.is_some()
             && !UIAccessibilityIsReduceMotionEnabled().as_bool();
+        // A rotation or external navigation can replace the view before
+        // its recognizer reports cancellation. Never leave moving() stuck.
+        if !closing && (resized || self.fold.dragging()) {
+            self.fold.cancel(w, h, bottom);
+        }
         let track = self.db.queue.current().map(str::to_string);
         let new_track = !changed && self.controls.track != track;
         self.pending_draw = false;
@@ -1830,10 +1845,7 @@ impl App {
         if dock.is_some()
             || !self.page.is_player() && !self.stack.iter().any(|(p, _)| p.is_player())
         {
-            if let Some(behind) = self.fold.behind.take() {
-                let _: () = msg_send![&*behind, removeFromSuperview];
-            }
-            self.fold = Fold::default();
+            self.fold.reset();
             self.fold.mini = dock;
         }
         if new_track {

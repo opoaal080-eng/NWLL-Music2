@@ -14,6 +14,24 @@ impl Fold {
         self.dim.is_some()
     }
 
+    pub(super) unsafe fn cancel(&mut self, width: f64, height: f64, bottom: f64) {
+        if let Some(behind) = self.behind.as_deref() {
+            let _: () = msg_send![behind, removeFromSuperview];
+        }
+        self.dim = None;
+        self.progress = 0.;
+        if self.mini.is_some() {
+            self.mini = Some(coach::dock_frame(width, height, bottom));
+        }
+    }
+
+    pub(super) unsafe fn reset(&mut self) {
+        if let Some(behind) = self.behind.take() {
+            let _: () = msg_send![&*behind, removeFromSuperview];
+        }
+        *self = Self::default();
+    }
+
     pub(super) unsafe fn attach(&self, parent: Obj, delegate: Obj, cover: Obj) {
         if self.behind.is_none() || UIAccessibilityIsReduceMotionEnabled().as_bool() {
             gesture(parent, delegate, 8);

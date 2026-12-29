@@ -1950,6 +1950,7 @@ fn player_blurs_scrolling_content_but_never_the_home_background() {
                     .position(|(_, i)| matches!(i, Item::MiniPlayerOutline))
                     .unwrap();
                 let player = items[rim].0;
+                assert_eq!(player, coach::dock_frame(w, h, bottom));
                 let backdrop: Vec<_> = items
                     .iter()
                     .enumerate()
