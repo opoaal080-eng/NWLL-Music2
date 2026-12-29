@@ -36,14 +36,7 @@ impl Native {
         }
         let player = self.layer.take().unwrap();
         let (w, h) = player.size;
-        let width = w.min(700.);
-        let mh = if h < 510. { 54. } else { 68. };
-        let mini = [
-            (w - width) / 2. + 16.,
-            h - 32. - 53. - mh + if h < 510. { 0. } else { 6. },
-            width - 32.,
-            mh,
-        ];
+        let mini = coach::dock_frame(w, h, 32.);
         self.fold = Some(Fold {
             player,
             progress: 0.,
@@ -168,7 +161,14 @@ impl Native {
             .filter(|_| self.app.page == Page::Home && self.app.coach < coach::STEPS)
         {
             self.hits.clear();
-            for (area, node) in coach::overlay(self.app.coach, w, h, play, mini) {
+            for (area, node) in coach::overlay(
+                self.app.coach,
+                w,
+                h,
+                play,
+                mini,
+                self.app.db.queue.current().is_some(),
+            ) {
                 self.item(b, area, node)?;
             }
         }

@@ -603,6 +603,9 @@ mod tests {
             let ids = a.ids();
             let scene = ui::scene(&a.model(&ids), w, h, 35., 32.);
             let dock = dock::Dock::from_nodes(&scene.fixed).unwrap();
+            let mini = ui::coach::dock_frame(w, h, 32.);
+            assert_eq!(dock.middle, mini[1] + mini[3] * 0.5);
+            assert_eq!(dock.fade, mini[3] * 0.5);
             let clip = dock.content_viewport(scene.viewport, true, h);
             let (filter, _) = scene
                 .content

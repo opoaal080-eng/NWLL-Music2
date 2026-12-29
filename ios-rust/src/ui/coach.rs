@@ -23,7 +23,7 @@ pub fn play_button(scene: &Scene) -> Option<Frame> {
     })
 }
 
-pub fn overlay(step: usize, w: f64, h: f64, play: Frame, mini: Frame) -> Nodes {
+pub fn overlay(step: usize, w: f64, h: f64, play: Frame, mini: Frame, has_track: bool) -> Nodes {
     let (title, first, second) = match step {
         0 => (
             "Новая подборка",
@@ -35,10 +35,15 @@ pub fn overlay(step: usize, w: f64, h: f64, play: Frame, mini: Frame) -> Nodes {
             "Вниз — настроить подборку.",
             "Вверх — открыть ленту.",
         ),
+        2 if has_track => (
+            "Миниплеер",
+            "Нажми, чтобы открыть плеер.",
+            "Потяни вниз, чтобы свернуть.",
+        ),
         2 => (
             "Миниплеер",
-            "Нажми на миниплеер. Чтобы",
-            "свернуть, потяни плеер вниз.",
+            "Нажми здесь и выбери трек.",
+            "Сверни плеер свайпом вниз.",
         ),
         _ => return vec![],
     };
@@ -67,14 +72,26 @@ pub fn overlay(step: usize, w: f64, h: f64, play: Frame, mini: Frame) -> Nodes {
             ));
         }
     }
-    let cw = (w - 32.).min(324.);
+    // In landscape the space above and below the play button is often
+    // shorter than the card. Use the wider free side of the spotlight.
     let ch = 164.;
-    let side = step < 2 && tx > cw + 32. && h < 520.;
-    let x = if side { (tx - cw) / 2. } else { (w - cw) / 2. };
+    let right = w - tx - tw;
+    let room = tx.max(right);
+    let side = step < 2 && room >= 282. && h < 520.;
+    let cw = (if side { room } else { w } - 32.).min(324.);
+    let x = if side {
+        if tx >= right {
+            (tx - cw) / 2.
+        } else {
+            tx + tw + (right - cw) / 2.
+        }
+    } else {
+        (w - cw) / 2.
+    };
     let y = if side {
         (h - ch) / 2.
-    } else if ty > ch + 68. {
-        ty - ch - 22.
+    } else if ty > ch + 68. || step == 2 {
+        (ty - ch - 22.).max(8.)
     } else if ty + th + ch + 40. < h {
         ty + th + 20.
     } else {
@@ -104,7 +121,7 @@ pub fn overlay(step: usize, w: f64, h: f64, play: Frame, mini: Frame) -> Nodes {
     n.push((button, Item::Text(next.into(), 15., 0.3, white, true)));
     n.push((button, Item::Tap(Action::Coach(false), next.into())));
     if step + 1 < STEPS {
-        let skip = [left, y + 105., 112., 44.];
+        let skip = [left, y + 105., (button[0] - left - 6.).min(112.), 44.];
         n.push((skip, text("Пропустить", 14., 0.1, muted)));
         n.push((skip, Item::Tap(Action::Coach(true), "Пропустить".into())));
     } else {
@@ -149,6 +166,18 @@ pub fn preview(db: &super::MusicDb, playing: bool, width: f64, height: f64) -> N
     ]
 }
 
+/// Destination when the full player hides the dock, including after rotation.
+pub fn dock_frame(width: f64, height: f64, bottom: f64) -> Frame {
+    let w = width.min(700.);
+    let (h, offset) = if height < 510. { (54., 0.) } else { (68., 6.) };
+    [
+        (width - w) / 2. + 16.,
+        height - bottom - 53. - h + offset,
+        w - 32.,
+        h,
+    ]
+}
+
 // The sheet's top follows the finger. Its lower edge stays near the
 // navigation bar while the full player gives way to the live mini player.
 pub fn sheet(w: f64, h: f64, mini: Frame, p: f64) -> (Frame, f64, f64, f64) {
@@ -185,6 +214,36 @@ mod tests {
         assert!(!dismiss(0.6, -900.));
     }
     #[test]
+    fn guide_matches_the_empty_and_populated_player() {
+        for has_track in [false, true] {
+            let nodes = overlay(
+                2,
+                390.,
+                844.,
+                [151., 370., 88., 88.],
+                [16., 690., 358., 68.],
+                has_track,
+            );
+            assert!(nodes.iter().any(|(_,item)| matches!(item, Item::Text(s,..) if s.contains(if has_track {"открыть плеер"}else{"выбери трек"}))));
+        }
+    }
+
+    #[test]
+    fn landscape_card_does_not_cover_the_play_button() {
+        for width in [667., 736., 844.] {
+            let play = [(width - 68.) / 2., 110., 68., 68.];
+            let nodes = overlay(0, width, 375., play, [16., 230., width - 32., 54.], true);
+            let card = nodes[2].0;
+            assert!(card[0] >= 0. && card[0] + card[2] <= play[0] - 6.);
+            let buttons: Vec<_> = nodes
+                .iter()
+                .filter(|(_, item)| matches!(item, Item::Tap(..)))
+                .collect();
+            assert!(buttons[1].0[0] + buttons[1].0[2] <= buttons[0].0[0]);
+        }
+    }
+
+    #[test]
     fn finish_and_skip_are_device_local() {
         let dir = std::env::temp_dir().join(format!("nw-guide-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -194,7 +253,7 @@ mod tests {
         advance(&mut step, true, &dir);
         assert!(dir.join(MARKER).exists());
         assert_eq!(step, STEPS);
-        assert!(overlay(step, 390., 800., [0.; 4], [0.; 4]).is_empty());
+        assert!(overlay(step, 390., 800., [0.; 4], [0.; 4], false).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

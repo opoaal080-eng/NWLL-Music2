@@ -215,6 +215,8 @@ class Fixture(BaseHTTPRequestHandler):
             Fixture.listening.append(data)
             if len(Fixture.listening) == 1:
                 return self.send(502, {})
+            if len(Fixture.listening) == 2:
+                return self.send(200, b"<html>gateway</html>")
             return self.send(200, {"ok": True})
         if self.path == "/api/login":
             return self.send(200, IDENTITY, **{"Set-Cookie": COOKIE + "; Path=/; HttpOnly"})
@@ -293,6 +295,8 @@ def test_playback():
     wait_for(lambda: len(Fixture.listening) >= 2, "Retried listening snapshot after 502")
     original, retry = Fixture.listening[:2]
     assert original == retry and original["track_id"] == TRACK and 5 <= original["seconds"] < 8
+    wait_for(lambda: len(Fixture.listening) >= 3, "Retried malformed HTTP 200 without losing listening session")
+    assert Fixture.listening[2] == original, Fixture.listening
 
     for title in ("Gateway test", "Single response", "Retry test", "Slow test", "Warm test"):
         if title=="Slow test":

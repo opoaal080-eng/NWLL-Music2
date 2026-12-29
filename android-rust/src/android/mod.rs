@@ -36,6 +36,7 @@ fn text(e: &mut JNIEnv, s: JObject) -> Result<String> {
 
 #[derive(Clone)]
 enum Target {
+    Mini,
     Cmd(Action),
     Edit(usize, String, bool),
     Seek,
@@ -316,7 +317,7 @@ impl Native {
             self.drag = None
         }
         if self.pager.is_none() && dx.abs() > dy.abs() && dx.abs() > 10. {
-            if let Some((frame, Target::Cmd(Action::Go(Page::Full)))) = self
+            if let Some((frame, Target::Mini)) = self
                 .hits
                 .iter()
                 .rev()
@@ -379,6 +380,14 @@ impl Native {
                 }
                 _ => (),
             }
+        }
+        // The mini player owns upward swipes, as on iOS. Never scroll
+        // the shelf or list underneath it while deciding whether to open.
+        if dy.abs() > 9. && matches!(&hit, Some((_, Target::Mini))) {
+            if kind == 1 && dy < -42. && -dy > dx.abs() {
+                self.act(Action::Go(Page::Full));
+            }
+            return Ok(());
         }
         if dy > 10. && dy > dx.abs() && self.start_fold() {
             self.drag = Some((sx, sy, offset, start, base));
@@ -463,6 +472,7 @@ impl Native {
             return Ok(());
         }
         match hit {
+            Some((_, Target::Mini)) => self.act(Action::Go(Page::Full)),
             Some((_, Target::Cmd(a))) => self.act(a),
             Some((frame, Target::Edit(i, name, secret))) => {
                 self.edit(e, i, &name, secret, frame)?
@@ -972,6 +982,7 @@ unsafe extern "C" fn redraw(a: Activity, _: *mut ANativeWindow) {
 unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
     state(a).surface = None;
     state(a).layer = None;
+    state(a).pager = None;
     state(a).fold = None;
     state(a).hold_play = false;
     state(a).drag = None;
@@ -987,6 +998,8 @@ unsafe extern "C" fn resume(a: Activity) {
 unsafe extern "C" fn pause(a: Activity) {
     let s = state(a);
     s.orbit.pause(Instant::now());
+    s.hold_play = false;
+    s.fold = None;
     s.pager = None;
     s.drag = None;
     s.fling = None;

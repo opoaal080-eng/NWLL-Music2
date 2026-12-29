@@ -713,6 +713,17 @@ impl Native {
         b.rect(a, r, 0x353544ff)?;
         b.icon(a, "brand", a[2] * 0.33, 0xffffff60)
     }
+    // A regular play button can also open Full. Only the fixed dock
+    // supports paging and expansion gestures.
+    fn fixed_item(&mut self, b: &mut Brush, a: Frame, item: Item) -> Result<()> {
+        if matches!(item, Item::Tap(Action::Go(Page::Full), _)) {
+            self.hits.push((a, Target::Mini));
+            Ok(())
+        } else {
+            self.item(b, a, item)
+        }
+    }
+
     fn draw_overlays(&mut self, b: &mut Brush, layer: &Layer) -> Result<()> {
         self.hits.truncate(layer.hit_count);
         let mut opacity = 1.;
@@ -751,7 +762,7 @@ impl Native {
             if matches!(node, Item::InlineLyric(_)) {
                 b.opacity = opacity;
             }
-            self.item(b, *area, node.clone())?;
+            self.fixed_item(b, *area, node.clone())?;
             b.opacity = 1.;
         }
         Ok(())
@@ -1349,7 +1360,7 @@ impl Native {
                 {
                     overlays.push((*a, item.clone()));
                 } else {
-                    self.item(&mut b, *a, item.clone())?
+                    self.fixed_item(&mut b, *a, item.clone())?
                 }
             }
             if let Some((picture, _)) = recording.as_ref().filter(|_| cacheable || player) {
@@ -1615,7 +1626,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.label(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (83)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (84)")
                 } else {
                     &s
                 },

@@ -70,7 +70,14 @@ impl Preferences {
         let Some(sent) = o.sending.take() else {
             return false;
         };
-        let success = (200..300).contains(&status) && body["ok"] != false;
+        // Both transports decode an empty or malformed response as Null.
+        // Only a no-content response or a JSON acknowledgement can retire
+        // a snapshot. Older servers acknowledge with an empty object.
+        let success = status == 204
+            || ((200..300).contains(&status)
+                && body.is_object()
+                && body.get("ok").is_none_or(|ok| ok == true)
+                && (body["error"].is_null() || body["error"] == false || body["error"] == ""));
         if success || matches!(status, 400 | 404 | 410 | 422) {
             // A final snapshot may have replaced this one during the request.
             if o.queue.front() == Some(&sent) {
@@ -80,7 +87,7 @@ impl Preferences {
             o.failures = 0;
         } else {
             o.failures = (o.failures + 1).min(6);
-            o.retry = now + (5 << (o.failures - 1));
+            o.retry = now.saturating_add(5 << (o.failures - 1));
         }
         success
     }
@@ -93,5 +100,51 @@ impl Preferences {
 impl Outbox {
     pub(super) fn forget(&mut self, id: &str) {
         self.queue.retain(|r| r.track_id != id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn malformed_success_is_not_an_acknowledgement() {
+        for body in [
+            Value::Null,
+            json!("gateway"),
+            json!([]),
+            json!({"error":"busy"}),
+            json!({"ok":false}),
+        ] {
+            let mut user = Preferences::default();
+            user.record_play("track", "session", 1, 5., false);
+            let request = user.next_report(1).unwrap();
+            assert!(!user.report_done(200, &body, 2));
+            assert!(user.reports_pending());
+            assert!(user.next_report(6).is_none());
+            assert_eq!(user.next_report(7), Some(request));
+            assert!(user.report_done(204, &Value::Null, 8));
+            assert!(!user.reports_pending());
+        }
+    }
+
+    #[test]
+    fn a_newer_snapshot_survives_a_failed_send_and_restart() {
+        let mut user = Preferences::default();
+        user.record_play("one", "s", 1, 5., false);
+        user.next_report(1).unwrap();
+        user.record_play("one", "s", 3, 7., true);
+        user.record_play("two", "next", 9, 6., false);
+        assert!(!user.report_done(200, &Value::Null, 10));
+        let mut restored: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&user).unwrap()).unwrap();
+        let recovered = restored.next_report(11).unwrap();
+        assert_eq!(
+            recovered,
+            json!({"track_id":"one","session_id":"s","seconds":7.,"skipped":true})
+        );
+        assert!(restored.report_done(200, &json!({}), 12));
+        assert_eq!(restored.next_report(12).unwrap()["track_id"], "two");
     }
 }
