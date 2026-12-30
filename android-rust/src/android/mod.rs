@@ -145,6 +145,11 @@ impl Native {
             _ => &self.http,
         };
         let mut auth = self.app.session.clone();
+        if let Work::Fetch(r) = &w {
+            if !music::device::send_token(&r.job) {
+                auth.token.clear();
+            }
+        }
         if matches!(
             &w,
             Work::Fetch(Request {

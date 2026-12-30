@@ -168,6 +168,21 @@ impl App {
             }
             return;
         }
+        if music::device::rejected(status, &v) {
+            if job == Register && self.signed() && !self.session.token.is_empty() {
+                // Invalidate only on a definitive registration rejection, never
+                // on a delayed catalog response. Keep the cookie and device ID.
+                self.session.token.clear();
+                self.session.save(&self.root);
+                self.register_device();
+            } else if matches!(job, Me | Register | Auth(_)) {
+                self.notice = "Сервер отклонил ключ устройства. Повтори подключение".into();
+                self.connection_failed(403);
+            } else if self.online && self.verify_session() {
+                self.online = false; // Verify the binding too, even for the same user.
+            }
+            return;
+        }
         if matches!(job, Premium | Access) && status != 401 {
             let family = job == Access;
             let end = if status == 200 && v["premium"] == true {
@@ -304,12 +319,7 @@ impl App {
                     self.notice.clear();
                     self.session.email = v["user"]["email"].as_str().unwrap_or("").into();
                     self.db.session.support.authorized = v["user"]["is_admin"] == true;
-                    let mut body = json!({"name":"Nightwell Android","platform":"android","device_id":self.session.device});
-                    if !self.session.token.is_empty() {
-                        body["device_token"] = json!(self.session.token)
-                    }
-                    self.connection.checking = true;
-                    self.send(Register, body);
+                    self.register_device();
                 } else if self.signed() && v["user"].is_null() {
                     self.reset_account();
                     self.notice = "Сессия истекла. Войди снова".into();
@@ -320,6 +330,9 @@ impl App {
             Register => {
                 let limited = self.db.session.access.limited;
                 if let Some(token) = v["device_token"].as_str() {
+                    if let Some(id) = v["device_id"].as_str().filter(|id| connection::android_id(id)) {
+                        self.session.device = id.into();
+                    }
                     self.session.token = token.into();
                 }
                 self.session.save(&self.root);

@@ -14,17 +14,17 @@ pub(super) struct Connection {
     renewed_stream: bool,
 }
 
+pub(super) fn android_id(id: &str) -> bool {
+    id.strip_prefix("android_")
+        .is_some_and(|suffix| (12..=100).contains(&suffix.len()) && music::device::valid_id(suffix))
+}
+
 impl Session {
     // Builds up to 67 persisted just the UUID. Preserve that installation's
     // suffix and the login cookie, but discard any ID-bound token.
     pub(super) fn ensure_android_id(&mut self, root: &std::path::Path) {
         use std::io::Read;
-        if self.device.strip_prefix("android_").is_some_and(|id| {
-            (12..=100).contains(&id.len())
-                && id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        }) {
+        if android_id(&self.device) {
             return;
         }
         let suffix =
@@ -47,6 +47,14 @@ impl Session {
     }
 }
 impl App {
+    pub(super) fn register_device(&mut self) {
+        let body = music::device::registration(
+            "android", "Nightwell Android", &self.session.device, &self.session.token,
+        );
+        self.connection.checking = true;
+        self.send(Job::Register, body);
+    }
+
     pub(super) fn check_connection(&mut self) {
         if self.preview || self.connection.checking || self.busy || self.challenge.is_some() {
             return;
@@ -168,6 +176,40 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         path
     }
+    #[test]
+    fn rejected_key_is_removed_once_and_does_not_log_out_or_change_device() {
+        for accept in [false, true] {
+            let dir = root();
+            let mut a = App::new(dir.clone(), false);
+            let device = a.session.device.clone();
+            a.session.cookie = "nw_session=valid".into();
+            a.receive(Job::Auth(false), 200, json!({"user":{"id":"user"}}));
+            a.receive(Job::Register, 200, json!({"ok":true,"device_token":"old"}));
+            a.pending.clear();
+            a.receive(Job::Profile, 403, json!({"code":"invalid_device_token"}));
+            assert!(matches!(a.pending.pop(), Some(Effect::Http(r)) if r.job == Job::Me));
+            a.receive(Job::Me, 200, json!({"user":{"id":"user"},"csrf":"fresh"}));
+            assert!(matches!(a.pending.pop(), Some(Effect::Http(r)) if r.job == Job::Register && r.body["device_token"]=="old"));
+            let denial = json!({"error":"Недействительный ключ устройства."});
+            a.receive(Job::Register, 401, denial.clone());
+            assert!(matches!(a.pending.pop(), Some(Effect::Http(r)) if r.job == Job::Register &&
+                r.body["device_id"]==device && r.body.get("device_token").is_none()));
+            assert!(Session::load(&dir).token.is_empty());
+            if accept {
+                a.receive(Job::Register, 200, json!({"ok":true,"device_token":"new"}));
+                assert!(a.online && Session::load(&dir).token=="new");
+            } else {
+                a.receive(Job::Register, 401, denial);
+                assert!(a.pending.is_empty() && !a.connection.checking && !a.online);
+                assert!(a.connection.retry_at.is_none());
+            }
+            let saved = Session::load(&dir);
+            assert!(a.signed() && saved.device==device && saved.cookie=="nw_session=valid");
+            assert_eq!(saved.csrf, "fresh");
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     #[test]
     fn secondary_rejections_verify_once_and_preserve_login_on_resume() {
         let dir = root();

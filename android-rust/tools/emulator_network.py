@@ -51,6 +51,7 @@ class Fixture(BaseHTTPRequestHandler):
     exports = 0
     device = None
     registrations = 0
+    rejected_key = False
     streams = []
     errors = []
 
@@ -87,6 +88,8 @@ class Fixture(BaseHTTPRequestHandler):
         if not self.check(self.headers.get("Cookie") == COOKIE, "session missing"):
             return
         if path == "/api/me":
+            if not self.check("X-NW-Device-Token" not in self.headers, "key leaked to session check"):
+                return
             Fixture.verified += 1
             return self.send(200, IDENTITY)
         if path == "/api/profile/me" and Fixture.registrations == 1:
@@ -245,6 +248,16 @@ class Fixture(BaseHTTPRequestHandler):
                               data["platform"] == self.headers.get("X-NW-Device-Platform") == "android" and
                               Fixture.device in (None, device), "registration identity"):
                 return
+            if Fixture.registrations == 2 and not Fixture.rejected_key:
+                if not self.check(data.get("device_token") == self.headers.get("X-NW-Device-Token")
+                                  == "test-token-2", "missing original key"):
+                    return
+                Fixture.rejected_key = True
+                return self.send(401, {"error": "Недействительный ключ устройства."})
+            if Fixture.registrations == 2 and not self.check(
+                    "device_token" not in data and "X-NW-Device-Token" not in self.headers,
+                    "replayed rejected key"):
+                return
             Fixture.device = device
             Fixture.registrations += 1
             return self.send(200, {"ok": True, "device_token": f"test-token-{Fixture.registrations}"})
@@ -319,7 +332,10 @@ def test_playback():
     wait_for(playing, "Network playback started")
     time.sleep(3)
     assert playing() and Fixture.registrations == 3 and Fixture.streams[:2] == ["expired","file"] and not Fixture.errors, (Fixture.errors, Fixture.streams)
-    print("Network playback after 401 revalidation via primary file verified", flush=True)
+    assert Fixture.rejected_key
+    saved = json.loads(shell("run-as", APP, "cat", "files/native/session.json"))
+    assert saved["cookie"] == COOKIE and saved["device"] == Fixture.device and saved["token"] == "test-token-3"
+    print("Network playback after 401 and rejected device key verified", flush=True)
     shot("network-player")
     wait_for(lambda: len(Fixture.listening) >= 2, "Retried listening snapshot after 502")
     original, retry = Fixture.listening[:2]

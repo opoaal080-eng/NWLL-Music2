@@ -5,6 +5,7 @@ pub mod browse;
 pub mod collections;
 pub mod covers;
 pub mod credits;
+pub mod device;
 pub mod dsp;
 pub mod identity;
 #[cfg(target_os = "ios")]
