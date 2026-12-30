@@ -11,7 +11,7 @@ pub(crate) unsafe fn launch(mut a: App) {
     a.busy = false;
     a.coach = ui::coach::STEPS;
     a.page = Page::Home;
-    a.dir = PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp");
+    a.dir = std::env::temp_dir();
     eprintln!("mini: preparing local screen");
     a.db.queue.ids.push(id.into());
     a.db.tracks.insert(
@@ -34,6 +34,7 @@ pub(crate) extern "C" fn sample(_: &AnyObject, _: Sel, timer: Obj) {
             eprintln!("mini: opening player");
             assert!(!a.controls.carousel.view.is_null());
             a.open_mini();
+            eprintln!("mini: expanding={}", a.fold.expanding());
             let _: Obj = msg_send![class!(NSTimer),scheduledTimerWithTimeInterval:0.016f64,target:a.delegate,selector:sel!(probeMini:),userInfo:null_mut::<AnyObject>(),repeats:true];
             return;
         }
@@ -60,10 +61,6 @@ pub(crate) extern "C" fn sample(_: &AnyObject, _: Sel, timer: Obj) {
             && frame.origin.y == 0.
             && samples.windows(2).any(|p| p[0] > p[1]);
         let result = if complete { "expanded" } else { "incomplete" };
-        fs::write(
-            a.dir.join("mini-frames.txt"),
-            format!("{result} y={samples:?} final={frame:?}\n"),
-        )
-        .unwrap();
+        eprintln!("{result} y={samples:?} final={frame:?}");
     });
 }

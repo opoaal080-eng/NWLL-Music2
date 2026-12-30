@@ -1,6 +1,12 @@
 use super::*;
 use ui::coach;
 
+#[link(name = "Foundation", kind = "framework")]
+extern "C" {
+    // Core Foundation identifies this special mode by the system constant.
+    static NSRunLoopCommonModes: *const NSString;
+}
+
 #[derive(Default)]
 pub(crate) struct Fold {
     pub(super) mini: Option<Frame>,
@@ -58,6 +64,10 @@ pub(crate) extern "C" fn step(_: &AnyObject, _: Sel, link: Obj) {
 }
 
 impl Fold {
+    pub(crate) fn finish_opening(&mut self) {
+        self.opening = None;
+    }
+
     pub(super) fn dragging(&self) -> bool {
         self.dim.is_some()
     }
@@ -122,7 +132,7 @@ impl Fold {
         apply(v, &shade, bounds, mini, 1.);
         let link: Owned = msg_send![class!(CADisplayLink),displayLinkWithTarget:delegate,selector:sel!(expandPlayer:)];
         let main: Obj = msg_send![class!(NSRunLoop), mainRunLoop];
-        let _: () = msg_send![&*link,addToRunLoop:main,forMode:&*ns("kCFRunLoopCommonModes")];
+        let _: () = msg_send![&*link,addToRunLoop:main,forMode:NSRunLoopCommonModes];
         self.opening = Some(Opening {
             link,
             player,

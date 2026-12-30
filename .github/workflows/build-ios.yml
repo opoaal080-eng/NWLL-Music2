@@ -90,11 +90,12 @@ jobs:
           # Check displayed frames on a fresh process with local test data.
           xcrun simctl terminate "$device" fun.nightwell.music
           pid=$(SIMCTL_CHILD_NIGHTWELL_CHECK_MINI=1 xcrun simctl launch --stderr="$data/tmp/nightwell-probe.log" "$device" fun.nightwell.music | awk '{print $NF}')
+          log="$data/tmp/nightwell-probe.log"
           for _ in {1..60}; do
             kill -0 "$pid"
-            if test -s "$data/tmp/mini-frames.txt"; then break; fi
+            if grep -Eq '^(expanded|incomplete) y=' "$log"; then break; fi
             sleep 1
           done
-          cat "$data/tmp/mini-frames.txt"
-          grep -q '^expanded ' "$data/tmp/mini-frames.txt"
+          grep ' y=' "$log"
+          grep -q '^expanded y=' "$log"
           trap - EXIT

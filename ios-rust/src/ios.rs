@@ -327,7 +327,11 @@ extern "C" fn window(_: &AnyObject, _: Sel) -> Obj {
     })
 }
 extern "C" fn resign_active(_: &AnyObject, _: Sel, _: Obj) {
-    with_app(|a| a.art.lighting.clock.pause(Instant::now()))
+    with_app(|a| {
+        // Display links can stop when the scene leaves the foreground.
+        a.fold.finish_opening();
+        a.art.lighting.clock.pause(Instant::now());
+    })
 }
 extern "C" fn become_active(_: &AnyObject, _: Sel, _: Obj) {
     with_app(|a| {
