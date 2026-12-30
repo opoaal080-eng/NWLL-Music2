@@ -47,8 +47,10 @@ pub struct Cues {
 }
 /// Active line entrance shared by the home, inline and full lyric views.
 pub const GLOW_SECONDS: f64 = 0.36;
-pub const SUNG_COLOR: u32 = 0xdcd6ffda;
-pub const GLOW_COLOR: u32 = 0xcac0ffff;
+// Opaque neutral greys keep the same contrast over warm and cool artwork.
+pub const UPCOMING_COLOR: u32 = 0x707070ff;
+pub const SUNG_COLOR: u32 = 0x999999ff;
+pub const GLOW_COLOR: u32 = 0xffffffff;
 
 /// Quantized to the lyric timer. Ranges stay on whole UTF-16 word
 /// boundaries, including after a seek or when timings were estimated.
@@ -74,7 +76,7 @@ impl WordGlow {
         [
             (0, self.previous, SUNG_COLOR),
             (self.previous, self.start, fade(0xffffffff, SUNG_COLOR)),
-            (self.start, self.end, fade(0xcac0ff9c, 0xffffffff)),
+            (self.start, self.end, fade(UPCOMING_COLOR, 0xffffffff)),
         ]
     }
 }
@@ -88,9 +90,10 @@ impl Cues {
         let (at, end) = self.stops[n - 1];
         // Shorten the crossfade for rapid passages so the syllable reaches
         // full brightness before the next one starts.
-        let duration = self.stops.get(n).map_or(0.26, |next| {
-            ((next.0 - at) * 0.72).clamp(0.025, 0.26)
-        });
+        let duration = self
+            .stops
+            .get(n)
+            .map_or(0.26, |next| ((next.0 - at) * 0.72).clamp(0.025, 0.26));
         WordGlow {
             previous: if n > 2 { self.stops[n - 3].1 } else { 0 },
             start: if n > 1 { self.stops[n - 2].1 } else { 0 },
@@ -233,10 +236,32 @@ fn glow_follows_utf16_cues_after_seeking() {
 fn glow_handles_fast_and_estimated_words() {
     let lyrics: Lyrics = serde_json::from_str(
         r#"{"lines":[{"time":0,"text":"раз два три"},{"time":0.6,"text":"ещё"}]}"#,
-    ).unwrap();
+    )
+    .unwrap();
     let cues = lyrics.cues(0, 3.);
     assert!(!cues.exact);
     assert_eq!(cues.glow(0.18).spans()[2].2, 0xffffffff);
     assert_eq!(cues.glow(0.59).end, 11);
     assert_eq!(cues.glow(0.01).start, 0);
+}
+
+#[test]
+fn lyric_crossfade_is_neutral_over_any_artwork() {
+    assert_eq!(GLOW_COLOR, 0xffffffff);
+    let cues = Cues {
+        exact: true,
+        stops: vec![(0., 1), (1., 2), (2., 3)],
+    };
+    let mut last = (GLOW_COLOR, UPCOMING_COLOR);
+    for step in 0..=8 {
+        let spans = cues.glow(2. + step as f64 * 0.26 / 8.).spans();
+        for (_, _, color) in spans {
+            let [r, g, b, a] = color.to_be_bytes();
+            assert_eq!([r, g, b, a], [r, r, r, 255]);
+        }
+        assert!(spans[0].2 > UPCOMING_COLOR && spans[0].2 < GLOW_COLOR);
+        assert!(spans[1].2 <= last.0 && spans[2].2 >= last.1);
+        last = (spans[1].2, spans[2].2);
+    }
+    assert_eq!(last, (SUNG_COLOR, GLOW_COLOR));
 }

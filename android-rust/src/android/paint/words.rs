@@ -41,7 +41,9 @@ impl Words {
         )?;
         let paint = e.new_object("android/text/TextPaint", "(I)V", &[I(1)])?;
         e.call_method(&paint, "setFakeBoldText", "(Z)V", &[Z(1)])?;
-        let base = if shape.kinetic {
+        let base = if shape.glow {
+            music::lyrics::UPCOMING_COLOR
+        } else if shape.kinetic {
             0xffffff8c
         } else {
             0xffffffeb
