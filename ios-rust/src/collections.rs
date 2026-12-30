@@ -158,7 +158,7 @@ impl Default for Preferences {
             hide_home: false,
             hide_inline: false,
             static_text: false,
-            lyric_glow: false,
+            lyric_glow: true,
             buffer: 0,
             auto_download: false,
         }

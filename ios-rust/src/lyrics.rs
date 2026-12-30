@@ -48,8 +48,8 @@ pub struct Cues {
 /// Active line entrance shared by the home, inline and full lyric views.
 pub const GLOW_SECONDS: f64 = 0.36;
 // Opaque neutral greys keep the same contrast over warm and cool artwork.
-pub const UPCOMING_COLOR: u32 = 0x707070ff;
-pub const SUNG_COLOR: u32 = 0x999999ff;
+pub const UPCOMING_COLOR: u32 = 0x505050ff;
+pub const SUNG_COLOR: u32 = 0xa6a6a6ff;
 pub const GLOW_COLOR: u32 = 0xffffffff;
 
 /// Quantized to the lyric timer. Ranges stay on whole UTF-16 word
@@ -248,6 +248,13 @@ fn glow_handles_fast_and_estimated_words() {
 #[test]
 fn lyric_crossfade_is_neutral_over_any_artwork() {
     assert_eq!(GLOW_COLOR, 0xffffffff);
+    // Compare settled neutral sRGB tones, excluding the moving crossfade.
+    let luminance = |color: u32| {
+        let gray = f64::from(color.to_be_bytes()[0]) / 255.;
+        ((gray + 0.055) / 1.055).powf(2.4)
+    };
+    assert!((luminance(SUNG_COLOR) + 0.05) / (luminance(UPCOMING_COLOR) + 0.05) >= 3.);
+    assert!(luminance(SUNG_COLOR) + 0.05 <= 1.05 / 2.);
     let cues = Cues {
         exact: true,
         stops: vec![(0., 1), (1., 2), (2., 3)],
