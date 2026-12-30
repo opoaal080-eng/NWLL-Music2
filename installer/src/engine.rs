@@ -49,6 +49,8 @@ fn diagnose_auth(stage:&str, choice:AnisetteChoice, detail:&str, two_factor:bool
         [401,403,429,500,502,503,504].into_iter().find(|c|d.contains(&format!(" {c} ")))
     }else{None};
     let (id,help)=match code {
+        Some(-20970)=>("AUTH-20970","Apple отклонила запрос входа. Этот код сам по себе не означает неверный пароль. Проверьте вход на account.apple.com и версию Nightwell Installer. Если вход на сайте работает, отправьте эту диагностику в поддержку."),
+        Some(-29004)=>("AUTH-29004","Apple отклонила параметры среды авторизации. Проверьте версию установщика. Если ошибка повторяется, отправьте эту диагностику в поддержку. Не повторяйте вход многократно."),
         Some(-22410)=>("AUTH-22410","Apple отклонила запрос входа. Отметьте «Сбросить кэш Anisette» и попробуйте один раз. Если ошибка повторится, выберите другой Anisette-сервер."),
         Some(-20101)|Some(-20100)|Some(-20209)=>("AUTH-CREDENTIALS","Apple отклонила данные входа. Проверьте вход на account.apple.com. Не повторяйте попытки многократно."),
         Some(_)=>("AUTH-APPLE","Apple вернула ошибку авторизации. Проверьте состояние аккаунта и двухфакторную авторизацию."),
@@ -240,7 +242,7 @@ async fn install(path:std::path::PathBuf,email:String,password:Zeroizing<String>
         send(&progress_tx,label,0.59 + p.clamp(0.0,0.5)*0.46);
         std::future::ready(())
     };
-    let (signed_path, _) = signer.sign_app(path, Some(team), false, Some(update), None, Some(&device_info.udid)).await
+    let (signed_path, _) = signer.sign_app(path, Some(team), Some(update), None, Some(&device_info.udid)).await
         .map_err(|e| {
             let stage = match sign_step.load(Ordering::Relaxed) {
                 0..=9 => "Получение сертификата",
@@ -265,6 +267,19 @@ async fn install(path:std::path::PathBuf,email:String,password:Zeroizing<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn auth_client_errors_are_not_password_errors() {
+        for choice in AnisetteChoice::all() {
+            for code in [-20970,-29004] {
+                let err = SideloadError::AuthWithMessage(code, "REDACT_ME".to_owned());
+                let result = diagnose_auth("Вход в Apple Account",choice,&err.to_string(),false);
+                assert!(result.contains(&format!("Диагностика: AUTH{code}\n")));
+                assert!(result.contains(&format!("Код Apple: {code}")));
+                assert!(result.contains("2FA: ещё не запрашивалась"));
+                assert!(!result.contains("REDACT_ME"));
+                assert!(!result.contains("AUTH-CREDENTIALS"));
+            }
+        }
+    }
     #[test] fn credential_details_not_exposed() {
         let detail="Auth error -22410: private-account@example.test TOKEN_SECRET_123";
         let result=diagnose_auth("Вход",AnisetteChoice::Iloader,detail,false);
