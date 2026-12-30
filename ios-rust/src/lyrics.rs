@@ -45,7 +45,61 @@ pub struct Cues {
     pub exact: bool,
     stops: Vec<(f64, usize)>,
 }
+/// Active line entrance shared by the home, inline and full lyric views.
+pub const GLOW_SECONDS: f64 = 0.36;
+pub const SUNG_COLOR: u32 = 0xdcd6ffda;
+pub const GLOW_COLOR: u32 = 0xcac0ffff;
+
+/// Quantized to the lyric timer. Ranges stay on whole UTF-16 word
+/// boundaries, including after a seek or when timings were estimated.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct WordGlow {
+    previous: usize,
+    pub start: usize,
+    pub end: usize,
+    step: u8,
+}
+
+impl WordGlow {
+    pub fn spans(self) -> [(usize, usize, u32); 3] {
+        let t = self.step as f64 / 8.;
+        let t = t * t * (3. - 2. * t);
+        let fade = |a: u32, b: u32| {
+            let from = a.to_be_bytes();
+            let to = b.to_be_bytes();
+            u32::from_be_bytes(std::array::from_fn(|i| {
+                (from[i] as f64 * (1. - t) + to[i] as f64 * t).round() as u8
+            }))
+        };
+        [
+            (0, self.previous, SUNG_COLOR),
+            (self.previous, self.start, fade(0xffffffff, SUNG_COLOR)),
+            (self.start, self.end, fade(0xcac0ff9c, 0xffffffff)),
+        ]
+    }
+}
+
 impl Cues {
+    pub fn glow(&self, pos: f64) -> WordGlow {
+        let n = self.stops.partition_point(|(start, _)| *start <= pos);
+        if n == 0 {
+            return WordGlow::default();
+        }
+        let (at, end) = self.stops[n - 1];
+        // Shorten the crossfade for rapid passages so the syllable reaches
+        // full brightness before the next one starts.
+        let duration = self
+            .stops
+            .get(n)
+            .map_or(0.26, |next| ((next.0 - at) * 0.72).clamp(0.025, 0.26));
+        WordGlow {
+            previous: if n > 2 { self.stops[n - 3].1 } else { 0 },
+            start: if n > 1 { self.stops[n - 2].1 } else { 0 },
+            end,
+            step: (((pos - at) / duration).clamp(0., 1.) * 8.).round() as u8,
+        }
+    }
+
     pub fn highlighted(&self, pos: f64) -> usize {
         let i = self.stops.partition_point(|(start, _)| *start <= pos);
         if i == 0 {
@@ -153,4 +207,38 @@ fn weight(word: &str) -> f64 {
         } else {
             0.
         }
+}
+
+#[test]
+fn glow_follows_utf16_cues_after_seeking() {
+    let lyrics: Lyrics = serde_json::from_str(
+        r#"{"lines":[{"time":2,"text":"Снег 🌙 ночь","words":[{"text":"Снег","start":2},{"text":"🌙","start":3},{"text":"ночь","start":4}]}]}"#,
+    ).unwrap();
+    let cues = lyrics.cues(0, 7.);
+    assert!(cues.exact);
+    for (time, range) in [(1., 0..0), (5., 7..12), (3., 4..7), (2., 0..4)] {
+        let cue = cues.glow(time);
+        assert_eq!(cue.start..cue.end, range);
+        assert_eq!(cue.end, cues.highlighted(time));
+    }
+    let a = cues.glow(3.).spans();
+    let b = cues.glow(3.13).spans();
+    let c = cues.glow(3.26).spans();
+    assert!(a[1].2 > b[1].2 && b[1].2 > c[1].2);
+    assert!(a[2].2 < b[2].2 && b[2].2 < c[2].2);
+    assert_eq!(c[2].2, 0xffffffff);
+    assert_eq!(c[1].2, SUNG_COLOR);
+}
+
+#[test]
+fn glow_handles_fast_and_estimated_words() {
+    let lyrics: Lyrics = serde_json::from_str(
+        r#"{"lines":[{"time":0,"text":"раз два три"},{"time":0.6,"text":"ещё"}]}"#,
+    )
+    .unwrap();
+    let cues = lyrics.cues(0, 3.);
+    assert!(!cues.exact);
+    assert_eq!(cues.glow(0.18).spans()[2].2, 0xffffffff);
+    assert_eq!(cues.glow(0.59).end, 11);
+    assert_eq!(cues.glow(0.01).start, 0);
 }

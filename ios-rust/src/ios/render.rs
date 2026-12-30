@@ -1218,7 +1218,7 @@ impl App {
                         words::lyric_label(
                             parent,
                             f,
-                            !self.db.settings.static_text,
+                            self.db.settings.lyric_glow || !self.db.settings.static_text,
                             ui::LyricStyle::HOME,
                         )
                     } else {

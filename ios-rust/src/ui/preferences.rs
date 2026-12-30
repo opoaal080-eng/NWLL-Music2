@@ -173,11 +173,13 @@ impl Draw<'_> {
                 for (title,state,key,description) in [
                     ("Карточки треков",s.cards,Setting::Cards,"Квадратные обложки в два столбца в избранном, плейлистах, у исполнителей и в офлайне."),
                     ("Объёмная очередь",s.depth,Setting::Depth,"Стопка обложек следующих песен. Свайпом меняй их порядок, удержанием ставь песню следующей."),
+                    ("Сияние строк",s.lyric_glow,Setting::LyricGlow,"Мягкий подъём строки и подсветка каждого слова на главной, под обложкой и в тексте песни."),
                     ("Кинетический текст песен",!s.static_text,Setting::Kinetic,"Плавная подсветка слов и строк. Если точных таймкодов слов нет, движение рассчитывается по времени строки."),
                     ("Текст на главном экране",!s.hide_home,Setting::HomeLyrics,"Показывать строки песен на главной. По умолчанию включено."),
                     ("Текст под обложкой в плеере",!s.hide_inline,Setting::InlineLyrics,"Синхронизированная строка под обложкой с плавным уменьшением обложки. По умолчанию включено.")
                 ]{
-                    if matches!(key,Setting::Kinetic){self.group("quote.bubble","Тексты песен")}
+                    if matches!(key,Setting::LyricGlow){self.group("quote.bubble","Тексты песен")}
+                    if matches!(key,Setting::Kinetic) && s.lyric_glow { continue; }
                     self.setting(title,state,key);
                     self.note(description,12.,2);
                 }
