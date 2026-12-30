@@ -183,6 +183,12 @@ pub fn sheet_duration(from: f64, to: f64) -> f64 {
     0.16 + 0.16 * (to - from).abs().min(1.)
 }
 
+/// Run through the drag geometry in reverse, easing into the full screen.
+pub fn expansion_progress(elapsed: f64) -> f64 {
+    let t = (elapsed / sheet_duration(1., 0.)).clamp(0., 1.);
+    (1. - t).powi(3)
+}
+
 // The sheet's top follows the finger. Its lower edge stays near the
 // navigation bar while the full player gives way to the live mini player.
 pub fn sheet(w: f64, h: f64, mini: Frame, p: f64) -> (Frame, f64, f64, f64) {
@@ -206,6 +212,26 @@ pub fn dismiss(progress: f64, velocity: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expansion_has_visible_intermediate_frames_at_60_and_120_hz() {
+        for hz in [60., 120.] {
+            let mini = dock_frame(393., 852., 34.);
+            let mut last_top = mini[1];
+            let mut visible = 0;
+            for step in 1..=48 {
+                let p = expansion_progress(step as f64 / hz);
+                let (frame, _, _, opacity) = sheet(393., 852., mini, p);
+                assert!(frame[1] <= last_top);
+                if frame[1] > 1. && opacity > 0.5 {
+                    visible += 1;
+                }
+                last_top = frame[1];
+            }
+            assert!(visible > 10);
+            assert_eq!(last_top, 0.);
+        }
+    }
+
     #[test]
     fn expanding_retraces_the_dock_in_both_orientations() {
         assert_eq!(sheet_duration(1., 0.), 0.32);

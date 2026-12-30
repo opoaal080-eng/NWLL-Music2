@@ -6,8 +6,55 @@ pub(crate) struct Fold {
     pub(super) mini: Option<Frame>,
     pub(super) behind: Option<Owned>,
     dim: Option<Owned>,
-    opening: std::rc::Rc<std::cell::Cell<bool>>,
+    opening: Option<Opening>,
+    pub(super) from_mini: bool,
     progress: f64,
+}
+
+// Hold the actual previous screen in place until the first full player
+// frame. The snapshot is only needed for a later interactive dismissal.
+struct Opening {
+    link: Owned,
+    player: Owned,
+    background: Owned,
+    shade: Owned,
+    bounds: NSRect,
+    mini: Frame,
+    started: Option<f64>,
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        unsafe {
+            let _: () = msg_send![&*self.link, invalidate];
+            let v = Retained::as_ptr(&self.player) as Obj;
+            apply(v, &self.shade, self.bounds, self.mini, 0.);
+            let _: () = msg_send![v,setClipsToBounds:false];
+            let _: () = msg_send![v,setUserInteractionEnabled:true];
+            let _: () = msg_send![&*self.shade, removeFromSuperview];
+            let _: () = msg_send![&*self.background, removeFromSuperview];
+        }
+    }
+}
+
+pub(crate) extern "C" fn step(_: &AnyObject, _: Sel, link: Obj) {
+    with_app(|app| unsafe {
+        let Some(opening) = app.fold.opening.as_mut() else {
+            return;
+        };
+        if !std::ptr::eq(Retained::as_ptr(&opening.link), link) {
+            return;
+        }
+        let now: f64 = msg_send![link, timestamp];
+        let first = *opening.started.get_or_insert(now);
+        let progress = coach::expansion_progress(now - first);
+        if progress <= 0. {
+            app.fold.opening = None;
+            return;
+        }
+        let v = Retained::as_ptr(&opening.player) as Obj;
+        apply(v, &opening.shade, opening.bounds, opening.mini, progress);
+    });
 }
 
 impl Fold {
@@ -16,7 +63,11 @@ impl Fold {
     }
 
     pub(super) fn moving(&self) -> bool {
-        self.dragging() || self.opening.get()
+        self.dragging() || self.expanding()
+    }
+
+    pub(super) fn expanding(&self) -> bool {
+        self.opening.is_some()
     }
 
     pub(super) unsafe fn cancel(&mut self, width: f64, height: f64, bottom: f64) {
@@ -24,7 +75,7 @@ impl Fold {
             let _: () = msg_send![behind, removeFromSuperview];
         }
         self.dim = None;
-        self.opening.set(false);
+        self.opening = None;
         self.progress = 0.;
         if self.mini.is_some() {
             self.mini = Some(coach::dock_frame(width, height, bottom));
@@ -56,34 +107,35 @@ impl Fold {
         }
     }
 
-    pub(super) unsafe fn expand(&mut self, root: &AnyObject, player: Owned, mini: Frame) {
-        let Some(behind) = self.behind.clone() else {
-            return;
-        };
+    pub(super) unsafe fn expand(
+        &mut self,
+        delegate: Obj,
+        player: Owned,
+        background: Owned,
+        mini: Frame,
+    ) {
         let v = Retained::as_ptr(&player) as Obj;
-        let bounds: NSRect = msg_send![root, bounds];
-        let _: () = msg_send![&*behind,setFrame:bounds];
-        let _: () = msg_send![root,insertSubview:&*behind,belowSubview:v];
-        let dim = shade(v);
-        apply(v, &dim, bounds, mini, 1.);
-        // Defer background redraws until UIKit finishes this particular opening.
-        let opening = std::rc::Rc::new(std::cell::Cell::new(true));
-        self.opening = opening.clone();
-        let shade = dim.clone();
-        motion::animate(
-            coach::sheet_duration(1., 0.),
-            move || apply(v, &shade, bounds, mini, 0.),
-            move || {
-                let _: () = msg_send![&*player,setClipsToBounds:false];
-                let _: () = msg_send![&*dim, removeFromSuperview];
-                if opening.replace(false) {
-                    let _: () = msg_send![&*behind, removeFromSuperview];
-                }
-            },
-        );
+        let bounds: NSRect = msg_send![v, bounds];
+        let shade = shade(v);
+        let _: () = msg_send![v,setUserInteractionEnabled:false];
+        let _: () = msg_send![&*background,setUserInteractionEnabled:false];
+        apply(v, &shade, bounds, mini, 1.);
+        let link: Owned = msg_send![class!(CADisplayLink),displayLinkWithTarget:delegate,selector:sel!(expandPlayer:)];
+        let main: Obj = msg_send![class!(NSRunLoop), mainRunLoop];
+        let _: () = msg_send![&*link,addToRunLoop:main,forMode:&*ns("kCFRunLoopCommonModes")];
+        self.opening = Some(Opening {
+            link,
+            player,
+            background,
+            shade,
+            bounds,
+            mini,
+            started: None,
+        });
     }
 
     pub(super) unsafe fn finish(&mut self, root: &AnyObject, old: Owned, mini: Frame) {
+        self.opening = None;
         let v = Retained::as_ptr(&old) as Obj;
         let _: () = msg_send![v,setUserInteractionEnabled:false];
         let _: () = msg_send![root,addSubview:v];

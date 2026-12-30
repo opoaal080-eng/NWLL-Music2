@@ -13,8 +13,10 @@ mod rows;
 mod surface;
 pub(super) use rows::scrolled;
 mod fold;
+#[cfg(target_abi = "sim")]
+pub(super) mod probe;
 mod motion;
-pub(super) use fold::{pan as fold_player, should_begin, Fold};
+pub(super) use fold::{pan as fold_player, should_begin, step as expand_player, Fold};
 mod stories;
 mod words;
 use crate::ui::Theme;
@@ -341,7 +343,7 @@ pub(super) extern "C" fn swipe(_: &AnyObject, _: Sel, g: Obj) {
                     };
                     action
                 }
-                4 if a.controls.carousel.view == msg_send![g, view] => Action::Go(Page::Full),
+                4 if a.controls.carousel.view == msg_send![g, view] => return a.open_mini(),
                 8 => Action::Back,
                 _ => return,
             };
@@ -1610,6 +1612,12 @@ impl App {
         }
         changed
     }
+    unsafe fn open_mini(&mut self) {
+        self.act(Action::Go(Page::Full));
+        self.fold.from_mini = self.page == Page::Full;
+        self.draw();
+    }
+
     pub(super) unsafe fn draw(&mut self) {
         self.capture_help();
         let bounds: NSRect = msg_send![&*self.root, bounds];
@@ -1632,6 +1640,11 @@ impl App {
             28.
         };
         let resized = self.last_size != (w as i32, h as i32);
+        // An asynchronous update must not swap the view mid-transition.
+        if self.fold.expanding() && !resized && self.page == Page::Full {
+            self.pending_draw = true;
+            return;
+        }
         self.last_size = (w as i32, h as i32);
         let previous = self.visible.as_ref().map(|(p, _, _)| p.clone());
         let changed = self
@@ -1674,25 +1687,28 @@ impl App {
             } else {
                 None
             };
+        let from_mini = std::mem::take(&mut self.fold.from_mini);
         let mut opening = None;
-        if changed
-            && self.page == Page::Full
-            && self.fold.mini.is_some()
-            && self.fold.behind.is_none()
+        if self.page == Page::Full
+            && (from_mini
+                || changed
+                    && self.fold.behind.is_none()
+                    && self.fold.mini.is_some()
+                    && previous
+                        .as_ref()
+                        .is_some_and(|p| !p.is_player() && !p.modal()))
         {
-            if let Some(view) = self.scroll.as_deref() {
-                let snap: Obj = msg_send![view,snapshotViewAfterScreenUpdates:false];
-                self.fold.behind = Retained::retain(snap);
-                if !snap.is_null() {
-                    let _: () = msg_send![snap,setUserInteractionEnabled:false];
-                    if !resized
-                        && !UIAccessibilityIsReduceMotionEnabled().as_bool()
-                        && previous
-                            .as_ref()
-                            .is_some_and(|p| !p.is_player() && !p.modal())
-                    {
-                        opening = self.fold.mini;
-                    }
+            if let Some(view) = self.scroll.as_ref() {
+                let mini = *self
+                    .fold
+                    .mini
+                    .get_or_insert_with(|| ui::coach::dock_frame(w, h, bottom));
+                let snap: Obj = msg_send![&**view,snapshotViewAfterScreenUpdates:false];
+                let behind = Retained::retain(snap).unwrap_or_else(|| view.clone());
+                let _: () = msg_send![&*behind,setUserInteractionEnabled:false];
+                self.fold.behind = Some(behind);
+                if !resized && !UIAccessibilityIsReduceMotionEnabled().as_bool() {
+                    opening = Some(mini);
                 }
             }
         }
@@ -1842,8 +1858,7 @@ impl App {
             if closing {
                 self.fold.finish(&self.root, old, dock.unwrap());
             } else if let Some(mini) = opening {
-                let _: () = msg_send![&*old, removeFromSuperview];
-                self.fold.expand(&self.root, container, mini);
+                self.fold.expand(self.delegate, container, old, mini);
             } else if let Some(source) = heart.filter(|_| animated && transition == RevealLikes) {
                 motion::reveal_likes(container, old, source, self.db.theme);
             } else if let Some(icon) = source_icon

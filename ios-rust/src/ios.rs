@@ -227,6 +227,15 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
         sel!(seekSlider:),
         render::slider as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
+    #[cfg(target_abi = "sim")]
+    builder.add_method(
+        sel!(probeMini:),
+        render::probe::sample as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
+    builder.add_method(
+        sel!(expandPlayer:),
+        render::expand_player as extern "C" fn(&'static AnyObject, Sel, Obj),
+    );
     builder.add_method(
         sel!(foldPlayer:),
         render::fold_player as extern "C" fn(&'static AnyObject, Sel, Obj),
@@ -626,6 +635,11 @@ extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
             dirty: false,
             pending_draw: false,
         };
+        #[cfg(target_abi = "sim")]
+        if std::env::var_os("NIGHTWELL_CHECK_MINI").is_some() {
+            render::probe::launch(a);
+            return Bool::YES;
+        }
         let last = network::secret("last");
         if !last.is_empty() {
             a.open(&last)

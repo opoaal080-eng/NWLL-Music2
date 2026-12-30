@@ -211,8 +211,7 @@ pub(crate) extern "C" fn page_tap(_: &AnyObject, _: Sel, g: Obj) {
         if a.controls.carousel.mini.is_empty() || v != a.controls.carousel.view {
             return;
         }
-        a.act(Action::Go(Page::Full));
-        a.draw()
+        a.open_mini()
     })
 }
 pub(crate) extern "C" fn released(sender: &AnyObject, selector: Sel, v: Obj, decelerating: Bool) {

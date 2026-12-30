@@ -325,7 +325,9 @@ impl App {
             let font: Obj = msg_send![v, font];
             let _: () = msg_send![&*attr,addAttribute:NSFontAttributeName,value:font,range:all];
         }
-        let dim = if style.is_some() {
+        let dim = if glow {
+            crate::lyrics::UPCOMING_COLOR
+        } else if style.is_some() {
             0xffffff8c
         } else {
             0xffffff88
