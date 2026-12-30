@@ -50,6 +50,7 @@ struct Native {
     frost: paint::Frost,
     layer: Option<paint::Layer>,
     fold: Option<paint::Fold>,
+    expand_mini: bool,
     guide: Option<(Frame, Frame)>,
     hold_play: bool,
     panel: Option<paint::Panel>,
@@ -162,6 +163,10 @@ impl Native {
             epoch: self.app.epoch,
             work: w,
         });
+    }
+    fn open_mini(&mut self) {
+        self.act(Action::Go(Page::Full));
+        self.expand_mini = self.app.page == Page::Full;
     }
     fn act(&mut self, a: Action) {
         if matches!(a, Action::Back) && self.start_fold() {
@@ -385,7 +390,7 @@ impl Native {
         // the shelf or list underneath it while deciding whether to open.
         if dy.abs() > 9. && matches!(&hit, Some((_, Target::Mini))) {
             if kind == 1 && dy < -42. && -dy > dx.abs() {
-                self.act(Action::Go(Page::Full));
+                self.open_mini();
             }
             return Ok(());
         }
@@ -472,7 +477,7 @@ impl Native {
             return Ok(());
         }
         match hit {
-            Some((_, Target::Mini)) => self.act(Action::Go(Page::Full)),
+            Some((_, Target::Mini)) => self.open_mini(),
             Some((_, Target::Cmd(a))) => self.act(a),
             Some((frame, Target::Edit(i, name, secret))) => {
                 self.edit(e, i, &name, secret, frame)?
@@ -991,6 +996,7 @@ unsafe extern "C" fn lost(a: Activity, _: *mut ANativeWindow) {
     state(a).layer = None;
     state(a).pager = None;
     state(a).fold = None;
+    state(a).expand_mini = false;
     state(a).hold_play = false;
     state(a).drag = None;
 }
@@ -1006,6 +1012,7 @@ unsafe extern "C" fn pause(a: Activity) {
     s.orbit.pause(Instant::now());
     s.hold_play = false;
     s.fold = None;
+    s.expand_mini = false;
     s.pager = None;
     s.drag = None;
     s.fling = None;
@@ -1086,6 +1093,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         frost: Default::default(),
         layer: None,
         fold: None,
+        expand_mini: false,
         guide: None,
         hold_play: false,
         panel: None,

@@ -769,20 +769,6 @@ impl Native {
     }
 
     pub(super) fn draw(&mut self, e: &mut JNIEnv, clock_only: bool) -> Result<()> {
-        if self.fold.is_none() || self.app.page != Page::Full {
-            return self.draw_scene(e, clock_only);
-        }
-        // Render the actual destination at its saved scroll position. Leave
-        // navigation and playback untouched until the release is committed.
-        let (page, scroll) = self.app.history.last().cloned().unwrap_or((Page::Home, 0.));
-        let current = std::mem::replace(&mut self.app.page, page);
-        let offset = std::mem::replace(&mut self.app.scroll, scroll);
-        let result = self.draw_scene(e, true);
-        self.app.page = current;
-        self.app.scroll = offset;
-        result
-    }
-    fn draw_scene(&mut self, e: &mut JNIEnv, clock_only: bool) -> Result<()> {
         let surface = self.surface.as_ref().unwrap().clone();
         let canvas = if self.hardware {
             match e.call_method(
@@ -815,7 +801,59 @@ impl Native {
         if canvas.is_null() {
             return Ok(());
         }
-        let result = (|| -> Result<()> {
+        let result = self.draw_layers(e, &canvas, clock_only);
+        if result.is_err() {
+            let _ = e.exception_describe();
+            clear(e)
+        }
+        e.call_method(
+            &surface,
+            "unlockCanvasAndPost",
+            "(Landroid/graphics/Canvas;)V",
+            &[O(&canvas)],
+        )?;
+        result
+    }
+    fn draw_layers<'j>(
+        &mut self,
+        e: &mut JNIEnv<'j>,
+        canvas: &JObject<'j>,
+        clock_only: bool,
+    ) -> Result<()> {
+        if std::mem::take(&mut self.expand_mini) && self.app.page == Page::Full {
+            // Record the incoming player and draw its first folded frame under
+            // one surface lock. Never post a fullscreen frame before opening.
+            e.call_method(canvas, "save", "()I", &[])?;
+            let previous = self.layer.take();
+            self.draw_scene(e, canvas, false)?;
+            e.call_method(canvas, "restore", "()V", &[])?;
+            if !self.expand() {
+                return Ok(());
+            }
+            // Reuse the outgoing scene if its cached picture is still valid.
+            self.layer = previous;
+        }
+        if self.fold.is_none() || self.app.page != Page::Full {
+            return self.draw_scene(e, canvas, clock_only);
+        }
+        // Render the actual destination at its saved scroll position. Leave
+        // navigation and playback untouched until the release is committed.
+        let (page, scroll) = self.app.history.last().cloned().unwrap_or((Page::Home, 0.));
+        let current = std::mem::replace(&mut self.app.page, page);
+        let offset = std::mem::replace(&mut self.app.scroll, scroll);
+        let result = self.draw_scene(e, canvas, true);
+        self.app.page = current;
+        self.app.scroll = offset;
+        result
+    }
+    fn draw_scene<'j>(
+        &mut self,
+        e: &mut JNIEnv<'j>,
+        canvas: &JObject<'j>,
+        clock_only: bool,
+    ) -> Result<()> {
+        e.with_local_frame(256, |e| {
+            let canvas = e.new_local_ref(canvas)?;
             let width = e.call_method(&canvas, "getWidth", "()I", &[])?.i()? as f64;
             let height = e.call_method(&canvas, "getHeight", "()I", &[])?.i()? as f64;
             let res = e
@@ -1436,18 +1474,7 @@ impl Native {
             self.icons = b.icons;
             self.labels = b.labels;
             Ok(())
-        })();
-        if result.is_err() {
-            let _ = e.exception_describe();
-            clear(e)
-        }
-        e.call_method(
-            &surface,
-            "unlockCanvasAndPost",
-            "(Landroid/graphics/Canvas;)V",
-            &[O(&canvas)],
-        )?;
-        result
+        })
     }
     fn shelf(&mut self, b: &mut Brush, a: Frame, row: &ui::HomeShelf) -> Result<()> {
         let [x, y, w, _] = a;
@@ -1626,7 +1653,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.label(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (85)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (86)")
                 } else {
                     &s
                 },

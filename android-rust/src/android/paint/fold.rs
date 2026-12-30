@@ -50,6 +50,15 @@ impl Native {
         self.interaction();
         true
     }
+    pub(super) fn expand(&mut self) -> bool {
+        if !self.start_fold() {
+            return false;
+        }
+        let fold = self.fold.as_mut().unwrap();
+        fold.progress = 1.;
+        fold.release(false);
+        true
+    }
     pub(in crate::android) fn pull_player(&mut self, kind: i32, y: f64) {
         let Some(fold) = self.fold.as_mut() else {
             return;
@@ -93,7 +102,7 @@ impl Native {
             return;
         };
         let to = if close { 1. } else { 0. };
-        let t = (start.elapsed().as_secs_f64() / (0.16 + 0.16 * (to - from).abs())).min(1.);
+        let t = (start.elapsed().as_secs_f64() / coach::sheet_duration(from, to)).min(1.);
         fold.progress = to + (from - to) * (1. - t).powi(3);
         if t >= 1. {
             self.fold = None;
