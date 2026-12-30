@@ -100,6 +100,9 @@ struct App {
     epoch: u64,
     session: Owned,
     public_session: Owned,
+    install: String,
+    binding_revision: u64,
+    last_recovery: Option<Instant>,
     device: String,
     output: crate::live::PlaybackDevice,
     account: String,
@@ -583,11 +586,7 @@ unsafe fn launch(scene: Obj) {
     let _: () = msg_send![&*window,setRootViewController:&*vc];
     let _: () = msg_send![&*window,setOverrideUserInterfaceStyle:2isize];
     let (tx, rx) = channel();
-    let mut device = network::secret("install");
-    if device.is_empty() {
-        device = format!("ios_{}", uuid().replace('-', ""));
-        network::store("install", &device);
-    }
+    let device = network::installation().unwrap_or_default();
     let mut a = App {
         delegate,
         window,
@@ -643,6 +642,9 @@ unsafe fn launch(scene: Obj) {
             let _: () = msg_send![config,setURLCredentialStorage:null_mut::<AnyObject>()];
             msg_send![class!(NSURLSession),sessionWithConfiguration:config,delegate:delegate,delegateQueue:null_mut::<AnyObject>()]
         },
+        install: device.clone(),
+        binding_revision: 0,
+        last_recovery: None,
         device,
         output: player::current_output(),
         account: String::new(),
@@ -670,13 +672,15 @@ unsafe fn launch(scene: Obj) {
         render::probe::launch(a);
         return;
     }
-    let last = network::secret("last");
+    let last = network::secret("last").unwrap_or_default();
     if !last.is_empty() {
         a.open(&last)
     }
     let _: () = msg_send![&*a.window, makeKeyAndVisible];
+    if a.ready_for_login() {
+        a.get(Job::Me);
+    }
     a.draw();
-    a.get(Job::Me);
     APP.with(|s| *s.borrow_mut() = Some(a));
     let _: Obj = msg_send![class!(NSTimer),scheduledTimerWithTimeInterval:0.35f64,target:delegate,selector:sel!(tick:),userInfo:null_mut::<AnyObject>(),repeats:true];
 }
@@ -719,6 +723,8 @@ impl App {
         self.account.clear();
         self.email.clear();
         self.token.clear();
+        self.device = self.install.clone();
+        self.last_recovery = None;
         self.connected = false;
         self.db = Library::default();
         self.dirty = false;
@@ -736,13 +742,41 @@ impl App {
         self.challenge = None;
         network::store("last", "");
     }
+    fn ready_for_login(&mut self) -> bool {
+        if self.install.is_empty() {
+            if let Some(id) = network::installation() {
+                self.install = id.clone();
+                self.device = id;
+            } else {
+                self.busy = false;
+                self.notice = "Разблокируй iPhone и повтори подключение".into();
+                return false;
+            }
+        }
+        true
+    }
+    fn save_binding(&mut self) {
+        self.binding_revision += 1;
+        let saved = crate::device::binding(&self.install, &self.device, &self.token);
+        if !network::store(&format!("device:{}", self.account), &saved) {
+            self.notice = "Не удалось сохранить ключ устройства в Keychain".into();
+        }
+    }
+    unsafe fn register_device(&mut self) {
+        self.busy = true;
+        self.connected = false;
+        let body = crate::device::registration("ios", &self.output.name, &self.device, &self.token);
+        self.send(Job::Register, body);
+    }
     unsafe fn open(&mut self, id: &str) {
         if self.account == id {
             return;
         }
         self.clear();
         self.account = id.into();
-        self.token = network::secret(&format!("device:{id}"));
+        if let Some(saved) = network::secret(&format!("device:{id}")) {
+            (self.device, self.token) = crate::device::restore(&self.install, &saved);
+        }
         network::store("last", id);
         let home = std::env::var_os("HOME").expect("iOS sandbox");
         self.dir = scoped(
@@ -887,11 +921,43 @@ impl App {
             request,
             status,
             value: v,
+            binding_revision,
             tracks,
             attempt,
             retry_after,
             ..
         } = reply;
+        let internal = request.path.starts_with(&format!("{ORIGIN}/"));
+        let rejected = internal && crate::device::rejected(status, &v);
+        if internal && (status == 401 || rejected) && binding_revision != self.binding_revision {
+            // A late reply for the previous credential cannot invalidate its replacement.
+            return false;
+        }
+        if rejected && request.job != Job::Logout {
+            if request.job == Job::Register {
+                self.busy = false;
+                if !self.account.is_empty() && !self.token.is_empty() {
+                    // Retry once with the same ID, session and CSRF. Never replay a login.
+                    self.token.clear();
+                    self.save_binding();
+                    self.register_device();
+                    return true;
+                }
+            } else if matches!(request.job, Job::Me | Job::Auth(_)) {
+                self.busy = false;
+            } else if self.connected && !self.busy && !self.token.is_empty()
+                && self.last_recovery.is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+            {
+                self.last_recovery = Some(Instant::now());
+                self.busy = true;
+                self.get(Job::Me);
+                return true;
+            } else if self.busy {
+                return false;
+            }
+            self.notice = "Сервер отклонил ключ устройства. Повтори подключение".into();
+            return true;
+        }
         if let Job::Import(serial, task) = request.job {
             return self.import_reply(serial, task, status, v);
         }
@@ -1326,9 +1392,17 @@ impl App {
                     self.dirty = true;
                 }
             }
-            if status == 401 && !matches!(job, Job::Auth(_)) {
+            if status == 401 && job == Job::Me {
                 self.clear();
                 self.csrf.clear()
+            } else if internal && status == 401 && !matches!(job, Job::Auth(_) | Job::Register)
+                && self.connected && !self.busy
+                && self.last_recovery.is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+            {
+                self.last_recovery = Some(Instant::now());
+                self.busy = true;
+                self.get(Job::Me);
+                return false;
             }
             self.notice = v["error"]
                 .as_str()
@@ -1362,14 +1436,7 @@ impl App {
                     self.db.session.support.authorized = authorized;
                     self.challenge = None;
                     self.email = v["user"]["email"].as_str().unwrap_or("").into();
-                    let mut body =
-                        json!({"name":self.output.name,"platform":"ios","device_id":self.device});
-                    if !self.token.is_empty() {
-                        body["device_token"] = json!(self.token)
-                    }
-                    self.busy = true;
-                    self.connected = false;
-                    self.send(Job::Register, body);
+                    self.register_device();
                 } else if v.get("user") == Some(&Value::Null) {
                     self.clear()
                 } else {
@@ -1379,15 +1446,12 @@ impl App {
             Job::Register => {
                 let was_limited = self.db.session.access.limited;
                 self.db.session.access.limited = false;
-                if let Some(token) = v["device_token"].as_str() {
-                    self.token = token.into();
-                    if !network::store(&format!("device:{}", self.account), token) {
-                        self.notice = "Keychain недоступен".into()
-                    }
+                if let Some(id) = v["device_id"].as_str().filter(|s| crate::device::valid_id(s)) {
+                    self.device = id.into();
                 }
-                if v["device_token"].is_null() {
-                    self.token.clear()
-                }
+                // A legacy successful registration may omit the token entirely.
+                self.token = v["device_token"].as_str().unwrap_or_default().into();
+                self.save_binding();
                 self.connected = true;
                 self.live.disabled = false;
                 if self.page == Page::Devices {

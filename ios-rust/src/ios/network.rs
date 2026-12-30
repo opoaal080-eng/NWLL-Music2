@@ -7,11 +7,20 @@ use std::io::Read;
 use std::sync::mpsc::Sender;
 
 const SERVICE: &str = "fun.nightwell.music.device";
-pub fn secret(account: &str) -> String {
-    get_generic_password(SERVICE, account)
-        .ok()
-        .and_then(|b| String::from_utf8(b).ok())
-        .unwrap_or_default()
+pub fn secret(account: &str) -> Option<String> {
+    match get_generic_password(SERVICE, account) {
+        Ok(b) => String::from_utf8(b).ok(),
+        Err(e) if e.code() == -25300 => Some(String::new()), // errSecItemNotFound
+        Err(_) => None, // A locked Keychain must never cause a new installation.
+    }
+}
+pub fn installation() -> Option<String> {
+    let saved = secret("install")?;
+    if !saved.is_empty() {
+        return Some(saved);
+    }
+    let id = format!("ios_{}", unsafe { uuid() }.replace('-', ""));
+    store("install", &id).then_some(id)
 }
 pub fn store(account: &str, value: &str) -> bool {
     set_generic_password(SERVICE, account, value.as_bytes()).is_ok()
@@ -19,6 +28,7 @@ pub fn store(account: &str, value: &str) -> bool {
 pub struct Reply {
     pub effect: Option<crate::offline::Staging>,
     pub epoch: u64,
+    pub binding_revision: u64,
     pub request: Request,
     pub attempt: u8,
     pub status: isize,
@@ -173,6 +183,7 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
         let _ = app.tx.send(Reply {
             effect: None,
             epoch: app.epoch,
+            binding_revision: app.binding_revision,
             request,
             attempt,
             status: -1,
@@ -195,7 +206,9 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
     if !external {
         header("X-NW-Device-ID", &app.device);
         header("X-NW-Device-Platform", "ios");
-        header("X-NW-Device-Token", &app.token);
+        if crate::device::send_token(&request.job) {
+            header("X-NW-Device-Token", &app.token);
+        }
         if matches!(request.job, Job::ReadPlayback(_))
             || (matches!(request.job, Job::PublishPlayback(_))
                 && request.body.get("queue").is_none())
@@ -257,6 +270,7 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
         _ => None,
     };
     let epoch = app.epoch;
+    let binding_revision = app.binding_revision;
     let tx: Sender<Reply> = app.tx.clone();
     // NSURLSession owns the temporary file only until this block returns.
     let callback = RcBlock::new(move |file: Obj, response: Obj, error: Obj| {
@@ -285,6 +299,7 @@ pub unsafe fn send(app: &App, request: Request, attempt: u8) {
             tracks,
             effect,
             epoch,
+            binding_revision,
             request,
             attempt,
             status,

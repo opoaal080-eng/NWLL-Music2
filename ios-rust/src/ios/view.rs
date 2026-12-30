@@ -796,12 +796,15 @@ impl App {
             }
 
             Refresh => {
-                if !self.busy {
+                if !self.busy && self.ready_for_login() {
                     self.busy = true;
                     self.get(Job::Me)
                 }
             }
             Login(register) => {
+                if self.busy || !self.ready_for_login() {
+                    return;
+                }
                 let email = self.input(0).trim().to_owned();
                 let password = self.input(1);
                 if email.is_empty() || password.is_empty() {
@@ -815,6 +818,9 @@ impl App {
                 );
             }
             Code(resend) => {
+                if self.busy || !self.ready_for_login() {
+                    return;
+                }
                 if let Some((id, register)) = &self.challenge {
                     self.busy = true;
                     self.send(
