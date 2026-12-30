@@ -196,6 +196,9 @@ impl App {
         } else {
             Session::load(&root)
         };
+        Self::from_session(root, preview, session)
+    }
+    fn from_session(root: PathBuf, preview: bool, session: Session) -> Self {
         let dir = library::scoped(&root, ORIGIN, &session.account);
         let signed = !session.account.is_empty();
         let mut db = if signed && !preview {
@@ -372,19 +375,16 @@ impl App {
         )
     }
     fn reset_account(&mut self) {
-        self.pending.clear();
-        let mut app = Self::new(self.root.clone(), false);
-        app.pending.clear();
-        app.connection = Default::default();
-        app.epoch = self.epoch + 1;
-        app.session = Session {
+        // Preserve the installation ID without loading the departing library again.
+        let guest = Session {
             device: self.session.device.clone(),
             ..Session::default()
         };
-        app.session.save(&self.root);
-        app.db = Library::default();
-        app.dir = library::scoped(&app.root, ORIGIN, "");
-        app.page = Page::Account;
+        guest.save(&self.root);
+        let mut app = Self::from_session(self.root.clone(), false, guest);
+        app.pending.clear();
+        app.connection = Default::default();
+        app.epoch = self.epoch + 1;
         app.pending.push(Effect::Stop);
         *self = app;
     }

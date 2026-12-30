@@ -220,6 +220,11 @@ impl App {
                 return;
             }
         }
+        if matches!(action, Login(_) | Code(_))
+            && (self.busy || (self.signed() && self.connection.checking))
+        {
+            return;
+        }
         self.notice.clear();
         // The playing flag is transient. A pause or seek only needs position.json.
         self.position_dirty |= matches!(action, Toggle | SeekTo(_));

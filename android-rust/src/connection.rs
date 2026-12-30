@@ -6,6 +6,9 @@ pub(super) struct Connection {
     pub checking: bool,
     pub(super) retry_at: Option<u64>,
     failures: u8,
+    // Many endpoints can reject one device token at the same time.
+    verify_after: u64,
+    pub(super) verifying: bool,
     awaiting_track: Option<u64>,
     // Only one session renewal per selection, including across decoder failover.
     renewed_stream: bool,
@@ -53,6 +56,26 @@ impl App {
         self.db.session.api_offline = false;
         self.get(Job::Me);
     }
+    // Only the session endpoint can confirm that a login has expired. Avoid
+    // restarting all catalog requests if an optional endpoint rejected us.
+    pub(super) fn verify_session(&mut self) -> bool {
+        if self.connection.checking {
+            return true;
+        }
+        if self.preview
+            || self.busy
+            || self.challenge.is_some()
+            || !self.signed()
+            || now() < self.connection.verify_after
+        {
+            return false;
+        }
+        self.connection.verify_after = now() + 30;
+        self.connection.verifying = true;
+        self.check_connection();
+        true
+    }
+
     pub(super) fn reconnect(&mut self, foreground: bool) {
         if self
             .connection
@@ -108,6 +131,7 @@ impl App {
         self.db.session.access.limited = false;
         self.db.session.api_offline = false;
         self.connection.renewed_stream = old.renewed_stream;
+        self.connection.verify_after = old.verify_after;
         if old.awaiting_track == Some(self.gen) && self.loading {
             self.pending.push(Effect::Play(self.gen));
         }
@@ -144,6 +168,60 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         path
     }
+    #[test]
+    fn secondary_rejections_verify_once_and_preserve_login_on_resume() {
+        let dir = root();
+        let mut a = App::new(dir.clone(), false);
+        a.session.cookie = "nw_session=valid".into();
+        a.receive(Job::Auth(false), 200, json!({"user":{"id":"user"}}));
+        a.receive(
+            Job::Register,
+            200,
+            json!({"ok":true,"device_token":"device"}),
+        );
+        a.pending.clear();
+        let epoch = a.epoch;
+        for job in [Job::Profile, Job::Daily, Job::Likes] {
+            a.receive(job, 401, Value::Null);
+            a.reconnect(true);
+        }
+        assert!(matches!(a.pending.as_slice(), [Effect::Http(r)] if r.job == Job::Me));
+        a.pending.clear();
+        a.receive(Job::Me, 200, json!({"user":{"id":"user"},"csrf":"updated"}));
+        a.receive(Job::Premium, 401, Value::Null);
+        assert!(a.signed() && a.online && a.epoch == epoch && a.pending.is_empty());
+        assert!(a.page == Page::Home);
+        let mut resumed = App::new(dir.clone(), false);
+        assert_eq!(resumed.session.cookie, "nw_session=valid");
+        assert_eq!(resumed.session.csrf, "updated");
+        resumed.receive(Job::Me, 503, Value::Null);
+        assert!(resumed.signed());
+        resumed.reconnect(true);
+        resumed.receive(Job::Me, 401, Value::Null);
+        assert!(!resumed.signed() && resumed.page == Page::Account);
+        assert!(Session::load(&dir).cookie.is_empty());
+        assert_eq!(resumed.session.device, a.session.device);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn registration_errors_cannot_loop_or_discard_valid_session() {
+        let dir = root();
+        let mut a = App::new(dir.clone(), false);
+        a.session.cookie = "nw_session=test".into();
+        a.receive(Job::Auth(false), 200, json!({"user":{"id":"user"}}));
+        a.pending.clear();
+        a.receive(Job::Register, 401, Value::Null);
+        assert!(matches!(a.pending.pop(), Some(Effect::Http(r)) if r.job == Job::Me));
+        a.receive(Job::Me, 200, json!({"user":{"id":"user"}}));
+        assert!(matches!(a.pending.pop(), Some(Effect::Http(r)) if r.job == Job::Register));
+        a.receive(Job::Register, 401, Value::Null);
+        assert!(a.signed() && !a.online && !a.connection.checking && a.pending.is_empty());
+        a.receive(Job::Me, 200, json!({"user":null}));
+        assert!(!a.signed());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn migrate_device_without_losing_account_or_rotating_on_restart() {
         let dir = root();

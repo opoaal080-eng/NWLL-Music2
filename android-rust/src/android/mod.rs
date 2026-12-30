@@ -684,8 +684,19 @@ impl Native {
                         self.app.connection.checking = false;
                         continue;
                     }
-                    if !cookie.is_empty() && (200..300).contains(&status) {
-                        self.app.session.cookie = cookie
+                    if (200..300).contains(&status)
+                        && v["user"]["id"].as_str().is_some_and(|id| !id.is_empty())
+                        && v["challenge"]["id"].as_str().is_none()
+                        && matches!(job, Job::Me | Job::Auth(_))
+                    {
+                        if !cookie.is_empty() {
+                            self.app.session.cookie = cookie;
+                        } else if matches!(job, Job::Auth(_)) {
+                            self.app.busy = false;
+                            self.app.connection.checking = false;
+                            self.app.notice = "Сервер не вернул сессию. Повтори вход".into();
+                            continue;
+                        }
                     }
                     self.app.receive_rows(job, status, v, rows);
                     if self.app.epoch != epoch {

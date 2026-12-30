@@ -21,10 +21,8 @@ impl App {
             return;
         }
         if let Provider { priority, .. } = &job {
-            if status != 401 {
-                self.provider_reply(*priority, tracks, &v);
-                return;
-            }
+            self.provider_reply(*priority, tracks, &v);
+            return;
         }
         let persistent = !matches!(
             job,
@@ -213,8 +211,15 @@ impl App {
                 self.refill.receive(&mut self.db, g, vec![], now());
                 return;
             }
-            if status == 401 && self.signed() {
-                self.reset_account();
+            if status == 401 && self.signed() && !matches!(job, Auth(_)) {
+                if job == Me {
+                    self.reset_account();
+                    self.notice = "Сессия истекла. Войди снова".into();
+                } else if !self.verify_session() && job == Register {
+                    // A second registration rejection must not create a login loop.
+                    self.notice = "Не удалось подключить устройство. Повтори попытку позже".into();
+                    self.connection_failed(status);
+                }
                 return;
             }
             if matches!(
@@ -276,6 +281,11 @@ impl App {
                     return;
                 }
                 if let Some(id) = v["user"]["id"].as_str().filter(|s| !s.is_empty()) {
+                    let verifying = std::mem::take(&mut self.connection.verifying);
+                    if job == Me && verifying && self.online && self.session.account == id {
+                        self.session.save(&self.root);
+                        return;
+                    }
                     if self.session.account != id {
                         self.epoch += 1;
                         self.ranking = Default::default();
@@ -302,6 +312,7 @@ impl App {
                     self.send(Register, body);
                 } else if self.signed() && v["user"].is_null() {
                     self.reset_account();
+                    self.notice = "Сессия истекла. Войди снова".into();
                     return;
                 }
                 self.session.save(&self.root);

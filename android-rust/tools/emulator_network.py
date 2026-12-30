@@ -8,7 +8,7 @@ import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from urllib.parse import urlsplit
 from emulator_audio import APP, adb, shell, put, digest, shot, tone, swatch
 
@@ -36,6 +36,9 @@ EXPORT, EXPORT_TYPE = exported_audio()
 
 class Fixture(BaseHTTPRequestHandler):
     guest = 0
+    background = Event()
+    profile_requested = Event()
+    verified = 0
     lookups = set()
     retry_routes = []
     preload_requests = []
@@ -84,7 +87,12 @@ class Fixture(BaseHTTPRequestHandler):
         if not self.check(self.headers.get("Cookie") == COOKIE, "session missing"):
             return
         if path == "/api/me":
+            Fixture.verified += 1
             return self.send(200, IDENTITY)
+        if path == "/api/profile/me" and Fixture.registrations == 1:
+            Fixture.profile_requested.set()
+            Fixture.background.wait(timeout=8)
+            return self.send(401, {"detail": "profile unavailable"})
         if path in ("/api/search/fast","/api/tracks") and "q=Nightwell" in self.path:
             if not self.check("X-NW-Playback-Mode" not in self.headers and
                               self.headers.get("X-NW-Device-Platform") == "android","search headers"):
@@ -269,7 +277,21 @@ def test_playback():
         shot("caret-" + name + "-inside")
     shell("input", "tap", "520", "1060")
     wait_for(lambda: Fixture.registrations == 1, "Login, cookie, CSRF and Android ID accepted")
+    wait_for(Fixture.profile_requested.is_set, "Fetching profile after login")
+    shell("input", "keyevent", "KEYCODE_HOME")
+    Fixture.background.set()
+    for _ in range(3):
+        time.sleep(0.6)
+        shell("am", "start", "-W", "-n", APP + "/.Host")
+        wait_for(lambda: Fixture.verified == 1, "Session revalidated after secondary 401")
+        time.sleep(0.7)
+        persisted = json.loads(shell("run-as", APP, "cat", "files/native/session.json"))
+        assert persisted["cookie"] == COOKIE and persisted["account"] == ACCOUNT
+        assert Fixture.registrations == 1 and Fixture.verified == 1
+        shell("input", "keyevent", "KEYCODE_HOME")
+    shell("am", "start", "-W", "-n", APP + "/.Host")
     time.sleep(1)
+    shot("session-resumed")
     shell("am", "force-stop", APP)
     # Simulate persisted #67 state. No local audio file exists.
     put("session.json", json.dumps({"account": ACCOUNT, "cookie": COOKIE,
