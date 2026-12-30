@@ -1,5 +1,4 @@
-//! Acoustic keeps its four parallel delays. Concert diffuses reflections
-//! between four delays per channel. All memory is allocated during prepare.
+//! All delay memory is allocated during prepare.
 struct Line {
     history: Vec<f32>,
     at: usize,
@@ -27,10 +26,114 @@ impl Line {
     }
 }
 
+// The PA arrives first, followed by distinct side wall and rear returns.
+// Two allpasses feed eight mutually coupled delays for a dense, darker tail.
+// Each channel runs independently so planar and interleaved buffers agree.
+struct Hall {
+    stage: Line,
+    arrivals: [usize; 5],
+    scatter: [Line; 2],
+    late: [Line; 8],
+    feedback: [f32; 8],
+    poles: [f32; 4],
+    low: f32,
+    mid: f32,
+    air: f32,
+    wall: f32,
+}
+impl Hall {
+    fn new(rate: f64, right: bool) -> Self {
+        let samples = |ms: f64| (ms * rate / 1000.).round() as usize;
+        let arrivals = if right {
+            [24.7, 39.9, 67.7, 103.1, 142.3]
+        } else {
+            [18.1, 47.3, 60.7, 89.9, 127.9]
+        }
+        .map(samples);
+        let times = if right {
+            [31.3, 39.1, 47.9, 54.7, 65.3, 72.7, 84.1, 94.3]
+        } else {
+            [29.3, 37.7, 43.1, 56.9, 61.7, 76.1, 81.7, 97.1]
+        };
+        let diffusion = if right { [7.3, 11.9] } else { [5.9, 13.7] };
+        Self {
+            stage: Line::new(arrivals[4] + 1),
+            arrivals,
+            scatter: diffusion.map(|ms| Line::new(samples(ms))),
+            late: times.map(|ms| Line::new(samples(ms))),
+            // 3.35 second bass/mid RT60, with HF losses on every bounce.
+            feedback: times.map(|ms| 0.001f64.powf(ms / 3350.) as f32),
+            poles: [114., 480., 7200., 4250.]
+                .map(|hz| (1. - (-std::f64::consts::TAU * hz / rate).exp()) as f32),
+            low: 0.,
+            mid: 0.,
+            air: 0.,
+            wall: 0.,
+        }
+    }
+    fn render(&mut self, x: f32, amount: f32) -> f32 {
+        let [bass, body, air, absorb] = self.poles;
+        self.low += bass * (x - self.low);
+        self.mid += body * (x - self.mid);
+        self.air += air * (x - self.air);
+        // Keep kick weight in the direct PA, away from the long tail.
+        let pa = x + 0.52 * self.low - 0.21 * self.mid - 0.34 * (x - self.air);
+        self.wall += absorb * (x - self.low - self.wall);
+        let buf = &self.stage.history;
+        let pos = self.stage.at;
+        let [side, balcony, ceiling, rear, far] = self.arrivals.map(|n| {
+            buf[if pos >= n {
+                pos - n
+            } else {
+                pos + buf.len() - n
+            }]
+        });
+        self.stage.write(self.wall);
+        let early = 0.42 * side + 0.29 * balcony - 0.24 * ceiling + 0.34 * rear - 0.19 * far;
+        let mut feed = balcony + 0.38 * rear;
+        for line in &mut self.scatter {
+            let delayed = line.history[line.at];
+            let out = delayed - 0.62 * feed;
+            line.write(feed + 0.62 * out);
+            feed = out;
+        }
+        let mut sum = 0.;
+        let mut tail = 0.;
+        for (line, sign) in self
+            .late
+            .iter_mut()
+            .zip([1., -1., 1., 1., -1., 1., -1., -1.])
+        {
+            tail += sign * line.read(absorb);
+            sum += line.damp;
+        }
+        // Orthogonal Householder matrix. Signed sends and returns avoid a
+        // single dominant repeating echo and keep feedback energy bounded.
+        for ((line, g), sign) in self
+            .late
+            .iter_mut()
+            .zip(self.feedback)
+            .zip([1., 1., -1., 1., 1., -1., -1., 1.])
+        {
+            line.write(0.18 * sign * feed + g * (line.damp - 0.25 * sum));
+        }
+        let y = x + amount * (0.68 * pa - x + early + 0.85 * tail);
+        // Soft knee for peaks from simultaneous direct and reflected sound.
+        let peak = y.abs() - 0.84;
+        if peak > 0. {
+            y.signum() * (0.84 + peak / (1. + 6.25 * peak))
+        } else {
+            y
+        }
+    }
+}
+
+enum Channel {
+    Acoustic([Line; 4]),
+    Concert(Box<Hall>),
+}
 pub struct Room {
-    lines: Vec<[Line; 4]>,
-    concert: bool,
-    damping: f32,
+    lines: Vec<Channel>,
 }
 impl Room {
     pub fn new(rate: f64, channels: usize, concert: bool) -> Option<Self> {
@@ -39,52 +142,31 @@ impl Room {
         }
         let lines = (0..channels)
             .map(|ch| {
-                let times = if concert {
-                    if ch % 2 == 0 {
-                        [0.0297, 0.0411, 0.0593, 0.0731]
-                    } else {
-                        [0.0331, 0.0467, 0.0541, 0.0797]
-                    }
+                if concert {
+                    Channel::Concert(Box::new(Hall::new(rate, ch % 2 == 1)))
                 } else {
-                    [0.071, 0.089, 0.113, 0.139].map(|s| s + 0.009 * (ch % 2) as f64)
-                };
-                times.map(|s| Line::new((s * rate).round() as usize))
+                    Channel::Acoustic([0.071, 0.089, 0.113, 0.139].map(|s| {
+                        Line::new(((s + 0.009 * (ch % 2) as f64) * rate).round() as usize)
+                    }))
+                }
             })
             .collect();
-        // Keep high-frequency absorption consistent across sample rates.
-        let damping = (1. - (-std::f64::consts::TAU * 5400. / rate).exp()) as f32;
-        Some(Self {
-            lines,
-            concert,
-            damping,
-        })
+        Some(Self { lines })
     }
     fn sample(&mut self, ch: usize, input: f32, wet: f32) -> f32 {
         let dry = if input.is_finite() { input } else { 0. };
-        let lines = &mut self.lines[ch];
-        let reflected = if self.concert {
-            // Orthogonal Householder mixing scatters each reflection. At a mean
-            // delay of 52 ms, gain 0.87 gives about 2.6 s of low-frequency decay.
-            let mut half_sum = 0.;
-            let mut early = 0.;
-            for line in &mut *lines {
-                early += line.read(self.damping);
-                half_sum += 0.5 * line.damp;
-            }
-            for (line, send) in lines.iter_mut().zip([0.31, 0.26, -0.23, -0.19]) {
-                line.write(dry * send + 0.87 * (line.damp - half_sum));
-            }
-            early
-        } else {
-            lines
-                .iter_mut()
-                .map(|line| {
-                    let old = line.read(0.35);
-                    line.write(dry * 0.25 + line.damp * 0.78);
-                    old
-                })
-                .sum()
+        let lines = match &mut self.lines[ch] {
+            Channel::Concert(hall) => return hall.render(dry, wet),
+            Channel::Acoustic(lines) => lines,
         };
+        let reflected: f32 = lines
+            .iter_mut()
+            .map(|line| {
+                let old = line.read(0.35);
+                line.write(dry * 0.25 + line.damp * 0.78);
+                old
+            })
+            .sum();
         (dry * (1. - wet * 0.45) + reflected * wet).clamp(-1., 1.)
     }
 }
@@ -169,19 +251,49 @@ mod tests {
                 for (ch, at) in first.iter_mut().enumerate() {
                     let y = hall.sample(ch, if i == 0 { 1. } else { 0. }, 0.52);
                     assert!(y.is_finite() && y.abs() <= 1.);
-                    if i != 0 && y != 0. {
+                    if i > rate / 100 && y.abs() > 1e-4 {
                         at.get_or_insert(i);
+                    }
+                    if i > rate / 100 {
                         energy[i / rate] += f64::from(y).powi(2);
                     }
                 }
             }
             assert_eq!(
                 first,
-                [0.0297, 0.0331].map(|s| Some((s * rate as f64).round() as usize))
+                [0.0181, 0.0247].map(|s| Some((s * rate as f64).round() as usize))
             );
-            assert!(energy[0] > 0.04 && energy[1] > 1e-6);
+            assert!(energy[0] * rate as f64 > 5000. && energy[2] > 1e-8);
             assert!(energy[1] < energy[0] * 0.02 && energy[2] < energy[1] * 0.02);
         }
+    }
+
+    #[test]
+    fn concert_preserves_headroom_and_returns_a_wide_diffuse_field() {
+        let mut hall = Room::new(48000., 2, true).unwrap();
+        let mut seed = 41_u32;
+        let mut total = 0.;
+        let mut side = 0.;
+        let mut tail = 0;
+        for i in 0..96000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let mono = if i < 48000 {
+                seed as i32 as f32 / i32::MAX as f32
+            } else {
+                0.
+            };
+            let l = hall.sample(0, mono, 0.70);
+            let r = hall.sample(1, mono, 0.70);
+            assert!(l.abs() < 1. && r.abs() < 1.);
+            if i < 48000 {
+                total += l * l + r * r;
+                side += (l - r) * (l - r);
+            } else if i > 60000 && l.abs() > 0.0001 {
+                tail += 1;
+            }
+        }
+        assert!(side > total * 0.05 && side < total * 0.8);
+        assert!(tail > 32000);
     }
 
     #[test]

@@ -207,6 +207,33 @@ pub struct RoomMix {
     pub depth: f64,
 }
 
+impl RoomMix {
+    // Additional contour at render time only. Never write these offsets
+    // into the user's five EQ bands or accumulate them between previews.
+    pub fn stage_bands(self, mut bands: [f64; 5]) -> [f64; 5] {
+        if self.kind == RoomKind::Concert && self.depth > 0. {
+            let amount = self.depth.min(70.) / 60.;
+            for (band, db) in bands.iter_mut().zip([2.6, -1.7, 0.4, 1.4, -2.6]) {
+                *band = (*band + amount * db).clamp(-8., 8.);
+            }
+        }
+        bands
+    }
+}
+
+#[test]
+fn stage_eq_is_only_applied_to_concert() {
+    let source = [0., 1., 0., 0., 0.];
+    let mut p = SoundProfile { enabled: true, ..Default::default() };
+    p.select_room(Some(RoomKind::Concert));
+    let stage = p.room_mix().stage_bands(source);
+    assert!(stage[0] > 2. && stage[1] < 0. && stage[3] > 1. && stage[4] < -2.);
+    p.select_room(Some(RoomKind::Acoustic));
+    assert_eq!(p.room_mix().stage_bands(source), source);
+    p.select_room(None);
+    assert_eq!(p.room_mix().stage_bands(source), source);
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
 #[serde(default)]
 pub struct SoundProfile {
@@ -252,7 +279,7 @@ impl SoundProfile {
         self.acoustic_mix = Some(match kind {
             None => 0.,
             Some(RoomKind::Acoustic) => 45.,
-            Some(RoomKind::Concert) => 52.,
+            Some(RoomKind::Concert) => 60.,
         });
     }
 

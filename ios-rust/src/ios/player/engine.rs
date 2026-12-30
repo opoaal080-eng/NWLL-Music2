@@ -38,7 +38,8 @@ pub(super) struct Engine {
     node: Owned,
     file: Owned,
     effects: Vec<Owned>,
-    reverb: Option<(Owned, RoomKind)>,
+    reverb: Option<(Owned, Owned, RoomKind)>,
+    base_bands: [f64; 5],
     rate: f64,
     length: i64,
     offset: f64,
@@ -77,12 +78,13 @@ impl Engine {
         let raw: Obj = msg_send![class!(AVAudioUnitEQ), alloc];
         let eq: Owned = Retained::from_raw(msg_send![raw,initWithNumberOfBands:BANDS.len()])?;
         let bands: Obj = msg_send![&*eq, bands];
+        let gains = s.room_mix().stage_bands(s.bands);
         for (i, hz) in BANDS.into_iter().enumerate() {
             let band: Obj = msg_send![bands,objectAtIndex:i];
             let _: () = msg_send![band,setFilterType:0isize];
             let _: () = msg_send![band,setFrequency:hz.min(rate*0.45) as f32];
             let _: () = msg_send![band,setBandwidth:2f32];
-            let _: () = msg_send![band,setGain:s.bands[i] as f32];
+            let _: () = msg_send![band,setGain:gains[i] as f32];
             let _: () = msg_send![band,setBypass:false];
         }
         let mut effects = vec![eq];
@@ -94,11 +96,19 @@ impl Engine {
         }
         let mut reverb = None;
         if let Some(depth) = s.acoustic_mix.filter(|d| *d > 0.) {
+            // The file graph handles pitch/EQ and streams without an audio tap.
+            // A filtered rear-wall return precedes the diffuse hall.
+            let delay: Owned = msg_send![class!(AVAudioUnitDelay), new];
+            let _: () = msg_send![&*delay,setDelayTime:0.093f64];
+            let _: () = msg_send![&*delay,setFeedback:11f32];
+            let _: () = msg_send![&*delay,setLowPassCutoff:4300f32];
+            let _: () = msg_send![&*delay,setWetDryMix:if s.room_kind==RoomKind::Concert {depth as f32*0.32} else {0f32}];
+            effects.push(delay.clone());
             let room: Owned = msg_send![class!(AVAudioUnitReverb), new];
             let _: () = msg_send![&*room,loadFactoryPreset:preset(s.room_kind)];
             let _: () = msg_send![&*room,setWetDryMix:depth as f32];
             let _: () = msg_send![&*room,setBypass:false];
-            reverb = Some((room.clone(), s.room_kind));
+            reverb = Some((room.clone(), delay, s.room_kind));
             effects.push(room);
         }
         let desc = Component {
@@ -125,6 +135,7 @@ impl Engine {
             file,
             effects,
             reverb,
+            base_bands: s.bands,
             rate,
             length,
             offset: 0.,
@@ -133,13 +144,20 @@ impl Engine {
         })
     }
     pub unsafe fn set_room(&mut self, mix: RoomMix) -> bool {
-        let Some((room, kind)) = self.reverb.as_mut() else {
+        let Some((room, delay, kind)) = self.reverb.as_mut() else {
             return false;
         };
         if mix.depth > 0. && *kind != mix.kind {
             let _: () = msg_send![&**room,loadFactoryPreset:preset(mix.kind)];
             *kind = mix.kind;
         }
+        let bands: Obj = msg_send![&*self.effects[0], bands];
+        for (i, gain) in mix.stage_bands(self.base_bands).into_iter().enumerate() {
+            let band: Obj = msg_send![bands,objectAtIndex:i];
+            let _: () = msg_send![band,setGain:gain as f32];
+        }
+        let echo = if mix.kind == RoomKind::Concert { mix.depth as f32 * 0.32 } else { 0. };
+        let _: () = msg_send![&**delay,setWetDryMix:echo];
         let _: () = msg_send![&**room,setWetDryMix:mix.depth as f32];
         true
     }
