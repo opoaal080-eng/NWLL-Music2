@@ -193,6 +193,20 @@ impl Envelope {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomKind {
+    #[default]
+    Acoustic,
+    Concert,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RoomMix {
+    pub kind: RoomKind,
+    pub depth: f64,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
 #[serde(default)]
 pub struct SoundProfile {
@@ -203,6 +217,8 @@ pub struct SoundProfile {
     pub volume: f64,
     #[serde(rename = "acousticMix")]
     pub acoustic_mix: Option<f64>,
+    #[serde(rename = "roomKind")]
+    pub room_kind: RoomKind,
 }
 impl Default for SoundProfile {
     fn default() -> Self {
@@ -213,10 +229,33 @@ impl Default for SoundProfile {
             pitch: 0.,
             volume: 1.,
             acoustic_mix: None,
+            room_kind: RoomKind::Acoustic,
         }
     }
 }
 impl SoundProfile {
+    pub fn room_mix(self) -> RoomMix {
+        let p = self.safe();
+        let depth = p.acoustic_mix.unwrap_or_default();
+        if p.enabled && depth > 0. {
+            RoomMix {
+                kind: p.room_kind,
+                depth,
+            }
+        } else {
+            RoomMix::default()
+        }
+    }
+
+    pub fn select_room(&mut self, kind: Option<RoomKind>) {
+        self.room_kind = kind.unwrap_or_default();
+        self.acoustic_mix = Some(match kind {
+            None => 0.,
+            Some(RoomKind::Acoustic) => 45.,
+            Some(RoomKind::Concert) => 52.,
+        });
+    }
+
     pub fn safe(mut self) -> Self {
         fn clamp(n: f64, min: f64, max: f64, default: f64) -> f64 {
             if n.is_finite() {
@@ -236,4 +275,41 @@ impl SoundProfile {
         self.acoustic_mix = Some(clamp(self.acoustic_mix.unwrap_or_default(), 0., 70., 0.));
         self
     }
+}
+
+#[test]
+fn room_selection_roundtrips_without_changing_transport_or_eq() {
+    use RoomKind::*;
+    let mut p: SoundProfile = serde_json::from_str(
+        r#"{"enabled":true,"speed":1.1,"pitch":2,"bands":[1,0,0,0,0],"acousticMix":32}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        p.room_mix(),
+        RoomMix {
+            kind: Acoustic,
+            depth: 32.
+        }
+    );
+    p.select_room(Some(Concert));
+    assert_eq!(p.room_mix().kind, Concert);
+    assert!(p.needs_engine());
+    p.acoustic_mix = Some(63.);
+    let mut saved: SoundProfile = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    assert_eq!(
+        saved.room_mix(),
+        RoomMix {
+            kind: Concert,
+            depth: 63.
+        }
+    );
+    saved.enabled = false;
+    assert_eq!(saved.room_mix(), RoomMix::default());
+    saved.enabled = true;
+    saved.select_room(None);
+    assert_eq!(saved.room_mix(), RoomMix::default());
+    assert_eq!(
+        (saved.speed, saved.pitch, saved.bands),
+        (1.1, 2., [1., 0., 0., 0., 0.])
+    );
 }

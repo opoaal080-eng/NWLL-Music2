@@ -275,7 +275,7 @@ pub enum Action {
     ResetWave,
     SoundEnabled,
     SoundPreset(usize),
-    Acoustic(bool),
+    SetRoom(Option<crate::dsp::RoomKind>),
     Neutral,
     SaveSound,
     ResetSound,

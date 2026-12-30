@@ -51,12 +51,15 @@ impl Draw<'_> {
                 self.parameter(p)
             }
             self.heading("Пространство");
-            let room = s.acoustic_mix.unwrap_or_default() > 0.;
+            use crate::dsp::RoomKind::{Acoustic, Concert};
+            let room = s.acoustic_mix.filter(|d| *d > 0.).map(|_| s.room_kind);
+            let off = if self.w < 360. { "Выкл." } else { "Без эффекта" };
             self.choices(&[
-                ("Без эффекта", !room, Acoustic(false)),
-                ("Acoustic", room, Acoustic(true)),
+                (off, room.is_none(), SetRoom(None)),
+                ("Acoustic", room == Some(Acoustic), SetRoom(Some(Acoustic))),
+                ("Концерт", room == Some(Concert), SetRoom(Some(Concert))),
             ]);
-            if room {
+            if room.is_some() {
                 self.parameter(P::Depth)
             }
             self.text(

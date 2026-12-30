@@ -5,6 +5,7 @@ import ObjectiveC
 // One context per item. The render callback never waits on the control thread.
 private var roomKey: UInt8 = 0
 private final class StreamRoom {
+    let concert: Bool
     private let lock = NSLock()
     private var rendered = false
     private var amount: Float
@@ -12,7 +13,11 @@ private final class StreamRoom {
     private var handle: UnsafeMutableRawPointer?
     private var bits: UInt32 = 0
     private var channels: UInt32 = 0
-    init(_ mix: Float) { amount = mix; depth = mix }
+    init(_ mix: Float, concert: Bool) {
+        self.concert = concert
+        amount = mix
+        depth = mix
+    }
     func update(_ mix: Float) {
         lock.lock(); amount = mix; lock.unlock()
     }
@@ -33,7 +38,7 @@ private final class StreamRoom {
         guard (float && bits == 32) || (signed && bits == 16), channels > 0, channels <= 8 else { return }
         let planar = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
         guard format.mBytesPerFrame == (planar ? 1 : channels) * (bits / 8) else { return }
-        handle = nw_room_create(format.mSampleRate, channels)
+        handle = nw_room_create(format.mSampleRate, channels, concert)
     }
     func process(_ list: UnsafeMutablePointer<AudioBufferList>, _ count: Int) {
         guard let handle, (1...65536).contains(count) else { return }
@@ -87,7 +92,8 @@ private final class StreamRoom {
 }
 
 @_cdecl("nw_acoustic")
-public func acoustic(_ raw: UnsafeRawPointer, _ mix: Float) -> Int32 {
+public func acoustic(_ raw: UnsafeRawPointer, _ mix: Float, _ mode: Int32) -> Int32 {
+    let concert = mode != 0
     let item = Unmanaged<AVPlayerItem>.fromOpaque(raw).takeUnretainedValue()
     let current = objc_getAssociatedObject(item, &roomKey) as? StreamRoom
     if mix <= 0 {
@@ -98,8 +104,13 @@ public func acoustic(_ raw: UnsafeRawPointer, _ mix: Float) -> Int32 {
         }
         return 0
     }
-    if let current { current.update(mix); return current.active() ? 1 : 0 }
-    let room = StreamRoom(mix)
+    if let current, current.concert == concert {
+        current.update(mix)
+        return current.active() ? 1 : 0
+    }
+    // A different space needs its own delay history. Depth changes reuse the tap.
+    if current != nil { item.audioMix = nil }
+    let room = StreamRoom(mix, concert: concert)
     objc_setAssociatedObject(item, &roomKey, room, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     #if canImport(NowPlaying)
     if #available(iOS 27.0, *) {

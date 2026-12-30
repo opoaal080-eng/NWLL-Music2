@@ -2,7 +2,7 @@
 //! completion flag, since stopping a node can deliver an old completion.
 use super::*;
 use crate::{
-    dsp::SoundProfile,
+    dsp::{RoomKind, RoomMix, SoundProfile},
     personal::{frames, BANDS},
 };
 use objc2::encode::{Encode, Encoding};
@@ -25,12 +25,20 @@ unsafe impl Encode for Component {
         Encoding::Struct("AudioComponentDescription", &[const { Encoding::UInt }; 5]);
 }
 
+// AVAudioUnitReverbPreset.largeHall2 and the existing Acoustic cathedral.
+fn preset(kind: RoomKind) -> isize {
+    match kind {
+        RoomKind::Concert => 12,
+        RoomKind::Acoustic => 8,
+    }
+}
+
 pub(super) struct Engine {
     graph: Owned,
     node: Owned,
     file: Owned,
     effects: Vec<Owned>,
-    reverb: Option<Owned>,
+    reverb: Option<(Owned, RoomKind)>,
     rate: f64,
     length: i64,
     offset: f64,
@@ -87,10 +95,10 @@ impl Engine {
         let mut reverb = None;
         if let Some(depth) = s.acoustic_mix.filter(|d| *d > 0.) {
             let room: Owned = msg_send![class!(AVAudioUnitReverb), new];
-            let _: () = msg_send![&*room,loadFactoryPreset:8isize];
+            let _: () = msg_send![&*room,loadFactoryPreset:preset(s.room_kind)];
             let _: () = msg_send![&*room,setWetDryMix:depth as f32];
             let _: () = msg_send![&*room,setBypass:false];
-            reverb = Some(room.clone());
+            reverb = Some((room.clone(), s.room_kind));
             effects.push(room);
         }
         let desc = Component {
@@ -124,11 +132,15 @@ impl Engine {
             done: Arc::default(),
         })
     }
-    pub unsafe fn set_depth(&self, depth: f32) -> bool {
-        let Some(room) = self.reverb.as_deref() else {
+    pub unsafe fn set_room(&mut self, mix: RoomMix) -> bool {
+        let Some((room, kind)) = self.reverb.as_mut() else {
             return false;
         };
-        let _: () = msg_send![room,setWetDryMix:depth];
+        if mix.depth > 0. && *kind != mix.kind {
+            let _: () = msg_send![&**room,loadFactoryPreset:preset(mix.kind)];
+            *kind = mix.kind;
+        }
+        let _: () = msg_send![&**room,setWetDryMix:mix.depth as f32];
         true
     }
     pub unsafe fn volume(&self, v: f32) {

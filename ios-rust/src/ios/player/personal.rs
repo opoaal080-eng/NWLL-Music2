@@ -1,45 +1,48 @@
 use super::*;
+use crate::dsp::{RoomKind, RoomMix};
 use crate::{offline::Staging, personal::ActiveClip};
 extern "C" {
-    fn nw_acoustic(item: *const std::ffi::c_void, mix: f32) -> i32;
+    fn nw_acoustic(item: *const std::ffi::c_void, mix: f32, concert: i32) -> i32;
+}
+unsafe fn stream_room(item: Obj, room: RoomMix) -> bool {
+    nw_acoustic(
+        item.cast(),
+        room.depth as f32,
+        i32::from(room.kind == RoomKind::Concert),
+    ) != 0
 }
 impl App {
     pub(crate) unsafe fn preview_room(&mut self) {
         if !matches!(&self.page,crate::ui::Page::Sound(id) if self.db.queue.current()==Some(id)) {
             return;
         }
-        let s = self.db.session.editor.profile;
-        let depth = if s.enabled {
-            s.acoustic_mix.unwrap_or_default()
-        } else {
-            0.
-        };
-        self.player.room_preview = Some(depth);
+        let room = self.db.session.editor.profile.room_mix();
+        self.player.room_preview = Some(room);
         if self.player.engine.is_none() && !self.player.room_unavailable {
             if let Some(av) = self.player.av.as_deref() {
                 let item: Obj = msg_send![av, currentItem];
                 if !item.is_null() {
-                    nw_acoustic(item.cast(), depth as f32);
+                    let active = stream_room(item, room);
                     self.player.room_probe =
-                        (depth > 0.).then_some((self.db.queue.position, depth as f32));
+                        (room.depth > 0. && !active).then_some((self.db.queue.position, room));
                 }
             }
         } else if let Some(engine) = self.player.engine.as_mut() {
-            if !engine.set_depth(depth as f32) && depth > 0. {
+            if !engine.set_room(room) && room.depth > 0. {
                 self.configure_sound()
             }
         }
     }
     // Count actual playback progress, not the time spent waiting for a network buffer.
     pub(super) unsafe fn probe_room(&mut self, item: Obj, time: f64) -> bool {
-        let Some((from, depth)) = self.player.room_probe else {
+        let Some((from, room)) = self.player.room_probe else {
             return false;
         };
         if !self.player.playing || !time.is_finite() || time - from < 1.5 {
             return false;
         }
         self.player.room_probe = None;
-        if nw_acoustic(item.cast(), depth) != 0 {
+        if stream_room(item, room) {
             return false;
         }
         self.player.room_unavailable = true;
@@ -147,15 +150,15 @@ impl App {
         };
         let s = self.profile();
         self.db.session.audio_status = None;
-        let depth = s.acoustic_mix.unwrap_or_default() as f32;
+        let room = s.room_mix();
         let item: Obj = msg_send![av, currentItem];
-        let direct = depth > 0. && !item.is_null() && !self.player.room_unavailable;
+        let direct = room.depth > 0. && !item.is_null() && !self.player.room_unavailable;
         let only_room = direct && s.bands == [0.; 5] && s.pitch == 0.;
         self.player.room_probe = None;
         if !item.is_null() {
-            let active = nw_acoustic(item.cast(), depth) != 0;
+            let active = stream_room(item, room);
             if only_room && !active {
-                self.player.room_probe = Some((self.db.queue.position, depth))
+                self.player.room_probe = Some((self.db.queue.position, room))
             }
         }
         let pending = self.player.pending.take();
@@ -173,7 +176,7 @@ impl App {
                     if engine.seek(self.db.queue.position, self.end(), self.player.playing) {
                         self.player.duration = engine.duration();
                         if !item.is_null() {
-                            nw_acoustic(item.cast(), 0.);
+                            stream_room(item, RoomMix::default());
                         }
                         self.player.engine = Some(engine);
                         return;

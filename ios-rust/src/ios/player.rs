@@ -29,9 +29,9 @@ pub(super) struct Player {
     rms: Option<f64>,
     av: Option<Owned>,
     engine: Option<engine::Engine>,
-    room_probe: Option<(f64, f32)>,
+    room_probe: Option<(f64, crate::dsp::RoomMix)>,
     room_unavailable: bool,
-    pub(super) room_preview: Option<f64>,
+    pub(super) room_preview: Option<crate::dsp::RoomMix>,
     active: Option<crate::personal::ActiveClip>,
     pub(super) pending: Option<String>,
     temporary: Option<crate::offline::Staging>,
@@ -81,9 +81,10 @@ impl App {
                 .unwrap_or_default(),
             &self.db.settings,
         );
-        if let Some(depth) = self.player.room_preview {
-            p.acoustic_mix = Some(depth);
-            p.enabled |= depth > 0.;
+        if let Some(room) = self.player.room_preview {
+            p.room_kind = room.kind;
+            p.acoustic_mix = Some(room.depth);
+            p.enabled |= room.depth > 0.;
         }
         p.volume *= self.player.gain.unwrap_or(1.);
         p
