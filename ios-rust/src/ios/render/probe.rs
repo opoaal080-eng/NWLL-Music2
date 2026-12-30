@@ -11,7 +11,8 @@ pub(crate) unsafe fn launch(mut a: App) {
     a.busy = false;
     a.coach = ui::coach::STEPS;
     a.page = Page::Home;
-    a.dir = std::env::temp_dir();
+    a.dir = PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp");
+    eprintln!("mini: preparing local screen");
     a.db.queue.ids.push(id.into());
     a.db.tracks.insert(
         id.into(),
@@ -30,6 +31,7 @@ pub(crate) unsafe fn launch(mut a: App) {
 pub(crate) extern "C" fn sample(_: &AnyObject, _: Sel, timer: Obj) {
     with_app(|a| unsafe {
         if a.page == Page::Home {
+            eprintln!("mini: opening player");
             assert!(!a.controls.carousel.view.is_null());
             a.open_mini();
             let _: Obj = msg_send![class!(NSTimer),scheduledTimerWithTimeInterval:0.016f64,target:a.delegate,selector:sel!(probeMini:),userInfo:null_mut::<AnyObject>(),repeats:true];

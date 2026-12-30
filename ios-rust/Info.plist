@@ -18,6 +18,18 @@
 <key>LSRequiresIPhoneOS</key><true/>
 <key>NSPhotoLibraryUsageDescription</key><string>Выбрать фотографию для аватара или обращения в поддержку Nightwell.</string>
 <key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key>
+<dict>
+    <key>UIApplicationSupportsMultipleScenes</key><false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+        <key>UIWindowSceneSessionRoleApplication</key>
+        <array><dict>
+            <key>UISceneConfigurationName</key><string>Nightwell</string>
+            <key>UISceneDelegateClassName</key><string>NWSceneDelegate</string>
+        </dict></array>
+    </dict>
+</dict>
 <key>UIBackgroundModes</key><array><string>audio</string></array>
 <key>UISupportedInterfaceOrientations</key>
 <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>

@@ -135,13 +135,19 @@ extern "C" {
 #[no_mangle]
 pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
     let mut builder = ClassBuilder::new(c"NWRustDelegate", class!(UIResponder)).unwrap();
-    builder.add_method(
-        sel!(application:didFinishLaunchingWithOptions:),
-        launch as extern "C" fn(&'static AnyObject, Sel, Obj, Obj) -> Bool,
+    let mut scene = ClassBuilder::new(c"NWSceneDelegate", class!(UIResponder)).unwrap();
+    scene.add_protocol(objc2::runtime::AnyProtocol::get(c"UIWindowSceneDelegate").unwrap());
+    scene.add_method(
+        sel!(scene:willConnectToSession:options:),
+        connect_scene as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj),
     );
-    builder.add_method(
-        sel!(application:openURL:options:),
-        open_widget as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj) -> Bool,
+    scene.add_method(
+        sel!(scene:openURLContexts:),
+        open_contexts as extern "C" fn(&'static AnyObject, Sel, Obj, Obj),
+    );
+    scene.add_method(
+        sel!(window),
+        window as extern "C" fn(&'static AnyObject, Sel) -> Obj,
     );
     for event in [sel!(textViewDidChange:), sel!(helpChanged:)] {
         builder.add_method(
@@ -173,22 +179,23 @@ pub unsafe extern "C" fn main(argc: i32, argv: *mut *mut i8) -> i32 {
         sel!(tick:),
         tick as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
-    builder.add_method(
-        sel!(applicationWillResignActive:),
+    scene.add_method(
+        sel!(sceneWillResignActive:),
         resign_active as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
-    builder.add_method(
-        sel!(applicationDidBecomeActive:),
+    scene.add_method(
+        sel!(sceneDidBecomeActive:),
         become_active as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
-    builder.add_method(
-        sel!(applicationDidEnterBackground:),
+    scene.add_method(
+        sel!(sceneDidEnterBackground:),
         background as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
-    builder.add_method(
-        sel!(applicationWillEnterForeground:),
+    scene.add_method(
+        sel!(sceneWillEnterForeground:),
         foreground as extern "C" fn(&'static AnyObject, Sel, Obj),
     );
+    scene.register();
     builder.add_method(
         sel!(URLSession:dataTask:didReceiveData:),
         live::chunk as extern "C" fn(&'static AnyObject, Sel, Obj, Obj, Obj),
@@ -355,8 +362,15 @@ fn with_app(f: impl FnOnce(&mut App)) {
         }
     })
 }
-extern "C" fn open_widget(_: &AnyObject, _: Sel, _: Obj, url: Obj, _: Obj) -> Bool {
-    let mut handled = false;
+extern "C" fn open_contexts(_: &AnyObject, _: Sel, _: Obj, contexts: Obj) {
+    unsafe { handle_urls(contexts) }
+}
+unsafe fn handle_urls(contexts: Obj) {
+    let context: Obj = msg_send![contexts, anyObject];
+    if context.is_null() {
+        return;
+    }
+    let url: Obj = msg_send![context, URL];
     with_app(|a| unsafe {
         let raw = string(msg_send![url, absoluteString]);
         let Some((page, draft)) =
@@ -382,9 +396,7 @@ extern "C" fn open_widget(_: &AnyObject, _: Sel, _: Obj, url: Obj, _: Obj) -> Bo
             a.act(view::Action::Go(page));
         }
         a.draw();
-        handled = true;
     });
-    Bool::new(handled)
 }
 // Clear visible rows synchronously. Keep the existing debounce for nonempty input.
 extern "C" fn search_changed(_: &AnyObject, _: Sel, field: Obj) {
@@ -541,116 +553,128 @@ unsafe fn session(delegate: Obj) -> Owned {
     ];
     msg_send![class!(NSURLSession),sessionWithConfiguration:config,delegate:delegate,delegateQueue:null_mut::<AnyObject>()]
 }
-extern "C" fn launch(delegate: &AnyObject, _: Sel, _: Obj, _: Obj) -> Bool {
+extern "C" fn connect_scene(_: &AnyObject, _: Sel, scene: Obj, _: Obj, options: Obj) {
     unsafe {
-        let delegate = delegate as *const _ as Obj;
-        let screen: Obj = msg_send![class!(UIScreen), mainScreen];
-        let bounds: NSRect = msg_send![screen, bounds];
-        let win: Obj = msg_send![class!(UIWindow), alloc];
-        let window: Owned = Retained::from_raw(msg_send![win,initWithFrame:bounds]).unwrap();
-        let vc: Owned = msg_send![class!(UIViewController), new];
-        let root: Owned = msg_send![&*vc, view];
-        let _: () = msg_send![&*window,setRootViewController:&*vc];
-        let _: () = msg_send![&*window,setOverrideUserInterfaceStyle:2isize];
-        let (tx, rx) = channel();
-        let mut device = network::secret("install");
-        if device.is_empty() {
-            device = format!("ios_{}", uuid().replace('-', ""));
-            network::store("install", &device);
+        // Reconnecting the single scene must not recreate playback or its timers.
+        let mut reattached = false;
+        with_app(|a| {
+            let _: () = msg_send![&*a.window, setWindowScene:scene];
+            let _: () = msg_send![&*a.window, makeKeyAndVisible];
+            a.pending_draw = true;
+            reattached = true;
+        });
+        if !reattached {
+            launch(scene);
         }
-        let mut a = App {
-            delegate,
-            window,
-            root,
-            scroll: None,
-            coach: 0,
-            fold: Default::default(),
-            underlay: None,
-            visible: None,
-            positions: Default::default(),
-            sleep_until: None,
-            buttons: vec![],
-            inputs: vec![],
-            controls: Default::default(),
-            art: Default::default(),
-            files: Default::default(),
-            support_file: None,
-            photo_picker: None,
-            stack: vec![],
-            artist_tracks: vec![],
-            wave_loading: false,
-            import: Default::default(),
-            refill: Default::default(),
-            live: Default::default(),
-            autoplay_wave: false,
-            page: Page::Account,
-            offset: 0,
-            notice: "Подключение…".into(),
-            query: String::new(),
-            lyric_query: String::new(),
-            generation: 0,
-            plan: Default::default(),
-            fast: vec![],
-            results: vec![],
-            rank_request: None,
-            results_dirty: false,
-            rank_queue: {
-                let queue: Owned = msg_send![class!(NSOperationQueue), new];
-                let _: () = msg_send![&*queue,setMaxConcurrentOperationCount:1isize];
-                queue
-            },
-            wave: vec![],
-            tx,
-            rx,
-            epoch: 0,
-            session: session(delegate),
-            public_session: {
-                let config: Obj = msg_send![
-                    class!(NSURLSessionConfiguration),
-                    ephemeralSessionConfiguration
-                ];
-                let _: () = msg_send![config,setHTTPCookieStorage:null_mut::<AnyObject>()];
-                let _: () = msg_send![config,setURLCredentialStorage:null_mut::<AnyObject>()];
-                msg_send![class!(NSURLSession),sessionWithConfiguration:config,delegate:delegate,delegateQueue:null_mut::<AnyObject>()]
-            },
-            device,
-            output: player::current_output(),
-            account: String::new(),
-            email: String::new(),
-            csrf: String::new(),
-            token: String::new(),
-            challenge: None,
-            connected: false,
-            busy: true,
-            db: Library::default(),
-            dir: PathBuf::new(),
-            delayed: vec![],
-            downloading: HashSet::new(),
-            widgets: Default::default(),
-            commands: player::controls(),
-            player: Default::default(),
-            last_size: (0, 0),
-            last_save: 0,
-            checkpoint_dirty: false,
-            dirty: false,
-            pending_draw: false,
-        };
-        #[cfg(target_abi = "sim")]
-        if std::env::var_os("NIGHTWELL_CHECK_MINI").is_some() {
-            render::probe::launch(a);
-            return Bool::YES;
-        }
-        let last = network::secret("last");
-        if !last.is_empty() {
-            a.open(&last)
-        }
-        let _: () = msg_send![&*a.window, makeKeyAndVisible];
-        a.draw();
-        a.get(Job::Me);
-        APP.with(|s| *s.borrow_mut() = Some(a));
-        let _: Obj = msg_send![class!(NSTimer),scheduledTimerWithTimeInterval:0.35f64,target:delegate,selector:sel!(tick:),userInfo:null_mut::<AnyObject>(),repeats:true];
-        Bool::YES
+        handle_urls(msg_send![options, URLContexts]);
     }
+}
+unsafe fn launch(scene: Obj) {
+    let app: Obj = msg_send![class!(UIApplication), sharedApplication];
+    let delegate: Obj = msg_send![app, delegate];
+    let win: Obj = msg_send![class!(UIWindow), alloc];
+    let window: Owned = Retained::from_raw(msg_send![win,initWithWindowScene:scene]).unwrap();
+    let vc: Owned = msg_send![class!(UIViewController), new];
+    let root: Owned = msg_send![&*vc, view];
+    let _: () = msg_send![&*window,setRootViewController:&*vc];
+    let _: () = msg_send![&*window,setOverrideUserInterfaceStyle:2isize];
+    let (tx, rx) = channel();
+    let mut device = network::secret("install");
+    if device.is_empty() {
+        device = format!("ios_{}", uuid().replace('-', ""));
+        network::store("install", &device);
+    }
+    let mut a = App {
+        delegate,
+        window,
+        root,
+        scroll: None,
+        coach: 0,
+        fold: Default::default(),
+        underlay: None,
+        visible: None,
+        positions: Default::default(),
+        sleep_until: None,
+        buttons: vec![],
+        inputs: vec![],
+        controls: Default::default(),
+        art: Default::default(),
+        files: Default::default(),
+        support_file: None,
+        photo_picker: None,
+        stack: vec![],
+        artist_tracks: vec![],
+        wave_loading: false,
+        import: Default::default(),
+        refill: Default::default(),
+        live: Default::default(),
+        autoplay_wave: false,
+        page: Page::Account,
+        offset: 0,
+        notice: "Подключение…".into(),
+        query: String::new(),
+        lyric_query: String::new(),
+        generation: 0,
+        plan: Default::default(),
+        fast: vec![],
+        results: vec![],
+        rank_request: None,
+        results_dirty: false,
+        rank_queue: {
+            let queue: Owned = msg_send![class!(NSOperationQueue), new];
+            let _: () = msg_send![&*queue,setMaxConcurrentOperationCount:1isize];
+            queue
+        },
+        wave: vec![],
+        tx,
+        rx,
+        epoch: 0,
+        session: session(delegate),
+        public_session: {
+            let config: Obj = msg_send![
+                class!(NSURLSessionConfiguration),
+                ephemeralSessionConfiguration
+            ];
+            let _: () = msg_send![config,setHTTPCookieStorage:null_mut::<AnyObject>()];
+            let _: () = msg_send![config,setURLCredentialStorage:null_mut::<AnyObject>()];
+            msg_send![class!(NSURLSession),sessionWithConfiguration:config,delegate:delegate,delegateQueue:null_mut::<AnyObject>()]
+        },
+        device,
+        output: player::current_output(),
+        account: String::new(),
+        email: String::new(),
+        csrf: String::new(),
+        token: String::new(),
+        challenge: None,
+        connected: false,
+        busy: true,
+        db: Library::default(),
+        dir: PathBuf::new(),
+        delayed: vec![],
+        downloading: HashSet::new(),
+        widgets: Default::default(),
+        commands: player::controls(),
+        player: Default::default(),
+        last_size: (0, 0),
+        last_save: 0,
+        checkpoint_dirty: false,
+        dirty: false,
+        pending_draw: false,
+    };
+    #[cfg(target_abi = "sim")]
+    if std::env::var_os("NIGHTWELL_CHECK_MINI").is_some() {
+        render::probe::launch(a);
+        return;
+    }
+    let last = network::secret("last");
+    if !last.is_empty() {
+        a.open(&last)
+    }
+    let _: () = msg_send![&*a.window, makeKeyAndVisible];
+    a.draw();
+    a.get(Job::Me);
+    APP.with(|s| *s.borrow_mut() = Some(a));
+    let _: Obj = msg_send![class!(NSTimer),scheduledTimerWithTimeInterval:0.35f64,target:delegate,selector:sel!(tick:),userInfo:null_mut::<AnyObject>(),repeats:true];
 }
 impl App {
     fn save(&mut self) {

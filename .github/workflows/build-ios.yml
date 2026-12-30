@@ -72,16 +72,29 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/sim" build
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$RUNNER_TEMP/sim/Build/Products/Release-iphonesimulator/NightwellRust.app"
-          pid=$(xcrun simctl launch "$device" fun.nightwell.music | awk '{print $NF}')
+          data=$(xcrun simctl get_app_container "$device" fun.nightwell.music data)
+          diagnostics() {
+            for file in "$data"/tmp/nightwell*.log; do
+              if test -f "$file"; then tail -40 "$file"; fi
+            done
+            for file in "$HOME"/Library/Logs/DiagnosticReports/NightwellRust*.ips; do
+              if test -f "$file"; then
+                grep -E '"(exception|termination|asi|faultingThread)"' "$file" | cut -c1-1200 || true
+              fi
+            done
+          }
+          trap diagnostics EXIT
+          pid=$(xcrun simctl launch --stderr="$data/tmp/nightwell.log" "$device" fun.nightwell.music | awk '{print $NF}')
           sleep 6
           kill -0 "$pid"
           # Check displayed frames on a fresh process with local test data.
           xcrun simctl terminate "$device" fun.nightwell.music
-          SIMCTL_CHILD_NIGHTWELL_CHECK_MINI=1 xcrun simctl launch "$device" fun.nightwell.music
-          data=$(xcrun simctl get_app_container "$device" fun.nightwell.music data)
-          for _ in {1..20}; do
+          pid=$(SIMCTL_CHILD_NIGHTWELL_CHECK_MINI=1 xcrun simctl launch --stderr="$data/tmp/nightwell-probe.log" "$device" fun.nightwell.music | awk '{print $NF}')
+          for _ in {1..60}; do
+            kill -0 "$pid"
             if test -s "$data/tmp/mini-frames.txt"; then break; fi
             sleep 1
           done
           cat "$data/tmp/mini-frames.txt"
           grep -q '^expanded ' "$data/tmp/mini-frames.txt"
+          trap - EXIT
