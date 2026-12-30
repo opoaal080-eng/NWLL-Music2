@@ -6,6 +6,7 @@ pub(crate) struct Fold {
     pub(super) mini: Option<Frame>,
     pub(super) behind: Option<Owned>,
     dim: Option<Owned>,
+    opening: std::rc::Rc<std::cell::Cell<bool>>,
     progress: f64,
 }
 
@@ -14,11 +15,16 @@ impl Fold {
         self.dim.is_some()
     }
 
+    pub(super) fn moving(&self) -> bool {
+        self.dragging() || self.opening.get()
+    }
+
     pub(super) unsafe fn cancel(&mut self, width: f64, height: f64, bottom: f64) {
         if let Some(behind) = self.behind.as_deref() {
             let _: () = msg_send![behind, removeFromSuperview];
         }
         self.dim = None;
+        self.opening.set(false);
         self.progress = 0.;
         if self.mini.is_some() {
             self.mini = Some(coach::dock_frame(width, height, bottom));
@@ -50,12 +56,39 @@ impl Fold {
         }
     }
 
+    pub(super) unsafe fn expand(&mut self, root: &AnyObject, player: Owned, mini: Frame) {
+        let Some(behind) = self.behind.clone() else {
+            return;
+        };
+        let v = Retained::as_ptr(&player) as Obj;
+        let bounds: NSRect = msg_send![root, bounds];
+        let _: () = msg_send![&*behind,setFrame:bounds];
+        let _: () = msg_send![root,insertSubview:&*behind,belowSubview:v];
+        let dim = shade(v);
+        apply(v, &dim, bounds, mini, 1.);
+        // Defer background redraws until UIKit finishes this particular opening.
+        let opening = std::rc::Rc::new(std::cell::Cell::new(true));
+        self.opening = opening.clone();
+        let shade = dim.clone();
+        motion::animate(
+            coach::sheet_duration(1., 0.),
+            move || apply(v, &shade, bounds, mini, 0.),
+            move || {
+                let _: () = msg_send![&*player,setClipsToBounds:false];
+                let _: () = msg_send![&*dim, removeFromSuperview];
+                if opening.replace(false) {
+                    let _: () = msg_send![&*behind, removeFromSuperview];
+                }
+            },
+        );
+    }
+
     pub(super) unsafe fn finish(&mut self, root: &AnyObject, old: Owned, mini: Frame) {
         let v = Retained::as_ptr(&old) as Obj;
         let _: () = msg_send![v,setUserInteractionEnabled:false];
         let _: () = msg_send![root,addSubview:v];
         let dim = self.dim.take().unwrap_or_else(|| shade(v));
-        let duration = 0.16 + 0.16 * (1. - self.progress);
+        let duration = coach::sheet_duration(self.progress, 1.);
         self.progress = 0.;
         let bounds: NSRect = msg_send![root, bounds];
         motion::animate(

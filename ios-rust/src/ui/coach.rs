@@ -178,6 +178,11 @@ pub fn dock_frame(width: f64, height: f64, bottom: f64) -> Frame {
     ]
 }
 
+/// Use the same travel time in either direction, including a partial drag.
+pub fn sheet_duration(from: f64, to: f64) -> f64 {
+    0.16 + 0.16 * (to - from).abs().min(1.)
+}
+
 // The sheet's top follows the finger. Its lower edge stays near the
 // navigation bar while the full player gives way to the live mini player.
 pub fn sheet(w: f64, h: f64, mini: Frame, p: f64) -> (Frame, f64, f64, f64) {
@@ -201,6 +206,25 @@ pub fn dismiss(progress: f64, velocity: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expanding_retraces_the_dock_in_both_orientations() {
+        assert_eq!(sheet_duration(1., 0.), 0.32);
+        assert_eq!(sheet_duration(1., 0.), sheet_duration(0., 1.));
+        assert_eq!(sheet_duration(0.75, 1.), sheet_duration(0.25, 0.));
+        for (w, h) in [(390., 844.), (844., 390.), (1024., 1366.)] {
+            let dock = dock_frame(w, h, 32.);
+            assert_eq!(sheet(w, h, dock, 1.).0, dock);
+            let mut last = dock;
+            for step in 1..=16 {
+                let (frame, ..) = sheet(w, h, dock, 1. - step as f64 / 16.);
+                assert!(frame[0] <= last[0] && frame[1] < last[1]);
+                assert!(frame[2] >= last[2] && frame[3] > last[3]);
+                last = frame;
+            }
+            assert_eq!(last, [0., 0., w, h]);
+        }
+    }
+
     #[test]
     fn drag_follows_finger_and_finishes_at_dock() {
         let mini = [16., 650., 358., 68.];

@@ -1674,6 +1674,7 @@ impl App {
             } else {
                 None
             };
+        let mut opening = None;
         if changed
             && self.page == Page::Full
             && self.fold.mini.is_some()
@@ -1684,6 +1685,14 @@ impl App {
                 self.fold.behind = Retained::retain(snap);
                 if !snap.is_null() {
                     let _: () = msg_send![snap,setUserInteractionEnabled:false];
+                    if !resized
+                        && !UIAccessibilityIsReduceMotionEnabled().as_bool()
+                        && previous
+                            .as_ref()
+                            .is_some_and(|p| !p.is_player() && !p.modal())
+                    {
+                        opening = self.fold.mini;
+                    }
                 }
             }
         }
@@ -1693,7 +1702,7 @@ impl App {
             && !UIAccessibilityIsReduceMotionEnabled().as_bool();
         // A rotation or external navigation can replace the view before
         // its recognizer reports cancellation. Never leave moving() stuck.
-        if !closing && (resized || self.fold.dragging()) {
+        if !closing && (resized || self.fold.moving()) {
             self.fold.cancel(w, h, bottom);
         }
         let track = self.db.queue.current().map(str::to_string);
@@ -1816,7 +1825,7 @@ impl App {
             .as_ref()
             .map_or(Standard, |p| p.library_transition(&self.page));
         if changed && scene_sheet_is_none && !closing {
-            if transition == Standard {
+            if transition == Standard && opening.is_none() {
                 self.transition(previous.as_ref());
             } else {
                 let root_layer: Obj = msg_send![&*self.root, layer];
@@ -1832,6 +1841,9 @@ impl App {
             }
             if closing {
                 self.fold.finish(&self.root, old, dock.unwrap());
+            } else if let Some(mini) = opening {
+                let _: () = msg_send![&*old, removeFromSuperview];
+                self.fold.expand(&self.root, container, mini);
             } else if let Some(source) = heart.filter(|_| animated && transition == RevealLikes) {
                 motion::reveal_likes(container, old, source, self.db.theme);
             } else if let Some(icon) = source_icon

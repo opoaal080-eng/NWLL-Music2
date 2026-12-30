@@ -252,7 +252,7 @@ impl App {
         true
     }
     pub(crate) unsafe fn moving(&self) -> bool {
-        if self.fold.dragging() {
+        if self.fold.moving() {
             return true;
         }
         // A data refresh must not replace the masked screen mid-reveal.
