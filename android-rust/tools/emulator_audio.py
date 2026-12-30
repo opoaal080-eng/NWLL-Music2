@@ -111,7 +111,7 @@ def check_transition(fade, manual=False):
                       {"text": "Текст", "start": 0}, {"text": "под", "start": 2.5},
                       {"text": "обложкой", "start": 4}]},
                   {"time": 5, "text": "В ритме музыки"}]}},
-              swipe_up="ShowQueue", settings={"seamless": True, "fade": fade})
+              swipe_up="ShowQueue", settings={"seamless": True, "fade": fade, "lyric_glow": fade == 0})
     put(folder + "/library.json", json.dumps(db).encode())
     if fade == 0:
         shell("am", "start", "-W", "-n", APP + "/.Host")
@@ -167,6 +167,8 @@ def check_transition(fade, manual=False):
             if fade == 0:
                 time.sleep(1)
                 shot("lyric-playing")
+                time.sleep(1.7)
+                shot("lyric-next-word")
             if manual:
                 time.sleep(1.5)
                 shell("input", "tap", "727", "2048")

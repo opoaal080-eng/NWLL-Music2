@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    lyrics::Cues,
+    lyrics::{Cues, WordGlow, GLOW_COLOR, GLOW_SECONDS},
     ui::{LyricStyle, PlayerArt},
 };
 use objc2_core_foundation::CGAffineTransform;
@@ -135,6 +135,7 @@ pub(super) struct Lines {
     duration: f64,
     cues: Cues,
     prefix: Option<usize>,
+    glow: Option<WordGlow>,
     timer: Option<Owned>,
 }
 impl Drop for Lines {
@@ -182,7 +183,7 @@ impl App {
         lines.views[2] = lyric_label(
             button,
             [0., 0., f[2], f[3]],
-            !self.db.settings.static_text,
+            self.db.settings.lyric_glow || !self.db.settings.static_text,
             LyricStyle::INLINE,
         );
         let inline = Inline {
@@ -228,7 +229,9 @@ impl App {
             .timed()
             .get(index as usize)
             .map_or("", |line| line.text.as_str());
+        let glow = self.db.settings.lyric_glow;
         if state.index != Some(index) || state.duration != duration || state.text != text {
+            let new_phrase = state.index != Some(index) || state.text != text;
             state.text = text.to_owned();
             let change = state.index.map_or(0, |i| index - i);
             state.cues = lyrics.cues(index as usize, duration);
@@ -242,7 +245,33 @@ impl App {
                 let row = lyrics.timed().get((index + slot as isize - 2) as usize);
                 let text = row.map_or("", |r| r.text.as_str());
                 let _: () = msg_send![v,setText:&*ns(text)];
-                if change != 0 && !entering {
+                if glow {
+                    if slot == 2 {
+                        let l = layer(v);
+                        let _: () = msg_send![v,setClipsToBounds:false];
+                        let _: () = msg_send![l,setShadowColor:cg(GLOW_COLOR)];
+                        let _: () = msg_send![l,setShadowOffset:NSSize::new(0.,0.)];
+                        let _: () = msg_send![l,setShadowRadius:7f64];
+                        let _: () = msg_send![l,setShadowOpacity:0.32f32];
+                    }
+                    if new_phrase && self.player.playing && !text.is_empty() {
+                        let l = layer(v);
+                        let direction = if change < 0 { -1. } else { 1. };
+                        if slot == 2 {
+                            animation(l, "transform.scale", 0.94, 1., GLOW_SECONDS, false);
+                        }
+                        let distance = if slot == 2 { 10. } else { 6. };
+                        animation(
+                            l,
+                            "transform.translation.y",
+                            direction * distance,
+                            0.,
+                            GLOW_SECONDS,
+                            false,
+                        );
+                        animation(l, "opacity", 0.32, 1., 0.26, false);
+                    }
+                } else if change != 0 && !entering {
                     animation(
                         layer(v),
                         "transform.translation.y",
@@ -258,14 +287,19 @@ impl App {
         let Some(line) = lyrics.timed().get(index as usize) else {
             return;
         };
-        let prefix = if self.db.settings.static_text {
+        let word = glow.then(|| state.cues.glow(pos));
+        let prefix = if let Some(word) = word {
+            word.end
+        } else if self.db.settings.static_text {
             line.text.encode_utf16().count()
         } else {
             state.cues.highlighted(pos)
         };
-        if state.prefix == Some(prefix) {
+        let new_word = state.prefix != Some(prefix);
+        if !new_word && state.glow == word {
             return;
         }
+        state.glow = word;
         let new_line = state.prefix.is_none();
         state.prefix = Some(prefix);
         let v = state.views[2];
@@ -284,7 +318,7 @@ impl App {
                 v,
                 &attr,
                 all,
-                !self.db.settings.static_text,
+                self.db.settings.lyric_glow || !self.db.settings.static_text,
                 new_line,
             );
         } else {
@@ -302,7 +336,16 @@ impl App {
             0xffffffff
         };
         let _: () = msg_send![&*attr,addAttribute:NSForegroundColorAttributeName,value:color(dim),range:all];
-        if prefix > 0 {
+        if let Some(word) = word {
+            for (start, end, tint) in word.spans() {
+                if end > start {
+                    let _: () = msg_send![&*attr,addAttribute:NSForegroundColorAttributeName,value:color(tint),range:NSRange::new(start,end-start)];
+                }
+            }
+            if new_word && prefix > 0 && self.player.playing {
+                animation(layer(v), "shadowOpacity", 0.56, 0.32, 0.28, false);
+            }
+        } else if prefix > 0 {
             let _: () = msg_send![&*attr,addAttribute:NSForegroundColorAttributeName,value:color(bright),range:NSRange::new(0,prefix)];
         }
         let _: () = msg_send![v,setAttributedText:&*attr];

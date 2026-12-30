@@ -635,6 +635,7 @@ impl App {
                     HomeLyrics => &mut s.hide_home,
                     InlineLyrics => &mut s.hide_inline,
                     Kinetic => &mut s.static_text,
+                    LyricGlow => &mut s.lyric_glow,
                     AutoDownload => &mut s.auto_download,
                 };
                 *flag ^= true;

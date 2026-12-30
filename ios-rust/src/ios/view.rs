@@ -385,6 +385,7 @@ impl App {
                     HomeLyrics => s.hide_home = !s.hide_home,
                     InlineLyrics => s.hide_inline = !s.hide_inline,
                     Kinetic => s.static_text = !s.static_text,
+                    LyricGlow => s.lyric_glow ^= true,
                     AutoDownload => s.auto_download = !s.auto_download,
                 }
             }

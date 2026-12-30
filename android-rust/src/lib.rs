@@ -596,6 +596,18 @@ mod tests {
     }
 
     #[test]
+    fn lyric_glow_switch_does_not_change_word_timing() {
+        let mut a = app();
+        a.db.settings.static_text = true;
+        for enabled in [true, false] {
+            a.save = false;
+            a.act(Preference(ui::Setting::LyricGlow));
+            assert_eq!(a.db.settings.lyric_glow, enabled);
+            assert!(a.db.settings.static_text && a.save);
+        }
+    }
+
+    #[test]
     fn home_filters_enter_above_the_player_and_snap_to_the_feed() {
         let mut a = app();
         a.act(Go(Page::Home));

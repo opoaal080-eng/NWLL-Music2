@@ -63,6 +63,14 @@ pub(super) struct Labels {
     old: HashMap<String, Label>,
 }
 impl Layer {
+    pub(super) fn has_lyrics(&self) -> bool {
+        self.overlays.iter().any(|(_, node)| {
+            matches!(
+                node,
+                Item::InlineLyric(_) | Item::LiveLine | Item::LyricLine(0)
+            )
+        })
+    }
     pub(super) fn artwork_width(&self) -> Option<f64> {
         self.artwork.map(|(frame, _)| frame[2])
     }
@@ -1653,7 +1661,7 @@ impl Native {
             Text(s, size, weight, c, center) => b.label(
                 a,
                 if s == music::preferences::VERSION {
-                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (86)")
+                    concat!("Nightwell Music ", env!("CARGO_PKG_VERSION"), " (87)")
                 } else {
                     &s
                 },
@@ -1997,6 +2005,7 @@ impl Native {
                 true,
             )?,
             InlineLyric(_) | LiveLine | LyricLine(_) => {
+                let pos = self.lyric_time();
                 if let Some(l) = self.app.db.lyrics.get(&id) {
                     // InlineLyric is a layout slot, even while the large cover
                     // occupies it on pause or during remote playback.
@@ -2013,7 +2022,7 @@ impl Native {
                                 Page::Karaoke => (w / 12.).clamp(20., 28.),
                                 _ => ui::LyricStyle::INLINE.0,
                             };
-                            b.words(a, &self.app, &id, index, size)?;
+                            b.words(a, &self.app, &id, index, size, pos)?;
                             if matches!(item, InlineLyric(_)) && b.opacity > 0.5 {
                                 self.hits.push((a, Target::Cmd(Action::ToggleLyrics)));
                             }

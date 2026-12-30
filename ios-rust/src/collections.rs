@@ -140,6 +140,7 @@ pub struct Preferences {
     pub hide_home: bool,
     pub hide_inline: bool,
     pub static_text: bool,
+    pub lyric_glow: bool,
     pub buffer: u8,
     pub auto_download: bool,
 }
@@ -157,6 +158,7 @@ impl Default for Preferences {
             hide_home: false,
             hide_inline: false,
             static_text: false,
+            lyric_glow: false,
             buffer: 0,
             auto_download: false,
         }

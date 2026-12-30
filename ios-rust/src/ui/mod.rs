@@ -363,6 +363,7 @@ pub enum Setting {
     HomeLyrics,
     InlineLyrics,
     Kinetic,
+    LyricGlow,
     AutoDownload,
 }
 mod access;

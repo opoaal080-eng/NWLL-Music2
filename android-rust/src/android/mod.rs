@@ -507,6 +507,19 @@ impl Native {
         self.activity_at = Instant::now();
         self.set_interval(16);
     }
+    // Transport position is sampled only every 250 ms. Interpolate lyrics
+    // locally without polling MediaPlayer or moving the playback clock.
+    fn lyric_time(&self) -> f64 {
+        let mut pos = self.app.db.queue.position;
+        if self.app.db.settings.lyric_glow
+            && self.app.playing
+            && !self.mix.waiting
+            && !self.app.loading
+        {
+            pos += self.updated.elapsed().as_secs_f64().min(0.25);
+        }
+        pos
+    }
     fn tick(&mut self, e: &mut JNIEnv) -> Result<()> {
         self.system_events(e)?;
         self.step_fold();
@@ -848,11 +861,37 @@ impl Native {
             || self.app.page == Page::Full && self.cover_motion.moving();
         clock_frame |= visible
             && (animating || (loading && self.last_playback_draw.elapsed().as_millis() >= 48));
+        let glow = visible
+            && self.app.playing
+            && !loading
+            && self.app.db.settings.lyric_glow
+            && self.fold.is_none()
+            && self.app.services.is_none()
+            && self.layer.as_ref().is_some_and(|layer| layer.has_lyrics());
+        let at = self.lyric_time();
+        let cue = glow
+            .then(|| {
+                let id = self.app.db.queue.current()?;
+                let lyrics = self.app.db.lyrics.get(id)?;
+                let index = lyrics.active(at)?;
+                (lyrics.synced != Some(false) && !lyrics.timed()[index].text.trim().is_empty())
+                    .then_some((id, index))
+            })
+            .flatten();
+        if let Some((id, index)) = cue {
+            if !moving && self.last_playback_draw.elapsed().as_millis() >= 30 {
+                clock_frame |= self
+                    .labels
+                    .words
+                    .as_ref()
+                    .is_none_or(|line| line.animating(id, index, at));
+            }
+        }
         let touch = moving || self.activity_at.elapsed().as_millis() < 140;
         self.set_interval(performance::interval_ms(
             visible,
             touch || animating || sliding,
-            self.mix.transitioning() || orbit,
+            self.mix.transitioning() || orbit || cue.is_some(),
             loading || self.edit.is_some(),
             self.app.playing,
         ));

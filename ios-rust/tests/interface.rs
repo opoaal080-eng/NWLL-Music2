@@ -2090,3 +2090,19 @@ fn home_shelves_start_after_rhythm_and_open_real_collections() {
             .any(|p| matches!(p,Page::Mix(m) if m.ids.len()==45)));
     }
 }
+
+#[test]
+fn lyric_glow_is_opt_in_and_independent_of_kinetic_text() {
+    use nightwell_ios::collections::Preferences;
+    let mut settings: Preferences = serde_json::from_str(r#"{"static_text":true}"#).unwrap();
+    assert!(!settings.lyric_glow);
+    settings.lyric_glow = true;
+    let saved: Preferences =
+        serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
+    assert!(saved.lyric_glow && saved.static_text);
+    let s = build(Page::Customize, 393., 852., 63., 34.);
+    assert!(s
+        .content
+        .iter()
+        .any(|(_, i)| matches!(i, Item::Tap(Action::Preference(Setting::LyricGlow), _))));
+}
