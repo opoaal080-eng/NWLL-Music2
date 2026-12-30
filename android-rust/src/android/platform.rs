@@ -88,29 +88,28 @@ impl Native {
         let fx = e.new_object(class, "(II)V", &[I(0), I(0)])?;
         let result = (|| -> Result<GlobalRef> {
             if preset {
-                // Medium hall gives a more defined stage than Acoustic's large hall.
-                let hall = if concert { 4 } else { 5 };
-                e.call_method(&fx, "setPreset", "(S)V", &[Short(hall)])?;
+                // PRESET_LARGEHALL even on devices without EnvironmentalReverb.
+                e.call_method(&fx, "setPreset", "(S)V", &[Short(5)])?;
             } else {
                 // Millibels and milliseconds per EnvironmentalReverb.
                 for (method, level) in [
-                    ("setRoomLevel", if concert { -250 } else { -400 }),
-                    ("setRoomHFLevel", if concert { -480 } else { -700 }),
-                    ("setReverbLevel", if concert { -120 } else { -250 }),
+                    ("setRoomLevel", if concert { -100 } else { -400 }),
+                    ("setRoomHFLevel", if concert { -630 } else { -700 }),
+                    ("setReverbLevel", if concert { -60 } else { -250 }),
                     ("setDiffusion", if concert { 1000 } else { 900 }),
                     ("setDensity", if concert { 1000 } else { 950 }),
                 ] {
                     e.call_method(&fx, method, "(S)V", &[Short(level)])?;
                 }
-                let decay = if concert { 2600 } else { 1700 };
+                let decay = if concert { 3350 } else { 1700 };
                 e.call_method(&fx, "setDecayTime", "(I)V", &[I(decay)])?;
                 if concert {
                     // Early reflection controls are optional on vendor DSPs.
                     for (method, signature, value) in [
-                        ("setReflectionsLevel", "(S)V", Short(-600)),
-                        ("setReflectionsDelay", "(I)V", I(28)),
-                        ("setReverbDelay", "(I)V", I(39)),
-                        ("setDecayHFRatio", "(S)V", Short(720)),
+                        ("setReflectionsLevel", "(S)V", Short(-310)),
+                        ("setReflectionsDelay", "(I)V", I(23)),
+                        ("setReverbDelay", "(I)V", I(67)),
+                        ("setDecayHFRatio", "(S)V", Short(610)),
                     ] {
                         if e.call_method(&fx, method, signature, &[value]).is_err() {
                             clear(e);
@@ -134,8 +133,18 @@ impl Native {
         result
     }
     pub(super) fn apply_room(&mut self, e: &mut JNIEnv, room: RoomMix) -> Result<()> {
-        let Some(p) = &self.player else { return Ok(()) };
+        if self.player.is_none() {
+            return Ok(());
+        }
         let previous = std::mem::replace(&mut self.room_mix, room);
+        // Preview the stage EQ immediately and restore the saved bands when
+        // leaving Concert. An unsupported EQ must not stop reverb attachment.
+        if room.kind == RoomKind::Concert || previous.kind == RoomKind::Concert {
+            if self.equalize(e, room).is_err() {
+                clear(e);
+            }
+        }
+        let Some(p) = &self.player else { return Ok(()) };
         if room.depth == 0. || previous.kind != room.kind {
             if let Some(fx) = self.reverb.take() {
                 let _ = e.call_method(p, "attachAuxEffect", "(I)V", &[I(0)]);
@@ -158,12 +167,17 @@ impl Native {
                 })
                 .ok();
         }
+        let send = if room.kind == RoomKind::Concert {
+            (room.depth as f32 * 0.014).min(1.)
+        } else {
+            room.depth as f32 * 0.01
+        };
         if self.reverb.is_none()
             || e.call_method(
                 p,
                 "setAuxEffectSendLevel",
                 "(F)V",
-                &[F(room.depth as f32 / 100.)],
+                &[F(send)],
             )
             .is_err()
         {
@@ -186,7 +200,6 @@ impl Native {
             .copied()
             .unwrap_or_default();
         let sound = music::preferences::combined(profile, &self.app.db.settings);
-        let bands = sound.bands;
         self.mix.volume = sound.volume as f32;
         let volume = self.mix.volume * self.mix.gain;
         e.call_method(p, "setVolume", "(FF)V", &[F(volume), F(volume)])?;
@@ -234,6 +247,13 @@ impl Native {
                 )?;
             }
         }
+        self.equalize(e, self.app.room_mix())
+    }
+    fn equalize(&mut self, e: &mut JNIEnv, room: RoomMix) -> Result<()> {
+        let Some(p) = &self.player else { return Ok(()) };
+        let profile = self.app.db.queue.current()
+            .and_then(|id| self.app.db.sound.get(id)).copied().unwrap_or_default();
+        let bands = room.stage_bands(music::preferences::combined(profile, &self.app.db.settings).bands);
         if self.eq.is_none() && bands != [0.; 5] {
             let id = e.call_method(p, "getAudioSessionId", "()I", &[])?.i()?;
             let eq = e.new_object("android/media/audiofx/Equalizer", "(II)V", &[I(0), I(id)])?;
