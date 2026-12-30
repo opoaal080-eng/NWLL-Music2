@@ -270,7 +270,7 @@ impl Native {
         if let Some(flag) = self.mix.current_cancel.take() {
             flag.store(true, Ordering::Relaxed)
         }
-        self.room_depth = 0.;
+        self.room_mix = Default::default();
         self.mix.watch = Default::default();
         self.mix.updates = None;
         self.mix.buffered = 0.;

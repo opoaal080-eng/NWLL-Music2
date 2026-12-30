@@ -535,8 +535,8 @@ impl App {
                 s.enabled = !s.enabled
             }
             SoundPreset(i) => self.db.session.editor.profile.preset(i),
-            Acoustic(room) => {
-                self.db.session.editor.profile.acoustic_mix = Some(if room { 45. } else { 0. })
+            SetRoom(room) => {
+                self.db.session.editor.profile.select_room(room)
             }
             Neutral => self.db.session.editor.profile.bands = [0.; 5],
             SaveSound | ResetSound => {

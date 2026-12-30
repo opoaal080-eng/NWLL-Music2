@@ -125,19 +125,15 @@ impl App {
         }
     }
     // Only the current track's editor overrides the saved mix during preview.
-    pub fn acoustic_depth(&self) -> f64 {
+    pub fn room_mix(&self) -> music::dsp::RoomMix {
         let Some(id) = self.db.queue.current() else {
-            return 0.;
+            return Default::default();
         };
         let profile = match &self.page {
             Sound(editing) if editing == id => self.db.session.editor.profile,
             _ => self.db.sound.get(id).copied().unwrap_or_default(),
         };
-        if profile.enabled {
-            profile.safe().acoustic_mix.unwrap_or_default()
-        } else {
-            0.
-        }
+        profile.room_mix()
     }
     fn clear_clip(&mut self) {
         self.clip = None;
@@ -540,8 +536,8 @@ impl App {
                 self.pending.push(Effect::Sound);
                 self.act(Back)
             }
-            Acoustic(room) => {
-                self.db.session.editor.profile.acoustic_mix = Some(if room { 45. } else { 0. })
+            SetRoom(room) => {
+                self.db.session.editor.profile.select_room(room)
             }
             ExportCards => {
                 let mask = self.db.session.identity.selected;

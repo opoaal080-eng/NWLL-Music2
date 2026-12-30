@@ -569,7 +569,7 @@ mod tests {
         let id = a.db.queue.current().unwrap().to_string();
         a.act(Go(Page::Sound(id.clone())));
         a.act(SoundEnabled);
-        a.act(Acoustic(true));
+        a.act(SetRoom(Some(music::dsp::RoomKind::Acoustic)));
         a.act(Neutral);
         let ids = a.ids();
         let scene = ui::scene(&a.model(&ids), 1080. / 2.625, 2400. / 2.625, 35., 32.);
@@ -577,22 +577,46 @@ mod tests {
             item,
             ui::Item::Parameter(music::personal::Parameter::Depth)
         )));
-        assert_eq!(a.acoustic_depth(), 45.);
+        assert_eq!(a.room_mix().depth, 45.);
         a.act(Back);
-        assert_eq!(a.acoustic_depth(), 0.);
+        assert_eq!(a.room_mix().depth, 0.);
         a.act(Go(Page::Sound(id.clone())));
         a.act(SoundEnabled);
-        a.act(Acoustic(true));
+        a.act(SetRoom(Some(music::dsp::RoomKind::Acoustic)));
         a.db.session
             .editor
             .change(music::personal::Parameter::Depth, 60.);
-        assert_eq!(a.acoustic_depth(), 60.);
+        assert_eq!(a.room_mix().depth, 60.);
         a.act(SaveSound);
-        assert_eq!(a.acoustic_depth(), 60.);
+        assert_eq!(a.room_mix().depth, 60.);
         a.act(Next);
-        assert_eq!(a.acoustic_depth(), 0.);
+        assert_eq!(a.room_mix().depth, 0.);
         a.act(Go(Page::Sound(id)));
-        assert_eq!(a.acoustic_depth(), 0.);
+        assert_eq!(a.room_mix().depth, 0.);
+    }
+
+    #[test]
+    fn concert_preview_and_track_switch() {
+        use music::dsp::RoomKind::{Acoustic, Concert};
+        let mut a = app();
+        let id = a.db.queue.current().unwrap().to_string();
+        a.act(Go(Page::Sound(id.clone())));
+        a.act(SoundEnabled);
+        a.act(SetRoom(Some(Concert)));
+        assert_eq!(a.room_mix().kind, Concert);
+        a.db.session.editor.change(music::personal::Parameter::Depth, 45.);
+        a.act(SaveSound);
+        assert_eq!(a.room_mix().depth, 45.);
+        a.act(Go(Page::Sound(id.clone())));
+        a.act(SetRoom(Some(Acoustic)));
+        assert_eq!(a.room_mix().kind, Acoustic);
+        a.act(Back);
+        assert_eq!(a.room_mix().kind, Concert);
+        a.act(Next);
+        assert_eq!(a.room_mix().depth, 0.);
+        a.act(Go(Page::Sound(id)));
+        a.act(SetRoom(Some(Concert)));
+        assert_eq!(a.room_mix().depth, 0.);
     }
 
     #[test]

@@ -61,7 +61,7 @@ struct Native {
     labels: paint::Labels,
     picker: Option<files::Pending>,
     reverb: Option<GlobalRef>,
-    room_depth: f64,
+    room_mix: music::dsp::RoomMix,
 
     activity: GlobalRef,
     surface: Option<GlobalRef>,
@@ -775,9 +775,9 @@ impl Native {
             self.finish_tail(e);
         }
         if self.player.is_some() {
-            let depth = self.app.acoustic_depth();
-            if depth != self.room_depth {
-                self.apply_acoustic(e, depth)?;
+            let room = self.app.room_mix();
+            if room != self.room_mix {
+                self.apply_room(e, room)?;
             }
         }
         if self.app.sleep != 0 && self.app.sleep <= now() {
@@ -1141,7 +1141,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         labels: Default::default(),
         picker: None,
         reverb: None,
-        room_depth: 0.,
+        room_mix: Default::default(),
         activity,
         fd,
         interval: 0,

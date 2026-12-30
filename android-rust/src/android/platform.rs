@@ -1,4 +1,5 @@
 use super::*;
+use music::dsp::{RoomKind, RoomMix};
 use music::ui::{Action::*, Page};
 impl Native {
     pub(super) fn toast(&self, e: &mut JNIEnv, value: &str) -> Result<()> {
@@ -72,7 +73,12 @@ impl Native {
     // Android vendors may provide only one of the two auxiliary reverb engines.
     // Configure and attach before retaining the effect, so failed attempts do
     // not leak an audio engine or prevent a second attempt.
-    fn attach_reverb(e: &mut JNIEnv, player: &GlobalRef, preset: bool) -> Result<GlobalRef> {
+    fn attach_reverb(
+        e: &mut JNIEnv,
+        player: &GlobalRef,
+        preset: bool,
+        concert: bool,
+    ) -> Result<GlobalRef> {
         use jni::objects::JValueGen::Short;
         let class = if preset {
             "android/media/audiofx/PresetReverb"
@@ -82,19 +88,35 @@ impl Native {
         let fx = e.new_object(class, "(II)V", &[I(0), I(0)])?;
         let result = (|| -> Result<GlobalRef> {
             if preset {
-                e.call_method(&fx, "setPreset", "(S)V", &[Short(5)])?;
+                // Medium hall gives a more defined stage than Acoustic's large hall.
+                let hall = if concert { 4 } else { 5 };
+                e.call_method(&fx, "setPreset", "(S)V", &[Short(hall)])?;
             } else {
                 // Millibels and milliseconds per EnvironmentalReverb.
                 for (method, level) in [
-                    ("setRoomLevel", -400),
-                    ("setRoomHFLevel", -700),
-                    ("setReverbLevel", -250),
-                    ("setDiffusion", 900),
-                    ("setDensity", 950),
+                    ("setRoomLevel", if concert { -250 } else { -400 }),
+                    ("setRoomHFLevel", if concert { -480 } else { -700 }),
+                    ("setReverbLevel", if concert { -120 } else { -250 }),
+                    ("setDiffusion", if concert { 1000 } else { 900 }),
+                    ("setDensity", if concert { 1000 } else { 950 }),
                 ] {
                     e.call_method(&fx, method, "(S)V", &[Short(level)])?;
                 }
-                e.call_method(&fx, "setDecayTime", "(I)V", &[I(1700)])?;
+                let decay = if concert { 2600 } else { 1700 };
+                e.call_method(&fx, "setDecayTime", "(I)V", &[I(decay)])?;
+                if concert {
+                    // Early reflection controls are optional on vendor DSPs.
+                    for (method, signature, value) in [
+                        ("setReflectionsLevel", "(S)V", Short(-600)),
+                        ("setReflectionsDelay", "(I)V", I(28)),
+                        ("setReverbDelay", "(I)V", I(39)),
+                        ("setDecayHFRatio", "(S)V", Short(720)),
+                    ] {
+                        if e.call_method(&fx, method, signature, &[value]).is_err() {
+                            clear(e);
+                        }
+                    }
+                }
             }
             if e.call_method(&fx, "setEnabled", "(Z)I", &[Z(1)])?.i()? != 0 {
                 return Err(jni::errors::Error::NullPtr("reverb unavailable"));
@@ -111,18 +133,28 @@ impl Native {
         }
         result
     }
-    pub(super) fn apply_acoustic(&mut self, e: &mut JNIEnv, amount: f64) -> Result<()> {
+    pub(super) fn apply_room(&mut self, e: &mut JNIEnv, room: RoomMix) -> Result<()> {
         let Some(p) = &self.player else { return Ok(()) };
-        let previous = self.room_depth;
-        self.room_depth = amount;
+        let previous = std::mem::replace(&mut self.room_mix, room);
+        if room.depth == 0. || previous.kind != room.kind {
+            if let Some(fx) = self.reverb.take() {
+                let _ = e.call_method(p, "attachAuxEffect", "(I)V", &[I(0)]);
+                clear(e);
+                mix::release(e, fx);
+            }
+        }
+        if room.depth == 0. {
+            return Ok(());
+        }
         if self.reverb.is_none() {
-            if amount <= 0. || previous > 0. {
+            if previous.kind == room.kind && previous.depth > 0. {
                 return Ok(());
             }
-            self.reverb = Self::attach_reverb(e, p, true)
+            let concert = room.kind == RoomKind::Concert;
+            self.reverb = Self::attach_reverb(e, p, !concert, concert)
                 .or_else(|_| {
                     clear(e);
-                    Self::attach_reverb(e, p, false)
+                    Self::attach_reverb(e, p, concert, concert)
                 })
                 .ok();
         }
@@ -131,7 +163,7 @@ impl Native {
                 p,
                 "setAuxEffectSendLevel",
                 "(F)V",
-                &[F(amount as f32 / 100.)],
+                &[F(room.depth as f32 / 100.)],
             )
             .is_err()
         {
@@ -139,7 +171,7 @@ impl Native {
             if let Some(fx) = self.reverb.take() {
                 mix::release(e, fx);
             }
-            self.toast(e, "На устройстве недоступен эффект Acoustic")?;
+            self.toast(e, "На устройстве недоступен пространственный звук")?;
         }
         Ok(())
     }

@@ -107,9 +107,12 @@ jobs:
           sleep 1
           adb shell input tap 540 491
           sleep 1
-          adb shell input tap 789 1423
+          adb shell input tap 540 1423
           sleep 1
           adb exec-out screencap -p > screens/acoustic.png
+          adb shell input tap 870 1423
+          sleep 1
+          adb exec-out screencap -p > screens/concert.png
           adb shell pidof "$app"
           grep 'description=Далеко, Nightwell' session.txt
           python3 android-rust/tools/emulator_audio.py
