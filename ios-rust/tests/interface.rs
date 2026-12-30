@@ -2092,14 +2092,15 @@ fn home_shelves_start_after_rhythm_and_open_real_collections() {
 }
 
 #[test]
-fn lyric_glow_is_opt_in_and_independent_of_kinetic_text() {
+fn lyric_glow_defaults_on_and_respects_saved_opt_out() {
     use nightwell_ios::collections::Preferences;
     let mut settings: Preferences = serde_json::from_str(r#"{"static_text":true}"#).unwrap();
-    assert!(!settings.lyric_glow);
-    settings.lyric_glow = true;
+    assert!(Preferences::default().lyric_glow);
+    assert!(settings.lyric_glow);
+    settings.lyric_glow = false;
     let saved: Preferences =
         serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
-    assert!(saved.lyric_glow && saved.static_text);
+    assert!(!saved.lyric_glow && saved.static_text);
     let s = build(Page::Customize, 393., 852., 63., 34.);
     assert!(s
         .content

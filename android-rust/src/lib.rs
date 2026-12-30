@@ -599,7 +599,8 @@ mod tests {
     fn lyric_glow_switch_does_not_change_word_timing() {
         let mut a = app();
         a.db.settings.static_text = true;
-        for enabled in [true, false] {
+        assert!(a.db.settings.lyric_glow);
+        for enabled in [false, true] {
             a.save = false;
             a.act(Preference(ui::Setting::LyricGlow));
             assert_eq!(a.db.settings.lyric_glow, enabled);
