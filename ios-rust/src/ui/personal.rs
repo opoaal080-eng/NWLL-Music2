@@ -62,6 +62,8 @@ impl Draw<'_> {
             if room.is_some() {
                 self.parameter(P::Depth)
             }
+            self.toggle_row("Фонарик в такт", s.beat_flash, BeatFlash);
+            self.note("После сохранения фонарик мигает на ударах, пока приложение открыто. Не включай при чувствительности к вспышкам.", 12., 3);
             self.text(
                 [20., self.y, self.w - 164., 44.],
                 "Эквалайзер",

@@ -7,3 +7,6 @@ bool nw_room_render(void *room, void *data, uint32_t frames, uint32_t first,
 void *nw_stage_create(double rate);
 void nw_stage_drop(void *stage);
 void nw_stage_render(void *stage, void *left, void *right, uint32_t frames, uint32_t bits);
+void *nw_meter_create(double rate, uint64_t session);
+void nw_meter_drop(void *meter);
+void nw_meter_render(void *meter, const void *samples, uint32_t frames, uint32_t channels, uint32_t bits);

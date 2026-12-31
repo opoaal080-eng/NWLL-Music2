@@ -1,6 +1,7 @@
 mod engine;
 mod personal;
 mod streaming;
+pub(crate) mod torch;
 mod transition;
 use super::*;
 use crate::offline::local;
@@ -31,6 +32,7 @@ pub(super) struct Player {
     engine: Option<engine::Engine>,
     room_probe: Option<(f64, crate::dsp::RoomMix)>,
     room_unavailable: bool,
+    lamp: u64,
     pub(super) room_preview: Option<crate::dsp::RoomMix>,
     active: Option<crate::personal::ActiveClip>,
     pub(super) pending: Option<String>,
@@ -63,6 +65,7 @@ impl Player {
         (time.is_finite() && time >= 0.).then_some(time)
     }
     pub unsafe fn stop(&mut self) {
+        torch::set(0);
         if let Some(av) = self.av.take() {
             let _: () = msg_send![&*av, pause];
         }
@@ -218,7 +221,11 @@ impl App {
         self.activate();
         self.dirty = true;
     }
+    pub(super) fn sync_lamp(&self) {
+        torch::set(if self.player.playing && !self.player.stream.retrying { self.player.lamp } else { 0 });
+    }
     pub(super) unsafe fn toggle(&mut self) {
+        torch::set(0);
         if self.refill.waiting {
             self.refill.waiting = false;
             self.stop_audio();
@@ -261,6 +268,7 @@ impl App {
         } else {
             self.start()
         }
+        self.sync_lamp();
     }
     pub(super) fn duration(&self) -> f64 {
         if self.player.duration > 0. {
@@ -356,6 +364,10 @@ impl App {
         }
     }
     pub(super) unsafe fn update_player(&mut self) -> bool {
+        if torch::unavailable() {
+            self.notice = "Фонарик недоступен на этом устройстве или занят".into();
+            self.pending_draw = true;
+        }
         if self.player.room_preview.is_some()
             && !matches!(&self.page,crate::ui::Page::Sound(id) if self.db.queue.current()==Some(id))
         {

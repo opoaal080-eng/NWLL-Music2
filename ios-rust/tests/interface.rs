@@ -2121,3 +2121,19 @@ fn spatial_audio_is_only_in_playback_settings() {
         }
     }
 }
+
+#[test]
+fn flashlight_is_per_track_and_opt_in() {
+    use nightwell_ios::dsp::SoundProfile;
+    let mut profile: SoundProfile = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+    assert!(!profile.beat_flash);
+    profile.beat_flash = true;
+    let saved: SoundProfile = serde_json::from_slice(&serde_json::to_vec(&profile).unwrap()).unwrap();
+    assert!(saved.beat_flash && saved.enabled);
+    for page in [Page::Playback, Page::Equalizer, Page::Sound("0".into())] {
+        let expected = matches!(page, Page::Sound(_));
+        let scene = build(page, 375., 812., 48., 34.);
+        assert_eq!(scene.content.iter().any(|(_, i)|
+            matches!(i, Item::Tap(Action::BeatFlash, _))), expected);
+    }
+}

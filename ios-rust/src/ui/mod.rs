@@ -274,6 +274,7 @@ pub enum Action {
     Filter(usize, usize),
     ResetWave,
     SoundEnabled,
+    BeatFlash,
     SoundPreset(usize),
     SetRoom(Option<crate::dsp::RoomKind>),
     Neutral,

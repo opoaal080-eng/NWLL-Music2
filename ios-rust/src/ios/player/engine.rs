@@ -44,7 +44,7 @@ fn returns(mix: RoomMix) -> (f32, f32) {
 
 use std::ffi::c_void;
 extern "C" {
-    fn nw_stage_attach(eq: *const c_void, rate: f64) -> *mut c_void;
+    fn nw_stage_attach(eq: *const c_void, rate: f64, spatial: i32, lamp: u64) -> *mut c_void;
     fn nw_stage_detach(eq: *const c_void, state: *mut c_void);
 }
 
@@ -63,7 +63,7 @@ pub(super) struct Engine {
     done: Arc<AtomicBool>,
 }
 impl Engine {
-    pub unsafe fn new(path: &Path, s: SoundProfile, spatial: bool) -> Option<Self> {
+    pub unsafe fn new(path: &Path, s: SoundProfile, spatial: bool, lamp: u64) -> Option<Self> {
         let url: Obj = msg_send![class!(NSURL),fileURLWithPath:&*ns(&path.to_string_lossy())];
         let raw: Obj = msg_send![class!(AVAudioFile), alloc];
         let file: Owned =
@@ -148,8 +148,13 @@ impl Engine {
         }
         let _: () = msg_send![&*graph,connect:from,to:mixer,format:format];
         // This graph does not use AVPlayerItem's native spatial renderer.
-        let stage = if spatial && channels == 2 {
-            nw_stage_attach(Retained::as_ptr(&effects[0]).cast(), rate)
+        let stage = if (spatial && channels == 2) || lamp != 0 {
+            nw_stage_attach(
+                Retained::as_ptr(&effects[0]).cast(),
+                rate,
+                i32::from(spatial && channels == 2),
+                lamp,
+            )
         } else {
             null_mut()
         };
@@ -176,7 +181,8 @@ impl Engine {
             let _: () = msg_send![&**room,loadFactoryPreset:preset(mix.kind)];
             *kind = mix.kind;
         }
-        let _: () = msg_send![&*self.effects[0],setGlobalGain:mix.preamp_db(self.base_bands) as f32];
+        let _: () =
+            msg_send![&*self.effects[0],setGlobalGain:mix.preamp_db(self.base_bands) as f32];
         let bands: Obj = msg_send![&*self.effects[0], bands];
         for (i, gain) in mix.stage_bands(self.base_bands).into_iter().enumerate() {
             let band: Obj = msg_send![bands,objectAtIndex:i];

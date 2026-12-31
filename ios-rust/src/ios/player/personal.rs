@@ -2,7 +2,13 @@ use super::*;
 use crate::dsp::{RoomKind, RoomMix};
 use crate::{offline::Staging, personal::ActiveClip};
 extern "C" {
-    fn nw_acoustic(item: *const std::ffi::c_void, mix: f32, concert: i32, spatial: i32) -> i32;
+    fn nw_acoustic(
+        item: *const std::ffi::c_void,
+        mix: f32,
+        concert: i32,
+        spatial: i32,
+        lamp: u64,
+    ) -> i32;
 }
 // Audio-only AVPlayerItems normally opt in to multichannel only (0x4).
 // Allow mono/stereo (0x3) as well when the user requests spatial playback.
@@ -16,12 +22,13 @@ pub(super) unsafe fn spatial_formats(item: Obj, enabled: bool) {
 // A port's spatial setting doesn't guarantee that this item is rendered
 // spatially. Process the stereo pair on every route, leaving head tracking
 // and actual multichannel rendering to AVFoundation.
-unsafe fn stream_room(item: Obj, room: RoomMix, spatial: bool) -> bool {
+unsafe fn stream_room(item: Obj, room: RoomMix, spatial: bool, lamp: u64) -> bool {
     nw_acoustic(
         item.cast(),
         room.depth as f32,
         i32::from(room.kind == RoomKind::Concert),
         i32::from(spatial),
+        lamp,
     ) != 0
 }
 impl App {
@@ -41,9 +48,9 @@ impl App {
         spatial_formats(item, stage);
 
         let room = self.profile().room_mix();
-        let active = stream_room(item, room, stage);
-        self.player.room_probe =
-            ((stage || room.depth > 0.) && !active).then_some((self.db.queue.position, room));
+        let active = stream_room(item, room, stage, self.player.lamp);
+        self.player.room_probe = ((stage || self.player.lamp != 0 || room.depth > 0.) && !active)
+            .then_some((self.db.queue.position, room));
     }
     pub(crate) unsafe fn preview_room(&mut self) {
         if !matches!(&self.page,crate::ui::Page::Sound(id) if self.db.queue.current()==Some(id)) {
@@ -56,8 +63,9 @@ impl App {
                 let item: Obj = msg_send![av, currentItem];
                 if !item.is_null() {
                     let stage = self.db.settings.spatial_audio;
-                    let active = stream_room(item, room, stage);
-                    self.player.room_probe = ((stage || room.depth > 0.) && !active)
+                    let active = stream_room(item, room, stage, self.player.lamp);
+                    self.player.room_probe = ((stage || self.player.lamp != 0 || room.depth > 0.)
+                        && !active)
                         .then_some((self.db.queue.position, room));
                 }
             }
@@ -76,7 +84,7 @@ impl App {
             return false;
         }
         self.player.room_probe = None;
-        if stream_room(item, room, self.db.settings.spatial_audio) {
+        if stream_room(item, room, self.db.settings.spatial_audio, self.player.lamp) {
             return false;
         }
         self.player.room_unavailable = true;
@@ -183,6 +191,8 @@ impl App {
             return;
         };
         let s = self.profile();
+        self.player.lamp = torch::token(s.enabled && s.beat_flash);
+        self.sync_lamp();
         self.db.session.audio_status = None;
         let room = s.room_mix();
         let item: Obj = msg_send![av, currentItem];
@@ -191,18 +201,20 @@ impl App {
             spatial_formats(item, stage);
         }
 
-        let direct = (room.depth > 0. || stage) && !item.is_null() && !self.player.room_unavailable;
+        let direct = (room.depth > 0. || stage || self.player.lamp != 0)
+            && !item.is_null()
+            && !self.player.room_unavailable;
         let only_room = direct && s.bands == [0.; 5] && s.pitch == 0.;
         self.player.room_probe = None;
         if !item.is_null() {
-            let active = stream_room(item, room, stage);
+            let active = stream_room(item, room, stage, self.player.lamp);
             if only_room && !active {
                 self.player.room_probe = Some((self.db.queue.position, room))
             }
         }
         let pending = self.player.pending.take();
         let had_engine = self.player.engine.take().is_some();
-        if (s.needs_engine() || stage) && !only_room {
+        if (s.needs_engine() || stage || self.player.lamp != 0) && !only_room {
             let local_file = audio(&self.dir, &id);
             let path = if local_file.is_file() && !self.db.damaged.contains(&id) {
                 Some(&local_file)
@@ -211,11 +223,11 @@ impl App {
             };
             if let Some(path) = path {
                 let _: () = msg_send![av, pause];
-                if let Some(mut engine) = engine::Engine::new(path, s, stage) {
+                if let Some(mut engine) = engine::Engine::new(path, s, stage, self.player.lamp) {
                     if engine.seek(self.db.queue.position, self.end(), self.player.playing) {
                         self.player.duration = engine.duration();
                         if !item.is_null() {
-                            stream_room(item, RoomMix::default(), false);
+                            stream_room(item, RoomMix::default(), false, 0);
                         }
                         self.player.engine = Some(engine);
                         return;

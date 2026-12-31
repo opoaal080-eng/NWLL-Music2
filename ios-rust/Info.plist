@@ -16,6 +16,7 @@
 </dict></array>
 <key>NSSupportsLiveActivities</key><true/>
 <key>LSRequiresIPhoneOS</key><true/>
+<key>NSCameraUsageDescription</key><string>Для вспышек фонарика в такт выбранному треку. Съёмка не ведётся.</string>
 <key>NSPhotoLibraryUsageDescription</key><string>Выбрать фотографию для аватара или обращения в поддержку Nightwell.</string>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key>

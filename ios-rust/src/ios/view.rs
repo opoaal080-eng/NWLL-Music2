@@ -543,6 +543,7 @@ impl App {
                 self.sleep_until =
                     (minutes > 0).then(|| Instant::now() + Duration::from_secs(minutes * 60))
             }
+            BeatFlash => self.db.session.editor.profile.beat_flash ^= true,
             SoundEnabled => {
                 let s = &mut self.db.session.editor.profile;
                 s.enabled = !s.enabled;

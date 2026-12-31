@@ -330,6 +330,7 @@ extern "C" fn window(_: &AnyObject, _: Sel) -> Obj {
     })
 }
 extern "C" fn resign_active(_: &AnyObject, _: Sel, _: Obj) {
+    player::torch::visible(false);
     with_app(|a| {
         // Display links can stop when the scene leaves the foreground.
         a.fold.finish_opening();
@@ -337,7 +338,9 @@ extern "C" fn resign_active(_: &AnyObject, _: Sel, _: Obj) {
     })
 }
 extern "C" fn become_active(_: &AnyObject, _: Sel, _: Obj) {
+    player::torch::visible(true);
     with_app(|a| {
+        a.sync_lamp();
         // iOS can discard repeating animations when the app is suspended.
         // Remount the home effects on the next draw, respecting any active swipe.
         if a.art.lighting.clock.resume(Instant::now()) && a.page == Page::Home {
@@ -347,6 +350,7 @@ extern "C" fn become_active(_: &AnyObject, _: Sel, _: Obj) {
 }
 extern "C" fn background(_: &AnyObject, _: Sel, _: Obj) {
     with_app(|a| unsafe {
+        player::torch::visible(false);
         a.live.background = true;
         a.checkpoint_listen(false);
         a.sync_listening();
