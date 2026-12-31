@@ -80,7 +80,7 @@ struct Next {
 }
 struct Tail {
     player: GlobalRef,
-    effects: [Option<GlobalRef>; 2],
+    effects: [Option<GlobalRef>; 3],
     volume: f32,
     held: Instant,
     blending: Option<Instant>,
@@ -271,6 +271,7 @@ impl Native {
             flag.store(true, Ordering::Relaxed)
         }
         self.room_mix = Default::default();
+        self.short_stage = false;
         self.mix.watch = Default::default();
         self.mix.updates = None;
         self.mix.buffered = 0.;
@@ -278,7 +279,7 @@ impl Native {
         if let Some(player) = self.player.take() {
             self.retire(e, player);
         }
-        for obj in [self.reverb.take(), self.eq.take()].into_iter().flatten() {
+        for obj in [self.reverb.take(), self.eq.take(), self.virtualizer.take()].into_iter().flatten() {
             release(e, obj);
         }
     }
@@ -294,7 +295,7 @@ impl Native {
                 self.finish_tail(e);
                 self.mix.tail = Some(Tail {
                     player: self.player.take().unwrap(),
-                    effects: [self.reverb.take(), self.eq.take()],
+                    effects: [self.reverb.take(), self.eq.take(), self.virtualizer.take()],
                     volume: self.mix.volume,
                     held: Instant::now(),
                     blending: None,

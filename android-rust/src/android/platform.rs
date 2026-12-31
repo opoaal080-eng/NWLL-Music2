@@ -78,6 +78,7 @@ impl Native {
         player: &GlobalRef,
         preset: bool,
         concert: bool,
+        short: bool,
     ) -> Result<GlobalRef> {
         use jni::objects::JValueGen::Short;
         let class = if preset {
@@ -90,27 +91,27 @@ impl Native {
             if preset {
                 // Medium hall approximates the shorter decay on devices
                 // without independent early reflection controls.
-                let hall = if concert { 4 } else { 5 };
+                let hall = if short { 1 } else if concert { 4 } else { 5 };
                 e.call_method(&fx, "setPreset", "(S)V", &[Short(hall)])?;
             } else {
                 // Millibels and milliseconds per EnvironmentalReverb.
                 for (method, level) in [
-                    ("setRoomLevel", if concert { -100 } else { -400 }),
-                    ("setRoomHFLevel", if concert { -720 } else { -700 }),
-                    ("setReverbLevel", if concert { -270 } else { -250 }),
+                    ("setRoomLevel", if short { -220 } else if concert { -100 } else { -400 }),
+                    ("setRoomHFLevel", if short { -440 } else if concert { -720 } else { -700 }),
+                    ("setReverbLevel", if short { -1050 } else if concert { -270 } else { -250 }),
                     ("setDiffusion", if concert { 1000 } else { 900 }),
                     ("setDensity", if concert { 1000 } else { 950 }),
                 ] {
                     e.call_method(&fx, method, "(S)V", &[Short(level)])?;
                 }
-                let decay = if concert { 2100 } else { 1700 };
+                let decay = if short { 170 } else if concert { 2100 } else { 1700 };
                 e.call_method(&fx, "setDecayTime", "(I)V", &[I(decay)])?;
-                if concert {
+                if concert || short {
                     // Early reflection controls are optional on vendor DSPs.
                     for (method, signature, value) in [
                         ("setReflectionsLevel", "(S)V", Short(-65)),
                         ("setReflectionsDelay", "(I)V", I(8)),
-                        ("setReverbDelay", "(I)V", I(35)),
+                        ("setReverbDelay", "(I)V", I(if short { 12 } else { 35 })),
                         ("setDecayHFRatio", "(S)V", Short(485)),
                     ] {
                         if e.call_method(&fx, method, signature, &[value]).is_err() {
@@ -163,29 +164,37 @@ impl Native {
             }
         }
         let Some(p) = &self.player else { return Ok(()) };
-        if room.depth == 0. || previous.kind != room.kind {
+        // An auxiliary slot is shared with Acoustic / Concert. Never replace
+        // a per-track choice with the speaker fallback.
+        let short = room.depth == 0. && self.app.db.settings.spatial_audio && self.virtualizer.is_none();
+        let changed = self.short_stage != short;
+        self.short_stage = short;
+        if (room.depth == 0. && !short) || changed || previous.kind != room.kind {
             if let Some(fx) = self.reverb.take() {
                 let _ = e.call_method(p, "attachAuxEffect", "(I)V", &[I(0)]);
                 clear(e);
                 mix::release(e, fx);
             }
         }
-        if room.depth == 0. {
+        if room.depth == 0. && !short {
             return Ok(());
         }
         if self.reverb.is_none() {
-            if previous.kind == room.kind && previous.depth > 0. {
+            if !changed && previous.kind == room.kind && previous.depth > 0. {
                 return Ok(());
             }
-            let concert = room.kind == RoomKind::Concert;
-            self.reverb = Self::attach_reverb(e, p, !concert, concert)
+            let concert = !short && room.kind == RoomKind::Concert;
+            let preset = !short && !concert;
+            self.reverb = Self::attach_reverb(e, p, preset, concert, short)
                 .or_else(|_| {
                     clear(e);
-                    Self::attach_reverb(e, p, concert, concert)
+                    Self::attach_reverb(e, p, !preset, concert, short)
                 })
                 .ok();
         }
-        let send = if room.kind == RoomKind::Concert {
+        let send = if short {
+            0.34
+        } else if room.kind == RoomKind::Concert {
             room.depth as f32 * 0.0095
         } else {
             room.depth as f32 * 0.0075
@@ -204,6 +213,51 @@ impl Native {
                 mix::release(e, fx);
             }
             self.toast(e, "На устройстве недоступен пространственный звук")?;
+        }
+        Ok(())
+    }
+    // A session insert works for both streaming and local MediaPlayer
+    // decoders. Let Android choose binaural or transaural rendering.
+    fn attach_virtualizer(e: &mut JNIEnv, player: &GlobalRef) -> Result<GlobalRef> {
+        use jni::objects::JValueGen::Short;
+        let session = e.call_method(player, "getAudioSessionId", "()I", &[])?.i()?;
+        if session <= 0 {
+            return Err(jni::errors::Error::NullPtr("missing audio session"));
+        }
+        let fx = e.new_object("android/media/audiofx/Virtualizer", "(II)V", &[I(0), I(session)])?;
+        let result = (|| {
+            if e.call_method(&fx, "getStrengthSupported", "()Z", &[])?.z()? {
+                e.call_method(&fx, "setStrength", "(S)V", &[Short(720)])?;
+            }
+            if e.call_method(&fx, "setEnabled", "(Z)I", &[Z(1)])?.i()? != 0
+                || e.call_method(&fx, "getVirtualizationMode", "()I", &[])?.i()? == 0
+            {
+                return Err(jni::errors::Error::NullPtr("inactive virtualizer"));
+            }
+            e.new_global_ref(&fx)
+        })();
+        if result.is_err() {
+            clear(e);
+            let _ = e.call_method(&fx, "release", "()V", &[]);
+            clear(e);
+        }
+        result
+    }
+    fn spatial_audio(&mut self, e: &mut JNIEnv) -> Result<()> {
+        let Some(player) = &self.player else { return Ok(()) };
+        let enabled = self.app.db.settings.spatial_audio;
+        if !enabled {
+            if let Some(fx) = self.virtualizer.take() {
+                mix::release(e, fx);
+            }
+        } else if self.virtualizer.is_none() {
+            self.virtualizer = Self::attach_virtualizer(e, player).ok();
+            clear(e);
+        }
+        let room = self.app.room_mix();
+        let short = enabled && self.virtualizer.is_none() && room.depth == 0.;
+        if self.short_stage != short {
+            self.apply_room(e, room)?;
         }
         Ok(())
     }
@@ -374,6 +428,8 @@ impl Native {
             Effect::Alert(s) => self.toast(e, &s)?,
             Effect::Share(s) => self.share(e, s)?,
             Effect::Sound => {
+                let _ = self.spatial_audio(e);
+                clear(e);
                 let _ = self.sound(e);
                 clear(e)
             }

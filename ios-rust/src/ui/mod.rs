@@ -359,6 +359,7 @@ pub enum Setting {
     Depth,
     Clean,
     Seamless,
+    SpatialAudio,
     Cards,
     HomeLyrics,
     InlineLyrics,

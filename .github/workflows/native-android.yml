@@ -56,6 +56,13 @@ jobs:
           app=fun.nightwell.music
           adb shell am start -W -n "$app/.Host"
           sleep 4
+          # A cold API 35 image can put a Pixel Launcher ANR over Host.
+          # Only dismiss that launcher on this disposable emulator. Keep
+          # Nightwell failures visible and run every playback assertion.
+          if adb shell dumpsys window | grep -F 'Application Not Responding: com.google.android.apps.nexuslauncher'; then
+            adb shell am force-stop com.google.android.apps.nexuslauncher
+            sleep 1
+          fi
           adb exec-out screencap -p > screens/login.png
           adb shell dumpsys appwidget > widgets.txt
           grep -F 'Host$Now' widgets.txt

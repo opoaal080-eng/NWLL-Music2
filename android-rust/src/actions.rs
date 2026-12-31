@@ -141,7 +141,10 @@ impl App {
         let profile = self.db.queue.current()
             .and_then(|id| self.db.sound.get(id)).copied().unwrap_or_default();
         let s = music::preferences::combined(profile, &self.db.settings);
-        let db = self.room_mix().preamp_db(s.bands);
+        let mut db = self.room_mix().preamp_db(s.bands);
+        if self.db.settings.spatial_audio {
+            db -= 1.5;
+        }
         (s.volume * 10f64.powf(db / 20.)) as f32
     }
     fn clear_clip(&mut self) {
@@ -641,6 +644,7 @@ impl App {
                     Depth => &mut s.depth,
                     Clean => &mut s.clean,
                     Seamless => &mut s.seamless,
+                    SpatialAudio => &mut s.spatial_audio,
                     Cards => &mut s.cards,
                     HomeLyrics => &mut s.hide_home,
                     InlineLyrics => &mut s.hide_inline,
@@ -649,6 +653,9 @@ impl App {
                     AutoDownload => &mut s.auto_download,
                 };
                 *flag ^= true;
+                if matches!(key, SpatialAudio) {
+                    self.pending.push(Effect::Sound);
+                }
             }
             Minutes(n) => self.db.session.timer_minutes = Some(n),
             Sleep(n) => {

@@ -98,6 +98,8 @@ struct Native {
     retired: mpsc::Sender<GlobalRef>,
     animation_start: Instant,
     eq: Option<GlobalRef>,
+    virtualizer: Option<GlobalRef>,
+    short_stage: bool,
     events: u64,
     rx: mpsc::Receiver<(u64, Reply)>,
     http: mpsc::Sender<Task>,
@@ -756,6 +758,14 @@ impl Native {
                     let output = live::PlaybackDevice::new(&self.output.name, &name);
                     if self.output != output {
                         self.output = output;
+                        // Speaker and headphone routes may expose different
+                        // virtualizer modes even for the same player session.
+                        if self.app.db.settings.spatial_audio {
+                            if let Some(fx) = self.virtualizer.take() {
+                                mix::release(e, fx);
+                            }
+                            self.app.pending.push(Effect::Sound);
+                        }
                         self.app.live.output_changed();
                         self.dirty = true;
                     }
@@ -1197,6 +1207,8 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         retired: mix::release_queue(vm.clone()),
         animation_start: Instant::now(),
         eq: None,
+        virtualizer: None,
+        short_stage: false,
         events: 0,
         updated: Instant::now(),
         save_at: 0,

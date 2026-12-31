@@ -645,6 +645,25 @@ mod tests {
     }
 
     #[test]
+    fn spatial_audio_is_global_persistent_and_independent_of_track_effects() {
+        let mut a = app();
+        let room = a.room_mix();
+        let level = a.track_volume();
+        assert!(!a.db.settings.spatial_audio);
+        for on in [true, false] {
+            a.save = false;
+            a.pending.clear();
+            a.act(Preference(ui::Setting::SpatialAudio));
+            let json = serde_json::to_string(&a.db.settings).unwrap();
+            let saved: music::collections::Preferences = serde_json::from_str(&json).unwrap();
+            assert_eq!(saved.spatial_audio, on);
+            assert!(a.save && a.pending.iter().any(|e| matches!(e, Effect::Sound)));
+            assert_eq!(a.room_mix(), room);
+            assert_eq!(a.track_volume() < level, on);
+        }
+    }
+
+    #[test]
     fn lyric_glow_switch_does_not_change_word_timing() {
         let mut a = app();
         a.db.settings.static_text = true;
