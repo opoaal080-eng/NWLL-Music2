@@ -213,7 +213,7 @@ impl RoomMix {
     pub fn stage_bands(self, mut bands: [f64; 5]) -> [f64; 5] {
         if self.kind == RoomKind::Concert && self.depth > 0. {
             let amount = self.depth.min(70.) / 60.;
-            for (band, db) in bands.iter_mut().zip([0., -1.2, 1.3, -1.7, -4.5]) {
+            for (band, db) in bands.iter_mut().zip([0., -0.75, 1.1, -1.3, -4.9]) {
                 *band = (*band + amount * db).clamp(-8., 8.);
             }
         }
@@ -240,7 +240,7 @@ fn stage_eq_is_only_applied_to_concert() {
     let stage = p.room_mix().stage_bands(source);
     assert!(p.room_mix().preamp_db(source) <= -4.);
     assert_eq!(p.room_mix().preamp_db([6., 0., 0., 0., 0.]), -9.);
-    assert!(stage[0] == source[0] && stage[1] < 0. && stage[2] > 1. && stage[3] < 0. && stage[4] < -4.);
+    assert!(stage[0] == source[0] && stage[1] < source[1] && stage[2] > 1. && stage[3] < 0. && stage[4] < -4.);
     p.select_room(Some(RoomKind::Acoustic));
     assert_eq!(p.room_mix().stage_bands(source), source);
     assert!(p.room_mix().preamp_db(source) < -3.);

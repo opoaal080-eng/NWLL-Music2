@@ -33,6 +33,15 @@ fn preset(kind: RoomKind) -> isize {
     }
 }
 
+// Match the tap's emphasis on early returns in both live preview and playback.
+fn returns(mix: RoomMix) -> (f32, f32) {
+    let depth = mix.depth as f32;
+    match mix.kind {
+        RoomKind::Concert => (0.39 * depth, 0.86 * depth),
+        RoomKind::Acoustic => (0., depth),
+    }
+}
+
 pub(super) struct Engine {
     graph: Owned,
     node: Owned,
@@ -96,18 +105,19 @@ impl Engine {
             effects.push(pitch);
         }
         let mut reverb = None;
-        if let Some(depth) = s.acoustic_mix.filter(|d| *d > 0.) {
+        if s.room_mix().depth > 0. {
             // The file graph handles pitch/EQ and streams without an audio tap.
             // A short, filtered side return precedes the diffuse hall.
             let delay: Owned = msg_send![class!(AVAudioUnitDelay), new];
-            let _: () = msg_send![&*delay,setDelayTime:0.0245f64];
-            let _: () = msg_send![&*delay,setFeedback:4f32];
-            let _: () = msg_send![&*delay,setLowPassCutoff:2950f32];
-            let _: () = msg_send![&*delay,setWetDryMix:if s.room_kind==RoomKind::Concert {depth as f32*0.32} else {0f32}];
+            let _: () = msg_send![&*delay,setDelayTime:0.0174f64];
+            let _: () = msg_send![&*delay,setFeedback:2f32];
+            let _: () = msg_send![&*delay,setLowPassCutoff:4300f32];
+            let (echo, hall) = returns(s.room_mix());
+            let _: () = msg_send![&*delay,setWetDryMix:echo];
             effects.push(delay.clone());
             let room: Owned = msg_send![class!(AVAudioUnitReverb), new];
             let _: () = msg_send![&*room,loadFactoryPreset:preset(s.room_kind)];
-            let _: () = msg_send![&*room,setWetDryMix:depth as f32];
+            let _: () = msg_send![&*room,setWetDryMix:hall];
             let _: () = msg_send![&*room,setBypass:false];
             reverb = Some((room.clone(), delay, s.room_kind));
             effects.push(room);
@@ -158,9 +168,9 @@ impl Engine {
             let band: Obj = msg_send![bands,objectAtIndex:i];
             let _: () = msg_send![band,setGain:gain as f32];
         }
-        let echo = if mix.kind == RoomKind::Concert { mix.depth as f32 * 0.32 } else { 0. };
+        let (echo, hall) = returns(mix);
         let _: () = msg_send![&**delay,setWetDryMix:echo];
-        let _: () = msg_send![&**room,setWetDryMix:mix.depth as f32];
+        let _: () = msg_send![&**room,setWetDryMix:hall];
         true
     }
     pub unsafe fn volume(&self, v: f32) {

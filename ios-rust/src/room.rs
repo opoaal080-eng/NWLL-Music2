@@ -36,8 +36,9 @@ struct Hall {
     scatter: [Line; 2],
     late: [Line; 8],
     feedback: [f32; 8],
-    poles: [f32; 3],
-    mid: f32,
+    poles: [f32; 4],
+    diffuse_send: f32,
+    bass: f32,
     air: f32,
     wall: f32,
 }
@@ -65,20 +66,22 @@ impl Hall {
             late: times.map(|ms| Line::new(samples(ms))),
             // 2.1 second nominal RT60, with HF losses on every bounce.
             feedback: times.map(|ms| 0.001f64.powf(ms / 2100.) as f32),
-            poles: [1600., 3800., 2950.]
+            diffuse_send: 0.,
+            poles: [310., 3150., 4300., 2600.]
                 .map(|hz| (1. - (-std::f64::consts::TAU * hz / rate).exp()) as f32),
-            mid: 0.,
+            bass: 0.,
             air: 0.,
             wall: 0.,
         }
     }
     fn render(&mut self, x: f32, send: f32, amount: f32) -> f32 {
-        let [body, air, absorb] = self.poles;
-        self.mid += body * (x - self.mid);
+        let [body, air, bounce, absorb] = self.poles;
+        self.bass += body * (x - self.bass);
         self.air += air * (x - self.air);
-        // Let the direct bass through at unity within the PA contour.
-        let pa = 0.26 * x + 0.56 * self.air + 0.18 * self.mid;
-        self.wall += absorb * (send - self.wall);
+        // Preserve the centered low end. Shift midrange energy from the
+        // direct sound to short lateral returns, keeping the long tail dark.
+        let pa = 0.09 * x + 0.54 * self.air + 0.37 * self.bass;
+        self.wall += bounce * (send - self.wall);
         let buf = &self.stage.history;
         let pos = self.stage.at;
         let [first, near, side, balcony, ceiling, rear, far, back] = self.arrivals.map(|n| {
@@ -95,7 +98,8 @@ impl Hall {
             - 0.22 * far
             + 0.16 * back;
         let early = Self::diffuse(&mut self.spread, reflections);
-        let feed = Self::diffuse(&mut self.scatter, rear + 0.35 * back);
+        self.diffuse_send += absorb * (rear + 0.35 * back - self.diffuse_send);
+        let feed = Self::diffuse(&mut self.scatter, self.diffuse_send);
         let mut sum = 0.;
         let mut tail = 0.;
         for (line, sign) in self
@@ -116,7 +120,7 @@ impl Hall {
         {
             line.write(0.18 * sign * feed + g * (line.damp - 0.25 * sum));
         }
-        x + amount * (0.72 * pa - x + early + 0.68 * tail)
+        x + amount * (0.72 * pa - x + 1.36 * early + 0.64 * tail)
     }
 
     fn diffuse(lines: &mut [Line; 2], mut feed: f32) -> f32 {
@@ -223,7 +227,7 @@ impl Room {
             })
             .map(|room| Path {
                 room,
-                filter: SendFilter::new(rate, if concert { 265. } else { 190. }),
+                filter: SendFilter::new(rate, if concert { 285. } else { 190. }),
                 guard: PeakGuard::new(rate),
             })
             .collect();
@@ -391,6 +395,46 @@ mod tests {
         }
         assert!(side > total * 0.05 && side < total * 0.8);
         assert!(tail > 32000);
+    }
+
+    #[test]
+    fn concert_keeps_low_notes_centered_and_spreads_the_midrange() {
+        // Compare stereo side/mid power from the same mono impulse.
+        // Sum several frequencies to average over the individual room modes.
+        let rate = 48000;
+        let mut hall = Room::new(rate as f64, 2, true).unwrap();
+        let response: Vec<_> = (0..rate / 2)
+            .map(|i| {
+                let input = if i == 0 { 0.5 } else { 0. };
+                let l = hall.sample(0, input, 0.60) as f64;
+                let r = hall.sample(1, input, 0.60) as f64;
+                [l + r, l - r]
+            })
+            .collect();
+        let ratio = |freqs: &[usize]| {
+            let mut energy = [0.; 2];
+            for &hz in freqs {
+                let mut re = [0.; 2];
+                let mut im = [0.; 2];
+                for (i, frame) in response.iter().enumerate() {
+                    let (s, c) = (std::f64::consts::TAU * (i * hz) as f64 / rate as f64).sin_cos();
+                    for k in 0..2 {
+                        re[k] += frame[k] * c;
+                        im[k] += frame[k] * s;
+                    }
+                }
+                for k in 0..2 {
+                    energy[k] += re[k] * re[k] + im[k] * im[k];
+                }
+            }
+            energy[1] / energy[0]
+        };
+        let bass = ratio(&[38, 54, 72, 90, 116, 140]);
+        let mids = ratio(&[
+            420, 580, 740, 900, 1040, 1280, 1620, 1900, 2200, 2700, 3200, 3800,
+        ]);
+        assert!(bass < 0.01, "bass {bass}");
+        assert!((0.20..0.85).contains(&mids), "midrange {mids}");
     }
 
     #[test]
