@@ -661,6 +661,44 @@ mod tests {
     }
 
     #[test]
+    fn lamp_picker_opens_only_for_enabled_tracks_and_remembers_the_mode() {
+        use music::beat::Mode;
+        let mut a = app();
+        let id = a.db.queue.current().unwrap().to_string();
+        a.act(Go(Page::Sound(id.clone())));
+        a.act(SoundEnabled);
+        let menu = |a: &App| {
+            let ids = a.ids();
+            let scene = ui::scene(&a.model(&ids), 320., 568., 24., 0.);
+            let mut rows = (0, 0);
+            for (_, item) in scene.content {
+                match item {
+                    Item::Tap(FlashMenu, _) => rows.0 += 1,
+                    Item::Tap(SetFlashMode(_), _) => rows.1 += 1,
+                    _ => {}
+                }
+            }
+            rows
+        };
+        a.act(FlashMenu);
+        assert_eq!(menu(&a), (0, 0));
+        a.act(BeatFlash);
+        assert_eq!(menu(&a), (1, 0));
+        a.act(FlashMenu);
+        assert_eq!(menu(&a), (1, 2));
+        a.act(SetFlashMode(Mode::Active));
+        assert_eq!(menu(&a), (1, 0));
+        a.act(SaveSound);
+        assert_eq!(a.db.sound[&id].flash_mode, Mode::Active);
+        a.act(Go(Page::Sound(id.clone())));
+        assert_eq!(a.db.session.editor.profile.flash_mode, Mode::Active);
+        a.act(BeatFlash);
+        assert_eq!(menu(&a), (0, 0));
+        a.act(ResetSound);
+        assert!(!a.db.sound.contains_key(&id));
+    }
+
+    #[test]
     fn lamp_is_opt_in_for_one_track_and_resets() {
         let mut a = app();
         let id = a.db.queue.current().unwrap().to_string();

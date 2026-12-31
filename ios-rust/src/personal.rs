@@ -43,6 +43,7 @@ impl Clip {
 }
 #[derive(Default)]
 pub struct Editor {
+    pub flash_menu: bool,
     pub profile: SoundProfile,
     pub duration: f64,
     pub start: f64,
@@ -92,6 +93,16 @@ impl Parameter {
     }
 }
 impl Editor {
+    pub fn toggle_flash_menu(&mut self) {
+        self.flash_menu = self.profile.enabled && self.profile.beat_flash && !self.flash_menu;
+    }
+    pub fn choose_flash_mode(&mut self, mode: crate::beat::Mode) {
+        if self.flash_menu && self.profile.enabled && self.profile.beat_flash {
+            self.profile.flash_mode = mode;
+        }
+        self.flash_menu = false;
+    }
+
     pub fn new(duration: f64, profile: SoundProfile) -> Self {
         let duration = if duration.is_finite() {
             (duration.clamp(0., 604800.) * 10.).floor() / 10.

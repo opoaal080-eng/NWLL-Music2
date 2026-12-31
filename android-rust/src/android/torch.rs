@@ -2,7 +2,7 @@
 //! behind RECORD_AUDIO even though this feature never opens an audio input.
 use super::*;
 use jni::objects::JObjectArray;
-use music::beat::{Gate, Onset, PULSE_MS};
+use music::beat::{Gate, Mode, Onset};
 use std::sync::{
     atomic::{AtomicBool, Ordering::*},
     Mutex,
@@ -28,6 +28,7 @@ pub(super) struct Lamp {
     prompt: Option<String>,
     worker: Option<Arc<AtomicBool>>,
     failed: Arc<AtomicBool>,
+    active_mode: Arc<AtomicBool>,
     denied: bool,
 }
 impl Lamp {
@@ -82,21 +83,28 @@ impl Native {
         Ok(())
     }
     pub(super) fn sync_lamp(&mut self, e: &mut JNIEnv) -> Result<()> {
+        let mode = self
+            .app
+            .db
+            .queue
+            .current()
+            .and_then(|id| self.app.db.sound.get(id))
+            .filter(|p| p.enabled && p.beat_flash)
+            .map(|p| p.flash_mode);
         if !self.active
             || !self.app.playing
             || self.app.loading
             || self.player.is_none()
-            || !self
-                .app
-                .db
-                .queue
-                .current()
-                .and_then(|id| self.app.db.sound.get(id))
-                .is_some_and(|p| p.enabled && p.beat_flash)
+            || mode.is_none()
         {
             self.lamp.stop();
             return Ok(());
         }
+        // A saved mode change must reach the running session without
+        // tearing down the Visualizer or losing the cross-track rate limit.
+        self.lamp
+            .active_mode
+            .store(mode == Some(Mode::Active), Relaxed);
         if self.lamp.failed.swap(false, AcqRel) {
             self.toast(e, "Фонарик или анализ звука недоступен на этом устройстве")?;
         }
@@ -124,11 +132,12 @@ impl Native {
         let stop = Arc::new(AtomicBool::new(false));
         self.lamp.worker = Some(stop.clone());
         let failed = self.lamp.failed.clone();
+        let active_mode = self.lamp.active_mode.clone();
         let _ = thread::Builder::new()
             .name("Nightwell lamp".into())
             .spawn(move || {
                 let result = vm.attach_current_thread().and_then(|mut env| {
-                    let r = monitor(&mut env, &activity, id, &stop);
+                    let r = monitor(&mut env, &activity, id, &stop, &active_mode);
                     clear(&mut env);
                     r
                 });
@@ -177,7 +186,13 @@ fn flash_camera<'a>(e: &mut JNIEnv<'a>, manager: &JObject) -> Result<JObject<'a>
     }
     Err(jni::errors::Error::NullPtr("no LED"))
 }
-fn monitor(e: &mut JNIEnv, activity: &GlobalRef, session: i32, stop: &AtomicBool) -> Result<()> {
+fn monitor(
+    e: &mut JNIEnv,
+    activity: &GlobalRef,
+    session: i32,
+    stop: &AtomicBool,
+    active_mode: &AtomicBool,
+) -> Result<()> {
     let service = e.new_string("camera")?;
     let manager = e
         .call_method(
@@ -215,12 +230,21 @@ fn monitor(e: &mut JNIEnv, activity: &GlobalRef, session: i32, stop: &AtomicBool
             }
             errors = 0;
             e.get_byte_array_region(&bytes, 0, &mut data)?;
-            if !detector.hit(crate::spatial::beat_power(&data, rate), 0.032) {
+            let mode = if active_mode.load(Relaxed) {
+                Mode::Active
+            } else {
+                Mode::Standard
+            };
+            if !detector.hit(crate::spatial::beat_power(&data, rate), 0.032, mode) {
                 continue;
             }
             // Serialize on/off across quick skips. Only the worker touches the camera.
             let mut gate = GATE.lock().unwrap_or_else(|p| p.into_inner());
-            if stop.load(Acquire) || !gate.get_or_insert_with(Gate::default).allow(Instant::now()) {
+            if stop.load(Acquire)
+                || !gate
+                    .get_or_insert_with(Gate::default)
+                    .allow(Instant::now(), mode)
+            {
                 continue;
             }
             e.call_method(
@@ -230,7 +254,7 @@ fn monitor(e: &mut JNIEnv, activity: &GlobalRef, session: i32, stop: &AtomicBool
                 &[O(&camera), Z(1)],
             )?;
             for _ in 0..6 {
-                thread::sleep(Duration::from_millis(PULSE_MS / 6));
+                thread::sleep(Duration::from_millis(mode.pulse_ms() / 6));
                 if stop.load(Acquire) {
                     break;
                 }

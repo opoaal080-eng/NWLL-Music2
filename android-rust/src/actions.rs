@@ -801,8 +801,14 @@ impl App {
             StoryPage(n) => self.page = Stories(n),
             SelectCards(n) => self.db.session.identity.selected = n,
             SoundPreset(n) => self.db.session.editor.profile.preset(n),
-            SoundEnabled => self.db.session.editor.profile.enabled ^= true,
+            SoundEnabled => {
+                self.db.session.editor.flash_menu = false;
+                self.db.session.editor.profile.enabled ^= true;
+            }
+            FlashMenu => self.db.session.editor.toggle_flash_menu(),
+            SetFlashMode(mode) => self.db.session.editor.choose_flash_mode(mode),
             BeatFlash => {
+                self.db.session.editor.flash_menu = false;
                 let profile = &mut self.db.session.editor.profile;
                 profile.beat_flash ^= true;
                 if profile.beat_flash { self.pending.push(Effect::LampPermission) }

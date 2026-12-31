@@ -91,9 +91,9 @@ fn meter_rejects_dc_and_detects_bass_hits() {
     fft[1] = -80;
     let mut d = music::beat::Onset::default();
     for _ in 0..15 {
-        assert!(!d.hit(beat_power(&fft, 48000.), 0.032));
+        assert!(!d.hit(beat_power(&fft, 48000.), 0.032, music::beat::Mode::Standard));
     }
     fft[4] = 18;
-    assert!(d.hit(beat_power(&fft, 48000.), 0.032));
-    assert!(!d.hit(beat_power(&fft, 48000.), 0.032));
+    assert!(d.hit(beat_power(&fft, 48000.), 0.032, music::beat::Mode::Standard));
+    assert!(!d.hit(beat_power(&fft, 48000.), 0.032, music::beat::Mode::Standard));
 }
