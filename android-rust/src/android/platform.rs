@@ -88,28 +88,30 @@ impl Native {
         let fx = e.new_object(class, "(II)V", &[I(0), I(0)])?;
         let result = (|| -> Result<GlobalRef> {
             if preset {
-                // PRESET_LARGEHALL even on devices without EnvironmentalReverb.
-                e.call_method(&fx, "setPreset", "(S)V", &[Short(5)])?;
+                // Medium hall approximates the shorter decay on devices
+                // without independent early reflection controls.
+                let hall = if concert { 4 } else { 5 };
+                e.call_method(&fx, "setPreset", "(S)V", &[Short(hall)])?;
             } else {
                 // Millibels and milliseconds per EnvironmentalReverb.
                 for (method, level) in [
                     ("setRoomLevel", if concert { -100 } else { -400 }),
-                    ("setRoomHFLevel", if concert { -630 } else { -700 }),
-                    ("setReverbLevel", if concert { -60 } else { -250 }),
+                    ("setRoomHFLevel", if concert { -920 } else { -700 }),
+                    ("setReverbLevel", if concert { -185 } else { -250 }),
                     ("setDiffusion", if concert { 1000 } else { 900 }),
                     ("setDensity", if concert { 1000 } else { 950 }),
                 ] {
                     e.call_method(&fx, method, "(S)V", &[Short(level)])?;
                 }
-                let decay = if concert { 3350 } else { 1700 };
+                let decay = if concert { 2100 } else { 1700 };
                 e.call_method(&fx, "setDecayTime", "(I)V", &[I(decay)])?;
                 if concert {
                     // Early reflection controls are optional on vendor DSPs.
                     for (method, signature, value) in [
-                        ("setReflectionsLevel", "(S)V", Short(-310)),
-                        ("setReflectionsDelay", "(I)V", I(23)),
-                        ("setReverbDelay", "(I)V", I(67)),
-                        ("setDecayHFRatio", "(S)V", Short(610)),
+                        ("setReflectionsLevel", "(S)V", Short(-160)),
+                        ("setReflectionsDelay", "(I)V", I(8)),
+                        ("setReverbDelay", "(I)V", I(28)),
+                        ("setDecayHFRatio", "(S)V", Short(530)),
                     ] {
                         if e.call_method(&fx, method, signature, &[value]).is_err() {
                             clear(e);
