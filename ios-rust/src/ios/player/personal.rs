@@ -2,6 +2,7 @@ use super::*;
 use crate::dsp::{RoomKind, RoomMix};
 use crate::{offline::Staging, personal::ActiveClip};
 extern "C" {
+    fn nw_native_spatial() -> i32;
     fn nw_acoustic(item: *const std::ffi::c_void, mix: f32, concert: i32, spatial: i32) -> i32;
 }
 // Audio-only AVPlayerItems normally opt in to multichannel only (0x4).
@@ -14,15 +15,7 @@ pub(super) unsafe fn spatial_formats(item: Obj, enabled: bool) {
     }
 }
 unsafe fn software_stage(enabled: bool) -> bool {
-    if !enabled {
-        return false;
-    }
-    let session: Obj = msg_send![class!(AVAudioSession), sharedInstance];
-    let route: Obj = msg_send![session, currentRoute];
-    let outputs: Obj = msg_send![route, outputs];
-    let port: Obj = msg_send![outputs, firstObject];
-    let native: bool = !port.is_null() && msg_send![port, isSpatialAudioEnabled];
-    !native
+    enabled && nw_native_spatial() == 0
 }
 unsafe fn stream_room(item: Obj, room: RoomMix, spatial: bool) -> bool {
     nw_acoustic(
@@ -33,6 +26,28 @@ unsafe fn stream_room(item: Obj, room: RoomMix, spatial: bool) -> bool {
     ) != 0
 }
 impl App {
+    // Control Center can change spatialization without changing the port.
+    // Reuse the playback tick and avoid rebuilding an unchanged stream tap.
+    pub(super) unsafe fn check_spatial_route(&mut self) {
+        if !self.db.settings.spatial_audio
+            || !self.player.playing
+            || self.player.engine.is_some()
+            || self.player.av.is_none()
+        {
+            return;
+        }
+        let Some((at, previous)) = self.player.stage_route else {
+            return;
+        };
+        if at.elapsed() >= Duration::from_secs(1) {
+            let stage = software_stage(true);
+            if stage != previous {
+                self.update_spatial();
+            } else {
+                self.player.stage_route = Some((Instant::now(), stage));
+            }
+        }
+    }
     pub(crate) unsafe fn update_spatial(&mut self) {
         if self.player.engine.is_some() {
             self.configure_sound();
@@ -48,6 +63,7 @@ impl App {
         let enabled = self.db.settings.spatial_audio;
         spatial_formats(item, enabled);
         let stage = software_stage(enabled);
+        self.player.stage_route = enabled.then(|| (Instant::now(), stage));
         let room = self.profile().room_mix();
         let active = stream_room(item, room, stage);
         self.player.room_probe =
@@ -199,6 +215,7 @@ impl App {
             spatial_formats(item, spatial);
         }
         let stage = software_stage(spatial);
+        self.player.stage_route = spatial.then(|| (Instant::now(), stage));
         let direct = (room.depth > 0. || stage) && !item.is_null() && !self.player.room_unavailable;
         let only_room = direct && s.bands == [0.; 5] && s.pitch == 0.;
         self.player.room_probe = None;
