@@ -79,6 +79,7 @@ impl Engine {
         let eq: Owned = Retained::from_raw(msg_send![raw,initWithNumberOfBands:BANDS.len()])?;
         let bands: Obj = msg_send![&*eq, bands];
         let gains = s.room_mix().stage_bands(s.bands);
+        let _: () = msg_send![&*eq,setGlobalGain:s.room_mix().preamp_db(s.bands) as f32];
         for (i, hz) in BANDS.into_iter().enumerate() {
             let band: Obj = msg_send![bands,objectAtIndex:i];
             let _: () = msg_send![band,setFilterType:0isize];
@@ -151,6 +152,7 @@ impl Engine {
             let _: () = msg_send![&**room,loadFactoryPreset:preset(mix.kind)];
             *kind = mix.kind;
         }
+        let _: () = msg_send![&*self.effects[0],setGlobalGain:mix.preamp_db(self.base_bands) as f32];
         let bands: Obj = msg_send![&*self.effects[0], bands];
         for (i, gain) in mix.stage_bands(self.base_bands).into_iter().enumerate() {
             let band: Obj = msg_send![bands,objectAtIndex:i];

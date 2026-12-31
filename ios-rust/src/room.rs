@@ -35,8 +35,7 @@ struct Hall {
     scatter: [Line; 2],
     late: [Line; 8],
     feedback: [f32; 8],
-    poles: [f32; 4],
-    low: f32,
+    poles: [f32; 3],
     mid: f32,
     air: f32,
     wall: f32,
@@ -63,22 +62,19 @@ impl Hall {
             late: times.map(|ms| Line::new(samples(ms))),
             // 3.35 second bass/mid RT60, with HF losses on every bounce.
             feedback: times.map(|ms| 0.001f64.powf(ms / 3350.) as f32),
-            poles: [114., 480., 7200., 4250.]
+            poles: [480., 7200., 4250.]
                 .map(|hz| (1. - (-std::f64::consts::TAU * hz / rate).exp()) as f32),
-            low: 0.,
             mid: 0.,
             air: 0.,
             wall: 0.,
         }
     }
-    fn render(&mut self, x: f32, amount: f32) -> f32 {
-        let [bass, body, air, absorb] = self.poles;
-        self.low += bass * (x - self.low);
+    fn render(&mut self, x: f32, send: f32, amount: f32) -> f32 {
+        let [body, air, absorb] = self.poles;
         self.mid += body * (x - self.mid);
         self.air += air * (x - self.air);
-        // Keep kick weight in the direct PA, away from the long tail.
-        let pa = x + 0.52 * self.low - 0.21 * self.mid - 0.34 * (x - self.air);
-        self.wall += absorb * (x - self.low - self.wall);
+        let pa = x - 0.09 * self.mid - 0.34 * (x - self.air);
+        self.wall += absorb * (send - self.wall);
         let buf = &self.stage.history;
         let pos = self.stage.at;
         let [side, balcony, ceiling, rear, far] = self.arrivals.map(|n| {
@@ -117,23 +113,85 @@ impl Hall {
         {
             line.write(0.18 * sign * feed + g * (line.damp - 0.25 * sum));
         }
-        let y = x + amount * (0.68 * pa - x + early + 0.85 * tail);
-        // Soft knee for peaks from simultaneous direct and reflected sound.
-        let peak = y.abs() - 0.84;
-        if peak > 0. {
-            y.signum() * (0.84 + peak / (1. + 6.25 * peak))
-        } else {
-            y
-        }
+        x + amount * (0.68 * pa - x + early + 0.85 * tail)
     }
 }
 
+// A pair of second-order Butterworth high passes (Linkwitz-Riley) isolates
+// the reverb send. The full-band direct path never passes through the filter.
+struct SendFilter {
+    gain: f64,
+    a1: f64,
+    a2: f64,
+    state: [[f64; 2]; 2],
+}
+impl SendFilter {
+    fn new(rate: f64) -> Self {
+        let k = (std::f64::consts::PI * 190. / rate).tan();
+        let d = std::f64::consts::SQRT_2 * k;
+        let gain = 1. / (1. + d + k * k);
+        Self {
+            gain,
+            a1: 2. * (k * k - 1.) * gain,
+            a2: (1. - d + k * k) * gain,
+            state: [[0.; 2]; 2],
+        }
+    }
+    fn process(&mut self, input: f32) -> f32 {
+        let mut x = input as f64;
+        for state in &mut self.state {
+            let b = x * self.gain;
+            let y = b + state[0];
+            state[0] = state[1] - 2. * b - self.a1 * y;
+            state[1] = b - self.a2 * y;
+            x = y;
+        }
+        x as f32
+    }
+}
+
+// Hold across bass cycles. A memoryless saturator would reshape every
+// loud waveform, generating harmonics even below digital full scale.
+struct PeakGuard {
+    gain: f32,
+    hold: usize,
+    duration: usize,
+    release: f32,
+}
+impl PeakGuard {
+    fn new(rate: f64) -> Self {
+        Self {
+            gain: 1.,
+            hold: 0,
+            duration: (rate * 0.04) as usize,
+            release: (1. - (-1. / (rate * 0.18)).exp()) as f32,
+        }
+    }
+    fn process(&mut self, x: f32) -> f32 {
+        if self.hold > 0 {
+            self.hold -= 1;
+        } else {
+            self.gain += (1. - self.gain) * self.release;
+        }
+        if x.abs() * self.gain >= 0.97 {
+            self.gain = 0.97 / x.abs();
+            self.hold = self.duration;
+        }
+        x * self.gain
+    }
+}
+
+struct Path {
+    room: Channel,
+    filter: SendFilter,
+    guard: PeakGuard,
+}
 enum Channel {
     Acoustic([Line; 4]),
     Concert(Box<Hall>),
 }
 pub struct Room {
-    lines: Vec<Channel>,
+    lines: Vec<Path>,
 }
 impl Room {
     pub fn new(rate: f64, channels: usize, concert: bool) -> Option<Self> {
@@ -150,24 +208,33 @@ impl Room {
                     }))
                 }
             })
+            .map(|room| Path {
+                room,
+                filter: SendFilter::new(rate),
+                guard: PeakGuard::new(rate),
+            })
             .collect();
         Some(Self { lines })
     }
     fn sample(&mut self, ch: usize, input: f32, wet: f32) -> f32 {
         let dry = if input.is_finite() { input } else { 0. };
-        let lines = match &mut self.lines[ch] {
-            Channel::Concert(hall) => return hall.render(dry, wet),
-            Channel::Acoustic(lines) => lines,
+        let path = &mut self.lines[ch];
+        let send = path.filter.process(dry);
+        let mixed = match &mut path.room {
+            Channel::Concert(hall) => hall.render(dry, send, wet),
+            Channel::Acoustic(lines) => {
+                let reflected: f32 = lines
+                    .iter_mut()
+                    .map(|line| {
+                        let old = line.read(0.35);
+                        line.write(send * 0.25 + line.damp * 0.78);
+                        old
+                    })
+                    .sum();
+                dry * (1. - wet * 0.45) + reflected * wet
+            }
         };
-        let reflected: f32 = lines
-            .iter_mut()
-            .map(|line| {
-                let old = line.read(0.35);
-                line.write(dry * 0.25 + line.damp * 0.78);
-                old
-            })
-            .sum();
-        (dry * (1. - wet * 0.45) + reflected * wet).clamp(-1., 1.)
+        path.guard.process(mixed)
     }
 }
 #[no_mangle]
@@ -297,6 +364,40 @@ mod tests {
     }
 
     #[test]
+    fn loud_bass_stays_linear_in_both_rooms() {
+        // Sustained tones at previously resonant frequencies. The full-volume
+        // response must track the quarter-volume response, not flatten peaks.
+        for concert in [false, true] {
+            for hz in [45., 90., 115.] {
+                let mut room = Room::new(48000., 1, concert).unwrap();
+                let mut quiet = Room::new(48000., 1, concert).unwrap();
+                let mut peak = 0f32;
+                for i in 0..72000 {
+                    let x = 0.98 * (std::f64::consts::TAU * hz * i as f64 / 48000.).sin() as f32;
+                    let actual = room.sample(0, x, 0.70);
+                    let reference = quiet.sample(0, x * 0.25, 0.70) * 4.;
+                    assert!((actual - reference).abs() < 0.001, "{concert} {hz}Hz {i}");
+                    peak = peak.max(actual.abs());
+                }
+                assert!((0.55..0.97).contains(&peak));
+            }
+        }
+    }
+
+    #[test]
+    fn overload_holds_across_bass_cycles_and_recovers() {
+        let mut guard = PeakGuard::new(48000.);
+        assert!(guard.process(-2.).abs() <= 0.971);
+        for _ in 0..1600 {
+            assert!(guard.process(0.5) < 0.25);
+        }
+        for _ in 0..48000 {
+            guard.process(0.);
+        }
+        assert!(guard.process(0.5) > 0.49);
+    }
+
+    #[test]
     fn stereo_impulse_and_depth() {
         for rate in [44100., 48000.] {
             for depth in [0., 20., 45., 70.] {
@@ -318,7 +419,8 @@ mod tests {
                 }
                 assert!(samples.iter().skip(1).step_by(2).all(|v| *v == 0.));
                 let at = (rate * 0.071).round() as usize * 2;
-                assert!((samples[at] - depth / 400.).abs() < 1e-6);
+                let first = SendFilter::new(rate).process(1.);
+                assert!((samples[at] - first * depth / 400.).abs() < 1e-6);
                 assert!(samples[1..at].iter().all(|v| *v == 0.));
                 assert_eq!(samples[0], 1. - depth * 0.01 * 0.45);
             }
