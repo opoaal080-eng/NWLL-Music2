@@ -25,10 +25,10 @@ unsafe impl Encode for Component {
         Encoding::Struct("AudioComponentDescription", &[const { Encoding::UInt }; 5]);
 }
 
-// AVAudioUnitReverbPreset.largeHall2 and the existing Acoustic cathedral.
+// AVAudioUnitReverbPreset.mediumHall3 and the existing Acoustic cathedral.
 fn preset(kind: RoomKind) -> isize {
     match kind {
-        RoomKind::Concert => 12,
+        RoomKind::Concert => 11,
         RoomKind::Acoustic => 8,
     }
 }
@@ -98,11 +98,11 @@ impl Engine {
         let mut reverb = None;
         if let Some(depth) = s.acoustic_mix.filter(|d| *d > 0.) {
             // The file graph handles pitch/EQ and streams without an audio tap.
-            // A filtered rear-wall return precedes the diffuse hall.
+            // A short, filtered side return precedes the diffuse hall.
             let delay: Owned = msg_send![class!(AVAudioUnitDelay), new];
-            let _: () = msg_send![&*delay,setDelayTime:0.093f64];
-            let _: () = msg_send![&*delay,setFeedback:11f32];
-            let _: () = msg_send![&*delay,setLowPassCutoff:4300f32];
+            let _: () = msg_send![&*delay,setDelayTime:0.0245f64];
+            let _: () = msg_send![&*delay,setFeedback:4f32];
+            let _: () = msg_send![&*delay,setLowPassCutoff:2950f32];
             let _: () = msg_send![&*delay,setWetDryMix:if s.room_kind==RoomKind::Concert {depth as f32*0.32} else {0f32}];
             effects.push(delay.clone());
             let room: Owned = msg_send![class!(AVAudioUnitReverb), new];

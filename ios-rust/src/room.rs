@@ -26,12 +26,13 @@ impl Line {
     }
 }
 
-// The PA arrives first, followed by distinct side wall and rear returns.
-// Two allpasses feed eight mutually coupled delays for a dense, darker tail.
+// Short, decorrelated side returns put the midrange around the listener.
+// The only excitation is the filtered track. No ambience or noise source.
 // Each channel runs independently so planar and interleaved buffers agree.
 struct Hall {
     stage: Line,
-    arrivals: [usize; 5],
+    arrivals: [usize; 8],
+    spread: [Line; 2],
     scatter: [Line; 2],
     late: [Line; 8],
     feedback: [f32; 8],
@@ -44,9 +45,9 @@ impl Hall {
     fn new(rate: f64, right: bool) -> Self {
         let samples = |ms: f64| (ms * rate / 1000.).round() as usize;
         let arrivals = if right {
-            [24.7, 39.9, 67.7, 103.1, 142.3]
+            [7.8, 10.8, 14.0, 18.8, 24.7, 32.2, 47.6, 62.3]
         } else {
-            [18.1, 47.3, 60.7, 89.9, 127.9]
+            [7.2, 9.6, 14.4, 17.4, 24.3, 36.1, 41.8, 57.7]
         }
         .map(samples);
         let times = if right {
@@ -54,15 +55,17 @@ impl Hall {
         } else {
             [29.3, 37.7, 43.1, 56.9, 61.7, 76.1, 81.7, 97.1]
         };
+        let spread = if right { [1.73, 4.13] } else { [1.37, 3.71] };
         let diffusion = if right { [7.3, 11.9] } else { [5.9, 13.7] };
         Self {
-            stage: Line::new(arrivals[4] + 1),
+            stage: Line::new(arrivals[7] + 1),
+            spread: spread.map(|ms| Line::new(samples(ms))),
             arrivals,
             scatter: diffusion.map(|ms| Line::new(samples(ms))),
             late: times.map(|ms| Line::new(samples(ms))),
-            // 3.35 second bass/mid RT60, with HF losses on every bounce.
-            feedback: times.map(|ms| 0.001f64.powf(ms / 3350.) as f32),
-            poles: [480., 7200., 4250.]
+            // 2.1 second nominal RT60, with HF losses on every bounce.
+            feedback: times.map(|ms| 0.001f64.powf(ms / 2100.) as f32),
+            poles: [1600., 3800., 2950.]
                 .map(|hz| (1. - (-std::f64::consts::TAU * hz / rate).exp()) as f32),
             mid: 0.,
             air: 0.,
@@ -73,11 +76,12 @@ impl Hall {
         let [body, air, absorb] = self.poles;
         self.mid += body * (x - self.mid);
         self.air += air * (x - self.air);
-        let pa = x - 0.09 * self.mid - 0.34 * (x - self.air);
+        // Let the direct bass through at unity within the PA contour.
+        let pa = 0.26 * x + 0.56 * self.air + 0.18 * self.mid;
         self.wall += absorb * (send - self.wall);
         let buf = &self.stage.history;
         let pos = self.stage.at;
-        let [side, balcony, ceiling, rear, far] = self.arrivals.map(|n| {
+        let [first, near, side, balcony, ceiling, rear, far, back] = self.arrivals.map(|n| {
             buf[if pos >= n {
                 pos - n
             } else {
@@ -85,14 +89,13 @@ impl Hall {
             }]
         });
         self.stage.write(self.wall);
-        let early = 0.42 * side + 0.29 * balcony - 0.24 * ceiling + 0.34 * rear - 0.19 * far;
-        let mut feed = balcony + 0.38 * rear;
-        for line in &mut self.scatter {
-            let delayed = line.history[line.at];
-            let out = delayed - 0.62 * feed;
-            line.write(feed + 0.62 * out);
-            feed = out;
-        }
+        let reflections = 0.34 * first - 0.28 * near + 0.36 * side + 0.29 * balcony
+            - 0.26 * ceiling
+            + 0.32 * rear
+            - 0.22 * far
+            + 0.16 * back;
+        let early = Self::diffuse(&mut self.spread, reflections);
+        let feed = Self::diffuse(&mut self.scatter, rear + 0.35 * back);
         let mut sum = 0.;
         let mut tail = 0.;
         for (line, sign) in self
@@ -113,7 +116,17 @@ impl Hall {
         {
             line.write(0.18 * sign * feed + g * (line.damp - 0.25 * sum));
         }
-        x + amount * (0.68 * pa - x + early + 0.85 * tail)
+        x + amount * (0.72 * pa - x + early + 0.68 * tail)
+    }
+
+    fn diffuse(lines: &mut [Line; 2], mut feed: f32) -> f32 {
+        for line in lines {
+            let delayed = line.history[line.at];
+            let out = delayed - 0.62 * feed;
+            line.write(feed + 0.62 * out);
+            feed = out;
+        }
+        feed
     }
 }
 
@@ -126,8 +139,8 @@ struct SendFilter {
     state: [[f64; 2]; 2],
 }
 impl SendFilter {
-    fn new(rate: f64) -> Self {
-        let k = (std::f64::consts::PI * 190. / rate).tan();
+    fn new(rate: f64, cutoff: f64) -> Self {
+        let k = (std::f64::consts::PI * cutoff / rate).tan();
         let d = std::f64::consts::SQRT_2 * k;
         let gain = 1. / (1. + d + k * k);
         Self {
@@ -210,7 +223,7 @@ impl Room {
             })
             .map(|room| Path {
                 room,
-                filter: SendFilter::new(rate),
+                filter: SendFilter::new(rate, if concert { 265. } else { 190. }),
                 guard: PeakGuard::new(rate),
             })
             .collect();
@@ -318,20 +331,37 @@ mod tests {
                 for (ch, at) in first.iter_mut().enumerate() {
                     let y = hall.sample(ch, if i == 0 { 1. } else { 0. }, 0.52);
                     assert!(y.is_finite() && y.abs() <= 1.);
-                    if i > rate / 100 && y.abs() > 1e-4 {
+                    if i > rate / 200 && y.abs() > 1e-4 {
                         at.get_or_insert(i);
                     }
-                    if i > rate / 100 {
+                    if i > rate / 200 {
                         energy[i / rate] += f64::from(y).powi(2);
                     }
                 }
             }
             assert_eq!(
                 first,
-                [0.0181, 0.0247].map(|s| Some((s * rate as f64).round() as usize))
+                [0.0072, 0.0078].map(|s| Some((s * rate as f64).round() as usize))
             );
-            assert!(energy[0] * rate as f64 > 5000. && energy[2] > 1e-8);
+            assert!(energy[0] * rate as f64 > 2000. && energy[1] > 1e-7);
             assert!(energy[1] < energy[0] * 0.02 && energy[2] < energy[1] * 0.02);
+        }
+    }
+
+    #[test]
+    fn concert_is_silent_without_signal_and_does_not_sustain_room_noise() {
+        let mut hall = Room::new(48000., 2, true).unwrap();
+        for ch in 0..2 {
+            for _ in 0..48000 {
+                assert_eq!(hall.sample(ch, 0., 0.7), 0.);
+            }
+            hall.sample(ch, 0.9, 0.7);
+            for _ in 0..144000 {
+                hall.sample(ch, 0., 0.7);
+            }
+            for _ in 0..48000 {
+                assert!(hall.sample(ch, 0., 0.7).abs() < 1e-6);
+            }
         }
     }
 
@@ -419,7 +449,7 @@ mod tests {
                 }
                 assert!(samples.iter().skip(1).step_by(2).all(|v| *v == 0.));
                 let at = (rate * 0.071).round() as usize * 2;
-                let first = SendFilter::new(rate).process(1.);
+                let first = SendFilter::new(rate, 190.).process(1.);
                 assert!((samples[at] - first * depth / 400.).abs() < 1e-6);
                 assert!(samples[1..at].iter().all(|v| *v == 0.));
                 assert_eq!(samples[0], 1. - depth * 0.01 * 0.45);
