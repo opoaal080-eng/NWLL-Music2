@@ -96,15 +96,15 @@ impl Native {
             } else {
                 // Millibels and milliseconds per EnvironmentalReverb.
                 for (method, level) in [
-                    ("setRoomLevel", if short { -220 } else if concert { -100 } else { -400 }),
-                    ("setRoomHFLevel", if short { -440 } else if concert { -720 } else { -700 }),
-                    ("setReverbLevel", if short { -1050 } else if concert { -270 } else { -250 }),
+                    ("setRoomLevel", if short { -110 } else if concert { -100 } else { -400 }),
+                    ("setRoomHFLevel", if short { -310 } else if concert { -720 } else { -700 }),
+                    ("setReverbLevel", if short { -380 } else if concert { -270 } else { -250 }),
                     ("setDiffusion", if concert { 1000 } else { 900 }),
                     ("setDensity", if concert { 1000 } else { 950 }),
                 ] {
                     e.call_method(&fx, method, "(S)V", &[Short(level)])?;
                 }
-                let decay = if short { 170 } else if concert { 2100 } else { 1700 };
+                let decay = if short { 320 } else if concert { 2100 } else { 1700 };
                 e.call_method(&fx, "setDecayTime", "(I)V", &[I(decay)])?;
                 if concert || short {
                     // Early reflection controls are optional on vendor DSPs.
@@ -163,12 +163,11 @@ impl Native {
                 clear(e);
             }
         }
+        let stage = self.output_stage();
         let Some(p) = &self.player else { return Ok(()) };
-        // An auxiliary slot is shared with Acoustic / Concert. Never replace
-        // a per-track choice with the speaker fallback.
-        let short = room.depth == 0. && self.app.db.settings.spatial_audio && self.virtualizer.is_none();
-        let changed = self.short_stage != short;
-        self.short_stage = short;
+        let short = stage.short(room);
+        let changed = self.stage.short(previous) != short;
+        self.stage = stage;
         if (room.depth == 0. && !short) || changed || previous.kind != room.kind {
             if let Some(fx) = self.reverb.take() {
                 let _ = e.call_method(p, "attachAuxEffect", "(I)V", &[I(0)]);
@@ -192,13 +191,7 @@ impl Native {
                 })
                 .ok();
         }
-        let send = if short {
-            0.34
-        } else if room.kind == RoomKind::Concert {
-            room.depth as f32 * 0.0095
-        } else {
-            room.depth as f32 * 0.0075
-        };
+        let send = stage.send(room);
         if self.reverb.is_none()
             || e.call_method(
                 p,
@@ -212,7 +205,9 @@ impl Native {
             if let Some(fx) = self.reverb.take() {
                 mix::release(e, fx);
             }
-            self.toast(e, "На устройстве недоступен пространственный звук")?;
+            if !short || !stage.virtualized {
+                self.toast(e, "На устройстве недоступен пространственный звук")?;
+            }
         }
         Ok(())
     }
@@ -227,7 +222,7 @@ impl Native {
         let fx = e.new_object("android/media/audiofx/Virtualizer", "(II)V", &[I(0), I(session)])?;
         let result = (|| {
             if e.call_method(&fx, "getStrengthSupported", "()Z", &[])?.z()? {
-                e.call_method(&fx, "setStrength", "(S)V", &[Short(720)])?;
+                e.call_method(&fx, "setStrength", "(S)V", &[Short(1000)])?;
             }
             if e.call_method(&fx, "setEnabled", "(Z)I", &[Z(1)])?.i()? != 0
                 || e.call_method(&fx, "getVirtualizationMode", "()I", &[])?.i()? == 0
@@ -243,6 +238,12 @@ impl Native {
         }
         result
     }
+    fn output_stage(&self) -> crate::spatial::Stage {
+        crate::spatial::Stage {
+            enabled: self.app.db.settings.spatial_audio,
+            virtualized: self.virtualizer.is_some(),
+        }
+    }
     fn spatial_audio(&mut self, e: &mut JNIEnv) -> Result<()> {
         let Some(player) = &self.player else { return Ok(()) };
         let enabled = self.app.db.settings.spatial_audio;
@@ -255,8 +256,7 @@ impl Native {
             clear(e);
         }
         let room = self.app.room_mix();
-        let short = enabled && self.virtualizer.is_none() && room.depth == 0.;
-        if self.short_stage != short {
+        if self.stage != self.output_stage() {
             self.apply_room(e, room)?;
         }
         Ok(())
@@ -400,7 +400,9 @@ impl Native {
             }
             Effect::Play(g) => self.play_request(e, g)?,
             Effect::Stop => self.stop(e),
+            Effect::LampPermission => self.lamp_permission(e)?,
             Effect::Pause => {
+                self.lamp.stop();
                 self.mix.watch.reset_wait();
                 self.interrupt_transition(e);
                 if let Some(p) = &self.player {

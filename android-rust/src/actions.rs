@@ -802,6 +802,11 @@ impl App {
             SelectCards(n) => self.db.session.identity.selected = n,
             SoundPreset(n) => self.db.session.editor.profile.preset(n),
             SoundEnabled => self.db.session.editor.profile.enabled ^= true,
+            BeatFlash => {
+                let profile = &mut self.db.session.editor.profile;
+                profile.beat_flash ^= true;
+                if profile.beat_flash { self.pending.push(Effect::LampPermission) }
+            }
             Neutral => self.db.session.editor.profile.bands = [0.; 5],
             ResetSound | SaveSound => {
                 if let Sound(id) = &self.page {

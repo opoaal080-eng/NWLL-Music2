@@ -22,6 +22,7 @@ mod media;
 mod mix;
 mod paint;
 mod platform;
+mod torch;
 use io::{Reply, Task, Work};
 fn clear(e: &mut JNIEnv) {
     if e.exception_check().unwrap_or(false) {
@@ -47,6 +48,7 @@ enum Target {
 struct Native {
     app: App,
     media: media::Media,
+    lamp: torch::Lamp,
     frost: paint::Frost,
     layer: Option<paint::Layer>,
     fold: Option<paint::Fold>,
@@ -99,7 +101,7 @@ struct Native {
     animation_start: Instant,
     eq: Option<GlobalRef>,
     virtualizer: Option<GlobalRef>,
-    short_stage: bool,
+    stage: crate::spatial::Stage,
     events: u64,
     rx: mpsc::Receiver<(u64, Reply)>,
     http: mpsc::Sender<Task>,
@@ -795,6 +797,9 @@ impl Native {
                 self.toast(e, "Действие недоступно на этом устройстве")?;
             }
         }
+        if self.sync_lamp(e).is_err() {
+            clear(e);
+        }
         self.poll_recovery(e)?;
         if self.blend(e).is_err() {
             clear(e);
@@ -1071,6 +1076,7 @@ unsafe extern "C" fn resume(a: Activity) {
     s.interaction();
     s.active = true;
     s.dirty = true;
+    callback(a, |s,e| s.check_lamp_permission(e));
 }
 unsafe extern "C" fn pause(a: Activity) {
     let s = state(a);
@@ -1085,6 +1091,7 @@ unsafe extern "C" fn pause(a: Activity) {
         s.app.scroll = to;
     }
     s.active = false;
+    s.lamp.stop();
     s.app.checkpoint_listen(false);
     s.profile_dirty |= s.app.db.browse.reports_pending();
     s.persist();
@@ -1155,6 +1162,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         next_route: 0,
         app: App::new(root, preview),
         media: Default::default(),
+        lamp: Default::default(),
         frost: Default::default(),
         layer: None,
         fold: None,
@@ -1208,7 +1216,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         animation_start: Instant::now(),
         eq: None,
         virtualizer: None,
-        short_stage: false,
+        stage: Default::default(),
         events: 0,
         updated: Instant::now(),
         save_at: 0,

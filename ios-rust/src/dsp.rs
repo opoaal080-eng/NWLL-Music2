@@ -252,6 +252,7 @@ fn stage_eq_is_only_applied_to_concert() {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
 #[serde(default)]
 pub struct SoundProfile {
+    pub beat_flash: bool,
     pub enabled: bool,
     pub bands: [f64; 5],
     pub speed: f64,
@@ -266,6 +267,7 @@ impl Default for SoundProfile {
     fn default() -> Self {
         Self {
             enabled: false,
+            beat_flash: false,
             bands: [0.; 5],
             speed: 1.,
             pitch: 0.,

@@ -266,12 +266,13 @@ impl Native {
     }
 
     fn release_current(&mut self, e: &mut JNIEnv) {
+        self.lamp.stop();
         self.mix.promoted = None;
         if let Some(flag) = self.mix.current_cancel.take() {
             flag.store(true, Ordering::Relaxed)
         }
         self.room_mix = Default::default();
-        self.short_stage = false;
+        self.stage = Default::default();
         self.mix.watch = Default::default();
         self.mix.updates = None;
         self.mix.buffered = 0.;

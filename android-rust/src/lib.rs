@@ -28,6 +28,7 @@ mod replacement;
 mod requests;
 mod rooms;
 mod services;
+mod spatial;
 mod streaming;
 mod timeline;
 mod transfer;
@@ -139,6 +140,7 @@ enum Effect {
     Sort,
     Options,
     Sound,
+    LampPermission,
 }
 struct App {
     root: PathBuf,
@@ -642,6 +644,38 @@ mod tests {
         a.act(Go(Page::Sound(id)));
         a.act(SetRoom(Some(Concert)));
         assert_eq!(a.room_mix().depth, 0.);
+    }
+
+    #[test]
+    fn spatial_switch_is_in_playback_and_not_the_equalizer() {
+        let mut a = app();
+        for (page, count) in [(Page::Playback, 1), (Page::Equalizer, 0)] {
+            a.act(Go(page));
+            let ids = a.ids();
+            let scene = ui::scene(&a.model(&ids), 360., 800., 28., 24.);
+            let switches = scene.content.iter().filter(|(_, item)| {
+                matches!(item, Item::Tap(Preference(ui::Setting::SpatialAudio), _))
+            }).count();
+            assert_eq!(switches, count);
+        }
+    }
+
+    #[test]
+    fn lamp_is_opt_in_for_one_track_and_resets() {
+        let mut a = app();
+        let id = a.db.queue.current().unwrap().to_string();
+        a.act(Go(Page::Sound(id.clone())));
+        if !a.db.session.editor.profile.enabled { a.act(SoundEnabled); }
+        assert!(!a.db.session.editor.profile.beat_flash);
+        a.pending.clear();
+        a.act(BeatFlash);
+        assert!(a.pending.iter().any(|e| matches!(e, Effect::LampPermission)));
+        a.act(SaveSound);
+        assert!(a.db.sound[&id].beat_flash);
+        assert!(!a.db.sound.iter().any(|(other,p)| other != &id && p.beat_flash));
+        a.act(Go(Page::Sound(id.clone())));
+        a.act(ResetSound);
+        assert!(!a.db.sound.contains_key(&id));
     }
 
     #[test]

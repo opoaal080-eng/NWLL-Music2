@@ -1,6 +1,7 @@
 pub mod access;
 pub mod api;
 pub mod batch;
+pub mod beat;
 pub mod browse;
 pub mod collections;
 pub mod covers;

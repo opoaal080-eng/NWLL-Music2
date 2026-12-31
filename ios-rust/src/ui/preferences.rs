@@ -186,6 +186,8 @@ impl Draw<'_> {
             }
             Playback => {
                 self.group("waveform", "Звук");
+                self.setting("Пространственное аудио", s.spatial_audio, Setting::SpatialAudio);
+                self.note("Расширяет стереосцену в наушниках и на динамиках. Работает для всех треков.", 12., 2);
                 self.setting(
                     "Исключать Explicit из рекомендаций",
                     s.clean,
