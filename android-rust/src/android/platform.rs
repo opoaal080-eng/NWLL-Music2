@@ -96,8 +96,8 @@ impl Native {
                 // Millibels and milliseconds per EnvironmentalReverb.
                 for (method, level) in [
                     ("setRoomLevel", if concert { -100 } else { -400 }),
-                    ("setRoomHFLevel", if concert { -920 } else { -700 }),
-                    ("setReverbLevel", if concert { -185 } else { -250 }),
+                    ("setRoomHFLevel", if concert { -720 } else { -700 }),
+                    ("setReverbLevel", if concert { -270 } else { -250 }),
                     ("setDiffusion", if concert { 1000 } else { 900 }),
                     ("setDensity", if concert { 1000 } else { 950 }),
                 ] {
@@ -108,10 +108,10 @@ impl Native {
                 if concert {
                     // Early reflection controls are optional on vendor DSPs.
                     for (method, signature, value) in [
-                        ("setReflectionsLevel", "(S)V", Short(-160)),
+                        ("setReflectionsLevel", "(S)V", Short(-65)),
                         ("setReflectionsDelay", "(I)V", I(8)),
-                        ("setReverbDelay", "(I)V", I(28)),
-                        ("setDecayHFRatio", "(S)V", Short(530)),
+                        ("setReverbDelay", "(I)V", I(35)),
+                        ("setDecayHFRatio", "(S)V", Short(485)),
                     ] {
                         if e.call_method(&fx, method, signature, &[value]).is_err() {
                             clear(e);
@@ -186,7 +186,7 @@ impl Native {
                 .ok();
         }
         let send = if room.kind == RoomKind::Concert {
-            room.depth as f32 * 0.009
+            room.depth as f32 * 0.0095
         } else {
             room.depth as f32 * 0.0075
         };
