@@ -2108,3 +2108,16 @@ fn lyric_glow_defaults_on_and_respects_saved_opt_out() {
         .iter()
         .any(|(_, i)| matches!(i, Item::Tap(Action::Preference(Setting::LyricGlow), _))));
 }
+
+#[test]
+fn spatial_audio_is_only_in_playback_settings() {
+    for w in [320., 393., 768.] {
+        for (page, expected) in [(Page::Playback, 1), (Page::Equalizer, 0)] {
+            let scene = build(page, w, 720., 35., 24.);
+            let switches = scene.content.iter().filter(|(_, item)| {
+                matches!(item, Item::Tap(Action::Preference(Setting::SpatialAudio), _))
+            }).count();
+            assert_eq!(switches, expected);
+        }
+    }
+}

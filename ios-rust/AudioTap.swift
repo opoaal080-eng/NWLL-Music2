@@ -45,11 +45,6 @@ public func stageDetach(_ raw: UnsafeRawPointer, _ stage: UnsafeMutableRawPointe
     nw_stage_drop(stage)
 }
 
-@_cdecl("nw_native_spatial")
-public func nativeSpatial() -> Int32 {
-    AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.isSpatialAudioEnabled } ? 1 : 0
-}
-
 private var roomKey: UInt8 = 0
 private final class StreamRoom {
     let concert: Bool

@@ -1,13 +1,17 @@
-//! Small virtual stereo stage for routes without Apple's headphone renderer.
+//! Stereo stage before the output device or headphone renderer.
 //! No feedback or synthetic ambience. All delay storage is per playback graph.
 use super::{Line, PeakGuard, SendFilter};
 
 pub struct Stage {
     middle: SendFilter,
     side: SendFilter,
+    side_low: f32,
+    crossover: f32,
     shadow: Line,
     left: Line,
     right: Line,
+    back_left: Line,
+    back_right: Line,
     pole: f32,
     peak: PeakGuard,
 }
@@ -16,10 +20,14 @@ impl Stage {
         let delay = |ms: f64| Line::new((rate * ms / 1000.).round() as usize);
         Self {
             middle: SendFilter::new(rate, 310.),
-            side: SendFilter::new(rate, 205.),
+            side: SendFilter::new(rate, 250.),
+            side_low: 0.,
+            crossover: (1. - (-std::f64::consts::TAU * 280. / rate).exp()) as f32,
             shadow: delay(0.33),
             left: delay(6.7),
             right: delay(10.9),
+            back_left: delay(15.1),
+            back_right: delay(19.7),
             pole: (1. - (-std::f64::consts::TAU * 4100. / rate).exp()) as f32,
             peak: PeakGuard::new(rate),
         }
@@ -29,17 +37,26 @@ impl Stage {
         let clean = |x: f32| if x.is_finite() { x.clamp(-8., 8.) } else { 0. };
         let (l, r) = (clean(l), clean(r));
         let m = self.middle.process(0.5 * (l + r));
-        let s = self.side.process(0.5 * (l - r));
-        // A short, low-passed opposite-ear arrival plus asymmetric first
-        // reflections. Add only to the difference channel to keep the center
-        // stable when speakers sum to mono. Leave the low end alone.
-        let far = self.shadow.read(self.pole);
-        let a = self.left.read(self.pole);
-        let b = self.right.read(self.pole);
-        self.shadow.write(s);
-        self.left.write(m + s);
-        self.right.write(m - s);
-        let wider = 0.25 * s - 0.16 * far + 0.17 * a - 0.15 * b;
+        let side = 0.5 * (l - r);
+        let s = self.side.process(side);
+        // Keep the dry width shelf phase coherent. A steep high-pass on
+        // the direct side component used to cancel part of the low mids.
+        self.side_low += self.crossover * (side - self.side_low);
+        let width = side - self.side_low;
+        // Line::read returns the unfiltered sample and updates damp.
+        // Use the damped returns to keep sibilants from splashing sideways.
+        let reflect = |line: &mut Line, input| {
+            line.read(self.pole);
+            line.write(input);
+            line.damp
+        };
+        let far = reflect(&mut self.shadow, s);
+        let a = reflect(&mut self.left, m + s);
+        let b = reflect(&mut self.right, m - s);
+        let c = reflect(&mut self.back_left, m - s);
+        let d = reflect(&mut self.back_right, m + s);
+        // Equal and opposite returns cancel cleanly on a mono output.
+        let wider = 0.55 * width - 0.17 * far + 0.32 * a - 0.30 * b + 0.16 * c - 0.14 * d;
         let (l, r) = (0.92 * (l + wider), 0.92 * (r - wider));
         self.peak.process(l.abs().max(r.abs()));
         (l * self.peak.gain, r * self.peak.gain)
@@ -109,6 +126,25 @@ pub unsafe extern "C" fn nw_stage_render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spatial_adds_audible_width_without_moving_the_center() {
+        for rate in [44100., 48000., 96000.] {
+            let mut stage = Stage::new(rate);
+            let mut center = 0.;
+            let mut spread = 0.;
+            for i in 0..rate as usize {
+                let t = std::f32::consts::TAU * i as f32 / rate as f32;
+                let x = 0.1 * ((t * 591.).sin() + (t * 1367.).sin() + (t * 2753.).sin());
+                let (l, r) = stage.pair(x, x);
+                assert!((l + r - 1.84 * x).abs() < 1e-6);
+                center += (l + r).powi(2);
+                spread += (l - r).powi(2);
+            }
+            let db = 10. * (spread / center).log10();
+            assert!((-13.0..-3.0).contains(&db), "side/mid at {rate} Hz: {db} dB");
+        }
+    }
+
     #[test]
     fn spatial_center_and_silence_survive_speaker_fold_down() {
         for rate in [44100., 48000., 96000.] {
