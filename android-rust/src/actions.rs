@@ -135,6 +135,15 @@ impl App {
         };
         profile.room_mix()
     }
+    // Scale from the user's saved volume, not the last rendered volume.
+    // Preview, crossfade and normal playback must see the same headroom.
+    pub fn track_volume(&self) -> f32 {
+        let profile = self.db.queue.current()
+            .and_then(|id| self.db.sound.get(id)).copied().unwrap_or_default();
+        let s = music::preferences::combined(profile, &self.db.settings);
+        let db = self.room_mix().preamp_db(s.bands);
+        (s.volume * 10f64.powf(db / 20.)) as f32
+    }
     fn clear_clip(&mut self) {
         self.clip = None;
         self.db.session.clip_label = None;

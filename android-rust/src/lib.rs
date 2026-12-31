@@ -596,6 +596,31 @@ mod tests {
     }
 
     #[test]
+    fn both_rooms_leave_headroom_without_losing_volume_after_preview_or_skip() {
+        use music::dsp::RoomKind::{Acoustic, Concert};
+        let mut a = app();
+        let id = a.db.queue.current().unwrap().to_string();
+        let original = a.track_volume();
+        a.act(Go(Page::Sound(id.clone())));
+        a.act(SoundEnabled);
+        for kind in [Acoustic, Concert] {
+            a.act(SetRoom(Some(kind)));
+            let target = a.track_volume();
+            assert!(target > 0. && target < 0.8 * original);
+            a.act(SetRoom(Some(kind)));
+            assert_eq!(a.track_volume(), target);
+            a.act(SetRoom(None));
+            assert_eq!(a.track_volume(), original);
+        }
+        a.act(SetRoom(Some(Concert)));
+        let preview = a.track_volume();
+        a.act(SaveSound);
+        assert_eq!(a.track_volume(), preview);
+        a.act(Next);
+        assert_eq!(a.track_volume(), original);
+    }
+
+    #[test]
     fn concert_preview_and_track_switch() {
         use music::dsp::RoomKind::{Acoustic, Concert};
         let mut a = app();

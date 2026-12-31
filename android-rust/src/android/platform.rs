@@ -133,9 +133,25 @@ impl Native {
         result
     }
     pub(super) fn apply_room(&mut self, e: &mut JNIEnv, room: RoomMix) -> Result<()> {
-        if self.player.is_none() {
-            return Ok(());
+        let Some(p) = &self.player else { return Ok(()) };
+        let target = self.app.track_volume();
+        let gain = target * self.mix.gain;
+        // Attenuate before raising the effect send, and restore only
+        // after detaching it so disabling the room cannot cause a burst.
+        let restore = target > self.mix.volume;
+        if !restore {
+            e.call_method(p, "setVolume", "(FF)V", &[F(gain), F(gain)])?;
         }
+        self.mix.volume = target;
+        let result = self.update_room(e, room);
+        if restore {
+            if let Some(p) = &self.player {
+                e.call_method(p, "setVolume", "(FF)V", &[F(gain), F(gain)])?;
+            }
+        }
+        result
+    }
+    fn update_room(&mut self, e: &mut JNIEnv, room: RoomMix) -> Result<()> {
         let previous = std::mem::replace(&mut self.room_mix, room);
         // Preview the stage EQ immediately and restore the saved bands when
         // leaving Concert. An unsupported EQ must not stop reverb attachment.
@@ -168,9 +184,9 @@ impl Native {
                 .ok();
         }
         let send = if room.kind == RoomKind::Concert {
-            (room.depth as f32 * 0.014).min(1.)
+            room.depth as f32 * 0.009
         } else {
-            room.depth as f32 * 0.01
+            room.depth as f32 * 0.0075
         };
         if self.reverb.is_none()
             || e.call_method(
@@ -191,16 +207,7 @@ impl Native {
     }
     fn sound(&mut self, e: &mut JNIEnv) -> Result<()> {
         let Some(p) = &self.player else { return Ok(()) };
-        let profile = self
-            .app
-            .db
-            .queue
-            .current()
-            .and_then(|id| self.app.db.sound.get(id))
-            .copied()
-            .unwrap_or_default();
-        let sound = music::preferences::combined(profile, &self.app.db.settings);
-        self.mix.volume = sound.volume as f32;
+        self.mix.volume = self.app.track_volume();
         let volume = self.mix.volume * self.mix.gain;
         e.call_method(p, "setVolume", "(FF)V", &[F(volume), F(volume)])?;
         if let Some(id) = self.app.db.queue.current() {

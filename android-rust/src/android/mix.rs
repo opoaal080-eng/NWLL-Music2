@@ -502,7 +502,7 @@ impl Native {
         } else {
             1.
         };
-        self.mix.volume = self.track_volume();
+        self.mix.volume = self.app.track_volume();
         let started = (|| -> Result<()> {
             volume(
                 e,
@@ -538,17 +538,6 @@ impl Native {
         self.dirty = true;
         Ok(())
     }
-    fn track_volume(&self) -> f32 {
-        let db = &self.app.db;
-        let profile = db
-            .queue
-            .current()
-            .and_then(|id| db.sound.get(id))
-            .copied()
-            .unwrap_or_default();
-        music::preferences::combined(profile, &db.settings).volume as f32
-    }
-
     // Streaming extractors can revise their estimate after prepare(). Recheck
     // sparsely on playback ticks, never on a frame or for a known local file.
     pub(super) fn refresh_duration(&mut self, e: &mut JNIEnv) {

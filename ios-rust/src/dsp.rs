@@ -213,12 +213,23 @@ impl RoomMix {
     pub fn stage_bands(self, mut bands: [f64; 5]) -> [f64; 5] {
         if self.kind == RoomKind::Concert && self.depth > 0. {
             let amount = self.depth.min(70.) / 60.;
-            for (band, db) in bands.iter_mut().zip([2.6, -1.7, 0.4, 1.4, -2.6]) {
+            for (band, db) in bands.iter_mut().zip([0., -1.7, 0.4, 1.4, -2.6]) {
                 *band = (*band + amount * db).clamp(-8., 8.);
             }
         }
         bands
     }
+
+    // Reserve room for the native effects, including user EQ boosts.
+    // Always calculate from the saved profile, never from the last preview.
+    pub fn preamp_db(self, bands: [f64; 5]) -> f64 {
+        if self.depth <= 0. {
+            return 0.;
+        }
+        let boost = self.stage_bands(bands).into_iter().fold(0., f64::max);
+        -boost - 0.05 * self.depth.min(70.)
+    }
+
 }
 
 #[test]
@@ -227,10 +238,14 @@ fn stage_eq_is_only_applied_to_concert() {
     let mut p = SoundProfile { enabled: true, ..Default::default() };
     p.select_room(Some(RoomKind::Concert));
     let stage = p.room_mix().stage_bands(source);
-    assert!(stage[0] > 2. && stage[1] < 0. && stage[3] > 1. && stage[4] < -2.);
+    assert!(p.room_mix().preamp_db(source) <= -4.);
+    assert_eq!(p.room_mix().preamp_db([6., 0., 0., 0., 0.]), -9.);
+    assert!(stage[0] == source[0] && stage[1] < 0. && stage[3] > 1. && stage[4] < -2.);
     p.select_room(Some(RoomKind::Acoustic));
     assert_eq!(p.room_mix().stage_bands(source), source);
+    assert!(p.room_mix().preamp_db(source) < -3.);
     p.select_room(None);
+    assert_eq!(p.room_mix().preamp_db(source), 0.);
     assert_eq!(p.room_mix().stage_bands(source), source);
 }
 
