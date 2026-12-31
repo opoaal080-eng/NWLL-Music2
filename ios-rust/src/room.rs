@@ -1,4 +1,5 @@
 //! All delay memory is allocated during prepare.
+mod spatial;
 struct Line {
     history: Vec<f32>,
     at: usize,

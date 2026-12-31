@@ -1,11 +1,55 @@
 import AVFoundation
+import AudioToolbox
 import MediaToolbox
 import ObjectiveC
 
 // One context per item. The render callback never waits on the control thread.
+// Only the two stereo layouts accepted by the Rust renderer. Native
+// multichannel signals remain under the control of the system renderer.
+private func spatialRender(_ stage: UnsafeMutableRawPointer, _ list: UnsafeMutablePointer<AudioBufferList>, _ count: Int, _ bits: UInt32) {
+    guard (1...65536).contains(count) else { return }
+    let buffers = UnsafeMutableAudioBufferListPointer(list)
+    let bytes = UInt32(count) * (bits / 8)
+    if buffers.count == 1, buffers[0].mNumberChannels == 2, buffers[0].mDataByteSize >= 2 * bytes {
+        nw_stage_render(stage, buffers[0].mData, nil, UInt32(count), bits)
+    } else if buffers.count == 2, buffers[0].mNumberChannels == 1, buffers[1].mNumberChannels == 1,
+              buffers[0].mDataByteSize >= bytes, buffers[1].mDataByteSize >= bytes, let right = buffers[1].mData {
+        nw_stage_render(stage, buffers[0].mData, right, UInt32(count), bits)
+    }
+}
+
+// The file graph (EQ/pitch) bypasses AVPlayer. Render after its EQ and
+// before the limiter. Stop the graph before disposing the callback.
+private let renderStage: AURenderCallback = { stage, flags, _, _, frames, list in
+    if flags.pointee.contains(.unitRenderAction_PostRender),
+       !flags.pointee.contains(.unitRenderAction_PostRenderError),
+       !flags.pointee.contains(.unitRenderAction_OutputIsSilence), let list {
+        spatialRender(stage, list, Int(frames), 32)
+    }
+    return noErr
+}
+@_cdecl("nw_stage_attach")
+public func stageAttach(_ raw: UnsafeRawPointer, _ rate: Double) -> UnsafeMutableRawPointer? {
+    let eq = Unmanaged<AVAudioUnitEQ>.fromOpaque(raw).takeUnretainedValue()
+    guard let stage = nw_stage_create(rate) else { return nil }
+    guard AudioUnitAddRenderNotify(eq.audioUnit, renderStage, stage) == noErr else {
+        nw_stage_drop(stage)
+        return nil
+    }
+    return stage
+}
+@_cdecl("nw_stage_detach")
+public func stageDetach(_ raw: UnsafeRawPointer, _ stage: UnsafeMutableRawPointer) {
+    let eq = Unmanaged<AVAudioUnitEQ>.fromOpaque(raw).takeUnretainedValue()
+    AudioUnitRemoveRenderNotify(eq.audioUnit, renderStage, stage)
+    nw_stage_drop(stage)
+}
+
 private var roomKey: UInt8 = 0
 private final class StreamRoom {
     let concert: Bool
+    let spatial: Bool
+    private var stage: UnsafeMutableRawPointer?
     private let lock = NSLock()
     private var rendered = false
     private var amount: Float
@@ -13,7 +57,8 @@ private final class StreamRoom {
     private var handle: UnsafeMutableRawPointer?
     private var bits: UInt32 = 0
     private var channels: UInt32 = 0
-    init(_ mix: Float, concert: Bool) {
+    init(_ mix: Float, concert: Bool, spatial: Bool) {
+        self.spatial = spatial
         self.concert = concert
         amount = mix
         depth = mix
@@ -25,7 +70,10 @@ private final class StreamRoom {
         lock.lock(); defer { lock.unlock() }
         return rendered
     }
-    func reset() { nw_room_drop(handle); handle = nil }
+    func reset() {
+        nw_room_drop(handle); handle = nil
+        nw_stage_drop(stage); stage = nil
+    }
     deinit { reset() }
     func prepare(_ format: AudioStreamBasicDescription) {
         reset()
@@ -38,6 +86,7 @@ private final class StreamRoom {
         guard (float && bits == 32) || (signed && bits == 16), channels > 0, channels <= 8 else { return }
         let planar = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
         guard format.mBytesPerFrame == (planar ? 1 : channels) * (bits / 8) else { return }
+        if spatial && channels == 2 { stage = nw_stage_create(format.mSampleRate) }
         handle = nw_room_create(format.mSampleRate, channels, concert)
     }
     func process(_ list: UnsafeMutablePointer<AudioBufferList>, _ count: Int) {
@@ -50,6 +99,7 @@ private final class StreamRoom {
                   nw_room_render(handle, data, UInt32(count), first, b.mNumberChannels, bits, depth) else { return }
             first += b.mNumberChannels
         }
+        if first == channels, let stage { spatialRender(stage, list, count, bits) }
         if first == channels, lock.try() { rendered = true; lock.unlock() }
     }
     func install(_ item: AVPlayerItem, _ track: AVAssetTrack?) {
@@ -92,11 +142,12 @@ private final class StreamRoom {
 }
 
 @_cdecl("nw_acoustic")
-public func acoustic(_ raw: UnsafeRawPointer, _ mix: Float, _ mode: Int32) -> Int32 {
+public func acoustic(_ raw: UnsafeRawPointer, _ mix: Float, _ mode: Int32, _ wide: Int32) -> Int32 {
+    let spatial = wide != 0
     let concert = mode != 0
     let item = Unmanaged<AVPlayerItem>.fromOpaque(raw).takeUnretainedValue()
     let current = objc_getAssociatedObject(item, &roomKey) as? StreamRoom
-    if mix <= 0 {
+    if mix <= 0 && !spatial {
         if let current {
             current.update(0)
             item.audioMix = nil
@@ -104,13 +155,13 @@ public func acoustic(_ raw: UnsafeRawPointer, _ mix: Float, _ mode: Int32) -> In
         }
         return 0
     }
-    if let current, current.concert == concert {
+    if let current, current.concert == concert, current.spatial == spatial {
         current.update(mix)
         return current.active() ? 1 : 0
     }
     // A different space needs its own delay history. Depth changes reuse the tap.
     if current != nil { item.audioMix = nil }
-    let room = StreamRoom(mix, concert: concert)
+    let room = StreamRoom(mix, concert: concert, spatial: spatial)
     objc_setAssociatedObject(item, &roomKey, room, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     #if canImport(NowPlaying)
     if #available(iOS 27.0, *) {

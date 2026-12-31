@@ -14,6 +14,7 @@ extern "C" {
     static AVAudioSessionInterruptionNotification: *const NSString;
     static AVAudioSessionInterruptionTypeKey: *const NSString;
     static AVAudioSessionInterruptionOptionKey: *const NSString;
+    static AVAudioSessionSpatialAudioEnabledDidChangeNotification: *const NSString;
     static AVAudioSessionRouteChangeNotification: *const NSString;
     static AVAudioSessionRouteChangeReasonKey: *const NSString;
     static AVAudioSessionCategoryPlayback: *const NSString;
@@ -535,6 +536,7 @@ pub(super) unsafe fn controls() -> Receiver<Command> {
     let session: Obj = msg_send![class!(AVAudioSession), sharedInstance];
     for (name, route) in [
         (AVAudioSessionRouteChangeNotification, true),
+        (AVAudioSessionSpatialAudioEnabledDidChangeNotification, true),
         (AVAudioSessionInterruptionNotification, false),
     ] {
         let sender = tx.clone();
@@ -624,6 +626,9 @@ impl App {
                 }
                 Command::RouteChanged(unplugged) => {
                     changed |= self.refresh_output();
+                    if self.db.settings.spatial_audio && self.player.engine.is_none() {
+                        self.update_spatial();
+                    }
                     if !unplugged {
                         continue;
                     }

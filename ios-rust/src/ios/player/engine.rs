@@ -42,7 +42,14 @@ fn returns(mix: RoomMix) -> (f32, f32) {
     }
 }
 
+use std::ffi::c_void;
+extern "C" {
+    fn nw_stage_attach(eq: *const c_void, rate: f64) -> *mut c_void;
+    fn nw_stage_detach(eq: *const c_void, state: *mut c_void);
+}
+
 pub(super) struct Engine {
+    stage: *mut c_void,
     graph: Owned,
     node: Owned,
     file: Owned,
@@ -56,7 +63,7 @@ pub(super) struct Engine {
     done: Arc<AtomicBool>,
 }
 impl Engine {
-    pub unsafe fn new(path: &Path, s: SoundProfile) -> Option<Self> {
+    pub unsafe fn new(path: &Path, s: SoundProfile, spatial: bool) -> Option<Self> {
         let url: Obj = msg_send![class!(NSURL),fileURLWithPath:&*ns(&path.to_string_lossy())];
         let raw: Obj = msg_send![class!(AVAudioFile), alloc];
         let file: Owned =
@@ -140,7 +147,14 @@ impl Engine {
             from = unit;
         }
         let _: () = msg_send![&*graph,connect:from,to:mixer,format:format];
+        // This graph does not use AVPlayerItem's native spatial renderer.
+        let stage = if spatial && channels == 2 {
+            nw_stage_attach(Retained::as_ptr(&effects[0]).cast(), rate)
+        } else {
+            null_mut()
+        };
         Some(Self {
+            stage,
             graph,
             node,
             file,
@@ -245,6 +259,9 @@ impl Drop for Engine {
         unsafe {
             let _: () = msg_send![&*self.node, stop];
             let _: () = msg_send![&*self.graph, stop];
+            if !self.stage.is_null() {
+                nw_stage_detach(Retained::as_ptr(&self.effects[0]).cast(), self.stage);
+            }
         }
     }
 }

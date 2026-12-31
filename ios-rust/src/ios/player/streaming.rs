@@ -35,10 +35,11 @@ impl Drop for Prepared {
     }
 }
 
-unsafe fn make_player(key: &Preparation) -> Owned {
+unsafe fn make_player(key: &Preparation, spatial: bool) -> Owned {
     if let Some(path) = key.url.strip_prefix("file:") {
         let url: Obj = msg_send![class!(NSURL),fileURLWithPath:&*ns(path)];
         let item: Obj = msg_send![class!(AVPlayerItem),playerItemWithURL:url];
+        personal::spatial_formats(item, spatial);
         return msg_send![class!(AVPlayer),playerWithPlayerItem:item];
     }
     let url: Obj = msg_send![class!(NSURL),URLWithString:&*ns(&key.url)];
@@ -50,6 +51,7 @@ unsafe fn make_player(key: &Preparation) -> Owned {
     }
     let asset: Obj = msg_send![class!(AVURLAsset),URLAssetWithURL:url,options:options];
     let item: Obj = msg_send![class!(AVPlayerItem),playerItemWithAsset:asset];
+    personal::spatial_formats(item, spatial);
     let _: () = msg_send![item,setPreferredForwardBufferDuration:key.buffer as f64];
     msg_send![class!(AVPlayer),playerWithPlayerItem:item]
 }
@@ -136,7 +138,7 @@ impl App {
         let key = self.file_key(path);
         let av = self.take_prepared(&key);
         self.player.stream = Transport::default();
-        av.unwrap_or_else(|| make_player(&key))
+        av.unwrap_or_else(|| make_player(&key, self.db.settings.spatial_audio))
     }
     // A skip may race preroll. Adopt the opening player instead of sending
     // a duplicate GET. Only bypass AVFoundation's startup wait for warm audio.
@@ -182,7 +184,7 @@ impl App {
         s.buffered_until = 0.;
         Some(
             self.take_prepared(&key)
-                .unwrap_or_else(|| make_player(&key)),
+                .unwrap_or_else(|| make_player(&key, self.db.settings.spatial_audio)),
         )
     }
 
@@ -227,7 +229,7 @@ impl App {
             *next = None;
         }
         if next.is_none() && ready_to_prepare {
-            let av = make_player(&key);
+            let av = make_player(&key, self.db.settings.spatial_audio);
             let _: () = msg_send![&*av,setMuted:true];
             let item: Obj = msg_send![&*av, currentItem];
             let _: () = msg_send![item,setPreferredForwardBufferDuration:4f64];

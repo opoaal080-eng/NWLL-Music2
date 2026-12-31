@@ -299,6 +299,12 @@ impl Draw<'_> {
                 self.entry("waveform", "Умные плейлисты", "", Go(Smart));
             }
             Equalizer => {
+                self.toggle_row(
+                    "Пространственное аудио",
+                    db.settings.spatial_audio,
+                    Preference(Setting::SpatialAudio),
+                );
+                self.note("Объёмное звучание для всех треков в наушниках и на стереодинамиках.", 14., 2);
                 for (i, hz) in crate::personal::BANDS.iter().enumerate() {
                     self.adjust(Slider::Band(i), &format!("{hz} Гц"))
                 }

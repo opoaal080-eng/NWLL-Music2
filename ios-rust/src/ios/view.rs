@@ -390,6 +390,10 @@ impl App {
                     Clean => s.clean ^= true,
                     Depth => s.depth ^= true,
                     Seamless => s.seamless ^= true,
+                    SpatialAudio => {
+                        s.spatial_audio ^= true;
+                        self.update_spatial();
+                    }
                     Cards => s.cards = !s.cards,
                     HomeLyrics => s.hide_home = !s.hide_home,
                     InlineLyrics => s.hide_inline = !s.hide_inline,
