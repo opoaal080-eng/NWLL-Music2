@@ -275,6 +275,8 @@ pub enum Action {
     ResetWave,
     SoundEnabled,
     BeatFlash,
+    FlashMenu,
+    SetFlashMode(crate::beat::Mode),
     SoundPreset(usize),
     SetRoom(Option<crate::dsp::RoomKind>),
     Neutral,

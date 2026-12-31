@@ -1,7 +1,7 @@
 //! Only an atomic onset flag crosses from the render callback to the lamp.
-//! The low bit holds a pending hit. The remaining bits identify the item,
+//! The low bit holds a pending hit. Bit 1 is the mode. Higher bits identify the item,
 //! so a retiring crossfade tail cannot light the next song.
-use crate::beat::{Gate, Onset, PULSE_MS};
+use crate::beat::{Gate, Mode, Onset};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering::*},
     OnceLock,
@@ -9,7 +9,8 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
-static NEXT: AtomicU64 = AtomicU64::new(2);
+const ACTIVE_MODE: u64 = 2;
+static NEXT: AtomicU64 = AtomicU64::new(4);
 static ACTIVE: AtomicU64 = AtomicU64::new(0);
 static VISIBLE: AtomicBool = AtomicBool::new(true);
 static WORKER: OnceLock<Option<thread::Thread>> = OnceLock::new();
@@ -18,9 +19,16 @@ extern "C" {
     fn nw_torch(on: i32) -> i32;
 }
 
-pub(super) fn token(enabled: bool) -> u64 {
+fn mode(id: u64) -> Mode {
+    if id & ACTIVE_MODE != 0 {
+        Mode::Active
+    } else {
+        Mode::Standard
+    }
+}
+pub(super) fn token(enabled: bool, mode: Mode) -> u64 {
     if enabled {
-        NEXT.fetch_add(2, Relaxed)
+        NEXT.fetch_add(4, Relaxed) | if mode == Mode::Active { ACTIVE_MODE } else { 0 }
     } else {
         0
     }
@@ -68,11 +76,11 @@ fn run() {
         }
         if state & 1 != 0
             && failed != id
-            && gate.allow(Instant::now())
+            && gate.allow(Instant::now(), mode(id))
             && ACTIVE.load(Acquire) & !1 == id
         {
             if unsafe { nw_torch(1) } != 0 {
-                thread::sleep(Duration::from_millis(PULSE_MS));
+                thread::sleep(Duration::from_millis(mode(id).pulse_ms()));
                 for _ in 0..3 {
                     if unsafe { nw_torch(0) } != 0 {
                         break;
@@ -146,7 +154,7 @@ unsafe extern "C" fn nw_meter_render(
         m.sum += m.low * m.low + 0.12 * x * x;
         m.n += 1;
         if m.n == m.window {
-            if m.onset.hit(m.sum / m.n as f32, 0.02) {
+            if m.onset.hit(m.sum / m.n as f32, 0.02, mode(m.id)) {
                 let _ = ACTIVE.compare_exchange(m.id, m.id | 1, Relaxed, Relaxed);
             }
             m.n = 0;

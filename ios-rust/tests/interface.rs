@@ -2137,3 +2137,27 @@ fn flashlight_is_per_track_and_opt_in() {
             matches!(i, Item::Tap(Action::BeatFlash, _))), expected);
     }
 }
+
+#[test]
+fn flash_mode_requires_an_enabled_lamp_and_an_open_picker() {
+    use nightwell_ios::{beat::Mode, dsp::SoundProfile, personal::Editor};
+    let old: SoundProfile = serde_json::from_str(r#"{"enabled":true,"beat_flash":true}"#).unwrap();
+    let mut editor = Editor::new(120., old);
+    assert_eq!(editor.profile.flash_mode, Mode::Standard);
+    editor.choose_flash_mode(Mode::Active);
+    assert_eq!(editor.profile.flash_mode, Mode::Standard);
+    editor.toggle_flash_menu();
+    editor.choose_flash_mode(Mode::Active);
+    assert!(!editor.flash_menu);
+    let json = serde_json::to_string(&editor.profile).unwrap();
+    let saved: SoundProfile = serde_json::from_str(&json).unwrap();
+    assert_eq!(saved.flash_mode, Mode::Active);
+    editor.profile.beat_flash = false;
+    editor.toggle_flash_menu();
+    assert!(!editor.flash_menu);
+    editor.choose_flash_mode(Mode::Standard);
+    assert_eq!(editor.profile.flash_mode, Mode::Active);
+    let scene = build(Page::Sound("0".into()), 320., 568., 24., 0.);
+    assert!(!scene.content.iter().any(|(_, i)|
+        matches!(i, Item::Tap(Action::FlashMenu | Action::SetFlashMode(_), _))));
+}

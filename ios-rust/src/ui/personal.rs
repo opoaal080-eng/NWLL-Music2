@@ -63,7 +63,30 @@ impl Draw<'_> {
                 self.parameter(P::Depth)
             }
             self.toggle_row("Фонарик в такт", s.beat_flash, BeatFlash);
-            self.note("После сохранения фонарик мигает на ударах, пока приложение открыто. Не включай при чувствительности к вспышкам.", 12., 3);
+            if s.beat_flash {
+                use crate::beat::Mode::{Active, Standard};
+                let open = state.editor.flash_menu;
+                let label = s.flash_mode.label();
+                let row = [20., self.y, self.w - 40., 46.];
+                self.panel(row, 16., PANEL, 0);
+                self.text([34., self.y, self.w - 205., 46.], "Режим", 15., 0.18, WHITE);
+                self.node([self.w - 176., self.y, 116., 46.], Item::Value(label.into(), 14., SOFT));
+                self.symbol([self.w - 54., self.y, 24., 46.],
+                    if open { "chevron.up" } else { "chevron.down" }, 12., SOFT);
+                self.tap(row, FlashMenu, format!("Режим фонарика, {label}"));
+                self.y += 54.;
+                if open {
+                    self.choices(&[Standard, Active].map(|mode| {
+                        (mode.label(), s.flash_mode == mode, SetFlashMode(mode))
+                    }));
+                }
+                let detail = match s.flash_mode {
+                    Standard => "На сильных ударах, до двух вспышек в секунду.",
+                    Active => "Короткие вспышки в такт басу и ударным, до трёх в секунду.",
+                };
+                self.note(detail, 12., 1);
+            }
+            self.note("Только при открытом приложении. Не включай при чувствительности к вспышкам.", 12., 2);
             self.text(
                 [20., self.y, self.w - 164., 44.],
                 "Эквалайзер",

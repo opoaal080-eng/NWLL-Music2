@@ -191,7 +191,7 @@ impl App {
             return;
         };
         let s = self.profile();
-        self.player.lamp = torch::token(s.enabled && s.beat_flash);
+        self.player.lamp = torch::token(s.enabled && s.beat_flash, s.flash_mode);
         self.sync_lamp();
         self.db.session.audio_status = None;
         let room = s.room_mix();

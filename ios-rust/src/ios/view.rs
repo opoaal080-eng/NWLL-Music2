@@ -543,8 +543,14 @@ impl App {
                 self.sleep_until =
                     (minutes > 0).then(|| Instant::now() + Duration::from_secs(minutes * 60))
             }
-            BeatFlash => self.db.session.editor.profile.beat_flash ^= true,
+            FlashMenu => self.db.session.editor.toggle_flash_menu(),
+            SetFlashMode(mode) => self.db.session.editor.choose_flash_mode(mode),
+            BeatFlash => {
+                self.db.session.editor.flash_menu = false;
+                self.db.session.editor.profile.beat_flash ^= true;
+            }
             SoundEnabled => {
+                self.db.session.editor.flash_menu = false;
                 let s = &mut self.db.session.editor.profile;
                 s.enabled = !s.enabled;
                 self.preview_room()
@@ -562,6 +568,7 @@ impl App {
                 };
                 if matches!(action, ResetSound) {
                     self.db.sound.remove(&id);
+                    self.db.session.editor.flash_menu = false;
                     self.db.session.editor.profile = Default::default();
                 } else {
                     self.db

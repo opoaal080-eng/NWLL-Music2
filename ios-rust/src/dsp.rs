@@ -253,6 +253,7 @@ fn stage_eq_is_only_applied_to_concert() {
 #[serde(default)]
 pub struct SoundProfile {
     pub beat_flash: bool,
+    pub flash_mode: crate::beat::Mode,
     pub enabled: bool,
     pub bands: [f64; 5],
     pub speed: f64,
@@ -268,6 +269,7 @@ impl Default for SoundProfile {
         Self {
             enabled: false,
             beat_flash: false,
+            flash_mode: Default::default(),
             bands: [0.; 5],
             speed: 1.,
             pitch: 0.,
