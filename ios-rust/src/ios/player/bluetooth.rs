@@ -56,6 +56,13 @@ impl App {
         let session: Obj = msg_send![class!(AVAudioSession), sharedInstance];
         let selected = bluetooth_selected(session);
         let change = route_change(reason, self.player.bluetooth.is_some(), selected);
+        let changed = self.player.bluetooth.is_some() != selected;
+        if changed {
+            self.player.stream.next = None;
+            self.player.tail = None;
+            self.player.room_probe = None;
+            self.player.room_unavailable = false;
+        }
         if !selected {
             self.player.bluetooth = None;
         }
@@ -69,8 +76,7 @@ impl App {
             Change::Reconnect => {
                 self.player.bluetooth = Some(BluetoothWatch::default());
                 self.player.stream.next = None;
-                if !self.player.playing
-                    || self.player.interrupted
+                if self.player.interrupted
                     || self.player.stream.retrying
                     || self.player.av.is_none()
                 {
@@ -78,20 +84,20 @@ impl App {
                 }
                 self.player.tail = None;
                 self.player.reset_wait();
-                if activate_session(session) {
-                    if self.player.engine.is_some() {
+                if !self.player.playing || activate_session(session) {
+                    if self.player.engine.is_some() || changed {
                         // Route changes invalidate scheduled frames. The last
                         // observed queue position survives a stopped graph.
                         self.activate();
-                    } else {
+                    } else if self.player.playing {
                         self.apply_sound();
                     }
                 }
             }
             Change::Keep => {}
         }
-        if self.db.settings.spatial_audio && self.player.engine.is_none() {
-            self.update_spatial();
+        if changed && !selected && !self.player.stream.retrying {
+            self.configure_sound();
         }
     }
 

@@ -8,6 +8,12 @@ pub enum Change {
     Reconnect,
 }
 
+// AVPlayerItem audio taps can stall on a Bluetooth route. Render all
+// requested effects in the file graph instead, even for room-only mixes.
+pub fn file_effects(bluetooth: bool, tap_unavailable: bool) -> bool {
+    bluetooth || tap_unavailable
+}
+
 pub fn route_change(reason: usize, was_bluetooth: bool, bluetooth: bool) -> Change {
     // AVAudioSessionRouteChangeReasonOldDeviceUnavailable can also arrive
     // during a handoff, after iOS has already selected the next speaker.
@@ -64,6 +70,13 @@ impl BluetoothWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bluetooth_uses_the_graph_before_the_first_sample_and_after_handoff() {
+        assert!(file_effects(true, false));
+        assert!(file_effects(true, true));
+        assert!(!file_effects(false, false));
+        assert!(file_effects(false, true));
+    }
     #[test]
     fn handoff_does_not_pause_or_loop_on_session_notifications() {
         assert_eq!(route_change(2, false, true), Change::Reconnect);

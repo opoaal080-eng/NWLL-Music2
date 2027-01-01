@@ -234,6 +234,7 @@ impl App {
             self.live.changed();
             return;
         }
+        let was_bluetooth = self.player.bluetooth.is_some();
         if !self.player.playing && self.player.av.is_some() && !self.start_session() {
             self.notice = "Не удалось включить аудиовыход. Нажми ▶ для повтора".into();
             return;
@@ -254,6 +255,11 @@ impl App {
                 self.player.recovery = Recovery::default();
                 self.load_audio(true)
             }
+            return;
+        }
+        if !self.player.playing && self.player.av.is_some() && was_bluetooth != self.player.bluetooth.is_some() {
+            self.player.playing = true;
+            self.activate();
             return;
         }
         if let Some(engine) = &mut self.player.engine {

@@ -20,7 +20,7 @@ pub(super) unsafe fn spatial_formats(item: Obj, enabled: bool) {
     }
 }
 // A port's spatial setting doesn't guarantee that this item is rendered
-// spatially. Process the stereo pair on every route, leaving head tracking
+// spatially. On Bluetooth use the file graph instead. Leave head tracking
 // and actual multichannel rendering to AVFoundation.
 unsafe fn stream_room(item: Obj, room: RoomMix, spatial: bool, lamp: u64) -> bool {
     nw_acoustic(
@@ -32,8 +32,11 @@ unsafe fn stream_room(item: Obj, room: RoomMix, spatial: bool, lamp: u64) -> boo
     ) != 0
 }
 impl App {
+    fn file_effects(&self) -> bool {
+        crate::output::file_effects(self.player.bluetooth.is_some(), self.player.room_unavailable)
+    }
     pub(crate) unsafe fn update_spatial(&mut self) {
-        if self.player.engine.is_some() {
+        if self.player.engine.is_some() || self.file_effects() {
             self.configure_sound();
             return;
         }
@@ -58,7 +61,11 @@ impl App {
         }
         let room = self.db.session.editor.profile.room_mix();
         self.player.room_preview = Some(room);
-        if self.player.engine.is_none() && !self.player.room_unavailable {
+        if self.player.engine.is_none() && self.file_effects() {
+            if self.player.pending.is_none() {
+                self.configure_sound();
+            }
+        } else if self.player.engine.is_none() {
             if let Some(av) = self.player.av.as_deref() {
                 let item: Obj = msg_send![av, currentItem];
                 if !item.is_null() {
@@ -178,7 +185,7 @@ impl App {
         }
     }
     pub(crate) unsafe fn configure_sound(&mut self) {
-        if let Some(t) = self.player.time() {
+        if let Some(t) = self.player.time().filter(|t| t.is_finite() && *t >= 0.) {
             self.db.queue.position = t
         }
         self.activate();
@@ -198,17 +205,20 @@ impl App {
         let item: Obj = msg_send![av, currentItem];
         let stage = self.db.settings.spatial_audio;
         if !item.is_null() {
-            spatial_formats(item, stage);
+            spatial_formats(item, stage && !self.file_effects());
         }
 
         let direct = (room.depth > 0. || stage || self.player.lamp != 0)
             && !item.is_null()
-            && !self.player.room_unavailable;
+            && !self.file_effects();
         let only_room = direct && s.bands == [0.; 5] && s.pitch == 0.;
         self.player.room_probe = None;
         if !item.is_null() {
-            let active = stream_room(item, room, stage, self.player.lamp);
-            if only_room && !active {
+            // Detach any existing tap before continuing on Bluetooth. Keep
+            // AVPlayer audible while the effect file is being prepared.
+            if !direct {
+                stream_room(item, RoomMix::default(), false, 0);
+            } else if !stream_room(item, room, stage, self.player.lamp) && only_room {
                 self.player.room_probe = Some((self.db.queue.position, room))
             }
         }
@@ -253,7 +263,7 @@ impl App {
             self.player.temporary = None;
         }
         if !had_engine
-            && only_room
+            && (only_room || self.player.pending.is_some())
             && self.player.active.is_none()
             && self
                 .player

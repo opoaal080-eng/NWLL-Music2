@@ -138,7 +138,7 @@ impl App {
         let key = self.file_key(path);
         let av = self.take_prepared(&key);
         self.player.stream = Transport::default();
-        av.unwrap_or_else(|| make_player(&key, self.db.settings.spatial_audio))
+        av.unwrap_or_else(|| make_player(&key, false))
     }
     // A skip may race preroll. Adopt the opening player instead of sending
     // a duplicate GET. Only bypass AVFoundation's startup wait for warm audio.
@@ -184,7 +184,7 @@ impl App {
         s.buffered_until = 0.;
         Some(
             self.take_prepared(&key)
-                .unwrap_or_else(|| make_player(&key, self.db.settings.spatial_audio)),
+                .unwrap_or_else(|| make_player(&key, false)),
         )
     }
 
@@ -212,6 +212,7 @@ impl App {
             self.player.stream.buffer,
         );
         let near_end = self.duration() - self.db.queue.position <= 30.;
+        let stage = self.db.settings.spatial_audio && self.player.bluetooth.is_none();
         let next = &mut self.player.stream.next;
         let Some(key) = wanted else {
             *next = None;
@@ -229,7 +230,7 @@ impl App {
             *next = None;
         }
         if next.is_none() && ready_to_prepare {
-            let av = make_player(&key, self.db.settings.spatial_audio);
+            let av = make_player(&key, stage);
             let _: () = msg_send![&*av,setMuted:true];
             let item: Obj = msg_send![&*av, currentItem];
             let _: () = msg_send![item,setPreferredForwardBufferDuration:4f64];
