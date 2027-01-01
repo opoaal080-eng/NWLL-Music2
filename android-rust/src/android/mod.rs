@@ -1,6 +1,7 @@
 // The NativeActivity looper owns all UI and playback state. JNI references crossing
 // a callback or a worker boundary are global references, never local handles.
 use super::*;
+use crate::parameter_drag::{Axis, ParameterDrag};
 use jni::objects::JValueGen::{Bool as Z, Float as F, Int as I, Object as O};
 use jni::{
     errors::Result,
@@ -88,6 +89,7 @@ struct Native {
     layout: Option<paint::ScrollLayout>,
     field_index: usize,
     hits: Vec<(Frame, Target)>,
+    parameter_drag: Option<ParameterDrag>,
     drag: Option<(f64, f64, f64, Instant, f64)>,
     edit: Option<editor::Editor>,
     menu: Vec<(String, Action)>,
@@ -190,7 +192,18 @@ impl Native {
         if matches!(a, Action::Go(Page::Likes)) && self.app.page == Page::Library {
             self.reveal = self.layer.take().map(|old| (old, Instant::now()));
         }
+        let save_sound = matches!(self.app.page, Page::Sound(_))
+            && matches!(a, Action::SaveSound | Action::ResetSound);
         self.app.act(a);
+        if save_sound && !self.app.preview && self.app.signed() {
+            self.persist();
+            let message = if self.app.save {
+                "Не удалось записать настройки трека. Повторим автоматически"
+            } else {
+                "Настройки трека сохранены"
+            };
+            self.app.pending.push(Effect::Alert(message.into()));
+        }
         self.dirty = true;
     }
     fn back(&mut self) -> bool {
@@ -307,6 +320,14 @@ impl Native {
                         && inside(*f, x, y)
                         && matches!(t, Target::Cmd(Action::Toggle | Action::StartWave))
                 });
+            self.parameter_drag = match self.hits.iter().rev()
+                .find(|(f, t)| inside(*f, x, y) && !matches!(t, Target::Shelf(..)))
+            {
+                Some(([left, _, width, _], Target::Param(key))) => {
+                    Some(ParameterDrag::new(*key, *left, *width))
+                }
+                _ => None,
+            };
             self.drag = Some((x, y, self.app.scroll, Instant::now(), base));
             return Ok(());
         }
@@ -330,6 +351,20 @@ impl Native {
         if kind == 1 {
             self.drag = None
         }
+        let scroll_slider = if let Some(drag) = &mut self.parameter_drag {
+            match drag.resolve(dx, dy, kind == 1) {
+                Axis::Pending => return Ok(()),
+                Axis::Adjust => {
+                    self.app.adjust_parameter(drag.key, (x - drag.left) / drag.width, kind == 1);
+                    self.dirty = true;
+                    return Ok(());
+                }
+                Axis::Scroll => true,
+            }
+        } else {
+            false
+        };
+        let dx = if scroll_slider { 0. } else { dx };
         if self.pager.is_none() && dx.abs() > dy.abs() && dx.abs() > 10. {
             if let Some((frame, Target::Mini)) = self
                 .hits
@@ -364,6 +399,7 @@ impl Native {
             .iter()
             .rev()
             .find(|(f, t)| inside(*f, sx, sy) && !matches!(t, Target::Shelf(..)))
+            .filter(|_| !scroll_slider)
             .cloned();
         if let Some(([left, _, w, _], target)) = &hit {
             let p = ((x - left) / w).clamp(0., 1.);
@@ -383,13 +419,6 @@ impl Native {
                     if kind == 1 {
                         self.app.pending.push(Effect::Sound)
                     }
-                    return Ok(());
-                }
-                Target::Param(key) => {
-                    self.dirty = true;
-                    let ed = &mut self.app.db.session.editor;
-                    let (a, b, _) = ed.range(*key);
-                    ed.change(*key, a + (b - a) * p);
                     return Ok(());
                 }
                 _ => (),
@@ -428,7 +457,7 @@ impl Native {
             }
             return Ok(());
         }
-        if dy.abs() > 9. {
+        if scroll_slider || dy.abs() > 9. {
             let scroll = offset - dy;
             let next = scroll.clamp(0., self.max_scroll);
             self.dirty |= next != self.app.scroll;
@@ -460,7 +489,7 @@ impl Native {
                             }
                         }
                     }
-                } else if offset < 2.
+                } else if !scroll_slider && offset < 2.
                     && dy > 78.
                     && (self.app.page.modal() || self.app.page.is_player())
                 {
@@ -1193,6 +1222,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _: *mut c_void, _: us
         scale: 1.,
         active: true,
         dirty: true,
+        parameter_drag: None,
         drag: None,
         pager: None,
         overlay_frame: false,

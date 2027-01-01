@@ -904,7 +904,15 @@ impl Draw<'_> {
                 return;
             }
             if matches!(self.m.page, Replacement(_) | Sound(_) | Moments(_)) {
-                self.text([22., y, w - 92., 44.], title, 22., 0.4, WHITE);
+                if matches!(self.m.page, Sound(_)) {
+                    self.text([18., y, w - 196., 44.], title, if w < 360. { 18. } else { 22. }, 0.4, WHITE);
+                    let save = [w - 174., y + 3., 108., 38.];
+                    self.panel(save, 19., WHITE, 0);
+                    self.center(save, "Сохранить", 15., 0.32, INK);
+                    self.tap([save[0], y, save[2], 44.], SaveSound, "Сохранить");
+                } else {
+                    self.text([22., y, w - 92., 44.], title, 22., 0.4, WHITE);
+                }
                 self.panel([w - 55., y + 5., 34., 34.], 17., PANEL, 0);
                 self.icon([w - 60., y, 44., 44.], "xmark", 15., WHITE, Back, "Закрыть");
                 return;

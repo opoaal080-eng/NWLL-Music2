@@ -43,6 +43,9 @@ impl Draw<'_> {
             self.caption(msg)
         }
         if s.enabled {
+            if self.m.db.queue.current() != Some(id) {
+                self.note("После сохранения эффекты включатся при воспроизведении этого трека.", 13., 3);
+            }
             self.choices(&std::array::from_fn::<_, 3, _>(|i| {
                 let (title, speed, pitch) = PRESETS[i];
                 (title, speed == s.speed && pitch == s.pitch, SoundPreset(i))
@@ -106,7 +109,9 @@ impl Draw<'_> {
             }
         }
         self.y += 14.;
-        self.primary("Сохранить", SaveSound);
+        if s.enabled {
+            self.primary("Сохранить", SaveSound);
+        }
         self.entry(
             "arrow.counterclockwise",
             "Сбросить настройки",

@@ -22,6 +22,7 @@ mod feed;
 mod hls;
 mod listening;
 mod pager;
+mod parameter_drag;
 mod performance;
 mod ranking;
 mod replacement;
@@ -566,6 +567,78 @@ mod tests {
         );
         assert_eq!(a.db.session.services.room, code);
         assert!(a.db.session.services.room_busy);
+    }
+
+    #[test]
+    fn track_save_is_pinned_above_scrolling_controls() {
+        let mut a = app();
+        let id = a.db.queue.current().unwrap().to_string();
+        a.act(Go(Page::Sound(id)));
+        for enabled in [false, true] {
+            if enabled {
+                a.act(SoundEnabled);
+            }
+            for (w, h) in [(320., 568.), (411., 914.), (640., 360.)] {
+                let ids = a.ids();
+                let scene = ui::scene(&a.model(&ids), w, h, 35., 32.);
+                let save = scene.fixed.iter().find(|(_, i)| matches!(i, Item::Tap(SaveSound, _))).unwrap().0;
+                let close = scene.fixed.iter().find(|(_, i)| matches!(i, Item::Tap(Back, _))).unwrap().0;
+                assert!(save[0] > 0. && save[2] >= 100. && save[3] >= 44.);
+                assert!(save[0] + save[2] < close[0]);
+                assert!(save[1] + save[3] <= scene.viewport[1]);
+                assert_eq!(scene.content.iter().any(|(_, i)| matches!(i, Item::Tap(SaveSound, _))), enabled);
+            }
+        }
+    }
+
+    #[test]
+    fn preview_restores_on_cancel_and_saved_effects_survive_reload() {
+        use music::personal::Parameter::{Band, Volume};
+        let mut a = app();
+        let id = a.db.queue.current().unwrap().to_string();
+        let original = a.track_volume();
+        let changes = |a: &mut App| {
+            a.act(Go(Page::Sound(id.clone())));
+            a.act(SoundEnabled);
+            a.pending.clear();
+            a.act(SoundPreset(1));
+            assert!(matches!(a.pending.as_slice(), [Effect::Sound]));
+            a.pending.clear();
+            a.adjust_parameter(Volume, 0.4, false);
+            assert!(a.pending.is_empty());
+            a.adjust_parameter(Volume, 0.5, true);
+            assert_eq!(a.track_volume(), original / 2.);
+            a.adjust_parameter(Band(1), 0.75, true);
+            assert!(matches!(a.pending.as_slice(), [Effect::Sound]));
+            let p = a.active_sound();
+            assert_eq!((p.speed, p.pitch, p.bands[1]), (0.8, -2., 3.));
+            assert!(!a.db.sound.contains_key(&id));
+        };
+        changes(&mut a);
+        a.pending.clear();
+        a.act(Back);
+        assert!(matches!(a.pending.as_slice(), [Effect::Sound]));
+        assert_eq!(a.track_volume(), original);
+        assert!(!a.active_sound().enabled);
+        changes(&mut a);
+        a.act(SaveSound);
+        assert!(a.save);
+        let dir = std::env::temp_dir().join(format!("nightwell-profile-{}", random()));
+        fs::create_dir(&dir).unwrap();
+        a.db.save(&dir).unwrap();
+        a.db = Library::load(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        let p = a.active_sound();
+        assert_eq!((p.enabled, p.speed, p.pitch, p.volume, p.bands[1]), (true, 0.8, -2., 0.5, 3.));
+        a.act(Next);
+        a.act(Go(Page::Sound(id.clone())));
+        a.pending.clear();
+        a.adjust_parameter(Volume, 0.1, true);
+        a.act(SoundPreset(2));
+        a.act(SaveSound);
+        assert!(!a.pending.iter().any(|fx| matches!(fx, Effect::Sound)));
+        assert_eq!(a.track_volume(), original);
+        assert_eq!(a.db.sound[&id].volume, 0.1);
     }
 
     #[test]

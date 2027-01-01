@@ -266,56 +266,64 @@ impl Native {
         self.mix.volume = self.app.track_volume();
         let volume = self.mix.volume * self.mix.gain;
         e.call_method(p, "setVolume", "(FF)V", &[F(volume), F(volume)])?;
-        if let Some(id) = self.app.db.queue.current() {
-            let s = self
-                .app
-                .db
-                .sound
-                .get(id)
-                .copied()
-                .unwrap_or_default()
-                .safe();
-            let params = e
-                .call_method(
-                    p,
-                    "getPlaybackParams",
-                    "()Landroid/media/PlaybackParams;",
-                    &[],
-                )?
-                .l()?;
-            for (name, value) in [
-                ("setSpeed", if s.enabled { s.speed } else { 1. }),
-                (
-                    "setPitch",
-                    if s.enabled {
-                        2f64.powf(s.pitch / 12.)
-                    } else {
-                        1.
-                    },
-                ),
-            ] {
-                e.call_method(
-                    &params,
-                    name,
-                    "(F)Landroid/media/PlaybackParams;",
-                    &[F(value as f32)],
-                )?;
-            }
-            if self.app.playing {
-                e.call_method(
-                    p,
-                    "setPlaybackParams",
-                    "(Landroid/media/PlaybackParams;)V",
-                    &[O(&params)],
-                )?;
+        let s = self.app.active_sound().safe();
+        // A vendor can reject PlaybackParams but still support the session EQ.
+        // setPlaybackParams with a nonzero speed also resumes paused players.
+        let rate_failed = self.app.playing && Self::playback_params(e, p, s).is_err();
+        if rate_failed {
+            clear(e);
+        }
+        let eq_failed = self.equalize(e, self.app.room_mix()).is_err();
+        if eq_failed {
+            clear(e);
+        }
+        if self.app.editing_current_sound() {
+            if rate_failed {
+                self.toast(e, "Android не применил скорость или тональность")?;
+            } else if eq_failed {
+                self.toast(e, "Android не применил эквалайзер")?;
             }
         }
-        self.equalize(e, self.app.room_mix())
+        Ok(())
+    }
+    fn playback_params(e: &mut JNIEnv, p: &GlobalRef, s: music::dsp::SoundProfile) -> Result<()> {
+        let params = e
+            .call_method(
+                p,
+                "getPlaybackParams",
+                "()Landroid/media/PlaybackParams;",
+                &[],
+            )?
+            .l()?;
+        for (name, value) in [
+            ("setSpeed", if s.enabled { s.speed } else { 1. }),
+            (
+                "setPitch",
+                if s.enabled {
+                    2f64.powf(s.pitch / 12.)
+                } else {
+                    1.
+                },
+            ),
+        ] {
+            e.call_method(
+                &params,
+                name,
+                "(F)Landroid/media/PlaybackParams;",
+                &[F(value as f32)],
+            )?;
+        }
+        e.call_method(
+            p,
+            "setPlaybackParams",
+            "(Landroid/media/PlaybackParams;)V",
+            &[O(&params)],
+        )?;
+        Ok(())
     }
     fn equalize(&mut self, e: &mut JNIEnv, room: RoomMix) -> Result<()> {
         let Some(p) = &self.player else { return Ok(()) };
-        let profile = self.app.db.queue.current()
-            .and_then(|id| self.app.db.sound.get(id)).copied().unwrap_or_default();
+        let profile = self.app.active_sound();
         let bands = room.stage_bands(music::preferences::combined(profile, &self.app.db.settings).bands);
         if self.eq.is_none() && bands != [0.; 5] {
             let id = e.call_method(p, "getAudioSessionId", "()I", &[])?.i()?;
@@ -333,7 +341,9 @@ impl Native {
                     &[Short(i), Short((bands[(i * 5 / n) as usize] * 100.) as i16)],
                 )?;
             }
-            e.call_method(eq, "setEnabled", "(Z)I", &[Z(1)])?;
+            if e.call_method(eq, "setEnabled", "(Z)I", &[Z(1)])?.i()? != 0 {
+                return Err(jni::errors::Error::NullPtr("equalizer unavailable"));
+            }
         }
         Ok(())
     }

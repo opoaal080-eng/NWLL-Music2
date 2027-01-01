@@ -125,23 +125,42 @@ impl App {
         }
     }
     // Only the current track's editor overrides the saved mix during preview.
-    pub fn room_mix(&self) -> music::dsp::RoomMix {
+    pub fn active_sound(&self) -> music::dsp::SoundProfile {
         let Some(id) = self.db.queue.current() else {
             return Default::default();
         };
-        let profile = match &self.page {
+        match &self.page {
             Sound(editing) if editing == id => self.db.session.editor.profile,
             _ => self.db.sound.get(id).copied().unwrap_or_default(),
-        };
-        profile.room_mix()
+        }
     }
-    // Scale from the user's saved volume, not the last rendered volume.
+    pub fn room_mix(&self) -> music::dsp::RoomMix {
+        self.active_sound().room_mix()
+    }
+    pub fn editing_current_sound(&self) -> bool {
+        matches!(&self.page, Sound(id) if self.db.queue.current() == Some(id.as_str()))
+    }
+    fn refresh_sound(&mut self) {
+        if !self.pending.iter().any(|fx| matches!(fx, Effect::Sound)) {
+            self.pending.push(Effect::Sound);
+        }
+    }
+    pub fn adjust_parameter(&mut self, key: music::personal::Parameter, fraction: f64, released: bool) {
+        let ed = &mut self.db.session.editor;
+        let (min, max, _) = ed.range(key);
+        ed.change(key, min + (max - min) * fraction.clamp(0., 1.));
+        // Room depth already follows the drag. Avoid rebuilding Android's
+        // playback parameters for every motion event on slower devices.
+        if released && self.editing_current_sound() {
+            self.refresh_sound();
+        }
+    }
+    // Scale from the profile volume, not the last rendered volume.
     // Preview, crossfade and normal playback must see the same headroom.
     pub fn track_volume(&self) -> f32 {
-        let profile = self.db.queue.current()
-            .and_then(|id| self.db.sound.get(id)).copied().unwrap_or_default();
+        let profile = self.active_sound();
         let s = music::preferences::combined(profile, &self.db.settings);
-        let mut db = self.room_mix().preamp_db(s.bands);
+        let mut db = profile.room_mix().preamp_db(s.bands);
         if self.db.settings.spatial_audio {
             db -= 1.5;
         }
@@ -240,10 +259,14 @@ impl App {
         self.notice.clear();
         // The playing flag is transient. A pause or seek only needs position.json.
         self.position_dirty |= matches!(action, Toggle | SeekTo(_));
+        let refresh_preview = self.editing_current_sound()
+            && matches!(&action, SoundEnabled | SoundPreset(_) | Neutral | Back | Go(_));
         let persist = !matches!(
             &action,
             Go(_)
                 | Back
+                | SoundEnabled | SoundPreset(_) | Neutral | SetRoom(_)
+                | FlashMenu | SetFlashMode(_) | BeatFlash
                 | CloseSettings
                 | HomeFilterChoice(_)
                 | Coach(_)
@@ -823,7 +846,6 @@ impl App {
                             .sound
                             .insert(id.clone(), self.db.session.editor.profile);
                     }
-                    self.pending.push(Effect::Sound);
                     self.act(Back)
                 }
             }
@@ -935,6 +957,9 @@ impl App {
             AddSelected(_) => self.notice = "Плейлист больше недоступен".into(),
             // Ignore stale confirmations and commands while another import is active.
             ImportList | TransferCommand(_) | ConfirmDelete(_) | ConfirmImportRemoval(_) => return,
+        }
+        if refresh_preview {
+            self.refresh_sound();
         }
         self.save |= persist
     }
