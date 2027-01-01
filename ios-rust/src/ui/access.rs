@@ -102,6 +102,22 @@ impl Draw<'_> {
         if !a.message.is_empty() {
             self.caption(&a.message)
         }
+        if let Some(id) = &a.rebind {
+            self.caption("Ключ этого телефона утерян. Обнови привязку для доступа к музыке.");
+            self.access_group("iphone.and.arrow.forward", "Этот телефон", |d| {
+                let task = Change::Unlink(id.clone());
+                if a.busy() {
+                    d.access_text("Проверяем привязку…");
+                } else if a.allows(&task) {
+                    d.access_text("Медиатека и скачанные треки сохранятся.");
+                    d.access_button("arrow.clockwise", "Обновить привязку", AccessChange(task), false);
+                } else if !d.m.busy {
+                    d.access_text("Не удалось подтвердить прежнюю привязку.");
+                    d.access_button("arrow.clockwise", "Проверить ещё раз", Refresh, false);
+                }
+            });
+            return;
+        }
         if a.limited {
             self.caption("Достигнут лимит. Удали другое устройство, чтобы подключить это.")
         }
@@ -299,9 +315,13 @@ impl Draw<'_> {
     }
     pub(super) fn confirm_access(&mut self, task: &Change) {
         let a = &self.m.db.session.access;
-        let Some((title, warning)) = task.confirmation() else {
+        let Some((mut title, mut warning)) = task.confirmation() else {
             return;
         };
+        if matches!(task, Change::Unlink(id) if a.rebind.as_ref() == Some(id)) {
+            title = "Обновить привязку";
+            warning = "Старая привязка будет удалена. Её сеансы завершатся.";
+        }
         self.y += 12.;
         self.access_group("exclamationmark.circle", title, |d| {
             match task {

@@ -130,6 +130,8 @@ pub struct Access {
     pub devices: Option<Registry>,
     pub family: Option<FamilyState>,
     pub limited: bool,
+    /// Only set after an explicit device_token_required response.
+    pub rebind: Option<String>,
     pub message: String,
     invitation: Option<String>,
     generation: u64,
@@ -179,7 +181,9 @@ impl Access {
         };
         if let Some(reg) = &mut self.devices {
             for d in &mut reg.devices {
-                d.current |= d.id == install
+                // Keep the server's current flag authoritative. A locally
+                // matching ID alone is insufficient during key recovery.
+                d.current |= d.id == install && self.rebind.is_none()
             }
         }
         true
@@ -213,6 +217,14 @@ impl Access {
             return false;
         }
         if let Change::Unlink(id) = change {
+            if let Some(target) = &self.rebind {
+                if !self.limited || target != id || !self.devices.as_ref().is_some_and(|r| {
+                    r.devices.iter().all(|d| !d.current)
+                        && r.devices.iter().any(|d| d.id == *id && d.platform == "android")
+                }) {
+                    return false;
+                }
+            }
             return valid_id(id)
                 && self.devices.as_ref().is_some_and(|r| {
                     let mut matching = r.devices.iter().filter(|d| d.id == *id);

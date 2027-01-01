@@ -378,6 +378,9 @@ impl App {
     }
     fn reset_account(&mut self) {
         // Preserve the installation ID without loading the departing library again.
+        if !self.preview {
+            self.session.remember_binding(&self.root);
+        }
         let guest = Session {
             device: self.session.device.clone(),
             ..Session::default()

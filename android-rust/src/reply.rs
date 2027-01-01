@@ -103,6 +103,8 @@ impl App {
             }
             if ok && self.db.session.access.limited && matches!(c, music::access::Change::Unlink(_))
             {
+                // Never offer a second removal while registration is in flight.
+                self.db.session.access.devices = None;
                 self.check_connection();
             } else {
                 self.act(Action::RefreshAccess);
@@ -160,7 +162,12 @@ impl App {
         if matches!(job, Me | Register | Auth(_)) {
             self.connection.checking = false;
         }
-        if status == 409 && v["code"] == "device_limit" && self.signed() {
+        // An existing ID is not proof of ownership. A fresh login with a
+        // missing key needs explicit confirmation of the old binding.
+        let lost = job == Register && status == 401 && v["code"] == "device_token_required"
+            && self.session.token.is_empty();
+        if self.signed() && (lost || (status == 409 && v["code"] == "device_limit")) {
+            self.db.session.access.rebind = lost.then(|| self.session.device.clone());
             self.db.session.access.limited = true;
             self.connection_failed(status);
             if self.page != Page::Devices || job == Register {
@@ -168,12 +175,13 @@ impl App {
             }
             return;
         }
-        if music::device::rejected(status, &v) {
+        if music::device::rejected(status, &v)
+            || (job == Register && status == 401 && v["code"] == "device_required")
+        {
             if job == Register && self.signed() && !self.session.token.is_empty() {
                 // Invalidate only on a definitive registration rejection, never
                 // on a delayed catalog response. Keep the cookie and device ID.
-                self.session.token.clear();
-                self.session.save(&self.root);
+                self.session.forget_binding(&self.root);
                 self.register_device();
             } else if matches!(job, Me | Register | Auth(_)) {
                 self.notice = "Сервер отклонил ключ устройства. Повтори подключение".into();
@@ -232,7 +240,7 @@ impl App {
                     self.notice = "Сессия истекла. Войди снова".into();
                 } else if !self.verify_session() && job == Register {
                     // A second registration rejection must not create a login loop.
-                    self.notice = "Не удалось подключить устройство. Повтори попытку позже".into();
+                    self.notice = "Сервер отклонил регистрацию устройства (401)".into();
                     self.connection_failed(status);
                 }
                 return;
@@ -308,6 +316,7 @@ impl App {
                         self.results.clear();
                         self.widgets = Default::default();
                         self.connection = Default::default();
+                        self.session.remember_binding(&self.root);
                         self.session.token.clear();
                         self.session.account = id.into();
                         self.dir = library::scoped(&self.root, ORIGIN, id);
@@ -319,6 +328,7 @@ impl App {
                     self.notice.clear();
                     self.session.email = v["user"]["email"].as_str().unwrap_or("").into();
                     self.db.session.support.authorized = v["user"]["is_admin"] == true;
+                    self.session.restore_binding(&self.root);
                     self.register_device();
                 } else if self.signed() && v["user"].is_null() {
                     self.reset_account();
@@ -334,6 +344,7 @@ impl App {
                         self.session.device = id.into();
                     }
                     self.session.token = token.into();
+                    self.session.remember_binding(&self.root);
                 }
                 self.session.save(&self.root);
                 if self.connected() {

@@ -20,6 +20,41 @@ pub(super) fn android_id(id: &str) -> bool {
 }
 
 impl Session {
+    // The device registration outlives the login. Scope the credential to
+    // both account and installation. Do not retain cookies, CSRF or email.
+    fn binding_path(&self, root: &std::path::Path) -> PathBuf {
+        library::scoped(root, ORIGIN, &self.account).join("android-binding.json")
+    }
+
+    pub(super) fn remember_binding(&self, root: &std::path::Path) {
+        if self.account.is_empty() || !android_id(&self.device) || self.token.is_empty() {
+            return;
+        }
+        let path = self.binding_path(root);
+        let value = music::device::binding(&self.device, &self.device, &self.token);
+        let _ = library::atomic(&path, value.as_bytes());
+    }
+
+    pub(super) fn restore_binding(&mut self, root: &std::path::Path) {
+        if self.account.is_empty() || !self.token.is_empty() || !android_id(&self.device) {
+            return;
+        }
+        if let Ok(saved) = fs::read_to_string(self.binding_path(root)) {
+            let (id, token) = music::device::restore(&self.device, &saved);
+            if saved.starts_with('{') && id == self.device && (32..=128).contains(&token.len())
+                && token.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            {
+                self.token = token;
+            }
+        }
+    }
+
+    pub(super) fn forget_binding(&mut self, root: &std::path::Path) {
+        self.token.clear();
+        let _ = fs::remove_file(self.binding_path(root));
+        self.save(root);
+    }
+
     // Builds up to 67 persisted just the UUID. Preserve that installation's
     // suffix and the login cookie, but discard any ID-bound token.
     pub(super) fn ensure_android_id(&mut self, root: &std::path::Path) {
@@ -107,9 +142,7 @@ impl App {
         if self.connection.awaiting_track.take() == Some(self.gen) && self.loading {
             self.loading = false;
             self.pending.push(Effect::Stop);
-            if !self.notice.is_empty() {
-                self.pending.push(Effect::Alert(self.notice.clone()));
-            }
+            // The screen already shows notice, including the full player.
         }
     }
     pub(super) fn renew_stream(&mut self, status: i32) -> bool {
@@ -137,6 +170,7 @@ impl App {
         self.online = true;
         self.notice.clear();
         self.db.session.access.limited = false;
+        self.db.session.access.rebind = None;
         self.db.session.api_offline = false;
         self.connection.renewed_stream = old.renewed_stream;
         self.connection.verify_after = old.verify_after;
@@ -176,6 +210,84 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         path
     }
+    #[test]
+    fn relogin_only_restores_binding_for_the_same_account_and_phone() {
+        let dir = root();
+        let mut a = App::new(dir.clone(), false);
+        let id = a.session.device.clone();
+        let key = "a".repeat(43);
+        a.session.cookie = "nw_session=secret".into();
+        a.receive(Job::Auth(false), 200, json!({"user":{"id":"a"},"csrf":"private"}));
+        a.receive(Job::Register, 200, json!({"ok":true,"device_token":key}));
+        let saved = fs::read_to_string(a.session.binding_path(&dir)).unwrap();
+        assert!(!saved.contains("secret") && !saved.contains("private"));
+        a.receive(Job::Logout, 200, Value::Null);
+        let mut a = App::new(dir.clone(), false);
+        assert!(a.session.token.is_empty() && a.session.cookie.is_empty());
+        a.receive(Job::Auth(false), 200, json!({"user":{"id":"b"}}));
+        assert!(a.session.token.is_empty());
+        a.receive(Job::Auth(false), 200, json!({"user":{"id":"a"}}));
+        assert!(matches!(a.pending.pop(), Some(Effect::Http(r))
+            if r.job==Job::Register && r.body["device_token"]==key && r.body["device_id"]==id));
+        a.session.device = "android_0123456789abcdef".into();
+        a.session.token.clear();
+        a.session.restore_binding(&dir);
+        assert!(a.session.token.is_empty());
+        a.session.device=id;
+        a.session.restore_binding(&dir);
+        a.receive(Job::Register, 401, json!({"code":"invalid_device_token"}));
+        a.session.restore_binding(&dir);
+        assert!(a.session.token.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_key_requires_an_exact_inactive_device_and_explicit_confirmation() {
+        use music::access::Change;
+        for current in [true, false] {
+            let dir = root();
+            let mut a = App::new(dir.clone(), false);
+            let id = a.session.device.clone();
+            a.session.cookie = "nw_session=test".into();
+            a.receive(Job::Me, 200, json!({"user":{"id":"a"}}));
+            a.pending.clear();
+            a.loading = true;
+            a.connection.awaiting_track = Some(a.gen);
+            a.receive(Job::Register, 401, json!({"code":"device_token_required"}));
+            assert!(a.page==Page::Devices && !a.loading && a.notice.is_empty() && a.signed());
+            assert!(!a.pending.iter().any(|e|matches!(e, Effect::Alert(_))));
+            let Some(Effect::Http(request)) = a.pending.pop() else { panic!() };
+            assert!(matches!(request.job, Job::Devices(_)));
+            a.pending.clear();
+            a.receive(request.job, 200, json!({"count":2,"limit":2,"devices":[
+                {"id":id,"name":"Phone","platform":"android","current":current,"blocked":false},
+                {"id":"another","name":"Other","platform":"android","current":false,"blocked":false}]}));
+            let change = Change::Unlink(id.clone());
+            assert!(!a.db.session.access.allows(&Change::Unlink("another".into())));
+            assert_eq!(a.db.session.access.allows(&change), !current);
+            assert!(a.pending.is_empty());
+            if !current {
+                let view = ui::scene(&a.model(&[]), 360., 800., 26., 20.);
+                assert!(view.content.iter().any(|(_,item)| matches!(item,Item::Text(s,..) if s=="Обновить привязку")));
+                a.act(Action::AccessChange(change.clone()));
+                assert!(a.page==Page::ConfirmAccess(change.clone()) && a.pending.is_empty());
+                a.act(Action::Back);
+                assert!(a.pending.is_empty());
+                a.act(Action::AccessChange(change.clone()));
+                a.act(Action::AccessChange(change));
+                let Some(Effect::Http(delete)) = a.pending.pop() else {panic!()};
+                assert!(delete.method=="DELETE" && delete.path.ends_with(&id));
+                a.receive(delete.job, 200, json!({"ok":true}));
+                assert!(matches!(a.pending.pop(), Some(Effect::Http(r)) if r.job==Job::Me));
+                a.receive(Job::Me, 200, json!({"user":{"id":"a"}}));
+                assert!(matches!(a.pending.pop(), Some(Effect::Http(r)) if r.job==Job::Register && r.body["device_id"]==id));
+                a.receive(Job::Register, 200, json!({"ok":true,"device_token":"b".repeat(43)}));
+                assert!(a.online && a.db.session.access.rebind.is_none() && !a.db.session.access.limited);
+            }
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     #[test]
     fn rejected_key_is_removed_once_and_does_not_log_out_or_change_device() {
         for accept in [false, true] {
