@@ -146,6 +146,13 @@ impl Draw<'_> {
                     64.,
                 );
                 self.choice_row(
+                    "arrow.down.circle",
+                    "Обновления",
+                    "Проверить версию Nightwell Music",
+                    Updates,
+                    60.,
+                );
+                self.choice_row(
                     "info.circle",
                     "О приложении",
                     "Версия и сведения о сборке",
@@ -161,6 +168,48 @@ impl Draw<'_> {
                     DIM,
                 );
                 self.y += 24.;
+            }
+            Updates => {
+                use crate::updates::State;
+                self.group("arrow.down.circle", "Nightwell Music");
+                self.note(crate::preferences::VERSION, 15., 1);
+                match &db.session.update {
+                    State::Idle => self.primary("Проверить обновления", CheckUpdate),
+                    State::Checking => self.note("Проверяем обновления…", 16., 1),
+                    State::Downloading => self.note("Загружаем и проверяем файл…", 16., 1),
+                    State::Signing => self.note("Готовим персональную подпись… Оставь приложение открытым.", 16., 2),
+                    State::InstallError(message) => {
+                        self.note(message, 15., 3);
+                        self.primary("Проверить ещё раз", CheckUpdate);
+                    }
+                    State::Install(_) => {
+                        self.note("Обновление подписано. Подтверди установку в iOS. Ссылка действует до 15 минут.", 16., 3);
+                        self.primary("Открыть в Safari", OpenInstall);
+                        self.entry("arrow.clockwise", "Проверить ещё раз", "", CheckUpdate);
+                    }
+                    State::Failed => {
+                        self.note("Не удалось получить или проверить обновление.", 16., 2);
+                        self.primary("Попробовать ещё раз", CheckUpdate);
+                    }
+                    State::Current => {
+                        self.note("Установлена последняя доступная версия.", 16., 2);
+                        self.primary("Проверить ещё раз", CheckUpdate);
+                    }
+                    State::Available(r) | State::Ready(r, _) => {
+                        self.note(&format!("Версия {} · {:.1} МБ", r.version, r.size as f64 / 1e6), 17., 1);
+                        if matches!(db.session.update, State::Ready(..)) {
+                            self.note("Файл проверен. Сохрани его или передай в установщик.", 15., 2);
+                            self.primary("Поделиться IPA", ShareUpdate);
+                        } else if db.session.personal_updates {
+                            self.primary("Обновить", SignUpdate);
+                            self.note("Сборку подпишет подключённый компьютер. Установку нужно подтвердить на iPhone.", 14., 3);
+                            self.entry("arrow.down.doc", "Скачать IPA отдельно", "", DownloadUpdate);
+                        } else {
+                            self.primary("Скачать IPA", DownloadUpdate);
+                            self.note("Для обновления по кнопке установи персональную сборку через AUTO_IPHONE.bat.", 14., 3);
+                        }
+                    }
+                }
             }
             Customize => {
                 self.group("rectangle.stack", "Плеер и медиатека");

@@ -2,7 +2,7 @@ name: Build Nightwell Rust iOS
 on:
   workflow_dispatch:
   push:
-    branches: [rust/local-first-ios-117]
+    branches: [rust/local-first-ios-117, feature/ios-local-updates]
     paths:
       - 'ios-rust/**'
       - 'NightwellWidgetShared/**'

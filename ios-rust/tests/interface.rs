@@ -535,7 +535,7 @@ fn fullscreen_profile_and_settings_have_no_dock() {
         .collect();
     assert_eq!(
         pages,
-        [Page::Themes, Page::Customize, Page::Playback, Page::About]
+        [Page::Themes, Page::Customize, Page::Playback, Page::Updates, Page::About]
     );
     let profile = build(Page::Account, 393., 852., 63., 34.);
     assert!(profile
@@ -843,7 +843,7 @@ fn swift_reference_layout_at_393_points() {
         ),
         (
             Page::Menu,
-            vec![Page::Themes, Page::Customize, Page::Playback, Page::About],
+            vec![Page::Themes, Page::Customize, Page::Playback, Page::Updates, Page::About],
         ),
     ] {
         let scene = render(page);
@@ -892,7 +892,7 @@ fn closing_settings_from_any_section_dismisses_only_the_sheet() {
     use LibraryTransition::*;
     use Page::*;
 
-    for section in [Menu, Themes, Customize, Playback, About, Swipes] {
+    for section in [Menu, Themes, Customize, Playback, Updates, About, Swipes] {
         let scene = build(section.clone(), 393., 852., 63., 34.);
         assert!(scene.sheet.is_some());
         assert!(scene

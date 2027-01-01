@@ -482,7 +482,7 @@ impl Draw<'_> {
             Themes => return self.themes(),
             Services | Widgets | RevokeWidgets | Subscription | Features | Together
             | TransferList | Equalizer => return self.services(),
-            Menu | Customize | Playback | About => return self.settings(),
+            Menu | Customize | Playback | Updates | About => return self.settings(),
             Support | Compose | Ticket(_) => return self.support(),
             Devices => return self.account_details(),
             ConfirmAccess(change) => return self.confirm_access(change),

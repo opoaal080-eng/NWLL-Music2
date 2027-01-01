@@ -44,6 +44,7 @@ pub enum Page {
 
     Customize,
     Playback,
+    Updates,
     About,
     Support,
     Compose,
@@ -170,7 +171,7 @@ impl Page {
         matches!(self, Widgets | Identity)
     }
     pub fn settings(&self) -> bool {
-        matches!(self, Menu | Themes | Customize | Playback | About | Swipes)
+        matches!(self, Menu | Themes | Customize | Playback | Updates | About | Swipes)
     }
     pub fn modal(&self) -> bool {
         self.settings()
@@ -224,6 +225,11 @@ pub enum Action {
     ThemeChoice(Theme),
     Back,
     CloseSettings,
+    CheckUpdate,
+    SignUpdate,
+    OpenInstall,
+    DownloadUpdate,
+    ShareUpdate,
     SaveNickname,
     RefreshAccess,
     AccessChange(crate::access::Change),
@@ -771,6 +777,7 @@ impl Draw<'_> {
                     .map_or("Плейлист", |p| &p.name),
                 Customize => "Кастомизация",
                 Playback => "Воспроизведение",
+                Updates => "Обновления",
                 About => "О приложении",
                 Themes => "Темы",
                 Swipes => "Свайп вверх в плеере",

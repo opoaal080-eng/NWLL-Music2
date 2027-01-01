@@ -679,7 +679,20 @@ impl App {
                     self.act(Back);
                 }
             }
+            CheckUpdate => self.fetch_update(false),
+            SignUpdate => self.sign_update(),
+            OpenInstall => self.open_install(true),
+            DownloadUpdate => self.fetch_update(true),
+            ShareUpdate => {
+                if let crate::updates::State::Ready(_, file) = &self.db.session.update {
+                    let url: Obj = msg_send![class!(NSURL),fileURLWithPath:&*ns(&file.0.to_string_lossy())];
+                    self.share_item(url);
+                }
+            }
             Go(mut page) => {
+                if page == Page::Updates && !matches!(self.db.session.update, crate::updates::State::Ready(..)) {
+                    self.fetch_update(false);
+                }
                 if page == Page::Home && self.page == Page::Home {
                     self.visible = None;
                     self.positions.remove(&(Page::Home, 0));

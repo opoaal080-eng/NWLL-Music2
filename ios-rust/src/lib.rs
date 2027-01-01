@@ -28,4 +28,5 @@ pub mod stream;
 pub mod support;
 pub mod transfer;
 pub mod ui;
+pub mod updates;
 pub mod wave;

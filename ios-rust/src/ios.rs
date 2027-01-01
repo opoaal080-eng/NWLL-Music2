@@ -14,6 +14,7 @@ mod services;
 mod support;
 mod transfer;
 mod view;
+mod updates;
 mod widgets;
 use crate::{api::*, library::*, playback::Recovery, search::Query};
 use network::Reply;
@@ -100,6 +101,7 @@ struct App {
     epoch: u64,
     session: Owned,
     public_session: Owned,
+    update_rx: Option<Receiver<crate::updates::State>>,
     install: String,
     binding_revision: u64,
     last_recovery: Option<Instant>,
@@ -472,6 +474,18 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
                     a.delayed.push((due, request, attempt))
                 }
             }
+            if let Some(rx) = &a.update_rx {
+                if let Ok(result) = rx.try_recv() {
+                    a.db.session.update = result;
+                    a.update_rx = None;
+                    if a.page == Page::Updates && matches!(a.db.session.update,crate::updates::State::Install(_)) {
+                        let app: Obj = msg_send![class!(UIApplication), sharedApplication];
+                        let state:isize = msg_send![app,applicationState];
+                        if state == 0 { a.open_install(false); }
+                    }
+                    redraw |= a.page == Page::Updates;
+                }
+            }
             while let Ok(reply) = a.rx.try_recv() {
                 if reply.epoch == a.epoch {
                     // Follow existing API traffic. An artwork CDN failure must not
@@ -637,6 +651,7 @@ unsafe fn launch(scene: Obj) {
         rx,
         epoch: 0,
         session: session(delegate),
+        update_rx: None,
         public_session: {
             let config: Obj = msg_send![
                 class!(NSURLSessionConfiguration),

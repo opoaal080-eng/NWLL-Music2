@@ -168,6 +168,8 @@ impl Default for Preferences {
 }
 #[derive(Default)]
 pub struct SessionData {
+    pub update: crate::updates::State,
+    pub personal_updates: bool,
     pub home: crate::ui::HomeCache,
     pub home_filter: crate::ui::HomeFilter,
     pub home_offsets: HashMap<crate::ui::HomeSection, f64>,
