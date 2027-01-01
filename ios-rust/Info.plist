@@ -9,6 +9,8 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
 <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+<key>LSApplicationQueriesSchemes</key>
+<array><string>ashellmini</string><string>ashellplus</string></array>
 <key>CFBundleURLTypes</key>
 <array><dict>
 <key>CFBundleURLName</key><string>fun.nightwell.music.widget</string>

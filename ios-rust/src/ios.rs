@@ -478,11 +478,6 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
                 if let Ok(result) = rx.try_recv() {
                     a.db.session.update = result;
                     a.update_rx = None;
-                    if a.page == Page::Updates && matches!(a.db.session.update,crate::updates::State::Install(_)) {
-                        let app: Obj = msg_send![class!(UIApplication), sharedApplication];
-                        let state:isize = msg_send![app,applicationState];
-                        if state == 0 { a.open_install(false); }
-                    }
                     redraw |= a.page == Page::Updates;
                 }
             }

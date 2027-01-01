@@ -680,8 +680,7 @@ impl App {
                 }
             }
             CheckUpdate => self.fetch_update(false),
-            SignUpdate => self.sign_update(),
-            OpenInstall => self.open_install(true),
+            InstallLocal | RenewLocal | SetupLocal => self.local_update(action),
             DownloadUpdate => self.fetch_update(true),
             ShareUpdate => {
                 if let crate::updates::State::Ready(_, file) = &self.db.session.update {

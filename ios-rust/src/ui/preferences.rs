@@ -177,44 +177,36 @@ impl Draw<'_> {
                     State::Idle => self.primary("Проверить обновления", CheckUpdate),
                     State::Checking => self.note("Проверяем обновления…", 16., 1),
                     State::Downloading => self.note("Загружаем и проверяем файл…", 16., 1),
-                    State::Signing => self.note("Готовим персональную подпись… Оставь приложение открытым.", 16., 2),
-                    State::InstallError(message) => {
-                        self.note(message, 15., 3);
-                        self.primary("Проверить ещё раз", CheckUpdate);
-                    }
-                    State::Install(_) => {
-                        self.note("Обновление подписано. Подтверди установку в iOS. Ссылка действует до 15 минут.", 16., 3);
-                        self.primary("Открыть в Safari", OpenInstall);
-                        self.entry("arrow.clockwise", "Проверить ещё раз", "", CheckUpdate);
-                    }
                     State::Failed => {
-                        self.note("Не удалось получить или проверить обновление.", 16., 2);
+                        self.note("Не удалось проверить обновление.", 16., 2);
                         self.primary("Попробовать ещё раз", CheckUpdate);
                     }
-                    State::Current(r) if db.session.personal_updates && r.build == crate::updates::BUILD.to_string() => {
-                        self.note("Установлена последняя версия. Можно запросить новую подпись до окончания срока профиля.", 15., 3);
-                        self.primary("Подписать заново", SignUpdate);
+                    State::Current(r) | State::Available(r) | State::Ready(r, _) => {
+                        if !r.installable() {
+                            self.note("На iPhone уже более новая сборка.", 16., 2);
+                        } else {
+                            let newer = r.build.parse::<u64>().unwrap_or_default() > crate::updates::BUILD;
+                            if newer {
+                                self.note(&format!("Доступна версия {} · {:.1} МБ", r.version, r.size as f64 / 1e6), 16., 1);
+                            } else {
+                                self.note("Установлена последняя версия.", 16., 2);
+                            }
+                            if r.install_command().is_some() {
+                                self.primary(if newer { "Обновить через siboot" } else { "Установить через siboot" }, InstallLocal);
+                            }
+                            if matches!(db.session.update, State::Ready(..)) {
+                                self.entry("square.and.arrow.up", "Поделиться IPA", "Файл проверен", ShareUpdate);
+                            } else {
+                                self.entry("arrow.down.doc", "Скачать IPA", "Проверить и сохранить отдельно", DownloadUpdate);
+                            }
+                        }
                         self.entry("arrow.clockwise", "Проверить ещё раз", "", CheckUpdate);
                     }
-                    State::Current(_) => {
-                        self.note("Установлена последняя доступная версия.", 16., 2);
-                        self.primary("Проверить ещё раз", CheckUpdate);
-                    }
-                    State::Available(r) | State::Ready(r, _) => {
-                        self.note(&format!("Версия {} · {:.1} МБ", r.version, r.size as f64 / 1e6), 17., 1);
-                        if matches!(db.session.update, State::Ready(..)) {
-                            self.note("Файл проверен. Сохрани его или передай в установщик.", 15., 2);
-                            self.primary("Поделиться IPA", ShareUpdate);
-                        } else if db.session.personal_updates {
-                            self.primary("Обновить", SignUpdate);
-                            self.note("Сборку подпишет подключённый компьютер. Установку нужно подтвердить на iPhone.", 14., 3);
-                            self.entry("arrow.down.doc", "Скачать IPA отдельно", "", DownloadUpdate);
-                        } else {
-                            self.primary("Скачать IPA", DownloadUpdate);
-                            self.note("Для обновления по кнопке установи персональную сборку через AUTO_IPHONE.bat.", 14., 3);
-                        }
-                    }
                 }
+                self.group("iphone", "На этом iPhone");
+                self.note("Для установки включи Wi-Fi и Loopback. Подпись и подтверждение откроются в a-Shell с siboot.", 15., 4);
+                self.entry("questionmark.circle", "Как настроить", "Без компьютера на iOS 27", SetupLocal);
+                self.entry("arrow.triangle.2.circlepath", "Продлить подпись", "Для копии, установленной через siboot", RenewLocal);
             }
             Customize => {
                 self.group("rectangle.stack", "Плеер и медиатека");
