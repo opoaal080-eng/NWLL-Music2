@@ -191,7 +191,12 @@ impl Draw<'_> {
                         self.note("Не удалось получить или проверить обновление.", 16., 2);
                         self.primary("Попробовать ещё раз", CheckUpdate);
                     }
-                    State::Current => {
+                    State::Current(r) if db.session.personal_updates && r.build == crate::updates::BUILD.to_string() => {
+                        self.note("Установлена последняя версия. Можно запросить новую подпись до окончания срока профиля.", 15., 3);
+                        self.primary("Подписать заново", SignUpdate);
+                        self.entry("arrow.clockwise", "Проверить ещё раз", "", CheckUpdate);
+                    }
+                    State::Current(_) => {
                         self.note("Установлена последняя доступная версия.", 16., 2);
                         self.primary("Проверить ещё раз", CheckUpdate);
                     }

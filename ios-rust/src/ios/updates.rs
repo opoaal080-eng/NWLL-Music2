@@ -69,9 +69,12 @@ impl App {
         if self.update_rx.is_some() || self.page != Page::Updates {
             return;
         }
-        let State::Available(r) = &self.db.session.update else {
+        let (State::Available(r) | State::Current(r)) = &self.db.session.update else {
             return;
         };
+        if r.build.parse::<u64>().unwrap_or_default() < updates::BUILD {
+            return;
+        }
         let r = r.clone();
         let Some((id, key)) = pairing() else {
             return;

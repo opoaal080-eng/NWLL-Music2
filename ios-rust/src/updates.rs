@@ -22,7 +22,7 @@ pub enum State {
     #[default]
     Idle,
     Checking,
-    Current,
+    Current(Release),
     Available(Release),
     Downloading,
     Ready(Release, Staging),
@@ -80,7 +80,7 @@ pub fn read(path: &Path, release: Option<&Release>) -> Option<State> {
     Some(if r.build.parse::<u64>().ok()? > BUILD {
         State::Available(r)
     } else {
-        State::Current
+        State::Current(r)
     })
 }
 
@@ -134,9 +134,12 @@ mod tests {
         assert!(read(&file, Some(&r)).is_none());
         std::fs::write(&file, b"test").unwrap();
         assert!(matches!(read(&file, Some(&r)), Some(State::Ready(..))));
+        m["build"] = BUILD.to_string().into();
+        std::fs::write(&file, m.to_string()).unwrap();
+        assert!(matches!(read(&file,None), Some(State::Current(r)) if r.build==BUILD.to_string()));
         m["build"] = "180".into();
         std::fs::write(&file, m.to_string()).unwrap();
-        assert!(matches!(read(&file, None), Some(State::Current)));
+        assert!(matches!(read(&file, None), Some(State::Current(_))));
         std::fs::remove_file(file).unwrap();
         m["ipa_url"] = "https://music.nightwell.fun.other.example/Nightwell.ipa".into();
         assert!(parse(m.to_string().as_bytes()).is_none());
