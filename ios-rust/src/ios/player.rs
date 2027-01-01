@@ -1,3 +1,4 @@
+mod bluetooth;
 mod engine;
 mod personal;
 mod streaming;
@@ -25,6 +26,7 @@ extern "C" {
 #[derive(Default)]
 pub(super) struct Player {
     tail: Option<transition::Tail>,
+    bluetooth: Option<crate::output::BluetoothWatch>,
     analysis: Option<Receiver<f64>>,
     gain: Option<f64>,
     rms: Option<f64>,
@@ -210,14 +212,14 @@ impl App {
             };
             av
         };
-        let session: Obj = msg_send![class!(AVAudioSession), sharedInstance];
-        let _: bool =
-            msg_send![session,setCategory:AVAudioSessionCategoryPlayback,error:null_mut::<Obj>()];
-        let _: bool = msg_send![session,setActive:true,error:null_mut::<Obj>()];
+        let active = self.start_session();
+        if playing && !active {
+            self.notice = "Не удалось включить аудиовыход. Нажми ▶ для повтора".into();
+        }
         self.player.room_unavailable = false;
         self.player.room_probe = None;
         self.player.av = Some(av);
-        self.player.playing = playing;
+        self.player.playing = playing && active;
         self.activate();
         self.dirty = true;
     }
@@ -230,6 +232,10 @@ impl App {
             self.refill.waiting = false;
             self.stop_audio();
             self.live.changed();
+            return;
+        }
+        if !self.player.playing && self.player.av.is_some() && !self.start_session() {
+            self.notice = "Не удалось включить аудиовыход. Нажми ▶ для повтора".into();
             return;
         }
         if self.player.playing {
@@ -435,6 +441,17 @@ impl App {
             return true;
         }
         let ended = rate == 0. && d.is_finite() && d > 0. && t >= d - 0.1;
+        if self.player.playing && !ended && self.player.bluetooth.is_some() {
+            let advancing = t.is_finite() && t > self.db.queue.position + 0.01;
+            let playable = !network || (!advancing && (
+                self.sample_buffer(item) >= 0.25
+                || msg_send![item, isPlaybackLikelyToKeepUp]
+                || msg_send![item, isPlaybackBufferFull]
+            ));
+            if self.recover_output(item, advancing, playable) {
+                return true;
+            }
+        }
         if network {
             if !self.player.playing {
                 self.sample_buffer(item);
@@ -537,7 +554,7 @@ pub(super) enum Command {
     Position(f64),
     Interrupted,
     EndInterruption(bool),
-    RouteChanged(bool),
+    RouteChanged(usize),
 }
 pub(super) unsafe fn controls() -> Receiver<Command> {
     let (tx, rx) = channel();
@@ -561,7 +578,7 @@ pub(super) unsafe fn controls() -> Receiver<Command> {
                 }
             };
             let event = if route {
-                Command::RouteChanged(number(AVAudioSessionRouteChangeReasonKey) == 2)
+                Command::RouteChanged(number(AVAudioSessionRouteChangeReasonKey))
             } else if number(AVAudioSessionInterruptionTypeKey) == 1 {
                 Command::Interrupted
             } else {
@@ -626,26 +643,12 @@ impl App {
                 Command::EndInterruption(allowed) => {
                     let resume = std::mem::take(&mut self.player.interrupted);
                     if resume && allowed && !self.player.playing {
-                        let session: Obj = msg_send![class!(AVAudioSession), sharedInstance];
-                        let active: bool =
-                            msg_send![session,setActive:true,error:null_mut::<Obj>()];
-                        if active {
-                            self.toggle()
-                        }
-                    }
-                }
-                Command::RouteChanged(unplugged) => {
-                    changed |= self.refresh_output();
-                    if self.db.settings.spatial_audio && self.player.engine.is_none() {
-                        self.update_spatial();
-                    }
-                    if !unplugged {
-                        continue;
-                    }
-                    self.player.interrupted = false;
-                    if self.player.playing {
                         self.toggle()
                     }
+                }
+                Command::RouteChanged(reason) => {
+                    self.refresh_output();
+                    self.output_changed(reason);
                 }
                 Command::Play if self.player.playing => continue,
                 Command::Pause if !self.player.playing => {

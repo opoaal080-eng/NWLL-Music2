@@ -16,6 +16,8 @@ pub mod live;
 pub mod lyrics;
 pub mod nwz;
 pub mod offline;
+#[cfg(any(test, target_os = "ios"))]
+mod output;
 pub mod palette;
 pub mod personal;
 pub mod playback;

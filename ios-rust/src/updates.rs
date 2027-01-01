@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub const LATEST: &str = "https://music.nightwell.fun/downloads/ios/stable.json";
-pub const BUILD: u64 = 182;
+pub const BUILD: u64 = 183;
 
 #[derive(Clone, Deserialize)]
 pub struct Release {
