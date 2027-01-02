@@ -191,8 +191,8 @@ impl Draw<'_> {
                             } else {
                                 self.note("Установлена последняя версия.", 16., 2);
                             }
-                            if r.install_command().is_some() {
-                                self.primary(if newer { "Обновить через siboot" } else { "Установить через siboot" }, InstallLocal);
+                            if r.install_url().is_some() {
+                                self.primary(if newer { "Обновить через Nightwell" } else { "Установить через Nightwell" }, InstallLocal);
                             }
                             if matches!(db.session.update, State::Ready(..)) {
                                 self.entry("square.and.arrow.up", "Поделиться IPA", "Файл проверен", ShareUpdate);
@@ -204,9 +204,9 @@ impl Draw<'_> {
                     }
                 }
                 self.group("iphone", "На этом iPhone");
-                self.note("Для установки включи Wi-Fi и Loopback. Подпись и подтверждение откроются в a-Shell с siboot.", 15., 4);
+                self.note("Подпись выполняет сервер Nightwell. Для входа в Apple ID и установки на iPhone нужны a-Shell, Wi-Fi и Loopback.", 15., 4);
                 self.entry("questionmark.circle", "Как настроить", "Без компьютера на iOS 27", SetupLocal);
-                self.entry("arrow.triangle.2.circlepath", "Продлить подпись", "Для копии, установленной через siboot", RenewLocal);
+                self.entry("arrow.triangle.2.circlepath", "Продлить подпись", "На сайте Nightwell с тем же Apple ID", RenewLocal);
             }
             Customize => {
                 self.group("rectangle.stack", "Плеер и медиатека");

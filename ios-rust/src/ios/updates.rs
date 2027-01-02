@@ -56,31 +56,18 @@ impl App {
             return;
         }
         let app: Obj = msg_send![class!(UIApplication), sharedApplication];
-        let command = match action {
+        let address = match action {
             Action::InstallLocal => match &self.db.session.update {
-                State::Available(r) | State::Current(r) | State::Ready(r, _) => r.install_command(),
-                _ => return,
+                State::Available(r) | State::Current(r) | State::Ready(r, _) => r.install_url(),
+                _ => None,
             },
-            Action::RenewLocal => {
-                let bundle: Obj = msg_send![class!(NSBundle), mainBundle];
-                updates::refresh_command(&string(msg_send![bundle, bundleIdentifier]))
-            }
-            Action::SetupLocal => None,
-            _ => return,
+            Action::RenewLocal | Action::SetupLocal => Some(updates::guide()),
+            _ => None,
         };
-        let mut target: Obj = msg_send![class!(NSURL),URLWithString:&*ns(updates::GUIDE)];
-        if let Some(command) = command {
-            for scheme in ["ashellmini", "ashellplus"] {
-                let url: Obj =
-                    msg_send![class!(NSURL),URLWithString:&*ns(&format!("{scheme}:{command}"))];
-                if !url.is_null() && {
-                    let ok: bool = msg_send![app,canOpenURL:url];
-                    ok
-                } {
-                    target = url;
-                    break;
-                }
-            }
+        let Some(address) = address else { return };
+        let target: Obj = msg_send![class!(NSURL),URLWithString:&*ns(&address)];
+        if target.is_null() {
+            return;
         }
         let options: Obj = msg_send![class!(NSDictionary), dictionary];
         let _: () =

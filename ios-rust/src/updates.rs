@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub const LATEST: &str = "https://music.nightwell.fun/downloads/ios/stable.json";
-pub const BUILD: u64 = 184;
+pub const BUILD: u64 = 185;
 
 #[derive(Clone, Deserialize)]
 pub struct Release {
@@ -89,34 +89,23 @@ fn unique() -> u128 {
         .as_nanos()
 }
 
-pub const GUIDE: &str = "https://music.nightwell.fun/downloads/#iphone";
+// Keep Apple authentication and server signing on the same website flow
+// for installation and renewal. No terminal command comes from the manifest.
+pub fn guide() -> String {
+    format!("https://music.nightwell.fun/downloads/?launch=2&min_build={BUILD}#iphone")
+}
 
-// a-Shell decodes the URL into a command. Never interpolate a manifest URL,
-// a user-supplied argument, a ticket, or a filename from the network.
 impl Release {
     pub fn installable(&self) -> bool {
         self.build.parse::<u64>().unwrap_or_default() >= BUILD
     }
-    pub fn install_command(&self) -> Option<String> {
-        let hash = &self.sha256;
-        let expected = format!(
-            "https://music.nightwell.fun/downloads/releases/{hash}/ios/Nightwell-Music.ipa"
-        );
-        (self.installable() && self.bundle_id == "fun.nightwell.music" && hash.len() == 64
-            && hash.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-            && self.ipa_url == expected)
-            .then(|| format!("siboot%20install%20https%3A%2F%2Fmusic.nightwell.fun%2Fdownloads%2Freleases%2F{hash}%2Fios%2FNightwell-Music.ipa"))
-    }
-}
 
-pub fn refresh_command(id: &str) -> Option<String> {
-    if id != "fun.nightwell.music" {
-        let team = id.strip_prefix("fun.nightwell.music.")?;
-        if team.len() != 10 || !team.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return None;
-        }
+    pub fn install_url(&self) -> Option<String> {
+        (self.installable() && self.bundle_id == "fun.nightwell.music"
+            && self.sha256.len() == 64
+            && self.sha256.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')))
+            .then(|| format!("https://music.nightwell.fun/downloads/?launch=2&min_build={BUILD}&release={}#iphone", self.sha256))
     }
-    Some(format!("siboot%20refresh%20{id}"))
 }
 
 #[cfg(test)]
@@ -125,34 +114,27 @@ mod tests {
     #[test]
     fn manifest_and_verified_file() {
         let digest = format!("{:x}", Sha256::digest(b"test"));
-        let mut m = serde_json::json!({"version":"1.3.38","build":(BUILD+1).to_string(),"bundle_id":"fun.nightwell.music","sha256":digest,"size":4,
+        let mut m = serde_json::json!({"version":"1.3.39","build":(BUILD+1).to_string(),"bundle_id":"fun.nightwell.music","sha256":digest,"size":4,
         "ipa_url":format!("https://music.nightwell.fun/downloads/releases/{digest}/ios/Nightwell-Music.ipa")});
         let file = std::env::temp_dir().join(format!("nw-check-{}", unique()));
         std::fs::write(&file, m.to_string()).unwrap();
         let Some(State::Available(r)) = read(&file, None) else {
             panic!()
         };
-        assert!(r
-            .install_command()
-            .unwrap()
-            .ends_with(&format!("{digest}%2Fios%2FNightwell-Music.ipa")));
+        let url = r.install_url().unwrap();
+        assert_eq!(url, format!("https://music.nightwell.fun/downloads/?launch=2&min_build={BUILD}&release={digest}#iphone"));
+        assert_eq!(
+            guide(),
+            format!("https://music.nightwell.fun/downloads/?launch=2&min_build={BUILD}#iphone")
+        );
         let mut changed = r.clone();
         changed.build = (BUILD - 1).to_string();
         assert!(!changed.installable());
-        assert!(changed.install_command().is_none());
+        assert!(changed.install_url().is_none());
         changed.build = BUILD.to_string();
-        assert!(changed.install_command().is_some());
-        changed.ipa_url.push_str("?extra");
-        assert!(changed.install_command().is_none());
-        assert!(refresh_command("fun.nightwell.music.ABC1234567").is_some());
-        for id in [
-            "other",
-            "fun.nightwell.music.*",
-            "fun.nightwell.music.XX%0A12345",
-            "fun.nightwell.music;ls",
-        ] {
-            assert!(refresh_command(id).is_none());
-        }
+        assert!(changed.install_url().is_some());
+        changed.sha256 = "a".repeat(62) + "&x";
+        assert!(changed.install_url().is_none());
         std::fs::write(&file, b"fake").unwrap();
         assert!(read(&file, Some(&r)).is_none());
         std::fs::write(&file, b"test").unwrap();
