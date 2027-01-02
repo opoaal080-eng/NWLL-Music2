@@ -102,6 +102,7 @@ struct App {
     session: Owned,
     public_session: Owned,
     update_rx: Option<Receiver<crate::updates::State>>,
+    update_checked: Option<Instant>,
     install: String,
     binding_revision: u64,
     last_recovery: Option<Instant>,
@@ -364,6 +365,7 @@ extern "C" fn background(_: &AnyObject, _: Sel, _: Obj) {
 extern "C" fn foreground(_: &AnyObject, _: Sel, _: Obj) {
     with_app(|a| unsafe {
         a.live.background = false;
+        a.check_release_if_due(60);
         a.pending_draw |= a.refresh_output();
     })
 }
@@ -475,11 +477,13 @@ extern "C" fn tick(_: &AnyObject, _: Sel, _: Obj) {
                     a.delayed.push((due, request, attempt))
                 }
             }
+            a.check_release_if_due(15 * 60);
             if let Some(rx) = &a.update_rx {
                 if let Ok(result) = rx.try_recv() {
-                    a.db.session.update = result;
                     a.update_rx = None;
-                    redraw |= a.page == Page::Updates;
+                    let changed = a.db.session.update.apply(result);
+                    redraw |= a.page == Page::Updates
+                        || (changed && (!a.page.modal() || a.page == Page::Menu));
                 }
             }
             while let Ok(reply) = a.rx.try_recv() {
@@ -648,6 +652,7 @@ unsafe fn launch(scene: Obj) {
         epoch: 0,
         session: session(delegate),
         update_rx: None,
+        update_checked: None,
         public_session: {
             let config: Obj = msg_send![
                 class!(NSURLSessionConfiguration),
@@ -742,6 +747,8 @@ impl App {
         self.last_recovery = None;
         self.connected = false;
         self.db = Library::default();
+        self.update_checked = None;
+        self.update_rx = None;
         self.dirty = false;
         self.results.clear();
         self.rank_request = None;

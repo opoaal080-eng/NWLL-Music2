@@ -35,7 +35,13 @@ impl Draw<'_> {
             0xffffff8c,
         );
         self.symbol([w - 42., y, 24., height], "chevron.right", 13., DIM);
-        self.tap([20., y, w - 40., height], Go(page), name);
+        let label = if page == Updates && self.m.db.session.update.has_update() {
+            self.update_dot(54., mid - 10.);
+            format!("{name}, доступна новая версия")
+        } else {
+            name.to_owned()
+        };
+        self.tap([20., y, w - 40., height], Go(page), label);
         self.y += height;
     }
     fn setting(&mut self, title: &str, on: bool, key: Setting) {
@@ -148,7 +154,7 @@ impl Draw<'_> {
                 self.choice_row(
                     "arrow.down.circle",
                     "Обновления",
-                    "Проверить версию Nightwell Music",
+                    if db.session.update.has_update() { "Доступна новая версия" } else { "Проверить версию Nightwell Music" },
                     Updates,
                     60.,
                 );
@@ -173,11 +179,12 @@ impl Draw<'_> {
                 use crate::updates::State;
                 self.group("arrow.down.circle", "Nightwell Music");
                 self.note(crate::preferences::VERSION, 15., 1);
+                let mut renewal_shown = false;
                 match &db.session.update {
                     State::Idle => self.primary("Проверить обновления", CheckUpdate),
-                    State::Checking => self.note("Проверяем обновления…", 16., 1),
-                    State::Downloading => self.note("Загружаем и проверяем файл…", 16., 1),
-                    State::Failed => {
+                    State::Checking(_) => self.note("Проверяем обновления…", 16., 1),
+                    State::Downloading(_) => self.note("Загружаем и проверяем файл…", 16., 1),
+                    State::Failed(_) => {
                         self.note("Не удалось проверить обновление.", 16., 2);
                         self.primary("Попробовать ещё раз", CheckUpdate);
                     }
@@ -185,14 +192,18 @@ impl Draw<'_> {
                         if !r.installable() {
                             self.note("На iPhone уже более новая сборка.", 16., 2);
                         } else {
-                            let newer = r.build.parse::<u64>().unwrap_or_default() > crate::updates::BUILD;
+                            let newer = r.newer();
                             if newer {
                                 self.note(&format!("Доступна версия {} · {:.1} МБ", r.version, r.size as f64 / 1e6), 16., 1);
                             } else {
                                 self.note("Установлена последняя версия.", 16., 2);
                             }
-                            if r.install_url().is_some() {
-                                self.primary(if newer { "Обновить через Nightwell" } else { "Установить через Nightwell" }, InstallLocal);
+                            if !newer {
+                                self.primary("Обновить подпись", RenewLocal);
+                                self.note("При выборе профиля нажми «Обновить через Apple ID».", 14., 2);
+                                renewal_shown = true;
+                            } else if r.install_url().is_some() {
+                                self.primary("Обновить через Nightwell", InstallLocal);
                             }
                             if matches!(db.session.update, State::Ready(..)) {
                                 self.entry("square.and.arrow.up", "Поделиться IPA", "Файл проверен", ShareUpdate);
@@ -209,7 +220,9 @@ impl Draw<'_> {
                 }
                 self.note("Подпись выполняет сервер Nightwell. Для входа в Apple ID и установки на iPhone нужны a-Shell, Wi-Fi и Loopback.", 15., 4);
                 self.entry("questionmark.circle", "Как настроить", "Без компьютера на iOS 27", SetupLocal);
-                self.entry("arrow.triangle.2.circlepath", "Продлить подпись", "На сайте Nightwell с тем же Apple ID", RenewLocal);
+                if !renewal_shown {
+                    self.entry("arrow.triangle.2.circlepath", "Продлить подпись", "На сайте Nightwell с тем же Apple ID", RenewLocal);
+                }
             }
             Customize => {
                 self.group("rectangle.stack", "Плеер и медиатека");

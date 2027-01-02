@@ -28,6 +28,16 @@ impl App {
         Some(string(msg_send![&*fmt,stringFromDate:date]))
     }
 
+    pub(super) unsafe fn check_release_if_due(&mut self, interval: u64) {
+        if self.live.background || self.account.is_empty() || self.update_rx.is_some()
+            || self.update_checked.is_some_and(|last| last.elapsed().as_secs() < interval)
+        {
+            return;
+        }
+        self.fetch_update(false);
+        self.pending_draw |= self.page == Page::Updates;
+    }
+
     pub(super) unsafe fn fetch_update(&mut self, download: bool) {
         if self.update_rx.is_some() {
             return;
@@ -38,23 +48,27 @@ impl App {
             (_, false) => None,
             _ => return,
         };
+        let known = state.has_update();
+        if !download {
+            self.update_checked = Some(Instant::now());
+        }
         let path = release
             .as_ref()
             .map_or(updates::LATEST, |r| r.ipa_url.as_str())
             .to_owned();
         let url: Obj = msg_send![class!(NSURL),URLWithString:&*ns(&path)];
         if url.is_null() {
-            *state = State::Failed;
+            state.apply(State::Failed(known));
             return;
         }
         let request: Obj = msg_send![class!(NSURLRequest),requestWithURL:url,cachePolicy:1usize,timeoutInterval:if download{120f64}else{15f64}];
         let (tx, rx) = channel();
         self.update_rx = Some(rx);
-        *state = if download {
-            State::Downloading
-        } else {
-            State::Checking
-        };
+        if download {
+            *state = State::Downloading(known);
+        } else if !matches!(state, State::Ready(..)) {
+            *state = State::Checking(known);
+        }
         let callback = RcBlock::new(move |file: Obj, response: Obj, error: Obj| {
             let result = (|| {
                 if !error.is_null() || response.is_null() || file.is_null() {
@@ -69,7 +83,7 @@ impl App {
                 let tmp = string(msg_send![file, path]);
                 updates::read(Path::new(&tmp), release.as_ref())
             })();
-            let _ = tx.send(result.unwrap_or(State::Failed));
+            let _ = tx.send(result.unwrap_or(State::Failed(known)));
         });
         let task: Owned = msg_send![&*self.public_session,downloadTaskWithRequest:request,completionHandler:&*callback];
         let _: () = msg_send![&*task, resume];

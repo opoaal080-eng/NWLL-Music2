@@ -969,14 +969,7 @@ impl Draw<'_> {
                     Back,
                     "Назад",
                 );
-                self.icon(
-                    [66., y, 44., 44.],
-                    "gearshape",
-                    21.,
-                    WHITE,
-                    Go(Menu),
-                    "Настройки",
-                );
+                self.settings_gear(66., y);
                 self.icon(
                     [w - 64., y, 44., 44.],
                     "line.3.horizontal",
@@ -990,14 +983,7 @@ impl Draw<'_> {
                 return;
             }
             if *self.m.page == Library {
-                self.icon(
-                    [20., y, 44., 44.],
-                    "gearshape",
-                    21.,
-                    WHITE,
-                    Go(Menu),
-                    "Настройки",
-                )
+                self.settings_gear(20., y)
             } else {
                 self.icon(
                     [10., y, 44., 44.],
@@ -1069,6 +1055,19 @@ impl Draw<'_> {
             }
         }
     }
+    fn update_dot(&mut self, x: f64, y: f64) {
+        self.panel([x - 5., y - 5., 10., 10.], 5., 0xff453aff, 0);
+    }
+    fn settings_gear(&mut self, x: f64, y: f64) {
+        let available = self.m.db.session.update.has_update();
+        self.icon(
+            [x, y, 44., 44.], "gearshape", 21., WHITE, Go(Menu),
+            if available { "Настройки, доступно обновление" } else { "Настройки" },
+        );
+        if available {
+            self.update_dot(x + 33., y + 11.);
+        }
+    }
     fn dock(&mut self, bottom: f64, h: f64) {
         let w = self.w;
         let tab = bottom - 46.;
@@ -1113,7 +1112,12 @@ impl Draw<'_> {
         let library = [8. + slot * 2., tab, slot, 46.];
         let tint = if selected == 2 { WHITE } else { DIM };
         self.node(library, Item::LibraryIcon(tint));
-        self.tap(library, Go(Library), "Медиатека");
+        if self.m.db.session.update.has_update() && !matches!(self.m.page, Library | Likes | List(_)) {
+            self.update_dot(library[0] + slot / 2. + 13., tab + 11.);
+            self.tap(library, Go(Library), "Медиатека, доступно обновление");
+        } else {
+            self.tap(library, Go(Library), "Медиатека");
+        }
         self.node(panel, Item::MiniPlayerOutline);
         let compact = panel[2] < 350. || h < 60.;
         let play_x = w - if h < 60. { 52. } else { 54. };

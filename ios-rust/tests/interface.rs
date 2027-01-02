@@ -2161,3 +2161,59 @@ fn flash_mode_requires_an_enabled_lamp_and_an_open_picker() {
     assert!(!scene.content.iter().any(|(_, i)|
         matches!(i, Item::Tap(Action::FlashMenu | Action::SetFlashMode(_), _))));
 }
+
+#[test]
+fn update_badge_follows_the_navigation_and_renewal_is_not_duplicated() {
+    use nightwell_ios::updates::{parse, State, BUILD};
+    let draw = |page, build: u64, width| {
+        let mut db = Library::default();
+        let data = serde_json::json!({
+            "version": "1.4.0", "build": build.to_string(), "size": 20,
+            "sha256": "a".repeat(64), "bundle_id": "fun.nightwell.music",
+            "ipa_url": "https://music.nightwell.fun/downloads/ios/Nightwell-Music.ipa",
+        });
+        let release = parse(data.to_string().as_bytes()).unwrap();
+        db.session.update = if release.newer() {
+            State::Available(release)
+        } else {
+            State::Current(release)
+        };
+        scene(&Model {
+            playback: &Default::default(), db: &db, page: &page, ids: &[], offset: 0,
+            playing: false, query: "", email: "", signed_in: true, connected: true,
+            challenge: false, busy: false, minutes: None, wave_loading: false,
+            downloading: &HashSet::new(), notice: "",
+        }, width, 812., 48., 34.)
+    };
+    for width in [320., 393., 768.] {
+        for (page, target) in [
+            (Page::Home, Page::Library), (Page::Search, Page::Library),
+            (Page::Library, Page::Menu), (Page::Likes, Page::Menu),
+            (Page::Menu, Page::Updates),
+        ] {
+            for build in [BUILD - 1, BUILD, BUILD + 1] {
+                let view = draw(page.clone(), build, width);
+                let nodes = view.fixed.iter().chain(&view.content);
+                let dots: Vec<_> = nodes.clone().filter(|(_, item)| {
+                    matches!(item, Item::Panel(0xff453aff, _, _))
+                }).collect();
+                assert_eq!(dots.len(), usize::from(build > BUILD), "{page:?}");
+                if let Some((dot, _)) = dots.first() {
+                    assert!(nodes.clone().any(|(f, item)| matches!(item,
+                        Item::Tap(Action::Go(dest), title) if dest == &target
+                            && title.contains("доступн") && intersects(*dot, *f))));
+                }
+            }
+        }
+        let current = draw(Page::Updates, BUILD, width);
+        let mut renew = current.content.iter().filter_map(|(_, item)| match item {
+            Item::Tap(Action::RenewLocal, title) => Some(title.as_str()),
+            _ => None,
+        });
+        assert_eq!(renew.next(), Some("Обновить подпись"));
+        assert_eq!(renew.next(), None);
+        let available = draw(Page::Updates, BUILD + 1, width);
+        assert!(available.content.iter().any(|(_, item)| matches!(item,
+            Item::Tap(Action::InstallLocal, title) if title == "Обновить через Nightwell")));
+    }
+}

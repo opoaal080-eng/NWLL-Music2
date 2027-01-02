@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub const LATEST: &str = "https://music.nightwell.fun/downloads/ios/stable.json";
-pub const BUILD: u64 = 186;
+pub const BUILD: u64 = 187;
 
 #[derive(Clone, Deserialize)]
 pub struct Release {
@@ -21,12 +21,37 @@ pub struct Release {
 pub enum State {
     #[default]
     Idle,
-    Checking,
+    Checking(bool),
     Current(Release),
     Available(Release),
-    Downloading,
+    Downloading(bool),
     Ready(Release, Staging),
-    Failed,
+    Failed(bool),
+}
+
+impl State {
+    // Preserve the last confirmed badge across checks, transfers and network failures.
+    pub fn has_update(&self) -> bool {
+        match self {
+            Self::Idle => false,
+            Self::Checking(known) | Self::Downloading(known) | Self::Failed(known) => *known,
+            Self::Current(r) | Self::Available(r) | Self::Ready(r, _) => r.newer(),
+        }
+    }
+
+    pub fn apply(&mut self, next: Self) -> bool {
+        // A metadata refresh must not discard a verified IPA while it is still current.
+        if let Self::Ready(saved, _) = self {
+            match &next {
+                Self::Failed(_) => return false,
+                Self::Available(r) | Self::Current(r) if saved.sha256 == r.sha256 && saved.build == r.build => return false,
+                _ => {}
+            }
+        }
+        let changed = self.has_update() != next.has_update();
+        *self = next;
+        changed
+    }
 }
 
 pub fn parse(data: &[u8]) -> Option<Release> {
@@ -75,7 +100,7 @@ pub fn read(path: &Path, release: Option<&Release>) -> Option<State> {
         return None;
     }
     let r = parse(&std::fs::read(path).ok()?)?;
-    Some(if r.build.parse::<u64>().ok()? > BUILD {
+    Some(if r.newer() {
         State::Available(r)
     } else {
         State::Current(r)
@@ -96,6 +121,10 @@ pub fn guide() -> String {
 }
 
 impl Release {
+    pub fn newer(&self) -> bool {
+        self.build.parse::<u64>().is_ok_and(|build| build > BUILD)
+    }
+
     pub fn installable(&self) -> bool {
         self.build.parse::<u64>().unwrap_or_default() >= BUILD
     }
@@ -114,7 +143,7 @@ mod tests {
     #[test]
     fn manifest_and_verified_file() {
         let digest = format!("{:x}", Sha256::digest(b"test"));
-        let mut m = serde_json::json!({"version":"1.3.40","build":(BUILD+1).to_string(),"bundle_id":"fun.nightwell.music","sha256":digest,"size":4,
+        let mut m = serde_json::json!({"version":"1.3.41","build":(BUILD+1).to_string(),"bundle_id":"fun.nightwell.music","sha256":digest,"size":4,
         "ipa_url":format!("https://music.nightwell.fun/downloads/releases/{digest}/ios/Nightwell-Music.ipa")});
         let file = std::env::temp_dir().join(format!("nw-check-{}", unique()));
         std::fs::write(&file, m.to_string()).unwrap();
@@ -138,10 +167,19 @@ mod tests {
         std::fs::write(&file, b"fake").unwrap();
         assert!(read(&file, Some(&r)).is_none());
         std::fs::write(&file, b"test").unwrap();
-        assert!(matches!(read(&file, Some(&r)), Some(State::Ready(..))));
+        let mut ready = read(&file, Some(&r)).unwrap();
+        assert!(ready.has_update());
+        assert!(!ready.apply(State::Available(r.clone())));
+        assert!(!ready.apply(State::Failed(true)));
+        assert!(matches!(ready, State::Ready(..)));
+        assert!(State::Checking(true).has_update());
+        assert!(State::Downloading(true).has_update());
+        assert!(!State::Failed(false).has_update());
         m["build"] = BUILD.to_string().into();
         std::fs::write(&file, m.to_string()).unwrap();
         assert!(matches!(read(&file,None), Some(State::Current(r)) if r.build==BUILD.to_string()));
+        assert!(ready.apply(read(&file, None).unwrap()));
+        assert!(!ready.has_update());
         m["build"] = "180".into();
         std::fs::write(&file, m.to_string()).unwrap();
         assert!(matches!(read(&file, None), Some(State::Current(_))));
