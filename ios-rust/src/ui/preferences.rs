@@ -204,6 +204,9 @@ impl Draw<'_> {
                     }
                 }
                 self.group("iphone", "На этом iPhone");
+                if let Some(end) = &db.session.signature_expiry {
+                    self.note(&format!("Подпись действует до {end}. Напомним в приложении за сутки и за два часа."), 15., 3);
+                }
                 self.note("Подпись выполняет сервер Nightwell. Для входа в Apple ID и установки на iPhone нужны a-Shell, Wi-Fi и Loopback.", 15., 4);
                 self.entry("questionmark.circle", "Как настроить", "Без компьютера на iOS 27", SetupLocal);
                 self.entry("arrow.triangle.2.circlepath", "Продлить подпись", "На сайте Nightwell с тем же Apple ID", RenewLocal);

@@ -689,8 +689,11 @@ impl App {
                 }
             }
             Go(mut page) => {
-                if page == Page::Updates && !matches!(self.db.session.update, crate::updates::State::Ready(..)) {
-                    self.fetch_update(false);
+                if page == Page::Updates {
+                    self.db.session.signature_expiry = self.signature_expiry();
+                    if !matches!(self.db.session.update, crate::updates::State::Ready(..)) {
+                        self.fetch_update(false);
+                    }
                 }
                 if page == Page::Home && self.page == Page::Home {
                     self.visible = None;

@@ -30,6 +30,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build tools and test Rust sources
         run: |
+          swiftc ios-rust/SignatureReminder.swift ios-rust/tests/SignatureReminderTests.swift -o "$RUNNER_TEMP/test-reminders"
+          "$RUNNER_TEMP/test-reminders"
           brew install xcodegen
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
           cargo test --locked --manifest-path nightwell-core/Cargo.toml

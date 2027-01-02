@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub const LATEST: &str = "https://music.nightwell.fun/downloads/ios/stable.json";
-pub const BUILD: u64 = 185;
+pub const BUILD: u64 = 186;
 
 #[derive(Clone, Deserialize)]
 pub struct Release {
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn manifest_and_verified_file() {
         let digest = format!("{:x}", Sha256::digest(b"test"));
-        let mut m = serde_json::json!({"version":"1.3.39","build":(BUILD+1).to_string(),"bundle_id":"fun.nightwell.music","sha256":digest,"size":4,
+        let mut m = serde_json::json!({"version":"1.3.40","build":(BUILD+1).to_string(),"bundle_id":"fun.nightwell.music","sha256":digest,"size":4,
         "ipa_url":format!("https://music.nightwell.fun/downloads/releases/{digest}/ios/Nightwell-Music.ipa")});
         let file = std::env::temp_dir().join(format!("nw-check-{}", unique()));
         std::fs::write(&file, m.to_string()).unwrap();

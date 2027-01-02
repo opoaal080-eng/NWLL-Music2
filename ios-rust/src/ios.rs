@@ -342,6 +342,7 @@ extern "C" fn resign_active(_: &AnyObject, _: Sel, _: Obj) {
 extern "C" fn become_active(_: &AnyObject, _: Sel, _: Obj) {
     player::torch::visible(true);
     with_app(|a| {
+        unsafe { a.check_signature() };
         a.sync_lamp();
         // iOS can discard repeating animations when the app is suspended.
         // Remount the home effects on the next draw, respecting any active swipe.

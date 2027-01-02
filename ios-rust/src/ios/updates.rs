@@ -3,7 +3,31 @@ use crate::ui::Action;
 use crate::updates::{self, State};
 use block2::RcBlock;
 
+extern "C" {
+    fn nw_signature_active(window: *const std::ffi::c_void, url: *const std::ffi::c_char);
+    fn nw_signature_expiry() -> f64;
+}
+
 impl App {
+    pub(super) unsafe fn check_signature(&self) {
+        if let Ok(url) = std::ffi::CString::new(updates::guide()) {
+            nw_signature_active(Retained::as_ptr(&self.window).cast(), url.as_ptr());
+        }
+    }
+
+    pub(super) unsafe fn signature_expiry(&self) -> Option<String> {
+        let end = nw_signature_expiry();
+        if end <= 0. {
+            return None;
+        }
+        let fmt: Owned = msg_send![class!(NSDateFormatter), new];
+        let locale: Obj = msg_send![class!(NSLocale),localeWithLocaleIdentifier:&*ns("ru_RU")];
+        let _: () = msg_send![&*fmt,setLocale:locale];
+        let _: () = msg_send![&*fmt,setDateFormat:&*ns("dd.MM.yyyy 'в' HH:mm")];
+        let date: Obj = msg_send![class!(NSDate),dateWithTimeIntervalSince1970:end];
+        Some(string(msg_send![&*fmt,stringFromDate:date]))
+    }
+
     pub(super) unsafe fn fetch_update(&mut self, download: bool) {
         if self.update_rx.is_some() {
             return;
